@@ -719,6 +719,17 @@ private:
                                                       bool mark_as_modified);
 
     bool ImageCanRescale(ImageBase& image);
+    /// Refuses `image` and every image reachable from it through aliases (scale_refused, and the
+    /// yes ImageCanRescale cached cleared), so that the whole alias group stays at its own size.
+    void RefuseScaleGroup(ImageBase& image);
+    /// Whether ScaleUp left `image` unscaled because it refused it (its scaled copy could not be
+    /// allocated or is too large to back). The paths that scale a set together take the set back
+    /// down only then: an image a backend leaves unscaled for another reason (OpenGL's compressed
+    /// images, a format Vulkan's scale helper cannot scale) is handled as before. A refusal is
+    /// sticky, so it ends a retry.
+    static bool ScaleRefused(const ImageBase& image) noexcept {
+        return image.scale_refused && False(image.flags & ImageFlagBits::Rescaled);
+    }
     void InvalidateScale(Image& image);
     bool ScaleUp(Image& image);
     bool ScaleDown(Image& image);

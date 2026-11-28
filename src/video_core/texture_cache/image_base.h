@@ -122,6 +122,9 @@ struct ImageBase {
     std::vector<std::pair<u64, u64>> dirty_ranges;
     u64 scale_tick = 0;
     bool has_scaled = false;
+    /// Its scaled copy could not be allocated (or is too large to back): it is never scaled again.
+    /// Kept apart from info.rescaleable, which a resolving blit sets again.
+    bool scale_refused = false;
 
     /// The channel and GPU address space whose page table RegisterImage put the image in.
     size_t channel = 0;

@@ -144,6 +144,10 @@ public:
     /// framebuffer limits (16384 on AMD).
     u32 GetMaxScaledExtent() const noexcept;
 
+    /// Whether `info`'s scaled copy at the current resolution could be backed with memory (not
+    /// MemoryAllocator::TooLargeToBack). Past that the allocator never allocates it.
+    [[nodiscard]] bool CanBackScaledImage(const VideoCommon::ImageInfo& info);
+
     /// Images that did not fit the device memory budget so far (see MemoryAllocator).
     u32 MemoryPressureEvents() const noexcept {
         return memory_allocator.MemoryPressureEvents();

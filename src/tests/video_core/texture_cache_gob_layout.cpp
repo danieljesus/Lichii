@@ -5,12 +5,14 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/page_table.h"
 #include "common/scope_exit.h"
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/hle/kernel/k_process.h"
@@ -65,7 +67,42 @@ struct TestRuntime {
     bool HasNativeBgr() const {
         return false;
     }
+    /// Whether a copy's two images were both scaled or both not (CopyImage asserts the first
+    /// half; the second would copy unscaled regions into a scaled image).
+    template <class I>
+    void CopyImage(I& dst, I& src, std::span<const VideoCommon::ImageCopy>) {
+        using VideoCommon::ImageFlagBits;
+        copies_mixed +=
+            True(dst.flags & ImageFlagBits::Rescaled) != True(src.flags & ImageFlagBits::Rescaled)
+                ? 1
+                : 0;
+        ++copies;
+    }
+    // The other branches of TextureCache::CopyImage (images of different format types), which
+    // these tests never take.
+    template <class I>
+    bool ShouldReinterpret(I&, I&) {
+        return false;
+    }
+    template <class I>
+    void ReinterpretImage(I&, I&, std::span<const VideoCommon::ImageCopy>) {
+        FAIL("Unexpected reinterpreting copy");
+    }
+    template <class F, class V>
+    void ConvertImage(F*, V&, V&) {
+        FAIL("Unexpected converting copy");
+    }
     std::vector<u8> staging;
+    u32 copies{};
+    u32 copies_mixed{};
+    /// The texture cache's guard: whether a scaled copy of `info` could be backed, and how often
+    /// it was asked.
+    bool CanBackScaledImage(const VideoCommon::ImageInfo& info) {
+        ++back_asks;
+        return !too_large_width || info.size.width < too_large_width;
+    }
+    u32 too_large_width{};
+    u32 back_asks{};
     u64 current_tick{1};
     u64 completed_tick{};
     u64 freed_staging_tick{};
@@ -89,6 +126,43 @@ struct TestImage : VideoCommon::ImageBase {
     void UploadMemory(const TestAsyncBuffer&, std::span<const VideoCommon::BufferImageCopy>) {
         FAIL("Unexpected CPU decode upload");
     }
+    /// As the Vulkan image's: a scaled copy that cannot be allocated (`scale_fails`) leaves the
+    /// image unscaled and refused.
+    bool ScaleUp(bool = false) {
+        using VideoCommon::ImageFlagBits;
+        if (True(flags & ImageFlagBits::Rescaled)) {
+            return false;
+        }
+        ++scale_attempts;
+        if (scale_fails) {
+            scale_refused = true;
+            return false;
+        }
+        if (scale_skipped) {
+            // As a backend's for an image it cannot scale (OpenGL's compressed images, a format
+            // Vulkan's scale helper cannot scale): not scaled, and not refused either.
+            return false;
+        }
+        flags |= ImageFlagBits::Rescaled;
+        has_scaled = true;
+        return true;
+    }
+    bool ScaleDown(bool = false) {
+        using VideoCommon::ImageFlagBits;
+        if (False(flags & ImageFlagBits::Rescaled)) {
+            return false;
+        }
+        flags &= ~ImageFlagBits::Rescaled;
+        ++scale_downs;
+        return true;
+    }
+    bool IsRescaled() const {
+        return True(flags & VideoCommon::ImageFlagBits::Rescaled);
+    }
+    bool scale_fails{};
+    bool scale_skipped{};
+    u32 scale_attempts{};
+    u32 scale_downs{};
     std::vector<u8> gpu_bytes;
     std::shared_ptr<int> lifetime;
 };
@@ -117,7 +191,12 @@ struct TestImageAlloc {
     std::vector<VideoCommon::ImageId> images;
 };
 
-struct TestFramebuffer {};
+struct TestFramebuffer {
+    TestFramebuffer() = default;
+    // As the cache builds one for a converting copy (never taken by these tests).
+    template <class... Args>
+    explicit TestFramebuffer(Args&&...) {}
+};
 struct TestBufferType {};
 
 struct Policy {
@@ -232,6 +311,39 @@ struct TextureCacheTestAccess {
         cache.swizzle_chunk_size = 512;
         cache.swizzle_slices_per_batch = 1;
         cache.TickAsyncUnswizzle();
+    }
+    template <class C>
+    static bool ScaleUp(C& cache, ImageId id) {
+        return cache.ScaleUp(cache.slot_images[id]);
+    }
+    template <class C>
+    static bool CanRescale(C& cache, ImageId id) {
+        return cache.ImageCanRescale(cache.slot_images[id]);
+    }
+    /// `newer` aliases `image` over its whole extent and was modified after it.
+    template <class C>
+    static void AliasNewer(C& cache, ImageId image, ImageId newer) {
+        auto& older = cache.slot_images[image];
+        auto& alias = cache.slot_images[newer];
+        ImageCopy copy{};
+        copy.extent = older.info.size;
+        older.aliased_images.push_back({{copy}, newer});
+        alias.aliased_images.push_back({{copy}, image});
+        older.modification_tick = 1;
+        alias.modification_tick = 2;
+        older.newest_alias_tick = 2;
+    }
+    template <class C>
+    static void SynchronizeAliases(C& cache, ImageId id) {
+        cache.SynchronizeAliases(id);
+    }
+    /// The alias is written again after the image, so the next SynchronizeAliases copies it in.
+    template <class C>
+    static void TouchAlias(C& cache, ImageId image, ImageId alias) {
+        auto& older = cache.slot_images[image];
+        auto& newer = cache.slot_images[alias];
+        newer.modification_tick = older.modification_tick + 1;
+        older.newest_alias_tick = newer.modification_tick;
     }
     template <class C>
     static std::vector<ImageId> QueuedUnswizzles(const C& cache) {
@@ -617,4 +729,289 @@ TEST_CASE("Cached XC2 LUT layout is invalidated by a conflicting write",
         CHECK_FALSE(Access::HasCachedView(cache, tic));
         CHECK(Access::DescriptorRevision(cache) > maxwell_revision);
     }
+}
+
+namespace {
+
+/// Resolution scaling at 2x for the scope, as the settings set it.
+struct Scaled2x {
+    Settings::ResolutionScalingInfo saved = Settings::values.resolution_info;
+    Scaled2x() {
+        auto& resolution = Settings::values.resolution_info;
+        resolution.up_scale = 2;
+        resolution.down_shift = 0;
+        resolution.up_factor = 2.0f;
+        resolution.down_factor = 0.5f;
+        resolution.active = true;
+        resolution.downscale = false;
+    }
+    ~Scaled2x() {
+        Settings::values.resolution_info = saved;
+    }
+};
+
+VideoCommon::ImageInfo Rescaleable() {
+    auto info = MakeInfo();
+    info.rescaleable = true;
+    return info;
+}
+
+} // namespace
+
+TEST_CASE("A refused scale-up clears the answer cached for the image's aliases",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    const auto image_id = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto alias_id = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    Access::AliasNewer(*f.cache, image_id, alias_id);
+    // Asked once, the answer is cached for both (IsRescalable).
+    REQUIRE(Access::CanRescale(*f.cache, image_id));
+    REQUIRE(Access::CanRescale(*f.cache, alias_id));
+    // The alias's scaled copy cannot be allocated: it stays unscaled and refused.
+    Access::Image(*f.cache, alias_id).scale_fails = true;
+    CHECK_FALSE(Access::ScaleUp(*f.cache, alias_id));
+    CHECK_FALSE(Access::Image(*f.cache, alias_id).IsRescaled());
+    CHECK_FALSE(Access::Image(*f.cache, alias_id).HasScaled());
+    // Neither is rescalable now, the cached answer notwithstanding.
+    CHECK_FALSE(Access::CanRescale(*f.cache, alias_id));
+    CHECK_FALSE(Access::CanRescale(*f.cache, image_id));
+}
+
+TEST_CASE("An alias whose scaled copy cannot be allocated is attempted once across syncs",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    const auto image_id = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto alias_id = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    Access::AliasNewer(*f.cache, image_id, alias_id);
+    REQUIRE(Access::CanRescale(*f.cache, image_id)); // Cached for both.
+    Access::Image(*f.cache, alias_id).scale_fails = true;
+    REQUIRE(Access::ScaleUp(*f.cache, image_id));
+    for (int sync = 0; sync < 4; ++sync) {
+        // As a render target would be between syncs: scaled up if the cache says it may be.
+        if (Access::CanRescale(*f.cache, image_id)) {
+            Access::ScaleUp(*f.cache, image_id);
+        }
+        Access::TouchAlias(*f.cache, image_id, alias_id);
+        Access::SynchronizeAliases(*f.cache, image_id);
+    }
+    CHECK(Access::Image(*f.cache, alias_id).scale_attempts == 1);
+    // Even with the image scaled by other means, the refused alias is not tried again.
+    Access::Image(*f.cache, image_id).flags |= VideoCommon::ImageFlagBits::Rescaled;
+    Access::TouchAlias(*f.cache, image_id, alias_id);
+    Access::SynchronizeAliases(*f.cache, image_id);
+    CHECK(Access::Image(*f.cache, alias_id).scale_attempts == 1);
+    CHECK(f.runtime.copies_mixed == 0);
+}
+
+TEST_CASE("An alias whose scaled copy cannot be allocated takes the image back down with it",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // A scaled image, and a newer alias of it to copy in, whose scaled copy cannot be allocated.
+    const auto image_id = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto alias_id = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    REQUIRE(Access::ScaleUp(*f.cache, image_id));
+    Access::Image(*f.cache, alias_id).scale_fails = true;
+    Access::AliasNewer(*f.cache, image_id, alias_id);
+    Access::SynchronizeAliases(*f.cache, image_id);
+    // The alias stayed unscaled; the image went back down, so the copy is between equals.
+    CHECK_FALSE(Access::Image(*f.cache, alias_id).IsRescaled());
+    CHECK_FALSE(Access::Image(*f.cache, image_id).IsRescaled());
+    CHECK(f.runtime.copies == 1);
+    CHECK(f.runtime.copies_mixed == 0);
+}
+
+TEST_CASE("An alias whose scaled copy is allocated is copied into the scaled image as before",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    const auto image_id = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto alias_id = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    REQUIRE(Access::ScaleUp(*f.cache, image_id));
+    Access::AliasNewer(*f.cache, image_id, alias_id);
+    Access::SynchronizeAliases(*f.cache, image_id);
+    CHECK(Access::Image(*f.cache, alias_id).IsRescaled());
+    CHECK(Access::Image(*f.cache, image_id).IsRescaled());
+    CHECK(f.runtime.copies == 1);
+    CHECK(f.runtime.copies_mixed == 0);
+}
+
+TEST_CASE("An image not scaled for another reason keeps its scaled aliases as before",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // A scaled alias, newer, of an image ScaleUp leaves unscaled without refusing it. Before these
+    // commits the alias stayed scaled; only a refusal takes it down.
+    const auto image_id = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto alias_id = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    REQUIRE(Access::ScaleUp(*f.cache, alias_id));
+    Access::Image(*f.cache, image_id).scale_skipped = true;
+    Access::AliasNewer(*f.cache, image_id, alias_id);
+    Access::SynchronizeAliases(*f.cache, image_id);
+    CHECK(Access::Image(*f.cache, alias_id).IsRescaled());
+    CHECK(Access::Image(*f.cache, alias_id).scale_downs == 0);
+    CHECK_FALSE(Access::Image(*f.cache, image_id).scale_refused);
+    CHECK(f.runtime.copies == 1);
+    // On purpose: this is the base's behaviour, a copy from the scaled alias into the unscaled
+    // image (CopyImage's soft assert logs it). Nothing changes it unless a scaled copy is refused.
+    CHECK(f.runtime.copies_mixed == 1);
+}
+
+TEST_CASE("A refused image down an alias chain keeps the whole chain unscaled, without cycling",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // X aliases Y, Y aliases Z; all found rescalable once (cached), X and Y scaled.
+    const auto x = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto y = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    const auto z = Access::Insert(*f.cache, Rescaleable(), 0x108000, 0x18000);
+    Access::AliasNewer(*f.cache, x, y);
+    Access::AliasNewer(*f.cache, y, z);
+    REQUIRE(Access::CanRescale(*f.cache, x));
+    REQUIRE(Access::ScaleUp(*f.cache, x));
+    REQUIRE(Access::ScaleUp(*f.cache, y));
+    // Z's scaled copy cannot be allocated: the whole group is refused, scaled members included.
+    Access::Image(*f.cache, z).scale_fails = true;
+    CHECK_FALSE(Access::ScaleUp(*f.cache, z));
+    CHECK_FALSE(Access::CanRescale(*f.cache, x));
+    CHECK_FALSE(Access::CanRescale(*f.cache, y));
+    // The game writes Z then Y in turn. Syncing Y from Z takes Y down; were X (scaled) still
+    // answering yes, syncing X from Y would scale Y up again, every frame. Each comes down once.
+    for (int frame = 0; frame < 4; ++frame) {
+        Access::TouchAlias(*f.cache, y, z);
+        Access::SynchronizeAliases(*f.cache, y);
+        Access::TouchAlias(*f.cache, x, y);
+        Access::SynchronizeAliases(*f.cache, x);
+    }
+    CHECK_FALSE(Access::Image(*f.cache, x).IsRescaled());
+    CHECK_FALSE(Access::Image(*f.cache, y).IsRescaled());
+    CHECK(Access::Image(*f.cache, x).scale_downs == 1);
+    CHECK(Access::Image(*f.cache, y).scale_downs == 1);
+    CHECK(Access::Image(*f.cache, y).scale_attempts == 1);
+    CHECK(Access::Image(*f.cache, z).scale_attempts == 1);
+    CHECK(f.runtime.copies_mixed == 0);
+}
+
+TEST_CASE("An image that becomes the alias of a refused one joins the refusal",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // R is refused first, alone. Then P, M and N are made and aliased into a chain P-M-N-R: an
+    // alias added later is not refused, and P is scaled.
+    const auto r = Access::Insert(*f.cache, Rescaleable(), 0x10C000, 0x1C000);
+    Access::Image(*f.cache, r).scale_fails = true;
+    CHECK_FALSE(Access::ScaleUp(*f.cache, r));
+    const auto p = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto m = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    const auto n = Access::Insert(*f.cache, Rescaleable(), 0x108000, 0x18000);
+    Access::AliasNewer(*f.cache, p, m);
+    Access::AliasNewer(*f.cache, m, n);
+    Access::AliasNewer(*f.cache, n, r);
+    REQUIRE(Access::ScaleUp(*f.cache, p));
+    // Each frame: P synced from M (P scaled, so M goes up), M from N (so N goes up), N from R
+    // (refused, so N comes down). Without the refusal spreading, N went up and down every frame.
+    for (int frame = 0; frame < 4; ++frame) {
+        Access::TouchAlias(*f.cache, p, m);
+        Access::SynchronizeAliases(*f.cache, p);
+        Access::TouchAlias(*f.cache, m, n);
+        Access::SynchronizeAliases(*f.cache, m);
+        Access::TouchAlias(*f.cache, n, r);
+        Access::SynchronizeAliases(*f.cache, n);
+    }
+    CHECK(Access::Image(*f.cache, n).scale_attempts <= 1);
+    CHECK(Access::Image(*f.cache, n).scale_downs <= 1);
+    CHECK(Access::Image(*f.cache, m).scale_attempts <= 1);
+    CHECK(Access::Image(*f.cache, n).scale_refused);
+    CHECK(Access::Image(*f.cache, p).scale_refused);
+    CHECK_FALSE(Access::Image(*f.cache, p).IsRescaled());
+    CHECK(f.runtime.copies_mixed == 0);
+}
+
+TEST_CASE("A scaled copy too large to back is refused before it is attempted, and asked once",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    auto large = Rescaleable();
+    large.size.width *= 2;
+    f.runtime.too_large_width = large.size.width;
+    const auto image_id = Access::Insert(*f.cache, large, 0x100000, 0x10000);
+    CHECK_FALSE(Access::CanRescale(*f.cache, image_id));
+    CHECK(Access::Image(*f.cache, image_id).scale_refused);
+    CHECK(f.runtime.back_asks == 1);
+    // Refused: not asked again, and ScaleUp is never tried by the paths that ask first.
+    CHECK_FALSE(Access::CanRescale(*f.cache, image_id));
+    CHECK(f.runtime.back_asks == 1);
+    CHECK(Access::Image(*f.cache, image_id).scale_attempts == 0);
+    // An image whose copy fits is asked once, and its yes cached.
+    const auto fits = Access::Insert(*f.cache, Rescaleable(), 0x200000, 0x20000);
+    CHECK(Access::CanRescale(*f.cache, fits));
+    CHECK(Access::CanRescale(*f.cache, fits));
+    CHECK(f.runtime.back_asks == 2);
+}
+
+TEST_CASE("A guard refusal clears the yes an alias cached while the image was being checked",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // A is too large to back; B, its alias, fits. Asking A walks B first, and B, finding A being
+    // checked, caches a yes; then A's guard refuses A.
+    auto large = Rescaleable();
+    large.size.width *= 2;
+    f.runtime.too_large_width = large.size.width;
+    const auto a = Access::Insert(*f.cache, large, 0x100000, 0x10000);
+    const auto b = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    Access::AliasNewer(*f.cache, a, b);
+    CHECK_FALSE(Access::CanRescale(*f.cache, a));
+    // B is refused with A's group, its cached yes notwithstanding.
+    CHECK_FALSE(Access::CanRescale(*f.cache, b));
+    CHECK(Access::Image(*f.cache, b).scale_refused);
+    // So syncing A from B does not scale B up to take it back down.
+    REQUIRE(Access::ScaleUp(*f.cache, b));
+    for (int frame = 0; frame < 3; ++frame) {
+        Access::TouchAlias(*f.cache, a, b);
+        Access::SynchronizeAliases(*f.cache, a);
+        if (Access::CanRescale(*f.cache, b)) {
+            Access::ScaleUp(*f.cache, b);
+        }
+    }
+    CHECK(Access::Image(*f.cache, b).scale_downs == 1);
+    CHECK(Access::Image(*f.cache, b).scale_attempts == 1);
+    CHECK(f.runtime.copies_mixed == 0);
+}
+
+TEST_CASE("An image whose own scaled copy cannot be allocated takes its scaled aliases down",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // A scaled alias, newer, of an image whose own scaled copy cannot be allocated.
+    const auto image_id = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto alias_id = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    REQUIRE(Access::ScaleUp(*f.cache, alias_id));
+    Access::Image(*f.cache, image_id).scale_fails = true;
+    Access::AliasNewer(*f.cache, image_id, alias_id);
+    Access::SynchronizeAliases(*f.cache, image_id);
+    // The image stays unscaled, so the alias comes down before it is copied in.
+    CHECK_FALSE(Access::Image(*f.cache, image_id).IsRescaled());
+    CHECK_FALSE(Access::Image(*f.cache, alias_id).IsRescaled());
+    CHECK(f.runtime.copies == 1);
+    CHECK(f.runtime.copies_mixed == 0);
+}
+
+TEST_CASE("An alias that is not scaled for another reason is handled as before",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // ScaleUp leaves the alias unscaled without refusing it. Only a refusal takes the image down;
+    // this is copied in as before.
+    const auto image_id = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto alias_id = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    REQUIRE(Access::ScaleUp(*f.cache, image_id));
+    Access::Image(*f.cache, alias_id).scale_skipped = true;
+    Access::AliasNewer(*f.cache, image_id, alias_id);
+    Access::SynchronizeAliases(*f.cache, image_id);
+    CHECK(Access::Image(*f.cache, image_id).IsRescaled());
+    CHECK(Access::Image(*f.cache, image_id).scale_downs == 0);
+    CHECK(f.runtime.copies == 1);
 }

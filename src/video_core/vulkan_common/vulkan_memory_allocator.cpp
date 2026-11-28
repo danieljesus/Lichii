@@ -255,19 +255,7 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
     VkImage handle{};
     VmaAllocation allocation{};
     VmaAllocationInfo alloc_info{};
-    const u64 texels = u64{ci.extent.width} * ci.extent.height * ci.extent.depth * ci.arrayLayers;
-    u64 bytes = 0;
-    if (texels > MaxBackedImageTexels) {
-        // Its memory size decides: an image the driver won't create is too large to back.
-        const auto& dld = device.GetDispatchLoader();
-        VkImage probe{};
-        bytes = ~u64{0};
-        if (dld.vkCreateImage(*device.GetLogical(), &ci, nullptr, &probe) == VK_SUCCESS) {
-            bytes = device.GetLogical().GetImageMemoryRequirements(probe).size;
-            dld.vkDestroyImage(*device.GetLogical(), probe, nullptr);
-        }
-    }
-    const bool huge = IsTooLargeToBack(texels, bytes);
+    const bool huge = TooLargeToBack(ci);
     if (huge && may_fail) {
         static std::atomic<u32> rejected{};
         if (rejected.fetch_add(1, std::memory_order_relaxed) < 32) {
@@ -309,6 +297,18 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
                         ci.arrayLayers, static_cast<u32>(ci.format));
             image = std::move(sparse);
             return VK_SUCCESS;
+        }
+        // Said before the failure below, which may be the last line of the session: without it,
+        // a device that has no sparse residency (MoltenVK) failed with nothing saying why the
+        // fallback did not apply.
+        static std::atomic<u32> unbacked_logged{};
+        if (unbacked_logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+            LOG_WARNING(Render_Vulkan,
+                        "Image {}x{}x{} ({} levels, {} layers, format {}) does not fit, and no "
+                        "unbacked sparse image can stand in for it on this device ({})",
+                        ci.extent.width, ci.extent.height, ci.extent.depth, ci.mipLevels,
+                        ci.arrayLayers, static_cast<u32>(ci.format),
+                        huge ? "too large to back" : "out of device memory");
         }
     }
     if (result != VK_SUCCESS) {
@@ -383,6 +383,22 @@ void MemoryAllocator::NoteHostPlacement(VmaAllocation allocation, VkDeviceSize s
                     "{} MiB so far)",
                     is_image ? "image" : "buffer", size >> 10, total >> 20);
     }
+}
+
+bool MemoryAllocator::TooLargeToBack(const VkImageCreateInfo& ci) const {
+    const u64 texels = u64{ci.extent.width} * ci.extent.height * ci.extent.depth * ci.arrayLayers;
+    u64 bytes = 0;
+    if (texels > MaxBackedImageTexels) {
+        // Its memory size decides: an image the driver won't create is too large to back.
+        const auto& dld = device.GetDispatchLoader();
+        VkImage probe{};
+        bytes = ~u64{0};
+        if (dld.vkCreateImage(*device.GetLogical(), &ci, nullptr, &probe) == VK_SUCCESS) {
+            bytes = device.GetLogical().GetImageMemoryRequirements(probe).size;
+            dld.vkDestroyImage(*device.GetLogical(), probe, nullptr);
+        }
+    }
+    return IsTooLargeToBack(texels, bytes);
 }
 
 vk::Image MemoryAllocator::CreateUnbackedImage(const VkImageCreateInfo &ci, bool aliased) const {
