@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <random>
 #include <span>
@@ -294,7 +295,8 @@ struct NupMember {
 
 /// Members of one container, shared by all files opened from it. In-memory members are charged
 /// their full size, plus DecoderCharge while partly decoded, against `cap` and evicted least
-/// recently used first; spilled members last as long as the container.
+/// recently used first; spilled members last as long as the container. VerifyIntegrity builds a
+/// private one for a member it reads through the reader, so it evicts nothing the game cached.
 struct NupDecompressCache {
     struct Entry {
         std::size_t file_index;
@@ -381,7 +383,7 @@ struct NupDecompressCache {
 namespace {
 
 /// A member file whose extent is zstd-compressed, decoded from its start as reads need it and
-/// shared through the container's cache.
+/// shared through the container's cache, or through VerifyIntegrity's private one.
 class NupVfsFile final : public VfsFile {
 public:
     NupVfsFile(VirtualFile backing_, u64 extent_offset_, u64 extent_size_, u64 uncompressed_size_,
@@ -1341,12 +1343,18 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
     std::function<bool(std::size_t, std::size_t)> progress_callback) const {
     // Each member is read from its extent in chunks and hashed as it goes: a compressed one is
     // decoded on the way, as one zstd stream (the format has no dictionary or seek table), not
-    // through the decompression cache. Nothing is sized by a record's size, which a damaged file
-    // can set to anything, nothing is written to disk, and nothing a running game cached is
-    // evicted. The stream decoder keeps zstd's default window limit (128 MiB); a frame that asks
-    // for more is hashed through the reader instead, so a member verifies exactly when it can be
-    // read and its hash matches.
+    // through the game's decompression cache. Nothing is written to disk and nothing a running
+    // game cached is evicted. The stream decoder keeps zstd's default window limit (128 MiB) and
+    // sizes nothing by a record's size, which a damaged file can set to anything. A frame that
+    // asks for more is refused for a member the reader spills, as reading it is, and otherwise
+    // hashed through the reader with a cache of the verification's own, which holds the member
+    // whole (at most half the cache cap, whatever its record says) until it ends; so a member
+    // verifies exactly when it can be read and its hash matches. The stream decoder gets a
+    // compressed member's extent in the reader's pieces and output room: zstd decodes a frame with
+    // a known content size in one pass, without the window limit, when the whole frame is in the
+    // piece it is given, so both then accept and refuse the same frames.
     constexpr std::size_t InputChunk = 1 << 20;
+    static_assert(DecodeInputChunk <= InputChunk);
     constexpr std::size_t ReportStep = 4 << 20;
     // Progress is in extent bytes, which the open checked against the file.
     u64 total = 0;
@@ -1358,17 +1366,15 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
     std::size_t done_bytes = 0;
     std::size_t reported_bytes = 0;
     u64 unpolled_output = 0;
-    // Called when the extent position has moved by ReportStep or a member has ended, and at least
-    // once per ReportStep of decoded output, when the value may repeat. False is a cancel.
+    // Called when the extent position has moved by ReportStep and whenever a member has ended,
+    // an empty one too, as the verifier before it polled after every member; and at least once
+    // per ReportStep of decoded output. Those two may repeat a value. False is a cancel.
     const auto report = [&](bool force) {
         if (!progress_callback || total_bytes == 0) {
             return true;
         }
         if (!force && done_bytes - reported_bytes < ReportStep) {
             return true;
-        }
-        if (force && done_bytes == reported_bytes) {
-            return true; // an empty member: nothing moved
         }
         reported_bytes = done_bytes;
         unpolled_output = 0;
@@ -1392,8 +1398,17 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
         LOG_ERROR(Loader, "NUP integrity check could not create a hash or a decoder");
         return Loader::ResultStatus::ErrorIntegrityVerificationFailed;
     }
-    std::vector<u8> input(InputChunk);
-    std::vector<u8> output(ZSTD_DStreamOutSize());
+    // A failed allocation fails the check, as a missing hash or decoder does, rather than leaving
+    // the call (an archive of empty members needs neither buffer, but they are made up front).
+    std::vector<u8> input;
+    std::vector<u8> output;
+    try {
+        input.resize(InputChunk);
+        output.resize(ZSTD_DStreamOutSize());
+    } catch (const std::bad_alloc&) {
+        LOG_ERROR(Loader, "NUP integrity check could not allocate its buffers");
+        return Loader::ResultStatus::ErrorIntegrityVerificationFailed;
+    }
 
     for (std::size_t i = 0; i < files.size(); ++i) {
         const FileNode& node = files[i];
@@ -1409,6 +1424,13 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
         if (EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
             return fail("the hash could not be started");
         }
+        if (compressed && !dctx) {
+            // Freed by a large-window member before this one.
+            dctx.reset(ZSTD_createDCtx());
+            if (!dctx) {
+                return fail("a decoder could not be created");
+            }
+        }
         if (compressed && ZSTD_isError(ZSTD_DCtx_reset(dctx.get(), ZSTD_reset_session_only))) {
             return fail("the decoder could not be reset");
         }
@@ -1416,9 +1438,10 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
         bool through_reader = false;
         u64 produced = 0;
         std::size_t last_result = 0;
+        const std::size_t step = compressed ? DecodeInputChunk : InputChunk;
         for (u64 consumed = 0; consumed < node.extent_size && !through_reader;) {
             const auto length =
-                static_cast<std::size_t>(std::min<u64>(InputChunk, node.extent_size - consumed));
+                static_cast<std::size_t>(std::min<u64>(step, node.extent_size - consumed));
             if (file->Read(input.data(), length,
                            static_cast<std::size_t>(node.extent_offset + consumed)) != length) {
                 return fail("short read");
@@ -1435,8 +1458,13 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
                     ZSTD_outBuffer out{output.data(), output.size(), 0};
                     last_result = ZSTD_decompressStream(dctx.get(), &out, &in);
                     if (ZSTD_isError(last_result)) {
-                        if (ZSTD_getErrorCode(last_result) ==
-                            ZSTD_error_frameParameter_windowTooLarge) {
+                        // The buffered stream decoder allocates about a frame's window when the
+                        // frame has no content size. A reader that decodes the member in memory
+                        // needs no such buffer, so a failed allocation goes to it as a window
+                        // above the limit does; a spilled one is buffered too, and fails as here.
+                        const auto code = ZSTD_getErrorCode(last_result);
+                        if (code == ZSTD_error_frameParameter_windowTooLarge ||
+                            (code == ZSTD_error_memory_allocation && !cache->Spills(node.size))) {
                             through_reader = true;
                             break;
                         }
@@ -1466,18 +1494,43 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
             }
         }
         if (through_reader) {
-            // A frame wants a window above the stream decoder's limit: hash what the reader reads,
-            // which accepts such a frame for a member it decodes in memory and refuses it
-            // otherwise, as it does when the member is read.
+            // A frame wants a window above the stream decoder's limit, or one it could not
+            // allocate for a member the reader decodes in memory. A member the reader spills
+            // keeps that limit and is refused at the same frame, so it fails here as reading it
+            // does, with nothing decoded to disk. One it decodes in memory accepts the frame: hash
+            // what the reader reads, through a cache of its own with the container's cap, so
+            // nothing a running game cached is evicted. That costs the member's size (at most half
+            // the cap) and a decoder beside the game's cache until the member ends; the stream
+            // decoder's window is freed first, and an allocation that fails fails the check.
+            if (cache->Spills(node.size)) {
+                return fail(fmt::format("{} (a member this large is refused when read)",
+                                        ZSTD_getErrorName(last_result)));
+            }
+            dctx.reset();
             if (EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
                 return fail("the hash could not be started");
             }
-            NupVfsFile view(file, node.extent_offset, node.extent_size, node.size, node.name,
-                            cache, i);
+            const auto out_of_memory = [&] { return fail("not enough memory to decode it"); };
+            std::optional<NupVfsFile> view;
+            try {
+                const auto own_cache = std::make_shared<NupDecompressCache>();
+                // No spill_dir: the Spills check above keeps this member in memory.
+                own_cache->cap = cache->cap;
+                view.emplace(file, node.extent_offset, node.extent_size, node.size, node.name,
+                             own_cache, i);
+            } catch (const std::bad_alloc&) {
+                return out_of_memory();
+            }
             for (u64 offset = 0; offset < node.size;) {
                 const auto length =
                     static_cast<std::size_t>(std::min<u64>(InputChunk, node.size - offset));
-                if (view.Read(input.data(), length, static_cast<std::size_t>(offset)) != length) {
+                std::size_t read = 0;
+                try {
+                    read = view->Read(input.data(), length, static_cast<std::size_t>(offset));
+                } catch (const std::bad_alloc&) {
+                    return out_of_memory();
+                }
+                if (read != length) {
                     return fail("the reader could not read it");
                 }
                 offset += length;
