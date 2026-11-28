@@ -724,6 +724,15 @@ struct System::Impl {
         core_timing.SyncPause(false);
         Network::CancelPendingSocketOperations();
         kernel.SuspendEmulation(true);
+        // Host1x's devices run the lists nvdrv gave them on threads of their own, using what the
+        // services own (their sessions' memory mappings, which closing a session unmaps, and their
+        // syncpoint actions) and Host1x's memory managers, bound to the GPU's rasterizer. Stop
+        // them before CloseServices destroys the per-session nvdrv handlers (nvdrv:a's), and
+        // before the services and the GPU go away. The guest no longer runs; a request a service
+        // thread is still serving finds the devices stopped (StartDevice starts nothing now).
+        if (host1x_core) {
+            host1x_core->StopDevices();
+        }
         if (service_manager) {
             // Services on host threads that still wait for one on the guest cores give up (after
             // a close during the boot shader load, the guest cores never started).
