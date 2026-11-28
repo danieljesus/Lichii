@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -262,4 +265,116 @@ TEST_CASE("Image pool: DestroyDoomed goes past its count while the doomed exceed
     pool.DestroyDoomed(Pool::DestroysPerCall);
     CHECK(pool.doomed_bytes == MiB);
     CheckConsistent(pool, 8);
+}
+
+TEST_CASE("Image pool: Trim matches the move-to-doomed policy over seeded cases",
+          "[video_core][image_pool]") {
+    // The policy Trim had before it went one image at a time: the oldest kept entries move to the
+    // back of the doomed FIFO while the kept bytes are over the target, then the oldest doomed ones
+    // are destroyed while the total is. Pools of 0-64 images of 1-1024 bytes, with some doomed
+    // first, against targets from 0 to past the total, compared in full: the kept and doomed ids
+    // in order, the ids destroyed, both byte counters and both counts. A Trim(0) then destroys the
+    // rest, each once.
+    struct Model {
+        std::deque<std::pair<int, u64>> entries;
+        std::deque<std::pair<int, u64>> doomed;
+        u64 bytes = 0;
+        u64 doomed_bytes = 0;
+        u64 trimmed = 0;
+        std::vector<int> destroyed;
+    };
+    std::mt19937 random{0x1955};
+    for (int round = 0; round < 4000; ++round) {
+        Reset();
+        constexpr u64 Unlimited = u64{1} << 40;
+        Pool pool{Unlimited};
+        Model model;
+        const int count = static_cast<int>(random() % 65);
+        std::vector<u64> sizes(static_cast<size_t>(count));
+        for (int id = 1; id <= count; ++id) {
+            const u64 size = 1 + random() % 1024;
+            sizes[static_cast<size_t>(id - 1)] = size;
+            pool.Put(id % 3, FakeImage{id}, size);
+            model.entries.emplace_back(id, size);
+            model.bytes += size;
+        }
+        // Doom the oldest `doom` of them, as DropOld does over a cap that leaves the rest.
+        const int doom = count == 0 ? 0 : static_cast<int>(random() % (count + 1));
+        u64 rest = 0;
+        for (int i = doom; i < count; ++i) {
+            rest += sizes[static_cast<size_t>(i)];
+        }
+        {
+            std::scoped_lock lock{pool.mutex};
+            pool.cap = rest;
+            pool.DropOld(Pool::Clock::now());
+            pool.cap = Unlimited;
+            pool.trimmed = 0;
+            pool.destroyed = 0;
+        }
+        for (int i = 0; i < doom; ++i) {
+            model.doomed.push_back(model.entries.front());
+            model.bytes -= model.entries.front().second;
+            model.doomed_bytes += model.entries.front().second;
+            model.entries.pop_front();
+        }
+        REQUIRE(pool.bytes == model.bytes);
+        REQUIRE(pool.doomed_bytes == model.doomed_bytes);
+
+        const u64 total = model.bytes + model.doomed_bytes;
+        const u64 target = random() % (total + 64);
+        pool.Trim(target);
+        while (!model.entries.empty() && model.bytes > target) {
+            ++model.trimmed;
+            model.bytes -= model.entries.front().second;
+            model.doomed_bytes += model.entries.front().second;
+            model.doomed.push_back(model.entries.front());
+            model.entries.pop_front();
+        }
+        while (!model.doomed.empty() && model.bytes + model.doomed_bytes > target) {
+            model.doomed_bytes -= model.doomed.front().second;
+            model.destroyed.push_back(model.doomed.front().first);
+            model.doomed.pop_front();
+        }
+
+        INFO("round " << round << ", " << count << " images, " << doom << " doomed, target "
+                      << target);
+        std::vector<int> kept;
+        for (const auto& entry : pool.entries) {
+            kept.push_back(entry.image.id);
+        }
+        std::vector<int> model_kept;
+        for (const auto& [id, size] : model.entries) {
+            model_kept.push_back(id);
+        }
+        CHECK(kept == model_kept);
+        std::vector<int> deferred;
+        for (const auto& entry : pool.doomed) {
+            deferred.push_back(entry.image.id);
+        }
+        std::vector<int> model_deferred;
+        for (const auto& [id, size] : model.doomed) {
+            model_deferred.push_back(id);
+        }
+        CHECK(deferred == model_deferred);
+        std::vector<int> destroyed;
+        for (const auto& [id, times] : g_destroyed) {
+            REQUIRE(times == 1);
+            destroyed.push_back(id);
+        }
+        std::vector<int> model_destroyed = model.destroyed;
+        std::ranges::sort(model_destroyed);
+        CHECK(destroyed == model_destroyed);
+        CHECK(pool.bytes == model.bytes);
+        CHECK(pool.doomed_bytes == model.doomed_bytes);
+        CHECK(pool.trimmed == model.trimmed);
+        CHECK(pool.destroyed == model.destroyed.size());
+
+        pool.Trim(0);
+        CHECK(pool.entries.empty());
+        CHECK(pool.doomed.empty());
+        CHECK(pool.bytes == 0);
+        CHECK(pool.doomed_bytes == 0);
+        CheckConsistent(pool, count);
+    }
 }
