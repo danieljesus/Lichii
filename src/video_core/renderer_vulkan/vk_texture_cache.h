@@ -776,7 +776,7 @@ private:
     /// Records a clear of the whole image to zero.
     void ClearTiles();
 
-    ImagePoolKey pool_key{}; ///< Before original_image: MakeImage fills it while making that
+    ImagePoolKey pool_key{}; ///< Describes original_image: MakeImage fills it while making that
     bool pool_allowed = false;
     vk::Image original_image;
     vk::Image scaled_image;
