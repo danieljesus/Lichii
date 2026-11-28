@@ -1,30 +1,30 @@
 {
-  "summary": "Faster on a Mac and on a Steam Deck, the first-start picture bug fixed, and Lichii nx2 of late November.",
+  "summary": "Frame generation without sparkles, 2x on a Mac that no longer closes, steadier stops, and Lichii nx2 of late November.",
   "changes": [
     {
-      "icon": "cpu",
-      "title": "Faster on a Mac",
-      "body": "The bundled MoltenVK lets Metal optimize the shaders' precise arithmetic, and more of the game's compute work takes the fast path. On an Apple M6, Ocarina of Time goes from about 37 frames per second to the game's 60 standing still, and from 34 to 52 turning the camera."
+      "icon": "sparkles",
+      "title": "Frame generation without sparkles",
+      "body": "Lichii Optical Flow Frame Generation no longer scatters bright dots and streaks over stairs, edges and menus. A motion match that does not hold both ways is no longer used, and where the motion is uncertain the nearer real frame is shown instead. The estimator from before this change is kept as \"Lichii Optical Flow Frame Generation (classic)\" in the frame generation settings, if you prefer its picture."
     },
     {
       "icon": "layers",
-      "title": "First-start picture bug fixed",
-      "body": "On macOS the picture could come out white, dark or covered in stretched triangles on a first start with nothing built yet. That is fixed."
+      "title": "Higher resolutions that do not run out of memory",
+      "body": "When an image's scaled copy cannot be allocated, or would be too large to back with memory, the image now stays at its own size instead of ending the emulator. On macOS, Ocarina of Time at 2x internal resolution no longer closes about a minute after starting."
     },
     {
       "icon": "cpu",
-      "title": "A core for the GPU thread on four-core CPUs",
-      "body": "On Linux, on CPUs with four cores and eight threads such as the Steam Deck's, the GPU thread gets a core to itself. On a Steam Deck, Ocarina of Time gains 3 to 6 % with default power settings, and up to 12 % with the GPU clock fixed at 1600 MHz and GameMode turned off in the emulator's settings. GameMode undoes the thread layout unless its CPU pinning is turned off; the log explains how."
+      "title": "Steadier",
+      "body": "A race in the GPU query cache that could crash the emulator, rarely and mostly while quitting, is fixed. Stopping a game shuts the video decoder's devices down before the GPU goes away, and a GPU wait no longer holds up the stop. The host-image pool keeps working when memory runs short."
     },
     {
       "icon": "download",
-      "title": "Optimization profiles that apply in full",
-      "body": "The PGO builds for Linux and Windows are trained on this build's code, and no longer lose part of the profile because of the folder they were built in."
+      "title": "Linux optimization profile that applies",
+      "body": "The Linux PGO build is compiled against the same standard library its profile was trained with, so the profile applies in full, and the release job warns if it ever stops fitting."
     },
     {
       "icon": "clock",
       "title": "From Lichii nx2",
-      "body": "Fixes for textures used after they were retired, shader translation fixes, saves and installs that failed on open files on Windows, an option to keep the window size, and fixes for several other titles."
+      "body": "A fast-draw fix for writes that end across a resolve, safer destruction of the video devices, bounds checks on several guest-supplied values, NUP containers that no longer leak memory after a crash, search in the grid and carousel game views, fast draws kept across report semaphore methods, two fixes in the native shader capture, and other fixes."
     },
     {
       "icon": "sparkles",
