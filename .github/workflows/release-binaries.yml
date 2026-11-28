@@ -66,6 +66,12 @@ env:
   # newest snapshot of each major, so an exact pin would fail the install once it moves
   # (docs/CI.md).
   PGO_GCC_MAJOR: "13"
+  # Windows builds compile through a directory junction at this fixed path to the checkout. A
+  # Windows profile keys file-local functions by their source file's full path, and an anonymous
+  # namespace's MSVC-ABI name carries a hash of it that -static-func-strip-dirname-prefix does not
+  # reach, so the profile matches only a build under the path it was trained under: train under
+  # the same junction (docs/CI.md, Windows PGO profile).
+  WINDOWS_SOURCE: 'C:\lx-src'
   PGO_CLANG_BUILD: "23.1.6~++20261116013850+5b10d2d74929-1~exp1~20261116133903.98"
 
 # A running build is never cancelled: it finishes and publishes. A push meanwhile queues one build;
@@ -307,6 +313,36 @@ jobs:
           if [ -z "$profile" ]; then echo "::error::PGO matrix entry without a profile"; exit 1; fi
           test -s "$profile"
 
+      # The junction is the checkout under WINDOWS_SOURCE's path: configure and build go through it,
+      # so every path the compiler sees (and the profile keys) is under that path whatever the
+      # runner's workspace is. Files are the same through either path, so later steps that only read
+      # build/release (packaging, uploads) keep the workspace's. Nothing is ever deleted here: an
+      # existing junction to this checkout is reused, and anything else at the path stops the job.
+      - name: Link the checkout at a fixed path
+        if: startsWith(matrix.platform, 'windows')
+        shell: pwsh
+        run: |
+          $link = $env:WINDOWS_SOURCE
+          $target = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\')
+          if (Test-Path -LiteralPath $link) {
+            $item = Get-Item -LiteralPath $link -Force
+            $points = @($item.Target) | Select-Object -First 1
+            if ($item.LinkType -ne 'Junction' -or -not $points -or
+                [System.IO.Path]::GetFullPath($points).TrimEnd('\') -ne $target) {
+              Write-Output "::error::$link exists and is not a junction to $target ($($item.LinkType) -> $points); not touching it"
+              exit 1
+            }
+            Write-Output "$link is already a junction to $target"
+          } else {
+            # A directory junction needs no administrator rights or Developer Mode.
+            cmd /c mklink /J "$link" "$target"
+            if ($LASTEXITCODE -ne 0) {
+              Write-Output "::error::Could not create the junction $link -> $target"
+              exit 1
+            }
+          }
+          Get-Item -LiteralPath $link -Force | Format-List FullName, LinkType, Target
+
       - name: Set up MSVC
         if: startsWith(matrix.platform, 'windows')
         uses: ilammy/msvc-dev-cmd@v1
@@ -391,11 +427,12 @@ jobs:
             .ccache
             .lto-cache
           # The profile's hash is part of the key, so objects built against an older profile are
-          # never restored.
-          key: objects-${{ matrix.platform }}${{ matrix.profile && format('-{0}', hashFiles(matrix.profile)) || '' }}-v3-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # never restored. Windows is at v4 since it compiles through the junction: its objects'
+          # paths changed, so the older entries could not hit.
+          key: objects-${{ matrix.platform }}${{ matrix.profile && format('-{0}', hashFiles(matrix.profile)) || '' }}-v${{ startsWith(matrix.platform, 'windows') && '4' || '3' }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            objects-${{ matrix.platform }}${{ matrix.profile && format('-{0}', hashFiles(matrix.profile)) || '' }}-v3-${{ github.sha }}-
-            objects-${{ matrix.platform }}${{ matrix.profile && format('-{0}', hashFiles(matrix.profile)) || '' }}-v3-
+            objects-${{ matrix.platform }}${{ matrix.profile && format('-{0}', hashFiles(matrix.profile)) || '' }}-v${{ startsWith(matrix.platform, 'windows') && '4' || '3' }}-${{ github.sha }}-
+            objects-${{ matrix.platform }}${{ matrix.profile && format('-{0}', hashFiles(matrix.profile)) || '' }}-v${{ startsWith(matrix.platform, 'windows') && '4' || '3' }}-
 
       - name: Configure Linux
         if: startsWith(matrix.platform, 'linux')
@@ -467,8 +504,11 @@ jobs:
       # A profile older than the source only warns: functions changed since training lose their
       # profile data and are optimized as in the ThinLTO build. clang-cl 22 reads LLVM's indexed
       # profile format 13, so the profile must come from the LLVM that tools/windows installs.
+      # Through the junction (WINDOWS_SOURCE): $PWD below is its path, so the profile, the LTO cache
+      # and every source path are under it.
       - name: Configure Windows
         if: startsWith(matrix.platform, 'windows')
+        working-directory: ${{ env.WINDOWS_SOURCE }}
         shell: bash
         run: |
           set -euo pipefail
@@ -552,10 +592,16 @@ jobs:
       # The install script pins clang-cl by checksum, so it identifies the compiler without hashing
       # the binary on every call. Entries this build didn't use are evicted, so the saved cache
       # stays the size of one build.
+      # Windows builds through the junction too: CMake refuses a build directory reached by another
+      # path than the one it was configured under.
       - name: Build
         shell: bash
+        working-directory: ${{ startsWith(matrix.platform, 'windows') && env.WINDOWS_SOURCE || github.workspace }}
         env:
           CCACHE_COMPILERCHECK: ${{ startsWith(matrix.platform, 'windows') && format('string:{0}', hashFiles('tools/windows/install-llvm.ps1')) || 'content' }}
+          # The PGO summary's source root: the junction's path on Windows, which pwd -P could
+          # resolve to the workspace's.
+          PGO_SOURCE_ROOT: ${{ startsWith(matrix.platform, 'windows') && env.WINDOWS_SOURCE || '' }}
         run: |
           ccache --zero-stats
           start=$(date +%s)
@@ -574,7 +620,7 @@ jobs:
                 # object under build/release/src/ instead of the source, so both count as src/. One is
                 # known and counted apart: lichii-cmd's main, whose name the profile trained on the
                 # lichii executable's main also has.
-                root=$(pwd -P)
+                root=${PGO_SOURCE_ROOT:-$(pwd -P)}
                 if command -v cygpath > /dev/null; then root=$(cygpath -m "$root"); fi
                 hot_list="$RUNNER_TEMP/pgo-hot-mismatches.txt"
                 : > "$hot_list"

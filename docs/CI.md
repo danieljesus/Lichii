@@ -137,9 +137,19 @@ A profile ages with the tree: applied to a tree 20 upstream commits newer than t
 
 A profile older than the source only produces warnings. Functions whose code changed since training lose their profile data and are compiled as in the ThinLTO build. Retrain when those warnings cover code that matters, or when the LLVM version changes. clang-cl reads only the indexed format its own LLVM writes, so use the version that `tools/windows/install-llvm.ps1` installs.
 
+A Windows profile names a file-local function (static, or in an anonymous namespace) by its source file's full path, and an anonymous namespace's MSVC-ABI name carries a hash of that path too, which `-static-func-strip-dirname-prefix` does not reach. So a profile matches only a build under the path it was trained under. The job therefore compiles through a directory junction at a fixed path, `WINDOWS_SOURCE` (`C:\lx-src`), pointing at the checkout: the step "Link the checkout at a fixed path" creates it before configuring (or reuses one that already points at the checkout, and stops the job if anything else is there), and configure and build run in it. Train through the same junction name, from any real directory:
+
+- create it with `cmd /c mklink /J C:\lx-src <checkout>` (no administrator rights or Developer Mode needed; it can point to another drive);
+- to point it elsewhere, remove only the link with `cmd /c rmdir C:\lx-src` and create it again. `rmdir` on a junction deletes the link, never the target; never use `Remove-Item -Recurse` or `rm -rf` on it, which some tools follow into the target;
+- configure and build through it, build directory under it: `cmake -S C:\lx-src -B C:\lx-src\build\release ...`, `cmake --build C:\lx-src\build\release ...`, and the LTO cache as `/lldltocache:C:/lx-src/.lto-cache`.
+
+Checked locally with the job's steps, through a junction of another name: every one of the profile's 17,679 path-carrying keys was under the junction's path, none under a real directory. The only hash mismatch is the known one, `lichii-cmd`'s `main`. The build is as fast as one trained and built in the same directory. A profile trained before the junction (under a real path) matches the job only in its other functions.
+
+**Measure the binary the job builds.** A measurement that backs a profile, or a change to how the job builds, is taken on a binary built with the job's own steps, on the job's runner image or in a setup shown to hold the same toolchain: the same compiler build, the same standard library headers, and the same source paths the profile keys use. The same flags on another machine are not enough: build 9's Linux package was measured on a build that used GCC 13's libstdc++ while the runner's clang used GCC 14's, and the measurement could not show the 308 functions the published package lost. Compare the job's PGO summary (hash mismatches, and on Linux missing-profile warnings) with the measured build's: a difference means the measurement was not of the job's binary.
+
 To retrain:
 
-1. Configure a Release build as the `windows-x86_64` job does, adding `-fprofile-generate=<dir> -fprofile-update=atomic` to `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, and build `lichii`.
+1. Configure a Release build as the `windows-x86_64` job does, through the `C:\lx-src` junction as above, adding `-fprofile-generate=<dir> -fprofile-update=atomic` to `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, and build `lichii`.
 2. Run `lichii.exe` with `LLVM_PROFILE_FILE=<dir>/lichii-%m-%p.profraw`, play the scenes the profile should cover, and exit normally. Counters are written only at exit.
 3. Merge with that LLVM: `llvm-profdata merge -o lichii-windows.profdata <dir>/*.profraw`.
 4. Check that `llvm-profdata show --all-functions lichii-windows.profdata` lists names starting with `?`, then replace the file in the repository root.
