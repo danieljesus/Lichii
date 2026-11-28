@@ -328,7 +328,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Optical Flow Interpolation is built in. LSFG requires Lossless.dll in the "
               "user directory's lossless folder."));
     INSERT(Settings, frame_gen_type, tr("Frame Generation Type"),
-           tr("Lichii Optical Flow Frame Generation is built in and runs on any GPU.\nFlyHigh needs a compatible Vulkan driver and a one-time model "
+           tr("Lichii Optical Flow Frame Generation is built in and runs on any GPU. Its "
+              "\"(classic)\" type is the optical flow estimator from before the current one, "
+              "for anyone who prefers its picture.\nFlyHigh needs a compatible Vulkan driver and a "
+              "one-time model "
               "download. It falls back to Lichii Optical Flow when unavailable.\nNVIDIA "
               "DLSS Frame Generation (Windows only) needs a GeForce RTX 40 series or newer GPU (3x "
               "and 4x need an RTX 50 series), Hardware-accelerated GPU scheduling on in Windows' "
@@ -753,6 +756,8 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
              PAIR(FrameGenType, OpticalFlow, tr("Lichii Optical Flow Frame Generation")),
              PAIR(FrameGenType, NvidiaDlssG, tr("NVIDIA DLSS Frame Generation")),
              PAIR(FrameGenType, FlyHigh, tr("FlyHigh")),
+             PAIR(FrameGenType, OpticalFlowClassic,
+                  tr("Lichii Optical Flow Frame Generation (classic)")),
          }});
     translations->insert({Settings::EnumMetadata<Settings::ScalingFilter>::Index(),
                           {

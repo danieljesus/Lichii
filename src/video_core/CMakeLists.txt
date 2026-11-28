@@ -454,6 +454,9 @@ if (ENABLE_LSFG)
         renderer_vulkan/present/frame_gen.h
         renderer_vulkan/present/optical_flow_frame_gen.cpp
         renderer_vulkan/present/optical_flow_frame_gen.h
+        renderer_vulkan/present/optical_flow_frame_gen_classic.cpp
+        renderer_vulkan/present/optical_flow_frame_gen_classic.h
+        renderer_vulkan/present/optical_flow_estimator.h
         renderer_vulkan/present/frame_gen_pacer.cpp
         renderer_vulkan/present/frame_gen_pacer.h
         renderer_vulkan/present/lsfg_alpha.cpp
