@@ -93,6 +93,7 @@ add_executable(tests
     core/system_test_context.cpp
     core/system_test_context.h
     video_core/ampere_branch_modifiers.cpp
+    video_core/ampere_capture_end.cpp
     video_core/ampere_fast_fusion_logged.cpp
     video_core/fast_fusion_surface_store.cpp
     video_core/fast_fusion_byte_store.cpp
@@ -102,6 +103,7 @@ add_executable(tests
     video_core/storage_write_extent.cpp
     video_core/storage_buffer_control_flow.cpp
     video_core/conditional_barrier.cpp
+    video_core/warp_shared_order.cpp
     video_core/far_plane_position.cpp
     video_core/storage_buffer_shared_tracking.cpp
     core/nup_validation.cpp
@@ -142,6 +144,7 @@ add_executable(tests
     video_core/framebuffer_limits.cpp
     video_core/descriptor_limits.cpp
     video_core/device_buffer_pool.cpp
+    video_core/texel_view_cache.cpp
     video_core/device_memory_asid.cpp
     video_core/unbacked_fallback.cpp
     video_core/eviction_age.cpp
