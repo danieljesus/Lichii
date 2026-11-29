@@ -620,23 +620,51 @@ jobs:
                 # object under build/release/src/ instead of the source, so both count as src/. One is
                 # known and counted apart: lichii-cmd's main, whose name the profile trained on the
                 # lichii executable's main also has.
+                # Counted as functions: one that lost its data in several translation units warns
+                # once per unit. The name follows "(hash mismatch) ". A C++ symbol with external
+                # linkage names one function wherever it is compiled; any other name (a C
+                # function, a static or anonymous-namespace one, main in each executable) may be a
+                # different function in each file, so it is kept apart by the source path clang
+                # prints before the message. The count with nonzero counts goes to pgo-lost for the
+                # check below, removed first so that a summary that did not finish leaves no number
+                # behind.
                 root=${PGO_SOURCE_ROOT:-$(pwd -P)}
                 if command -v cygpath > /dev/null; then root=$(cygpath -m "$root"); fi
                 hot_list="$RUNNER_TEMP/pgo-hot-mismatches.txt"
                 : > "$hot_list"
+                rm -f "$RUNNER_TEMP/pgo-lost"
                 # The paths go through the environment: awk -v would read a Windows path's backslashes
                 # as escapes.
-                PGO_ROOT="$root" PGO_HOT_LIST="$hot_list" awk -v platform='${{ matrix.platform }}' '
+                PGO_ROOT="$root" PGO_HOT_LIST="$hot_list" PGO_LOST="$RUNNER_TEMP/pgo-lost" \
+                  awk -v platform='${{ matrix.platform }}' '
                   function norm(s) { gsub(/\\/, "/", s); return tolower(s) }
-                  BEGIN { nroot = norm(ENVIRON["PGO_ROOT"]) "/"; hot_list = ENVIRON["PGO_HOT_LIST"] }
+                  function mismatch_key(line,    name, at, from, path) {
+                    name = match(line, /\(hash mismatch\) [^ ]+/) ? substr(line, RSTART + 16, RLENGTH - 16) : line
+                    if ((name ~ /^_Z/ && name !~ /^_ZL/ && name !~ /_GLOBAL__N_/) ||
+                        (name ~ /^\?/ && name !~ /\?A0x/)) {
+                      return name
+                    }
+                    at = index(line, ": function control flow change detected")
+                    from = index(line, "warning: ")
+                    path = (at > 0 && from > 0 && from < at) ? substr(line, from + 9, at - from - 9) : ""
+                    gsub(/\\/, "/", path)
+                    return path ":" name
+                  }
+                  BEGIN {
+                    nroot = norm(ENVIRON["PGO_ROOT"]) "/"
+                    hot_list = ENVIRON["PGO_HOT_LIST"]
+                    lost_file = ENVIRON["PGO_LOST"]
+                  }
                   /function control flow change detected \(hash mismatch\).* up to [0-9]+ count discarded/ {
-                    total++
-                    counted = $0 ~ / up to [1-9][0-9]* count discarded/
-                    if (counted) nonzero++
+                    key = mismatch_key($0)
+                    if (!(key in all)) { all[key] = 1; total++ }
+                    if ($0 !~ / up to [1-9][0-9]* count discarded/ || (key in counted)) next
+                    counted[key] = 1
+                    nonzero++
                     line = norm($0)
                     at = index(line, nroot)
                     rest = at ? substr(line, at + length(nroot)) : ""
-                    if (counted && rest ~ /^(build\/release\/)?src\//) {
+                    if (rest ~ /^(build\/release\/)?src\//) {
                       name = match($0, /\(hash mismatch\) [^ ]+/) ? substr($0, RSTART + 16, RLENGTH - 16) : ""
                       if (name == "main" && rest ~ /^(build\/release\/)?src\/lichii_cmd\//) {
                         known++
@@ -649,11 +677,13 @@ jobs:
                   /no profile data available for function/ { missing++ }
                   END {
                     printf "### PGO profile mismatches: %s\n\n", platform
-                    printf "- Discarded profile warnings: %d\n- With nonzero counts: %d\n", total, nonzero
+                    printf "- Functions whose profile data was discarded: %d\n", total
+                    printf "- Of them, with nonzero counts: %d\n", nonzero
                     printf "- In src/ with nonzero counts (lost their profile): %d\n", ours
                     printf "- Known: another executable'\''s main (src/lichii_cmd/): %d\n", known
                     printf "- Others (no counts, or outside src/): %d\n", total - ours - known
-                    if (platform ~ /^linux/) printf "- Missing-profile warnings: %d\n", missing
+                    if (platform ~ /^linux/) printf "- Missing-profile warnings (one per function and translation unit): %d\n", missing
+                    printf "%d\n", nonzero > lost_file
                   }
                 ' "$RUNNER_TEMP/pgo-build.log" >> "$GITHUB_STEP_SUMMARY" ||
                   echo "::warning::Could not write PGO mismatch summary"
@@ -671,9 +701,12 @@ jobs:
                   if (( missing == 0 )); then
                     echo "::warning::No missing-profile warnings: the PGO build's warning flags did not reach it, so the summary cannot show a profile that no longer fits (docs/CI.md)"
                   fi
-                  lost=$({ grep -E 'hash mismatch\).* up to [1-9][0-9]* count discarded' "$RUNNER_TEMP/pgo-build.log" || true; } |
-                    sed -E 's/.*\(hash mismatch\) ([^ ]+).*/\1/' | sort -u | wc -l)
-                  if (( lost > PGO_MISMATCH_MAX )); then
+                  # The summary's count, so both agree on what one function is. Without it, the
+                  # check says so instead of reading it as none.
+                  lost=$(cat "$RUNNER_TEMP/pgo-lost" 2>/dev/null || true)
+                  if [[ ! "$lost" =~ ^[0-9]+$ ]]; then
+                    echo "::warning::Could not count the functions that lost profile data with counts (the PGO summary did not finish), so the check against PGO_MISMATCH_MAX did not run"
+                  elif (( lost > PGO_MISMATCH_MAX )); then
                     echo "::warning::$lost functions lost profile data that had counts (more than $PGO_MISMATCH_MAX): the profile no longer fits this tree or its toolchain, retrain (docs/CI.md)"
                   fi
                 fi
