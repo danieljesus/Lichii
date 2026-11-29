@@ -20,7 +20,7 @@ More than 80 changes that started here have been merged into Lichii; they are no
 
 ## What it does not have
 
-The branch follows `nx2` one batch behind: each build is merged up to a known `nx2` commit, measured on three machines, and only then released. Build 11 is at `nx2` of 29 November 2026.
+The branch follows `nx2` one batch behind: each build is merged up to a known `nx2` commit, measured on three machines, and only then released. Build 11 is at `nx2` f1b8c354a4 of 29 November 2026, plus #2611.
 
 ## Measured, with Ocarina of Time
 

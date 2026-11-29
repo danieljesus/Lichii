@@ -24,7 +24,7 @@
     {
       "icon": "clock",
       "title": "From Lichii nx2",
-      "body": "A fast-draw fix for writes that end across a resolve, safer destruction of the video devices, bounds checks on several guest-supplied values, NUP containers that no longer leak memory after a crash, search in the grid and carousel game views, fast draws kept across report semaphore methods, two fixes in the native shader capture, and other fixes."
+      "body": "A fast-draw fix for writes that end across a resolve, safer destruction of the video devices, bounds checks on several guest-supplied values, NUP containers that no longer leak memory after a crash, search in the grid and carousel game views, fast draws kept across report semaphore methods, two fixes in the native shader capture, No sharpening now also applying on 1.1.1 when the game tonemaps at a smaller size, and other fixes."
     },
     {
       "icon": "sparkles",
