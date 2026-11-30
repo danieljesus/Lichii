@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -22,6 +23,7 @@
 #endif
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+#include "video_core/texture_cache/depth_image_reuse.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -112,6 +114,11 @@ public:
     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
 
     void TickFrame();
+
+    bool DepthImageReuseEnabled() const;
+    bool PrepareDepthImageRetirement(bool under_pressure);
+    void RetireDepthImage(Image& image);
+    vk::Image AcquireDepthImage(const VideoCommon::ImageInfo& info);
 
     void FlushDeferredClear();
 
@@ -418,6 +425,8 @@ public:
         bool used_this_frame{};
     };
     std::vector<ColorFeedbackSnapshot> color_feedback_snapshots;
+    std::optional<VideoCommon::DepthImageReusePool<vk::Image>> depth_image_pool;
+    u64 depth_image_pool_frames{};
 };
 
 class Framebuffer {
@@ -484,8 +493,19 @@ public:
         return image_ranges;
     }
 
+    /// The attachment this framebuffer packs for a guest color slot, or nullopt when the slot has
+    /// no attachment: an unbound target, or one whose view creation failed.
+    [[nodiscard]] std::optional<u32> ColorAttachment(size_t index) const noexcept {
+        if (index >= rt_map.size() || rt_map[index] >= num_images) {
+            return std::nullopt;
+        }
+        return static_cast<u32>(rt_map[index]);
+    }
+
     [[nodiscard]] bool HasAspectColorBit(size_t index) const noexcept {
-        return (image_ranges.at(rt_map[index]).aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+        const std::optional<u32> attachment = ColorAttachment(index);
+        return attachment.has_value() &&
+               (image_ranges[*attachment].aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
     }
 
     [[nodiscard]] bool HasAspectDepthBit() const noexcept {
@@ -498,6 +518,12 @@ public:
 
     [[nodiscard]] bool IsRescaled() const noexcept {
         return is_rescaled;
+    }
+
+    /// A bound target whose view creation failed was left out, so the render pass no longer
+    /// matches what pipelines were built for.
+    [[nodiscard]] bool MissesAttachment() const noexcept {
+        return misses_attachment;
     }
 
     [[nodiscard]] bool DiscardsMsaaColor() const noexcept {
@@ -514,6 +540,7 @@ public:
 
 private:
     static constexpr size_t NUM_MEMOIZED_RENDER_PASS_VARIANTS = 8;
+    static constexpr size_t NO_ATTACHMENT = std::numeric_limits<size_t>::max();
 
     vk::Framebuffer framebuffer;
     VkRenderPass renderpass{};
@@ -528,6 +555,7 @@ private:
     bool has_depth{};
     bool has_stencil{};
     bool is_rescaled{};
+    bool misses_attachment{};
     std::array<VkImage, 9> resolve_shadow_images{};
     u32 num_resolve_shadows = 0;
     TextureCacheRuntime* runtime_ptr{nullptr};
@@ -573,6 +601,8 @@ public:
 
     Image(Image&&) = default;
     Image& operator=(Image&&) = default;
+
+    void RecycleDepthImage(VideoCommon::DepthImageReusePool<vk::Image>& pool);
 
     u32 HostMipLevels() const noexcept;
 

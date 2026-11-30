@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <latch>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -44,13 +46,18 @@ struct TestRuntime {
         freed_staging_tick = CurrentTick();
     }
     TestAsyncBuffer UploadStagingBuffer(size_t size, bool deferred = false) {
-        REQUIRE(deferred);
+        // An ordinary upload's staging is not deferred; only the tests that allow uploads make
+        // one.
+        if (!allow_cpu_uploads) {
+            REQUIRE(deferred);
+        }
         staging.resize(size);
         return {staging};
     }
-    void AccelerateImageUpload(auto&, const TestAsyncBuffer&,
+    void AccelerateImageUpload(auto& image, const TestAsyncBuffer&,
                                std::span<const VideoCommon::SwizzleParameters>, u32, u32) {
         ++unswizzle_uploads;
+        uploaded.push_back(image.gpu_addr);
     }
     void InsertUploadMemoryBarrier() {}
     bool CanReportMemoryUsage() const { return true; }
@@ -67,6 +74,11 @@ struct TestRuntime {
     bool HasNativeBgr() const {
         return false;
     }
+    // Reached by UpdateRenderTargets' paths.
+    void TransitionImageLayout(auto&) {}
+    bool CanUploadMSAA() const noexcept {
+        return false;
+    }
     /// Whether a copy's two images were both scaled or both not (CopyImage asserts the first
     /// half; the second would copy unscaled regions into a scaled image).
     template <class I>
@@ -78,19 +90,19 @@ struct TestRuntime {
                 : 0;
         ++copies;
     }
+    void CopyImageMSAA(auto&, auto&, auto) {
+        FAIL("Unexpected multisampled image copy");
+    }
     // The other branches of TextureCache::CopyImage (images of different format types), which
     // these tests never take.
-    template <class I>
-    bool ShouldReinterpret(I&, I&) {
+    bool ShouldReinterpret(auto&, auto&) {
         return false;
     }
-    template <class I>
-    void ReinterpretImage(I&, I&, std::span<const VideoCommon::ImageCopy>) {
-        FAIL("Unexpected reinterpreting copy");
+    void ReinterpretImage(auto&, auto&, auto) {
+        FAIL("Unexpected image reinterpretation");
     }
-    template <class F, class V>
-    void ConvertImage(F*, V&, V&) {
-        FAIL("Unexpected converting copy");
+    void ConvertImage(auto*, auto&, auto&) {
+        FAIL("Unexpected image conversion");
     }
     std::vector<u8> staging;
     u32 copies{};
@@ -108,12 +120,16 @@ struct TestRuntime {
     u64 freed_staging_tick{};
     u32 downloads{};
     u32 unswizzle_uploads{};
+    /// Every image uploaded, by address. A CPU decode upload fails the test unless
+    /// allow_cpu_uploads is set.
+    std::vector<GPUVAddr> uploaded;
+    bool allow_cpu_uploads{};
 };
 
 struct TestImage : VideoCommon::ImageBase {
-    TestImage(TestRuntime&, const VideoCommon::ImageInfo& image_info, GPUVAddr gpu_address,
+    TestImage(TestRuntime& runtime_, const VideoCommon::ImageInfo& image_info, GPUVAddr gpu_address,
               DAddr cpu_address)
-        : ImageBase{image_info, gpu_address, cpu_address} {}
+        : ImageBase{image_info, gpu_address, cpu_address}, runtime{&runtime_} {}
     explicit TestImage(const VideoCommon::NullImageParams& params) : ImageBase{params} {}
     TestImage(TestImage&&) = default;
     TestImage& operator=(TestImage&&) = default;
@@ -124,7 +140,10 @@ struct TestImage : VideoCommon::ImageBase {
         std::ranges::copy(gpu_bytes, dest.begin());
     }
     void UploadMemory(const TestAsyncBuffer&, std::span<const VideoCommon::BufferImageCopy>) {
-        FAIL("Unexpected CPU decode upload");
+        if (runtime == nullptr || !runtime->allow_cpu_uploads) {
+            FAIL("Unexpected CPU decode upload");
+        }
+        runtime->uploaded.push_back(gpu_addr);
     }
     /// As the Vulkan image's: a scaled copy that cannot be allocated (`scale_fails`) leaves the
     /// image unscaled and refused.
@@ -163,6 +182,8 @@ struct TestImage : VideoCommon::ImageBase {
     bool scale_skipped{};
     u32 scale_attempts{};
     u32 scale_downs{};
+    TestRuntime* runtime{};
+    u64 allocation_tick{};
     std::vector<u8> gpu_bytes;
     std::shared_ptr<int> lifetime;
 };
@@ -299,6 +320,55 @@ struct TextureCacheTestAccess {
         return cache.slot_images[id];
     }
     template <class C>
+    static void ScheduleDecode(C& cache, ImageId id, size_t bytes) {
+        cache.slot_images[id].flags |= ImageFlagBits::IsDecoding;
+        cache.slot_images[id].flags &= ~ImageFlagBits::CpuModified;
+        auto decode = std::make_unique<AsyncDecodeContext>();
+        decode->image_id = id;
+        auto* context = decode.get();
+        cache.async_decodes.push_back(std::move(decode));
+        cache.ScheduleAsyncDecode(context, bytes, {}, cache.slot_images[id].info, {});
+    }
+    template <class C>
+    static void QueueDecode(C& cache, ImageId id) {
+        auto& image = cache.slot_images[id];
+        image.flags &= ~ImageFlagBits::CpuModified;
+        image.flags |= ImageFlagBits::Converted | ImageFlagBits::ZeroFilled;
+        cache.QueueAsyncDecode(image, id);
+    }
+    template <class C>
+    static void BlockDecoder(C& cache, std::latch& release) {
+        cache.texture_decode_worker.QueueWork([&release] { release.wait(); });
+    }
+    template <class C>
+    static void WaitForDecodes(C& cache) {
+        cache.texture_decode_worker.WaitForRequests();
+    }
+    template <class C>
+    static void ApplyDecodes(C& cache) {
+        cache.TickAsyncDecode();
+        CHECK(cache.async_decodes.empty());
+    }
+    template <class C>
+    static ImageViewId View(C& cache, ImageId id, ImageViewType type = ImageViewType::e2D) {
+        const auto& info = cache.slot_images[id].info;
+        return cache.FindOrEmplaceImageView(id, ImageViewInfo{type, info.format});
+    }
+    template <class C>
+    static auto& Regs(C& cache) {
+        return cache.maxwell3d->regs;
+    }
+    /// Binds these targets as they are (no lookup from the registers), then runs a clear's
+    /// UpdateRenderTargets.
+    template <class C>
+    static void ClearBound(C& cache, const std::array<ImageViewId, NUM_RT>& colors,
+                           ImageViewId depth) {
+        cache.render_targets.color_buffer_ids = colors;
+        cache.render_targets.depth_buffer_id = depth;
+        cache.maxwell3d->dirty.flags[Dirty::RenderTargets] = false;
+        cache.UpdateRenderTargets(true, 0, 1);
+    }
+    template <class C>
     static void QueueDownload(C& cache, ImageId id) {
         cache.uncommitted_downloads.push_back({.is_swizzle = true, .object_id = id});
     }
@@ -412,6 +482,47 @@ struct Fixture {
 };
 
 } // namespace
+
+TEST_CASE("Async texture allocation failure retires without uploading",
+          "[video_core][texture_cache][async_decode_oom]") {
+    using VideoCommon::ImageFlagBits;
+    std::latch release{1};
+    Fixture f;
+    auto& cache = *f.cache;
+    auto info = MakeInfo();
+    info.format = VideoCore::Surface::PixelFormat::ASTC_2D_4X4_UNORM;
+    info.size = {4, 4, 1};
+    f.bytes[0] = 0xFC;
+    f.bytes[1] = 0xFD;
+    f.runtime.allow_cpu_uploads = true;
+    const auto id = Access::Insert(cache, info, 0x100000, 0x10000);
+    auto target = id;
+
+    {
+        Access::BlockDecoder(cache, release);
+        SCOPE_EXIT { release.count_down(); };
+        Access::ScheduleDecode(cache, id, std::numeric_limits<size_t>::max());
+        SECTION("A later decode for another image still uploads") {
+            target = Access::Insert(cache, info, 0x104000, 0x14000);
+        }
+        SECTION("A newer decode for the same image supersedes the failure") {}
+        SECTION("Deletion cancels the failed job before slot reuse") {
+            Access::Delete(cache, id);
+            REQUIRE(Access::Insert(cache, info, 0x108000, 0x18000) == id);
+            target = Access::Insert(cache, info, 0x104000, 0x14000);
+            Access::Image(cache, id).flags &= ~ImageFlagBits::CpuModified;
+        }
+        Access::QueueDecode(cache, target);
+    }
+    Access::WaitForDecodes(cache);
+    Access::ApplyDecodes(cache);
+    CHECK(f.runtime.uploaded == std::vector<GPUVAddr>{Access::Image(cache, target).gpu_addr});
+    CHECK_FALSE(True(Access::Image(cache, target).flags & ImageFlagBits::IsDecoding));
+    CHECK_FALSE(True(Access::Image(cache, target).flags & ImageFlagBits::CpuModified));
+    CHECK_FALSE(True(Access::Image(cache, id).flags & ImageFlagBits::IsDecoding));
+    const bool retry = target != id && Access::Image(cache, id).gpu_addr == 0x100000;
+    CHECK(True(Access::Image(cache, id).flags & ImageFlagBits::CpuModified) == retry);
+}
 
 TEST_CASE("Async image downloads and the delete tick both hold the image alive",
           "[video_core][texture_cache][image_lifetime]") {
@@ -1014,4 +1125,127 @@ TEST_CASE("An alias that is not scaled for another reason is handled as before",
     CHECK(Access::Image(*f.cache, image_id).IsRescaled());
     CHECK(Access::Image(*f.cache, image_id).scale_downs == 0);
     CHECK(f.runtime.copies == 1);
+TEST_CASE("A clear drops only the uploads of the bound targets it writes whole",
+          "[video_core][texture_cache]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    using VideoCore::Surface::PixelFormat;
+    constexpr GPUVAddr color0_addr = 0x100000;
+    constexpr GPUVAddr color1_addr = 0x104000;
+    constexpr GPUVAddr depth_addr = 0x108000;
+    auto color_info = MakeInfo();
+    auto depth_info = MakeInfo();
+    depth_info.format = PixelFormat::D32_FLOAT;
+    const auto color0 = Access::Insert(cache, color_info, color0_addr, 0x10000);
+    const auto color1 = Access::Insert(cache, color_info, color1_addr, 0x14000);
+    const auto depth = Access::Insert(cache, depth_info, depth_addr, 0x18000);
+    std::array<VideoCommon::ImageViewId, VideoCommon::NUM_RT> colors{};
+    colors[0] = Access::View(cache, color0);
+    colors[1] = Access::View(cache, color1);
+    const auto depth_view = Access::View(cache, depth);
+
+    auto& regs = Access::Regs(cache);
+    regs.rt_control.count.Assign(2);
+    regs.rt_control.target0.Assign(0);
+    regs.rt_control.target1.Assign(1);
+    regs.rt[0].address_low = static_cast<u32>(color0_addr);
+    regs.rt[1].address_low = static_cast<u32>(color1_addr);
+    regs.zeta_enable = 1;
+    regs.zeta.address_low = static_cast<u32>(depth_addr);
+    regs.surface_clip.width.Assign(64);
+    regs.surface_clip.height.Assign(64);
+    regs.clear_control.use_scissor.Assign(0);
+
+    // Every target holds guest data the game wrote; which uploads does a clear keep?
+    const auto clear = [&](auto&& set_clear) {
+        for (const auto id : {color0, color1, depth}) {
+            Access::Image(cache, id).flags |= VideoCommon::ImageFlagBits::CpuModified;
+        }
+        regs.clear_surface.raw = 0;
+        set_clear();
+        f.runtime.uploaded.clear();
+        Access::ClearBound(cache, colors, depth_view);
+        auto uploaded = f.runtime.uploaded;
+        std::ranges::sort(uploaded);
+        return uploaded;
+    };
+    const auto all_channels = [&](u32 target) {
+        regs.clear_surface.R.Assign(1);
+        regs.clear_surface.G.Assign(1);
+        regs.clear_surface.B.Assign(1);
+        regs.clear_surface.A.Assign(1);
+        regs.clear_surface.RT.Assign(target);
+    };
+    // A clear of colour target 0 writes it alone: the others keep their guest data.
+    CHECK(clear([&] { all_channels(0); }) == std::vector<GPUVAddr>{color1_addr, depth_addr});
+    CHECK(clear([&] { all_channels(1); }) == std::vector<GPUVAddr>{color0_addr, depth_addr});
+    // With a channel masked, nothing is written whole.
+    CHECK(clear([&] {
+              all_channels(0);
+              regs.clear_surface.A.Assign(0);
+          }) == std::vector<GPUVAddr>{color0_addr, color1_addr, depth_addr});
+    // A depth clear writes the depth target alone.
+    CHECK(clear([&] { regs.clear_surface.Z.Assign(1); }) ==
+          std::vector<GPUVAddr>{color0_addr, color1_addr});
+    // From another layer, it writes nothing of a single-layer target.
+    CHECK(clear([&] {
+              all_channels(0);
+              regs.clear_surface.layer.Assign(1);
+          }) == std::vector<GPUVAddr>{color0_addr, color1_addr, depth_addr});
+}
+
+TEST_CASE("A clear refreshes a target bound at a slot it does not name and a 3D target",
+          "[video_core][texture_cache]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    constexpr GPUVAddr color_addr = 0x100000;
+    constexpr GPUVAddr volume_addr = 0x10c000;
+    const auto color = Access::Insert(cache, MakeInfo(), color_addr, 0x10000);
+    auto volume_info = MakeInfo();
+    volume_info.type = VideoCommon::ImageType::e3D;
+    volume_info.size = {16, 16, 2};
+    const auto volume = Access::Insert(cache, volume_info, volume_addr, 0x1c000);
+
+    auto& regs = Access::Regs(cache);
+    regs.surface_clip.width.Assign(64);
+    regs.surface_clip.height.Assign(64);
+    regs.clear_control.use_scissor.Assign(0);
+    regs.rt_control.target0.Assign(0);
+    regs.rt_control.target1.Assign(1);
+    const auto clear = [&](const std::array<VideoCommon::ImageViewId, VideoCommon::NUM_RT>& colors,
+                           u32 named) {
+        for (const auto id : {color, volume}) {
+            Access::Image(cache, id).flags |= VideoCommon::ImageFlagBits::CpuModified;
+        }
+        regs.clear_surface.raw = 0;
+        regs.clear_surface.R.Assign(1);
+        regs.clear_surface.G.Assign(1);
+        regs.clear_surface.B.Assign(1);
+        regs.clear_surface.A.Assign(1);
+        regs.clear_surface.RT.Assign(named);
+        f.runtime.uploaded.clear();
+        Access::ClearBound(cache, colors, {});
+        return f.runtime.uploaded;
+    };
+
+    // One target bound at slots 0 and 1, the clear naming slot 1: slot 0 is not the one the
+    // clear writes, so the target is refreshed there first (wasted here, but by the rule), and
+    // only then invalidated at slot 1.
+    std::array<VideoCommon::ImageViewId, VideoCommon::NUM_RT> twice{};
+    twice[0] = Access::View(cache, color);
+    twice[1] = twice[0];
+    regs.rt_control.count.Assign(2);
+    regs.rt[0].address_low = static_cast<u32>(color_addr);
+    regs.rt[1].address_low = static_cast<u32>(color_addr);
+    CHECK(clear(twice, 1) == std::vector<GPUVAddr>{color_addr});
+
+    // A 3D target: the clear writes only the slices bound, so its guest data is kept.
+    std::array<VideoCommon::ImageViewId, VideoCommon::NUM_RT> volume_bound{};
+    volume_bound[0] = Access::View(cache, volume, VideoCommon::ImageViewType::e3D);
+    regs.rt_control.count.Assign(1);
+    regs.rt[0].address_low = static_cast<u32>(volume_addr);
+    regs.rt[1].address_low = 0;
+    CHECK(clear(volume_bound, 0) == std::vector<GPUVAddr>{volume_addr});
 }

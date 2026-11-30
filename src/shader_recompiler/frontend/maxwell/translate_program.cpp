@@ -540,6 +540,8 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     }
     pass(Step::DeadCodeElimination, [&] {
         Optimization::DeadCodeEliminationPass(program);
+        // After dead code elimination, so loads it removes get no barrier
+        Optimization::WarpSharedOrderPass(program);
         TightenOutputVertices(program);
     });
     if (Settings::values.renderer_debug) {

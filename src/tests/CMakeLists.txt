@@ -7,6 +7,8 @@ add_executable(tests
     common/addon_config.cpp
     common/thread_worker.cpp
     video_core/vulkan_overlay_filter.cpp
+    video_core/vulkan_pipeline_cache_save_oom.cpp
+    video_core/vk_shader_pool_reuse.cpp
     video_core/buffer_cache_ports.cpp
     video_core/unswizzle_workers.cpp
     video_core/block_linear_swizzle.cpp
@@ -16,13 +18,17 @@ add_executable(tests
     video_core/host1x_stop_devices.cpp
     video_core/cdma_pusher_teardown.cpp
     video_core/cdma_pusher_wait_stop.cpp
+    video_core/clear_targets.cpp
     video_core/host1x_test_process.h
     video_core/optical_flow_rules.cpp
+    video_core/vic_geometry.cpp
     video_core/frame_dump_schedule.cpp
     video_core/frame_dump_decode.cpp
+    video_core/frame_dump_readback.cpp
     video_core/frame_gen_generations.cpp
     video_core/frame_pacer.cpp
     video_core/nx2_stutter_trace.cpp
+    video_core/depth_image_reuse.cpp
     video_core/back_idle_trace.cpp
     video_core/list_macro_trace.cpp
     video_core/host_mip_limits.cpp
@@ -32,6 +38,7 @@ add_executable(tests
     video_core/semaphore_waiters.cpp
     video_core/hdr_output.cpp
     video_core/host_vsync.cpp
+    video_core/present_recovery.cpp
     core/mii_model.cpp
     core/address_space.cpp
     core/nx2_streamplay.cpp
@@ -105,6 +112,7 @@ add_executable(tests
     core/system_test_context.cpp
     core/system_test_context.h
     video_core/ampere_branch_modifiers.cpp
+    video_core/ampere_capture_end.cpp
     video_core/ampere_fast_fusion_logged.cpp
     video_core/fast_fusion_surface_store.cpp
     video_core/fast_fusion_byte_store.cpp
@@ -115,6 +123,7 @@ add_executable(tests
     video_core/storage_write_extent.cpp
     video_core/storage_buffer_control_flow.cpp
     video_core/conditional_barrier.cpp
+    video_core/warp_shared_order.cpp
     video_core/far_plane_position.cpp
     video_core/storage_buffer_shared_tracking.cpp
     core/nup_validation.cpp
@@ -156,6 +165,7 @@ add_executable(tests
     video_core/framebuffer_limits.cpp
     video_core/descriptor_limits.cpp
     video_core/device_buffer_pool.cpp
+    video_core/texel_view_cache.cpp
     video_core/device_memory_asid.cpp
     video_core/unbacked_fallback.cpp
     video_core/eviction_age.cpp
@@ -233,6 +243,7 @@ add_executable(tests
     video_core/vulkan_buffer_oom.cpp
     video_core/vulkan_instance_extensions.cpp
     video_core/vulkan_pipeline_cache_data.cpp
+    video_core/vk_staging_buffer_entries.cpp
     video_core/pipeline_layout_cache.cpp
     video_core/shader_precache.cpp
     video_core/precompiled_store.cpp
@@ -300,6 +311,7 @@ add_executable(tests
     core/local_redirect.cpp
     core/nextendo_bcat.cpp
     core/nextendo_redirect.cpp
+    core/filesystem_full_disk.cpp
     core/filesystem_rename.cpp
     core/thread_startup_policy.cpp
     core/nup_writer.cpp
@@ -316,6 +328,7 @@ add_executable(tests
     core/internal_network/network.cpp
     core/bsd_sockopt_ipc.cpp
     core/bsd_ipv6_ipc.cpp
+    core/bsd_airplane_loopback_ipc.cpp
     core/ipv6_sockets.cpp
     core/numeric_name_info.cpp
     core/numeric_name_info_ipc.cpp
@@ -389,6 +402,22 @@ target_link_libraries(ncz_tests PRIVATE common OpenSSL::Crypto zstd::zstd
     ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
 add_test(NAME ncz_tests COMMAND ncz_tests)
 
+add_executable(syncpoint_publication_tests
+    video_core/syncpoint_publication.cpp
+    ../video_core/host1x/syncpoint_manager.cpp)
+target_link_libraries(syncpoint_publication_tests PRIVATE common Catch2::Catch2WithMain
+    ${PLATFORM_LIBRARIES} Threads::Threads)
+add_test(NAME syncpoint_publication_tests COMMAND syncpoint_publication_tests)
+
+add_executable(texture_conversion_oom_tests
+    video_core/texture_conversion_oom.cpp
+    ../video_core/textures/astc.cpp
+    ../video_core/textures/bcn.cpp
+    ../video_core/textures/workers.cpp)
+target_link_libraries(texture_conversion_oom_tests PRIVATE common stb Catch2::Catch2WithMain
+    ${PLATFORM_LIBRARIES} Threads::Threads)
+add_test(NAME texture_conversion_oom_tests COMMAND texture_conversion_oom_tests)
+
 if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/host_cpu_features.cpp core/jit_block_links.cpp
         core/jit_codegen_options.cpp core/jit_fp_to_fixed.cpp core/jit_ordered_loads.cpp
@@ -420,8 +449,10 @@ if ((HAS_NCE AND LINUX) OR HAS_HYPERVISOR)
         add_test(NAME arm_cpu_guest_hvf_execute_fault COMMAND arm_cpu_guest_tests hvf --execute-fault)
         add_test(NAME arm_cpu_guest_hvf_revoke_fault COMMAND arm_cpu_guest_tests hvf --revoke-fault)
         add_test(NAME arm_cpu_guest_hvf_relaunch COMMAND arm_cpu_guest_tests hvf --relaunch)
+        add_test(NAME arm_cpu_guest_hvf_ignored_fault
+            COMMAND arm_cpu_guest_tests hvf --ignored-fault)
         set_tests_properties(arm_cpu_guest_hvf_execute_fault arm_cpu_guest_hvf_revoke_fault
-            arm_cpu_guest_hvf_relaunch
+            arm_cpu_guest_hvf_relaunch arm_cpu_guest_hvf_ignored_fault
             PROPERTIES LABELS arm_cpu_guest RESOURCE_LOCK arm_cpu_guest TIMEOUT 35)
     else()
         set(native_backend nce)
