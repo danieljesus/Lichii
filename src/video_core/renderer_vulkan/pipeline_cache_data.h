@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
+#include <new>
 #include <utility>
 
 #include "common/logging.h"
@@ -47,6 +48,13 @@ struct PipelineCacheData {
     }
 };
 
+/// Allocates the buffer a read of the driver pipeline cache goes into.
+struct PipelineCacheBuffer {
+    [[nodiscard]] std::unique_ptr<char[]> operator()(size_t size) const {
+        return std::make_unique<char[]>(size);
+    }
+};
+
 /// Reads a driver pipeline cache through `read` (vkGetPipelineCacheData). Pipelines may build into
 /// it between the size query and the read; the size is then stale and the read returns
 /// VK_INCOMPLETE. A conforming driver gives back a smaller valid cache then, which is taken at
@@ -57,9 +65,11 @@ struct PipelineCacheData {
 /// pipeline built, a read into 4607 returned 0). So the size is asked for again, and the cache
 /// read again, only after a read that got nothing usable, up to PipelineCacheReadAttempts reads.
 /// `progress` is called after each read: a read serializes the whole cache, gigabytes for a large
-/// one, and a shutdown waits on it. One buffer is held at a time.
-template <typename Read, typename Progress>
-PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress) {
+/// one, and a shutdown waits on it. One buffer is held at a time, from `allocate`; one the host
+/// cannot allocate ends the read with VK_ERROR_OUT_OF_HOST_MEMORY.
+template <typename Read, typename Progress, typename Allocate = PipelineCacheBuffer>
+PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress,
+                                        Allocate&& allocate = {}) {
     for (int attempt = 1; attempt <= PipelineCacheReadAttempts; ++attempt) {
         size_t size = 0;
         if (const VkResult result = read(&size, nullptr); result != VK_SUCCESS) {
@@ -70,7 +80,15 @@ PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress) {
             return {.size = size, .reads = attempt};
         }
         const size_t asked = size;
-        auto bytes = std::make_unique<char[]>(size);
+        // Gigabytes for a large cache, which the host may not have. Failed as a read that
+        // failed, so the file is kept: the exception would end the process instead, since the
+        // timed flush's worker thread and the other saves' callers have no handler for it.
+        std::unique_ptr<char[]> bytes;
+        try {
+            bytes = allocate(size);
+        } catch (const std::bad_alloc&) {
+            return {.result = VK_ERROR_OUT_OF_HOST_MEMORY, .reads = attempt};
+        }
         const VkResult result = read(&size, bytes.get());
         progress();
         // Never more than the buffer: a driver that reports more would have the write read past

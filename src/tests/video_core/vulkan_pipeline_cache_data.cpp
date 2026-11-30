@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -202,6 +204,47 @@ TEST_CASE("A driver pipeline cache whose read fails is not saved",
         [](size_t*, void*) { return VK_ERROR_OUT_OF_HOST_MEMORY; }, [] {});
     CHECK_FALSE(failing_size.Usable());
     CHECK(failing_size.result == VK_ERROR_OUT_OF_HOST_MEMORY);
+}
+
+TEST_CASE("A driver pipeline cache whose buffer cannot be allocated is not saved",
+          "[video_core][vulkan_pipeline_cache]") {
+    // The buffer of the read numbered `fails` is not given; the ones before it are.
+    const auto read_failing_at = [](FakeCache& cache, int fails, int& progress) {
+        int allocations = 0;
+        return Vulkan::ReadPipelineCacheData(
+            [&cache](size_t* size, void* out) { return cache.Read(size, out); },
+            [&progress] { ++progress; },
+            [&allocations, fails](size_t size) {
+                if (++allocations == fails) {
+                    throw std::bad_alloc{};
+                }
+                return std::make_unique<char[]>(size);
+            });
+    };
+    SECTION("The first read's buffer") {
+        FakeCache cache;
+        int progress = 0;
+        const auto data = read_failing_at(cache, 1, progress);
+        CHECK_FALSE(data.Usable());
+        CHECK(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
+        CHECK(data.reads == 1);
+        CHECK(data.bytes == nullptr);
+        // Only the size was asked for.
+        CHECK(cache.calls == 1);
+        CHECK(progress == 0);
+    }
+    SECTION("The buffer of the read after one that got nothing") {
+        // A pipeline builds after the first size query: as on MoltenVK, the read gets nothing.
+        FakeCache cache{.grow = 1};
+        int progress = 0;
+        const auto data = read_failing_at(cache, 2, progress);
+        CHECK_FALSE(data.Usable());
+        CHECK(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
+        CHECK(data.reads == 2);
+        CHECK(data.bytes == nullptr);
+        CHECK(cache.calls == 3);
+        CHECK(progress == 1);
+    }
 }
 
 TEST_CASE("A driver pipeline cache flush waits for its pipelines and its interval",
