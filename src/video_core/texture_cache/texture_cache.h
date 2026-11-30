@@ -2314,7 +2314,7 @@ bool TextureCache<P>::RescaleRenderTargets() {
 }
 
 template <class P>
-void TextureCache<P>::UpdateRenderTargets(bool is_clear, u32 bounding_scissors, u32 clear_layers) {
+void TextureCache<P>::UpdateRenderTargets(bool is_clear, u32 clear_layers, u32 bounding_scissors) {
     VideoCommon::GpuSplit::RenderOwned("TextureCache::UpdateRenderTargets");
     using namespace VideoCommon::Dirty;
     struct ClearingScope {

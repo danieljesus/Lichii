@@ -416,7 +416,7 @@ public:
     ///                          NextAttachmentlessSize); 0, for a clear or anything that is not a
     ///                          bounded draw, needs the full surface clip.
     /// @param clear_layers The layers a clear writes from clear_surface.layer on (0 writes none).
-    void UpdateRenderTargets(bool is_clear, u32 bounding_scissors = 0, u32 clear_layers = 1);
+    void UpdateRenderTargets(bool is_clear, u32 clear_layers = 1, u32 bounding_scissors = 0);
 
     /// Find a framebuffer with the currently bound render targets
     /// UpdateRenderTargets should be called before this

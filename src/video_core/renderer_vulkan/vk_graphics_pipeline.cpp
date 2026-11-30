@@ -928,7 +928,7 @@ bool GraphicsPipeline::ConfigureRender(const BackHalf& half,
     bool mesh_reads_target{};
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
-        texture_cache.UpdateRenderTargets(false, bounding_scissors);
+        texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), views.size()};
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);
@@ -1497,7 +1497,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
     bool mesh_reads_target{};
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
-        texture_cache.UpdateRenderTargets(false, bounding_scissors);
+        texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), views.size()};
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);
@@ -1687,7 +1687,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBin
     bool mesh_reads_target{};
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
-        texture_cache.UpdateRenderTargets(false, bounding_scissors);
+        texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         const std::span<const VideoCommon::ImageViewInOut> view_span{delta_views};
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);

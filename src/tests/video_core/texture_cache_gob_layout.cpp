@@ -366,7 +366,7 @@ struct TextureCacheTestAccess {
         cache.render_targets.color_buffer_ids = colors;
         cache.render_targets.depth_buffer_id = depth;
         cache.maxwell3d->dirty.flags[Dirty::RenderTargets] = false;
-        cache.UpdateRenderTargets(true, 0, 1);
+        cache.UpdateRenderTargets(true, 1);
     }
     template <class C>
     static void QueueDownload(C& cache, ImageId id) {
