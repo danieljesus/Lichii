@@ -66,10 +66,10 @@ struct PipelineCacheBuffer {
 /// read again, only after a read that got nothing usable, up to PipelineCacheReadAttempts reads.
 /// `progress` is called after each read: a read serializes the whole cache, gigabytes for a large
 /// one, and a shutdown waits on it. One buffer is held at a time, from `allocate`; one the host
-/// cannot allocate ends the read with VK_ERROR_OUT_OF_HOST_MEMORY.
+/// cannot allocate (bad_alloc, or no buffer) ends the read with VK_ERROR_OUT_OF_HOST_MEMORY and,
+/// in `size`, the bytes asked for.
 template <typename Read, typename Progress, typename Allocate = PipelineCacheBuffer>
-PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress,
-                                        Allocate&& allocate = {}) {
+PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress, Allocate allocate = {}) {
     for (int attempt = 1; attempt <= PipelineCacheReadAttempts; ++attempt) {
         size_t size = 0;
         if (const VkResult result = read(&size, nullptr); result != VK_SUCCESS) {
@@ -87,7 +87,10 @@ PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress,
         try {
             bytes = allocate(size);
         } catch (const std::bad_alloc&) {
-            return {.result = VK_ERROR_OUT_OF_HOST_MEMORY, .reads = attempt};
+            // Left without a buffer, as an allocator that returns none.
+        }
+        if (!bytes) {
+            return {.size = size, .result = VK_ERROR_OUT_OF_HOST_MEMORY, .reads = attempt};
         }
         const VkResult result = read(&size, bytes.get());
         progress();

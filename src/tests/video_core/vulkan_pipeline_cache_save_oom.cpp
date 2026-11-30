@@ -22,7 +22,8 @@ TEST_CASE("Pipeline cache save handles a failed host allocation", "[video_core][
 
     const auto data = Vulkan::ReadPipelineCacheData(read, [] {}, no_memory);
     REQUIRE(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
-    REQUIRE(data.bytes == nullptr);
+    REQUIRE_FALSE(static_cast<bool>(data.bytes));
+    REQUIRE(data.size == 64);
     REQUIRE_FALSE(data.Usable());
     REQUIRE(reads == 1);
 }

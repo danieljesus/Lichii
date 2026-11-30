@@ -208,28 +208,34 @@ TEST_CASE("A driver pipeline cache whose read fails is not saved",
 
 TEST_CASE("A driver pipeline cache whose buffer cannot be allocated is not saved",
           "[video_core][vulkan_pipeline_cache]") {
-    // The buffer of the read numbered `fails` is not given; the ones before it are.
-    const auto read_failing_at = [](FakeCache& cache, int fails, int& progress) {
+    // The buffer of the read numbered `fails` is not given (bad_alloc, or with `null` no
+    // buffer); the ones before it are. The first read's bad_alloc is #2725's case
+    // (vulkan_pipeline_cache_save_oom.cpp).
+    const auto read_failing_at = [](FakeCache& cache, int fails, int& progress, bool null) {
         int allocations = 0;
         return Vulkan::ReadPipelineCacheData(
             [&cache](size_t* size, void* out) { return cache.Read(size, out); },
             [&progress] { ++progress; },
-            [&allocations, fails](size_t size) {
+            [&allocations, fails, null](size_t size) -> std::unique_ptr<char[]> {
                 if (++allocations == fails) {
+                    if (null) {
+                        return nullptr;
+                    }
                     throw std::bad_alloc{};
                 }
                 return std::make_unique<char[]>(size);
             });
     };
-    SECTION("The first read's buffer") {
+    SECTION("An allocator that gives no buffer") {
         FakeCache cache;
         int progress = 0;
-        const auto data = read_failing_at(cache, 1, progress);
+        const auto data = read_failing_at(cache, 1, progress, true);
         CHECK_FALSE(data.Usable());
         CHECK(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
         CHECK(data.reads == 1);
-        CHECK(data.bytes == nullptr);
-        // Only the size was asked for.
+        CHECK_FALSE(static_cast<bool>(data.bytes));
+        // The size asked for is kept for the log; only the size was read.
+        CHECK(data.size != 0);
         CHECK(cache.calls == 1);
         CHECK(progress == 0);
     }
@@ -237,11 +243,11 @@ TEST_CASE("A driver pipeline cache whose buffer cannot be allocated is not saved
         // A pipeline builds after the first size query: as on MoltenVK, the read gets nothing.
         FakeCache cache{.grow = 1};
         int progress = 0;
-        const auto data = read_failing_at(cache, 2, progress);
+        const auto data = read_failing_at(cache, 2, progress, false);
         CHECK_FALSE(data.Usable());
         CHECK(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
         CHECK(data.reads == 2);
-        CHECK(data.bytes == nullptr);
+        CHECK_FALSE(static_cast<bool>(data.bytes));
         CHECK(cache.calls == 3);
         CHECK(progress == 1);
     }

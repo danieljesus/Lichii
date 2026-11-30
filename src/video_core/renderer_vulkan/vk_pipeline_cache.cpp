@@ -3995,6 +3995,12 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
                             "during each of its {} reads, and the driver returned nothing usable; "
                             "{} is kept as it was",
                             data.reads, path);
+            } else if (data.result == VK_ERROR_OUT_OF_HOST_MEMORY && data.size != 0) {
+                LOG_ERROR(Render_Vulkan,
+                          "Vulkan driver pipeline cache not saved: its {} bytes could not be "
+                          "allocated; {} is kept as it was",
+                          data.size, path);
+                return {.outcome = PipelineCacheSaveOutcome::Failed};
             } else {
                 LOG_ERROR(Render_Vulkan,
                           "Vulkan driver pipeline cache not saved: reading it failed ({}); {} is "
@@ -4030,7 +4036,11 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
         std::filesystem::remove(temporary, remove_error);
     };
     try {
-        file.exceptions(std::ifstream::failbit);
+        // A write the file takes only part of sets badbit alone (libstdc++, libc++ and MSVC's
+        // STL): with failbit alone armed, a last chunk that fails with nothing left buffered,
+        // the disk full, threw nothing, close() succeeded, and the cut file was renamed over the
+        // cache.
+        file.exceptions(std::ofstream::failbit | std::ofstream::badbit);
         file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
             .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
         Common::NoteShutdownProgress();
