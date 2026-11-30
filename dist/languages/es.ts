@@ -2420,6 +2420,26 @@ Esperar detiene la GPU hasta que la canalización esté lista (no faltan efectos
         <translation>Lossless Scaling (LSFG)</translation>
     </message>
     <message>
+        <location filename="../../src/qt_common/config/shared_translation.cpp" line="756"/>
+        <source>Lichii Optical Flow Frame Generation</source>
+        <translation>Generación de fotogramas por flujo óptico de Lichii</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/config/shared_translation.cpp" line="757"/>
+        <source>NVIDIA DLSS Frame Generation</source>
+        <translation>NVIDIA DLSS Frame Generation</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/config/shared_translation.cpp" line="758"/>
+        <source>FlyHigh</source>
+        <translation>FlyHigh</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/config/shared_translation.cpp" line="760"/>
+        <source>Lichii Optical Flow Frame Generation (classic)</source>
+        <translation>Generación de fotogramas por flujo óptico de Lichii (clásica)</translation>
+    </message>
+    <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="568"/>
         <source>Optical Flow Interpolation (built-in)</source>
         <translation>Interpolación por flujo óptico (integrada)</translation>
@@ -9212,6 +9232,43 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <location filename="../../src/lichii/main_window.cpp" line="6892"/>
         <source>Frame generation is running.%1%2</source>
         <translation>La generación de fotogramas está funcionando.%1%2</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6659"/>
+        <source>DLSS %1 %2</source>
+        <comment>NVIDIA DLSS mode and model preset, e.g. DLSS DLAA M</comment>
+        <translation>DLSS %1 %2</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6667"/>
+        <source> (%1 DOESN&apos;T FIT)</source>
+        <comment>The DLSS mode the user chose</comment>
+        <translation> (%1 NO CABE)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6718"/>
+        <source>DLSS FG</source>
+        <translation>DLSS FG</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6719"/>
+        <source>DLSS FG paused</source>
+        <translation>DLSS FG en pausa</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6857"/>
+        <source>This GPU lacks Vulkan features LSFG needs (Vulkan memory model and null descriptors). Lichii Optical Flow Frame Generation may still work.</source>
+        <translation>Esta GPU no tiene las funciones de Vulkan que necesita LSFG (modelo de memoria de Vulkan y descriptores nulos). La generación de fotogramas por flujo óptico de Lichii podría funcionar.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6883"/>
+        <source> NVIDIA DLSS Frame Generation can&apos;t run for this game or setup, so Lichii Optical Flow Frame Generation runs instead; the log says why.</source>
+        <translation> NVIDIA DLSS Frame Generation no puede funcionar con este juego o esta configuración, así que se usa la generación de fotogramas por flujo óptico de Lichii; el registro explica por qué.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6886"/>
+        <source> FlyHigh can&apos;t run yet (its model is not downloaded, or the log says why), so Lichii Optical Flow runs instead. Right-click FlyHigh to open its settings.</source>
+        <translation> FlyHigh aún no puede funcionar (su modelo no está descargado, o el registro explica por qué), así que se usa el flujo óptico de Lichii. Haga clic derecho en FlyHigh para abrir su configuración.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="6902"/>
