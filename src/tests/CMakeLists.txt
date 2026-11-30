@@ -8,6 +8,7 @@ add_executable(tests
     common/thread_worker.cpp
     video_core/vulkan_overlay_filter.cpp
     video_core/vulkan_pipeline_cache_save_oom.cpp
+    video_core/vk_shader_pool_reuse.cpp
     video_core/buffer_cache_ports.cpp
     video_core/unswizzle_workers.cpp
     video_core/block_linear_swizzle.cpp
@@ -19,6 +20,7 @@ add_executable(tests
     video_core/vic_geometry.cpp
     video_core/frame_dump_schedule.cpp
     video_core/frame_dump_decode.cpp
+    video_core/frame_dump_readback.cpp
     video_core/frame_gen_generations.cpp
     video_core/frame_pacer.cpp
     video_core/nx2_stutter_trace.cpp
