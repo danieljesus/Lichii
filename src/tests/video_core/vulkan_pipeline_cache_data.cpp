@@ -2,8 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
+#include <ios>
+#include <memory>
+#include <new>
+#include <ostream>
+#include <streambuf>
+#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -60,6 +68,36 @@ PipelineCacheData Read(FakeCache& cache, int* progress = nullptr) {
 std::vector<char> Bytes(const PipelineCacheData& data) {
     return {data.bytes.get(), data.bytes.get() + data.size};
 }
+
+// Takes `limit` bytes, then no more, as a full disk does. No buffer of its own, so each write
+// reaches it as it is made.
+class LimitedBuffer : public std::streambuf {
+public:
+    explicit LimitedBuffer(size_t limit_) : limit{limit_} {}
+
+    std::string taken;
+
+protected:
+    std::streamsize xsputn(const char* data, std::streamsize count) override {
+        const auto room = static_cast<std::streamsize>(limit - taken.size());
+        const std::streamsize n = (std::min)(count, room);
+        taken.append(data, static_cast<size_t>(n));
+        return n;
+    }
+    int_type overflow(int_type ch) override {
+        if (traits_type::eq_int_type(ch, traits_type::eof()) || taken.size() >= limit) {
+            return traits_type::eof();
+        }
+        taken.push_back(traits_type::to_char_type(ch));
+        return ch;
+    }
+
+private:
+    size_t limit;
+};
+
+constexpr std::array<char, 8> TestMagic{'m', 'a', 'g', 'i', 'c', '-', '-', '!'};
+constexpr size_t TestHeader = TestMagic.size() + sizeof(std::uint32_t);
 
 } // Anonymous namespace
 
@@ -204,6 +242,53 @@ TEST_CASE("A driver pipeline cache whose read fails is not saved",
     CHECK(failing_size.result == VK_ERROR_OUT_OF_HOST_MEMORY);
 }
 
+TEST_CASE("A driver pipeline cache whose buffer cannot be allocated is not saved",
+          "[video_core][vulkan_pipeline_cache]") {
+    // The buffer of the read numbered `fails` is not given (bad_alloc, or with `null` no
+    // buffer); the ones before it are. The first read's bad_alloc is #2725's case
+    // (vulkan_pipeline_cache_save_oom.cpp).
+    const auto read_failing_at = [](FakeCache& cache, int fails, int& progress, bool null) {
+        int allocations = 0;
+        return Vulkan::ReadPipelineCacheData(
+            [&cache](size_t* size, void* out) { return cache.Read(size, out); },
+            [&progress] { ++progress; },
+            [&allocations, fails, null](size_t size) -> std::unique_ptr<char[]> {
+                if (++allocations == fails) {
+                    if (null) {
+                        return nullptr;
+                    }
+                    throw std::bad_alloc{};
+                }
+                return std::make_unique<char[]>(size);
+            });
+    };
+    SECTION("An allocator that gives no buffer") {
+        FakeCache cache;
+        int progress = 0;
+        const auto data = read_failing_at(cache, 1, progress, true);
+        CHECK_FALSE(data.Usable());
+        CHECK(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
+        CHECK(data.reads == 1);
+        CHECK_FALSE(static_cast<bool>(data.bytes));
+        // The size asked for is kept for the log; only the size was read.
+        CHECK(data.size != 0);
+        CHECK(cache.calls == 1);
+        CHECK(progress == 0);
+    }
+    SECTION("The buffer of the read after one that got nothing") {
+        // A pipeline builds after the first size query: as on MoltenVK, the read gets nothing.
+        FakeCache cache{.grow = 1};
+        int progress = 0;
+        const auto data = read_failing_at(cache, 2, progress, false);
+        CHECK_FALSE(data.Usable());
+        CHECK(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
+        CHECK(data.reads == 2);
+        CHECK_FALSE(static_cast<bool>(data.bytes));
+        CHECK(cache.calls == 3);
+        CHECK(progress == 1);
+    }
+}
+
 TEST_CASE("A driver pipeline cache flush waits for its pipelines and its interval",
           "[video_core][vulkan_pipeline_cache]") {
     using namespace std::chrono_literals;
@@ -253,6 +338,99 @@ TEST_CASE("A failed driver pipeline cache flush is tried again after the retry f
     CHECK_FALSE(PipelineCacheFlushDue(boot_failed, start + 10s, interval, Needed));
     CHECK(PipelineCacheFlushDue(boot_failed, start + PipelineCacheFlushRetryFloor, interval,
                                 Needed));
+}
+
+TEST_CASE("A timed flush that waited behind a failed save is checked again before it reads",
+          "[video_core][vulkan_pipeline_cache]") {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    using Vulkan::PipelineCacheFlushDue;
+    using Vulkan::PipelineCacheFlushRetryFloor;
+    using Vulkan::PipelineCacheFlushStillDue;
+    using Vulkan::PipelineCacheSaveOutcome;
+    const Clock::time_point start = Clock::now();
+    const std::chrono::seconds interval{300};
+    constexpr size_t Needed = 128;
+    // The last attempt got nothing at t=100; at t=131 a pipeline build finds a flush due.
+    const auto failed_at = start + 100s;
+    const Vulkan::PipelineCacheFlushState queued{
+        .last_attempt = failed_at, .last_failed = true, .pipelines = 1};
+    REQUIRE(PipelineCacheFlushDue(queued, start + 131s, interval, Needed));
+    // Nothing ended while it waited: the check made when it was queued holds.
+    CHECK(PipelineCacheFlushStillDue(queued, {.last_attempt = failed_at}, start + 135s, interval,
+                                     Needed));
+    // The save after the shader precache, queued before it on the same thread, got nothing too,
+    // ending at t=140: the flush that starts right after it is not due until the floor from there.
+    const auto after_save = Vulkan::AfterPipelineCacheSave({.last_attempt = failed_at},
+                                                           PipelineCacheSaveOutcome::NothingUsable,
+                                                           start + 140s, start + 140s);
+    CHECK_FALSE(PipelineCacheFlushStillDue(queued, after_save, start + 140s, interval, Needed));
+    CHECK_FALSE(PipelineCacheFlushStillDue(
+        queued, after_save, start + 140s + PipelineCacheFlushRetryFloor - 1s, interval, Needed));
+    CHECK(PipelineCacheFlushStillDue(
+        queued, after_save, start + 140s + PipelineCacheFlushRetryFloor, interval, Needed));
+    // A precache save that was written stamps nothing, so the flush sees the state as queued: the
+    // same branch as "nothing ended" above, kept to say that this case runs as before.
+    CHECK(PipelineCacheFlushStillDue(queued, {.last_attempt = failed_at}, start + 140s, interval,
+                                     Needed));
+}
+
+TEST_CASE("A timed flush queued on its count is checked again when an attempt ended meanwhile",
+          "[video_core][vulkan_pipeline_cache]") {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    using Vulkan::PipelineCacheFlushStillDue;
+    using Vulkan::PipelineCacheSaveOutcome;
+    const Clock::time_point start = Clock::now();
+    const std::chrono::seconds interval{300};
+    constexpr size_t Needed = 128;
+    // Saved at t=0, due at t=300 with its count; queued then, not failed.
+    const Vulkan::PipelineCacheFlushState queued{
+        .last_saved = start, .last_attempt = start, .pipelines = Needed};
+    REQUIRE(Vulkan::PipelineCacheFlushDue(queued, start + 300s, interval, Needed));
+    // A precache save got nothing at t=305: the stamps changed, and the count the check counted
+    // still counts (the queueing path zeroed it), so only the floor holds it.
+    const auto after_save = Vulkan::AfterPipelineCacheSave(
+        {.last_saved = start, .last_attempt = start}, PipelineCacheSaveOutcome::NothingUsable,
+        start + 305s, start + 305s);
+    CHECK_FALSE(PipelineCacheFlushStillDue(queued, after_save, start + 306s, interval, Needed));
+    CHECK(PipelineCacheFlushStillDue(queued, after_save, start + 335s, interval, Needed));
+    // Only last_saved differs: a synthetic state (AfterPipelineCacheSave moves last_attempt too),
+    // for the comparison's other stamp. Checked again, and its interval runs from the new save.
+    const Vulkan::PipelineCacheFlushState saved_again{
+        .last_saved = start + 302s, .last_attempt = start, .pipelines = 0};
+    CHECK_FALSE(PipelineCacheFlushStillDue(queued, saved_again, start + 306s, interval, Needed));
+    // Past that interval it is due on the pipelines the check counted, not on none.
+    CHECK(PipelineCacheFlushStillDue(queued, saved_again, start + 602s, interval, Needed));
+}
+
+TEST_CASE("A retry skipped behind a failed save is due again past the floor only with the flag set",
+          "[video_core][vulkan_pipeline_cache]") {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    using Vulkan::PipelineCacheFlushDue;
+    using Vulkan::PipelineCacheFlushStillDue;
+    using Vulkan::PipelineCacheSaveOutcome;
+    const Clock::time_point start = Clock::now();
+    const std::chrono::seconds interval{300};
+    constexpr size_t Needed = 128;
+    // A retry queued with one pipeline after a failure at t=100; the precache save stores another
+    // failure at t=140 before it runs, and the flush is skipped. What follows depends on the failed
+    // flag the skip leaves: set (the queueing no longer clears it), the next pipeline past the
+    // floor finds a flush due; cleared (as the queueing did before), it would not, with one
+    // pipeline.
+    const Vulkan::PipelineCacheFlushState queued{
+        .last_attempt = start + 100s, .last_failed = true, .pipelines = 1};
+    const auto current = Vulkan::AfterPipelineCacheSave(
+        {.last_attempt = start + 100s, .last_failed = true},
+        PipelineCacheSaveOutcome::NothingUsable, start + 140s, start + 140s);
+    REQUIRE(current.last_failed);
+    CHECK_FALSE(PipelineCacheFlushStillDue(queued, current, start + 141s, interval, Needed));
+    CHECK(PipelineCacheFlushDue(
+        {.last_attempt = current.last_attempt, .last_failed = current.last_failed, .pipelines = 1},
+        start + 170s, interval, Needed));
+    CHECK_FALSE(PipelineCacheFlushDue({.last_attempt = current.last_attempt, .pipelines = 1},
+                                      start + 170s, interval, Needed));
 }
 
 TEST_CASE("A driver pipeline cache flush that failed to write waits out the interval, as on nx2",
@@ -404,4 +582,32 @@ TEST_CASE("A precompiled store is mostly not for the device when most records ar
     // Half is not most.
     CHECK_FALSE(Vulkan::MostRecordsNotForDevice(50, 100));
     CHECK(Vulkan::MostRecordsNotForDevice(51, 100));
+}
+
+TEST_CASE("A driver pipeline cache file written whole holds its header then its data",
+          "[video_core][vulkan_pipeline_cache]") {
+    const std::string data(100, 'd');
+    LimitedBuffer buffer{TestHeader + data.size()};
+    std::ostream out{&buffer};
+    int progress = 0;
+    Vulkan::WritePipelineCacheFile(out, TestMagic, 7, data, [&] { ++progress; });
+    REQUIRE(buffer.taken.size() == TestHeader + data.size());
+    CHECK(buffer.taken.compare(0, TestMagic.size(), TestMagic.data(), TestMagic.size()) == 0);
+    std::uint32_t version = 0;
+    std::memcpy(&version, buffer.taken.data() + TestMagic.size(), sizeof(version));
+    CHECK(version == 7);
+    CHECK(buffer.taken.compare(TestHeader, data.size(), data) == 0);
+    CHECK(progress == 2);
+}
+
+TEST_CASE("A driver pipeline cache file cut short on its last piece fails the write",
+          "[video_core][vulkan_pipeline_cache]") {
+    // The disk fills one byte before the end: the stream takes part of the last piece, which sets
+    // badbit alone, with nothing left buffered for close() to fail on.
+    const std::string data(100, 'd');
+    LimitedBuffer buffer{TestHeader + data.size() - 1};
+    std::ostream out{&buffer};
+    CHECK_THROWS_AS(Vulkan::WritePipelineCacheFile(out, TestMagic, 7, data, [] {}),
+                    std::ios_base::failure);
+    CHECK(buffer.taken.size() == TestHeader + data.size() - 1);
 }

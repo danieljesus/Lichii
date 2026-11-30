@@ -6,7 +6,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <ios>
 #include <memory>
+#include <new>
+#include <ostream>
+#include <span>
 #include <utility>
 
 #include "common/logging.h"
@@ -47,6 +52,13 @@ struct PipelineCacheData {
     }
 };
 
+/// Allocates the buffer a read of the driver pipeline cache goes into.
+struct PipelineCacheBuffer {
+    [[nodiscard]] std::unique_ptr<char[]> operator()(size_t size) const {
+        return std::make_unique<char[]>(size);
+    }
+};
+
 /// Reads a driver pipeline cache through `read` (vkGetPipelineCacheData). Pipelines may build into
 /// it between the size query and the read; the size is then stale and the read returns
 /// VK_INCOMPLETE. A conforming driver gives back a smaller valid cache then, which is taken at
@@ -57,9 +69,11 @@ struct PipelineCacheData {
 /// pipeline built, a read into 4607 returned 0). So the size is asked for again, and the cache
 /// read again, only after a read that got nothing usable, up to PipelineCacheReadAttempts reads.
 /// `progress` is called after each read: a read serializes the whole cache, gigabytes for a large
-/// one, and a shutdown waits on it. One buffer is held at a time.
-template <typename Read, typename Progress>
-PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress) {
+/// one, and a shutdown waits on it. One buffer is held at a time, from `allocate`; one the host
+/// cannot allocate (bad_alloc, or no buffer) ends the read with VK_ERROR_OUT_OF_HOST_MEMORY and,
+/// in `size`, the bytes asked for.
+template <typename Read, typename Progress, typename Allocate = PipelineCacheBuffer>
+PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress, Allocate allocate = {}) {
     for (int attempt = 1; attempt <= PipelineCacheReadAttempts; ++attempt) {
         size_t size = 0;
         if (const VkResult result = read(&size, nullptr); result != VK_SUCCESS) {
@@ -70,7 +84,18 @@ PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress) {
             return {.size = size, .reads = attempt};
         }
         const size_t asked = size;
-        auto bytes = std::make_unique<char[]>(size);
+        // Gigabytes for a large cache, which the host may not have. Failed as a read that
+        // failed, so the file is kept: the exception would end the process instead, since the
+        // timed flush's worker thread and the other saves' callers have no handler for it.
+        std::unique_ptr<char[]> bytes;
+        try {
+            bytes = allocate(size);
+        } catch (const std::bad_alloc&) {
+            // Left without a buffer, as an allocator that returns none.
+        }
+        if (!bytes) {
+            return {.size = size, .result = VK_ERROR_OUT_OF_HOST_MEMORY, .reads = attempt};
+        }
         const VkResult result = read(&size, bytes.get());
         progress();
         // Never more than the buffer: a driver that reports more would have the write read past
@@ -89,6 +114,32 @@ PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress) {
                   asked, attempt, PipelineCacheReadAttempts, size);
     }
     return {.result = VK_INCOMPLETE, .reads = PipelineCacheReadAttempts};
+}
+
+/// The pieces a driver pipeline cache file is written in: a cache of tens of thousands of
+/// pipelines is gigabytes, and a shutdown waiting on the write is told it still moves.
+inline constexpr size_t PipelineCacheWriteChunk = size_t{64} << 20;
+
+/// Writes a driver pipeline cache file's contents to `out`: `magic`, `version`, then `data` in
+/// PipelineCacheWriteChunk pieces. `progress` is called after the header and after each piece. A
+/// write the stream takes only part of throws std::ios_base::failure. That sets badbit alone
+/// (libstdc++, libc++ and MSVC's STL), so both bits are armed: with failbit alone, a last piece
+/// that failed with nothing left buffered, the disk full, threw nothing, and the cut file was
+/// renamed over the cache. Nothing is written after the last piece here, so that write's own
+/// state is what throws (a later output call's sentry would set failbit on its own in libstdc++).
+template <typename Progress>
+void WritePipelineCacheFile(std::ostream& out, std::span<const char> magic, std::uint32_t version,
+                            std::span<const char> data, Progress&& progress) {
+    out.exceptions(std::ios_base::failbit | std::ios_base::badbit);
+    out.write(magic.data(), static_cast<std::streamsize>(magic.size()))
+        .write(reinterpret_cast<const char*>(&version), sizeof(version));
+    progress();
+    for (size_t offset = 0; offset < data.size(); offset += PipelineCacheWriteChunk) {
+        out.write(data.data() + offset,
+                  static_cast<std::streamsize>(
+                      (std::min)(PipelineCacheWriteChunk, data.size() - offset)));
+        progress();
+    }
 }
 
 /// What the timed flush of the driver pipeline cache is decided on. A default time point is
@@ -131,6 +182,29 @@ inline constexpr std::chrono::seconds PipelineCacheFlushRetryFloor{30};
     }
     return state.last_attempt == TimePoint{} ||
            now - state.last_attempt >= PipelineCacheFlushRetryFloor;
+}
+
+/// Whether a timed flush is still due when it starts, given `queued`, the state its check read
+/// (with the pipelines it counted: the count, or fewer on the retry path), and `current`, the
+/// state now. The save after the shader precache runs on the same serialization thread and can end
+/// ahead of it. If that save got nothing, it stamped the attempt: the flush is then checked again
+/// on the current state (with the interval from when it was queued), so it does not read the cache
+/// right after an attempt that got nothing. A save that was written stamps nothing (the flush
+/// timing is left as nx2 left it there), so the flush still runs behind it, as before this check.
+/// Otherwise the check made when it was queued holds. One that is no longer due is not run and
+/// changes nothing: the failed flag the save stored stays set, so the next pipeline built past the
+/// retry floor queues it again.
+[[nodiscard]] inline bool PipelineCacheFlushStillDue(const PipelineCacheFlushState& queued,
+                                                     PipelineCacheFlushState current,
+                                                     std::chrono::steady_clock::time_point now,
+                                                     std::chrono::seconds interval,
+                                                     size_t pipelines_needed) {
+    if (current.last_attempt == queued.last_attempt && current.last_saved == queued.last_saved) {
+        return true;
+    }
+    // The queueing path zeroed its count (and LoadFlushState has none): the ones it counted.
+    current.pipelines = queued.pipelines;
+    return PipelineCacheFlushDue(current, now, interval, pipelines_needed);
 }
 
 /// The timed flush's interval: a second per MiB of the cache last read, and no less than the

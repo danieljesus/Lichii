@@ -77,7 +77,6 @@
 #include "video_core/renderer_vulkan/vk_pipeline_binaries.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache_load.h"
-#include "video_core/renderer_vulkan/vk_pipeline_cache_data.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache_records.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache_report.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -3887,8 +3886,20 @@ void PipelineCache::QueueVulkanPipelineCacheFlush() {
         return;
     }
     pipelines_since_flush = 0;
-    last_flush_failed.store(false, std::memory_order_relaxed);
-    serialization_thread.QueueWork([this, now] {
+    // last_flush_failed is left as it is: the flush's own end overwrites it, flush_in_flight keeps
+    // a second one from being queued meanwhile, and a save that gets nothing while this one waits
+    // must find it set (PipelineCacheFlushStillDue then leaves the retry armed).
+    serialization_thread.QueueWork([this, now, queued = state, interval] {
+        // Work queued before it on this thread (the save after the shader precache) may have
+        // ended an attempt meanwhile: checked again, so the cache is not read right after an
+        // attempt that got nothing.
+        if (!PipelineCacheFlushStillDue(queued, LoadFlushState(), std::chrono::steady_clock::now(),
+                                        interval, VULKAN_CACHE_FLUSH_PIPELINES)) {
+            LOG_DEBUG(Render_Vulkan, "Timed pipeline cache flush skipped: the flush state changed "
+                                     "while it waited and it is no longer due");
+            flush_in_flight.store(false, std::memory_order_release);
+            return;
+        }
         const auto saved = SerializeVulkanPipelineCache(
             vulkan_pipeline_cache_filename, vulkan_pipeline_cache, CACHE_VERSION, "timed");
         if (saved.read) {
@@ -5643,37 +5654,44 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
     const auto record_ticket = pending_warm_record.TicketBeforeRead();
     PipelineCacheData data;
     if (pipeline_cache) {
-        // As #2725: a buffer the host cannot give ends the save, and the file is kept.
-        try {
-            data = ReadPipelineCacheData(
-                [&](size_t* size, void* out) { return pipeline_cache.Read(size, out); },
-                [] { Common::NoteShutdownProgress(); });
-        } catch (const std::bad_alloc&) {
-            return {.outcome = PipelineCacheSaveOutcome::Failed};
-        }
+        data = ReadPipelineCacheData(
+            [&](size_t* size, void* out) { return pipeline_cache.Read(size, out); },
+            [] { Common::NoteShutdownProgress(); });
         if (!data.Usable()) {
-            const std::string path = Common::FS::PathToUTF8String(filename);
-            if (data.result == VK_SUCCESS) {
-                // Less than a header holds no cache; it would replace a good file with an empty
-                // one.
-                LOG_WARNING(Render_Vulkan,
-                            "Vulkan driver pipeline cache not saved: the driver gave {} bytes, "
-                            "less than a cache header; {} is kept as it was",
-                            data.size, path);
-            } else if (data.result == VK_INCOMPLETE) {
-                LOG_WARNING(Render_Vulkan,
-                            "Vulkan driver pipeline cache not saved: pipelines were built into it "
-                            "during each of its {} reads, and the driver returned nothing usable; "
-                            "{} is kept as it was",
-                            data.reads, path);
-            } else {
-                LOG_ERROR(Render_Vulkan,
-                          "Vulkan driver pipeline cache not saved: reading it failed ({}); {} is "
-                          "kept as it was",
-                          string_VkResult(data.result), path);
-                return {.outcome = PipelineCacheSaveOutcome::Failed};
+            const bool failed = data.result != VK_SUCCESS && data.result != VK_INCOMPLETE;
+            // The path is a string allocated here, as often as not right after an allocation
+            // failed, and the destructor saves through here too: a message that cannot be made
+            // is dropped, not thrown (as #2732 does for the runtime pipeline reports).
+            try {
+                const std::string path = Common::FS::PathToUTF8String(filename);
+                if (data.result == VK_SUCCESS) {
+                    // Less than a header holds no cache; it would replace a good file with an
+                    // empty one.
+                    LOG_WARNING(Render_Vulkan,
+                                "Vulkan driver pipeline cache not saved: the driver gave {} "
+                                "bytes, less than a cache header; {} is kept as it was",
+                                data.size, path);
+                } else if (data.result == VK_INCOMPLETE) {
+                    LOG_WARNING(Render_Vulkan,
+                                "Vulkan driver pipeline cache not saved: pipelines were built "
+                                "into it during each of its {} reads, and the driver returned "
+                                "nothing usable; {} is kept as it was",
+                                data.reads, path);
+                } else if (data.result == VK_ERROR_OUT_OF_HOST_MEMORY && data.size != 0) {
+                    LOG_ERROR(Render_Vulkan,
+                              "Vulkan driver pipeline cache not saved: its {} bytes could not "
+                              "be allocated; {} is kept as it was",
+                              data.size, path);
+                } else {
+                    LOG_ERROR(Render_Vulkan,
+                              "Vulkan driver pipeline cache not saved: reading it failed ({}); "
+                              "{} is kept as it was",
+                              string_VkResult(data.result), path);
+                }
+            } catch (const std::bad_alloc&) {
             }
-            return {.outcome = PipelineCacheSaveOutcome::NothingUsable};
+            return {.outcome = failed ? PipelineCacheSaveOutcome::Failed
+                                      : PipelineCacheSaveOutcome::NothingUsable};
         }
         if (data.Partial()) {
             LOG_INFO(Render_Vulkan,
@@ -5701,18 +5719,9 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
         std::filesystem::remove(temporary, remove_error);
     };
     try {
-        file.exceptions(std::ifstream::failbit);
-        file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
-            .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
-        Common::NoteShutdownProgress();
-        // In pieces: a cache of tens of thousands of pipelines is gigabytes, and a shutdown
-        // waiting on it is told the write still moves.
-        constexpr size_t Chunk = size_t{64} << 20;
-        for (size_t offset = 0; offset < cache_size; offset += Chunk) {
-            file.write(cache_data + offset,
-                       static_cast<std::streamsize>((std::min)(Chunk, cache_size - offset)));
-            Common::NoteShutdownProgress();
-        }
+        WritePipelineCacheFile(file, VULKAN_CACHE_MAGIC_NUMBER, cache_version,
+                               std::span<const char>{cache_data, cache_size},
+                               [] { Common::NoteShutdownProgress(); });
         file.close();
     } catch (const std::ios_base::failure& e) {
         // The cache stays as it was: only the file being written goes.

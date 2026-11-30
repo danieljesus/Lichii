@@ -572,8 +572,7 @@ private:
     vk::PipelineCache no_pipeline_cache;
     size_t pipelines_since_flush{};
     /// PipelineCacheFlushState (see AfterPipelineCacheSave); written by the serialization thread
-    /// and the loading thread, and last_flush_failed also cleared by the GPU thread when it queues
-    /// a flush
+    /// and the loading thread
     std::atomic<std::chrono::steady_clock::time_point> last_flush{};
     std::atomic<std::chrono::steady_clock::time_point> last_flush_attempt{};
     std::atomic_bool last_flush_failed{};

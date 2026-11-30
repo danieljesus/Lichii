@@ -1,35 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstddef>
 #include <iterator>
+#include <memory>
 #include <memory_resource>
+#include <new>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
-#include "video_core/renderer_vulkan/vk_pipeline_cache_data.h"
+#include "video_core/renderer_vulkan/pipeline_cache_data.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache_report.h"
 
+// #2725's cases, on the reader that replaced the one it guarded (ReadPipelineCacheData).
+
 TEST_CASE("Pipeline cache save handles a failed host allocation", "[video_core][vk_cache_data]") {
-    std::pmr::vector<char> bytes{std::pmr::null_memory_resource()};
-    size_t size = 0;
     unsigned reads = 0;
     const auto read = [&](size_t* read_size, void* data) {
         REQUIRE(data == nullptr);
         ++reads;
         *read_size = 64;
+        return VK_SUCCESS;
     };
+    const auto no_memory = [](size_t) -> std::unique_ptr<char[]> { throw std::bad_alloc{}; };
 
-    REQUIRE(Vulkan::TryReadVulkanPipelineCacheData(read, size, bytes) ==
-            VK_ERROR_OUT_OF_HOST_MEMORY);
-    REQUIRE(bytes.empty());
+    const auto data = Vulkan::ReadPipelineCacheData(read, [] {}, no_memory);
+    REQUIRE(data.result == VK_ERROR_OUT_OF_HOST_MEMORY);
+    REQUIRE_FALSE(static_cast<bool>(data.bytes));
+    REQUIRE(data.size == 64);
+    REQUIRE_FALSE(data.Usable());
     REQUIRE(reads == 1);
 }
 
 TEST_CASE("Pipeline cache save queries the size then reads the bytes",
           "[video_core][vk_cache_data]") {
-    std::vector<char> bytes;
-    size_t size = 0;
     unsigned reads = 0;
     const auto read = [&](size_t* read_size, void* data) {
         if (++reads == 1) {
@@ -40,13 +45,15 @@ TEST_CASE("Pipeline cache save queries the size then reads the bytes",
             REQUIRE(data != nullptr);
             static_cast<char*>(data)[0] = 'V';
         }
+        return VK_SUCCESS;
     };
 
-    REQUIRE(Vulkan::TryReadVulkanPipelineCacheData(read, size, bytes) == VK_SUCCESS);
+    const auto data = Vulkan::ReadPipelineCacheData(read, [] {});
+    REQUIRE(data.result == VK_SUCCESS);
     REQUIRE(reads == 2);
-    REQUIRE(size == 64);
-    REQUIRE(bytes.size() == 64);
-    REQUIRE(bytes.front() == 'V');
+    REQUIRE(data.size == 64);
+    REQUIRE(data.Whole());
+    REQUIRE(data.bytes[0] == 'V');
 }
 
 TEST_CASE("Runtime pipeline report formatting cannot lose the pipeline on allocation failure",
