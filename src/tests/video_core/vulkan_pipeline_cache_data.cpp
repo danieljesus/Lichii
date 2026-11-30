@@ -2,10 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
+#include <ios>
 #include <memory>
 #include <new>
+#include <ostream>
+#include <streambuf>
+#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -62,6 +68,36 @@ PipelineCacheData Read(FakeCache& cache, int* progress = nullptr) {
 std::vector<char> Bytes(const PipelineCacheData& data) {
     return {data.bytes.get(), data.bytes.get() + data.size};
 }
+
+// Takes `limit` bytes, then no more, as a full disk does. No buffer of its own, so each write
+// reaches it as it is made.
+class LimitedBuffer : public std::streambuf {
+public:
+    explicit LimitedBuffer(size_t limit_) : limit{limit_} {}
+
+    std::string taken;
+
+protected:
+    std::streamsize xsputn(const char* data, std::streamsize count) override {
+        const auto room = static_cast<std::streamsize>(limit - taken.size());
+        const std::streamsize n = (std::min)(count, room);
+        taken.append(data, static_cast<size_t>(n));
+        return n;
+    }
+    int_type overflow(int_type ch) override {
+        if (traits_type::eq_int_type(ch, traits_type::eof()) || taken.size() >= limit) {
+            return traits_type::eof();
+        }
+        taken.push_back(traits_type::to_char_type(ch));
+        return ch;
+    }
+
+private:
+    size_t limit;
+};
+
+constexpr std::array<char, 8> TestMagic{'m', 'a', 'g', 'i', 'c', '-', '-', '!'};
+constexpr size_t TestHeader = TestMagic.size() + sizeof(std::uint32_t);
 
 } // Anonymous namespace
 
@@ -482,4 +518,32 @@ TEST_CASE("A driver pipeline cache flush that failed to write waits the interval
     CHECK_FALSE(Vulkan::PipelineCacheFlushDue(state, queued + 60s, interval, 128));
     CHECK_FALSE(Vulkan::PipelineCacheFlushDue(state, queued + 599s, interval, 128));
     CHECK(Vulkan::PipelineCacheFlushDue(state, queued + 600s, interval, 128));
+}
+
+TEST_CASE("A driver pipeline cache file written whole holds its header then its data",
+          "[video_core][vulkan_pipeline_cache]") {
+    const std::string data(100, 'd');
+    LimitedBuffer buffer{TestHeader + data.size()};
+    std::ostream out{&buffer};
+    int progress = 0;
+    Vulkan::WritePipelineCacheFile(out, TestMagic, 7, data, [&] { ++progress; });
+    REQUIRE(buffer.taken.size() == TestHeader + data.size());
+    CHECK(buffer.taken.compare(0, TestMagic.size(), TestMagic.data(), TestMagic.size()) == 0);
+    std::uint32_t version = 0;
+    std::memcpy(&version, buffer.taken.data() + TestMagic.size(), sizeof(version));
+    CHECK(version == 7);
+    CHECK(buffer.taken.compare(TestHeader, data.size(), data) == 0);
+    CHECK(progress == 2);
+}
+
+TEST_CASE("A driver pipeline cache file cut short on its last piece fails the write",
+          "[video_core][vulkan_pipeline_cache]") {
+    // The disk fills one byte before the end: the stream takes part of the last piece, which sets
+    // badbit alone, with nothing left buffered for close() to fail on.
+    const std::string data(100, 'd');
+    LimitedBuffer buffer{TestHeader + data.size() - 1};
+    std::ostream out{&buffer};
+    CHECK_THROWS_AS(Vulkan::WritePipelineCacheFile(out, TestMagic, 7, data, [] {}),
+                    std::ios_base::failure);
+    CHECK(buffer.taken.size() == TestHeader + data.size() - 1);
 }

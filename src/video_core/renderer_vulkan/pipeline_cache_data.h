@@ -6,8 +6,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <ios>
 #include <memory>
 #include <new>
+#include <ostream>
+#include <span>
 #include <utility>
 
 #include "common/logging.h"
@@ -110,6 +114,32 @@ PipelineCacheData ReadPipelineCacheData(Read&& read, Progress&& progress, Alloca
                   asked, attempt, PipelineCacheReadAttempts, size);
     }
     return {.result = VK_INCOMPLETE, .reads = PipelineCacheReadAttempts};
+}
+
+/// The pieces a driver pipeline cache file is written in: a cache of tens of thousands of
+/// pipelines is gigabytes, and a shutdown waiting on the write is told it still moves.
+inline constexpr size_t PipelineCacheWriteChunk = size_t{64} << 20;
+
+/// Writes a driver pipeline cache file's contents to `out`: `magic`, `version`, then `data` in
+/// PipelineCacheWriteChunk pieces. `progress` is called after the header and after each piece. A
+/// write the stream takes only part of throws std::ios_base::failure. That sets badbit alone
+/// (libstdc++, libc++ and MSVC's STL), so both bits are armed: with failbit alone, a last piece
+/// that failed with nothing left buffered, the disk full, threw nothing, and the cut file was
+/// renamed over the cache. Nothing is written after the last piece here, so that write's own
+/// state is what throws (a later output call's sentry would set failbit on its own in libstdc++).
+template <typename Progress>
+void WritePipelineCacheFile(std::ostream& out, std::span<const char> magic, std::uint32_t version,
+                            std::span<const char> data, Progress&& progress) {
+    out.exceptions(std::ios_base::failbit | std::ios_base::badbit);
+    out.write(magic.data(), static_cast<std::streamsize>(magic.size()))
+        .write(reinterpret_cast<const char*>(&version), sizeof(version));
+    progress();
+    for (size_t offset = 0; offset < data.size(); offset += PipelineCacheWriteChunk) {
+        out.write(data.data() + offset,
+                  static_cast<std::streamsize>(
+                      (std::min)(PipelineCacheWriteChunk, data.size() - offset)));
+        progress();
+    }
 }
 
 /// What the timed flush of the driver pipeline cache is decided on. A default time point is

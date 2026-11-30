@@ -4042,22 +4042,9 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
         std::filesystem::remove(temporary, remove_error);
     };
     try {
-        // A write the file takes only part of sets badbit alone (libstdc++, libc++ and MSVC's
-        // STL): with failbit alone armed, a last chunk that fails with nothing left buffered,
-        // the disk full, threw nothing, close() succeeded, and the cut file was renamed over the
-        // cache.
-        file.exceptions(std::ofstream::failbit | std::ofstream::badbit);
-        file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
-            .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
-        Common::NoteShutdownProgress();
-        // In pieces: a cache of tens of thousands of pipelines is gigabytes, and a shutdown
-        // waiting on it is told the write still moves.
-        constexpr size_t Chunk = size_t{64} << 20;
-        for (size_t offset = 0; offset < cache_size; offset += Chunk) {
-            file.write(cache_data + offset,
-                       static_cast<std::streamsize>((std::min)(Chunk, cache_size - offset)));
-            Common::NoteShutdownProgress();
-        }
+        WritePipelineCacheFile(file, VULKAN_CACHE_MAGIC_NUMBER, cache_version,
+                               std::span<const char>{cache_data, cache_size},
+                               [] { Common::NoteShutdownProgress(); });
         file.close();
     } catch (const std::ios_base::failure& e) {
         // The cache stays as it was: only the file being written goes.
