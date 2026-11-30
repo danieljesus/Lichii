@@ -106,6 +106,12 @@ struct TestRuntime {
     bool HasNativeBgr() const {
         return false;
     }
+    // Reached by UpdateRenderTargets' paths (zelda's attachment-less cut, 5abfe980c3): a device
+    // without a render-area cost, as RADV and OpenGL, keeps a pass without attachments at the
+    // surface clip's size.
+    bool CutsAttachmentlessRenderArea() const noexcept {
+        return false;
+    }
     // Reached by UpdateRenderTargets' paths; TransitionImageLayout and CanUploadMSAA are the
     // pool's, above.
     /// Whether a copy's two images were both scaled or both not (CopyImage asserts the first
