@@ -3981,34 +3981,40 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
             [&](size_t* size, void* out) { return pipeline_cache.Read(size, out); },
             [] { Common::NoteShutdownProgress(); });
         if (!data.Usable()) {
-            const std::string path = Common::FS::PathToUTF8String(filename);
-            if (data.result == VK_SUCCESS) {
-                // Less than a header holds no cache; it would replace a good file with an empty
-                // one.
-                LOG_WARNING(Render_Vulkan,
-                            "Vulkan driver pipeline cache not saved: the driver gave {} bytes, "
-                            "less than a cache header; {} is kept as it was",
-                            data.size, path);
-            } else if (data.result == VK_INCOMPLETE) {
-                LOG_WARNING(Render_Vulkan,
-                            "Vulkan driver pipeline cache not saved: pipelines were built into it "
-                            "during each of its {} reads, and the driver returned nothing usable; "
-                            "{} is kept as it was",
-                            data.reads, path);
-            } else if (data.result == VK_ERROR_OUT_OF_HOST_MEMORY && data.size != 0) {
-                LOG_ERROR(Render_Vulkan,
-                          "Vulkan driver pipeline cache not saved: its {} bytes could not be "
-                          "allocated; {} is kept as it was",
-                          data.size, path);
-                return {.outcome = PipelineCacheSaveOutcome::Failed};
-            } else {
-                LOG_ERROR(Render_Vulkan,
-                          "Vulkan driver pipeline cache not saved: reading it failed ({}); {} is "
-                          "kept as it was",
-                          string_VkResult(data.result), path);
-                return {.outcome = PipelineCacheSaveOutcome::Failed};
+            const bool failed = data.result != VK_SUCCESS && data.result != VK_INCOMPLETE;
+            // The path is a string allocated here, as often as not right after an allocation
+            // failed, and the destructor saves through here too: a message that cannot be made
+            // is dropped, not thrown (as #2732 does for the runtime pipeline reports).
+            try {
+                const std::string path = Common::FS::PathToUTF8String(filename);
+                if (data.result == VK_SUCCESS) {
+                    // Less than a header holds no cache; it would replace a good file with an
+                    // empty one.
+                    LOG_WARNING(Render_Vulkan,
+                                "Vulkan driver pipeline cache not saved: the driver gave {} "
+                                "bytes, less than a cache header; {} is kept as it was",
+                                data.size, path);
+                } else if (data.result == VK_INCOMPLETE) {
+                    LOG_WARNING(Render_Vulkan,
+                                "Vulkan driver pipeline cache not saved: pipelines were built "
+                                "into it during each of its {} reads, and the driver returned "
+                                "nothing usable; {} is kept as it was",
+                                data.reads, path);
+                } else if (data.result == VK_ERROR_OUT_OF_HOST_MEMORY && data.size != 0) {
+                    LOG_ERROR(Render_Vulkan,
+                              "Vulkan driver pipeline cache not saved: its {} bytes could not "
+                              "be allocated; {} is kept as it was",
+                              data.size, path);
+                } else {
+                    LOG_ERROR(Render_Vulkan,
+                              "Vulkan driver pipeline cache not saved: reading it failed ({}); "
+                              "{} is kept as it was",
+                              string_VkResult(data.result), path);
+                }
+            } catch (const std::bad_alloc&) {
             }
-            return {.outcome = PipelineCacheSaveOutcome::NothingUsable};
+            return {.outcome = failed ? PipelineCacheSaveOutcome::Failed
+                                      : PipelineCacheSaveOutcome::NothingUsable};
         }
         if (data.Partial()) {
             LOG_INFO(Render_Vulkan,
