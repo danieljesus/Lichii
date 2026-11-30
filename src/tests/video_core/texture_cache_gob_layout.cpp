@@ -1328,6 +1328,8 @@ TEST_CASE("An alias that is not scaled for another reason is handled as before",
     CHECK(Access::Image(*f.cache, image_id).IsRescaled());
     CHECK(Access::Image(*f.cache, image_id).scale_downs == 0);
     CHECK(f.runtime.copies == 1);
+}
+
 TEST_CASE("A pooled image whose first use defines none of it is given zeros, any other only its "
           "layout",
           "[video_core][texture_cache][image_pool]") {

@@ -3575,7 +3575,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreatePrecompiledGraphicsPipeli
         auto pipeline = std::make_unique<GraphicsPipeline>(
             scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, pipeline_binaries.get(),
             &shader_notify, device, descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring,
-            BuildQueue(true), nullptr, render_pass_cache, graphics_key,
+            BuildQueue(true), fragment_library_workers.get(), nullptr, render_pass_cache,
+            graphics_key,
             std::array<std::vector<u32>, Maxwell::MaxShaderStage>{}, info_ptrs,
             std::move(build_kept), std::nullopt);
         pipeline->MarkPrecompiled();
@@ -3622,7 +3623,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreatePrecompiledGraphicsPipeli
     auto pipeline = std::make_unique<GraphicsPipeline>(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, pipeline_binaries.get(),
         &shader_notify, device, descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring,
-        BuildQueue(true, PrecompiledTranslationBytes), nullptr, render_pass_cache, graphics_key,
+        BuildQueue(true, PrecompiledTranslationBytes), fragment_library_workers.get(), nullptr,
+        render_pass_cache, graphics_key,
         std::array<std::vector<u32>, Maxwell::MaxShaderStage>{}, info_ptrs,
         std::move(emit_stages), std::nullopt);
     pipeline->MarkPrecompiled();
