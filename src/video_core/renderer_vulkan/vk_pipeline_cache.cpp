@@ -69,6 +69,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_binaries.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/renderer_vulkan/vk_pipeline_cache_data.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache_records.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_cache_v2.h"
@@ -4023,6 +4024,12 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
                   Common::FS::PathToUTF8String(temporary));
         return {.outcome = PipelineCacheSaveOutcome::Failed, .bytes = cache_size, .read = true};
     }
+    const auto discard_temporary = [&] {
+        file.exceptions(std::ios::goodbit);
+        file.close();
+        std::error_code remove_error;
+        std::filesystem::remove(temporary, remove_error);
+    };
     try {
         file.exceptions(std::ifstream::failbit);
         file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
@@ -4040,10 +4047,7 @@ PipelineCache::SavedVulkanCache PipelineCache::SerializeVulkanPipelineCache(
     } catch (const std::ios_base::failure& e) {
         // The cache stays as it was: only the file being written goes.
         LOG_ERROR(Common_Filesystem, "{}", e.what());
-        file.exceptions(std::ios::goodbit);
-        file.close();
-        std::error_code remove_error;
-        std::filesystem::remove(temporary, remove_error);
+        discard_temporary();
         return {.outcome = PipelineCacheSaveOutcome::Failed, .bytes = cache_size, .read = true};
     }
     std::error_code error;
