@@ -8534,6 +8534,21 @@ Por favor, use solo esta función para instalar actualizaciones y contenido desc
         <source>Building: %n shader(s)</source>
         <translation><numerusform>Construyendo: %n sombreador(es)</numerusform><numerusform>Construyendo: %n sombreador(es)</numerusform><numerusform>Construyendo: %n sombreador(es)</numerusform></translation>
     </message>
+    <message numerus="yes">
+        <location filename="../../src/lichii/main_window.cpp" line="6684"/>
+        <source>Building: %n shader(s), %1 left</source>
+        <translation><numerusform>Construyendo: %n sombreador(es), quedan %1</numerusform><numerusform>Construyendo: %n sombreador(es), quedan %1</numerusform><numerusform>Construyendo: %n sombreador(es), quedan %1</numerusform></translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6693"/>
+        <source>Preparing shaders: %1%</source>
+        <translation>Preparando sombreadores: %1%</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6726"/>
+        <source> + %1 generated</source>
+        <translation> + %1 generados</translation>
+    </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="4191"/>
         <source>Scale: %1x</source>
@@ -9194,6 +9209,16 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation>La generación de fotogramas está activada, pero no generó ningún fotograma en el último medio segundo. Se pausa mientras se prepara, durante un segundo después de un fotograma que tarde más de 100 ms y mientras los fotogramas llegan en ráfagas.%1</translation>
     </message>
     <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6892"/>
+        <source>Frame generation is running.%1%2</source>
+        <translation>La generación de fotogramas está funcionando.%1%2</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="6902"/>
+        <source>Frame generation is on but generated no frames in the last half second. It pauses while it warms up, for a second after a frame takes longer than 100 ms, and while frames arrive in bursts.%1%2</source>
+        <translation>La generación de fotogramas está activada, pero no generó ningún fotograma en el último medio segundo. Se pausa mientras se prepara, durante un segundo después de un fotograma que tarde más de 100 ms y mientras los fotogramas llegan en ráfagas.%1%2</translation>
+    </message>
+    <message>
         <location filename="../../src/lichii/main_window.cpp" line="5362"/>
         <source>Restart Lichii to apply the X11 backend.</source>
         <translation>Reinicie Lichii para aplicar el backend X11.</translation>
@@ -9221,6 +9246,11 @@ Would you like to bypass this and exit anyway?</source>
         <location filename="../../src/qt_common/config/shared_translation.h" line="38"/>
         <source>Optical Flow</source>
         <translation>Flujo óptico</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/config/shared_translation.h" line="91"/>
+        <source>Optical Flow (classic)</source>
+        <translation>Flujo óptico (clásico)</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.h" line="58"/>
