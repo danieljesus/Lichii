@@ -66,6 +66,14 @@ struct ChannelState;
 
 namespace VideoCommon {
 
+/// What TextureCacheRuntime::DefineRecycledContents did with a pooled image whose first use
+/// defines none of it.
+enum class RecycledFill : u8 {
+    Zeroed,      ///< Given zeros
+    HadContents, ///< Already initialized: it had contents of its own, nothing was done
+    Left,        ///< Only its layout: no clear for its format and no zeros could be given
+};
+
 using Tegra::Texture::TICEntry;
 using Tegra::Texture::TSCEntry;
 using VideoCore::Surface::PixelFormat;
@@ -930,6 +938,18 @@ private:
     u64 tc_stale_skips{};        ///< Uploads skipped (last 600 frames)
     u64 tc_stale_skip_bytes{};
     u64 tc_stale_gpu_written{};  ///< Stale but buffer-written pages: uploaded after all
+
+    /// Images from the image pool given zeros where their first use defined nothing (last 600
+    /// frames), by case: the stale-page skip, the host-memory backoff, the layered upload and the
+    /// single upload that could not allocate; and those left as they were (no clear for their
+    /// format, and no memory for zeros or no layout to put them in).
+    std::array<u64, 4> tc_recycled_defined{};
+    u64 tc_recycled_left{};
+    /// The four cases of tc_recycled_defined.
+    enum class RecycledCase : u8 { StaleSkip, MemoryBackoff, LayersNoMemory, UploadNoMemory };
+    /// A pooled image whose first use defines none of it is given zeros (see
+    /// TextureCacheRuntime::DefineRecycledContents), otherwise only its layout.
+    void LeaveWithoutContents(Image& image, bool recycled, RecycledCase what, bool may_allocate);
 
     /// The CPU address an image at gpu_addr is keyed by: its backing, or a fixed stand-in.
     [[nodiscard]] std::optional<DAddr> ImageCpuAddress(GPUVAddr gpu_addr, size_t size) const;

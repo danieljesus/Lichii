@@ -131,6 +131,10 @@ struct ImageBase {
     size_t address_space = 0;
 
     ImageFlagBits flags = ImageFlagBits::CpuModified;
+    /// The host image came from the image pool (EDEN_NX2_IMAGE_POOL) and still holds its previous
+    /// user's contents: cleared at the image's first definition (its first refresh, or the join's
+    /// clear or copies that write it whole). A refresh whose definition throws keeps it set.
+    bool recycled = false;
 
     GPUVAddr gpu_addr = 0;
     VAddr cpu_addr = 0;

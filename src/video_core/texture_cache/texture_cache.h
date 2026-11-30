@@ -1769,6 +1769,17 @@ void TextureCache<P>::TickFrame() {
                  "for buffer-written pages; {} MiB of pages marked stale",
                  tc_stale_skips, tc_stale_skip_bytes >> 20, tc_stale_gpu_written,
                  (stale_pages.Count() << StalePages::PAGE_BITS) >> 20);
+        if (tc_recycled_left != 0 ||
+            std::ranges::any_of(tc_recycled_defined, [](u64 count) { return count != 0; })) {
+            LOG_INFO(HW_GPU,
+                     "Texture cache last 600 frames: pooled images given zeros: {} stale-page "
+                     "skips, {} memory backoffs, {} layered uploads without memory, {} uploads "
+                     "without memory; {} left as they were",
+                     tc_recycled_defined[0], tc_recycled_defined[1], tc_recycled_defined[2],
+                     tc_recycled_defined[3], tc_recycled_left);
+        }
+        tc_recycled_defined = {};
+        tc_recycled_left = 0;
         tc_stale_skips = tc_stale_skip_bytes = tc_stale_gpu_written = 0;
         images_uploaded = uploaded_bytes = largest_upload = layer_uploads = 0;
         astc_opaque_images = astc_alpha_images = 0;
@@ -3659,13 +3670,49 @@ void TextureCache<P>::NoteHostOutOfMemory(std::string_view operation, const Imag
 }
 
 template <class P>
+void TextureCache<P>::LeaveWithoutContents(Image& image, bool recycled, RecycledCase what,
+                                           bool may_allocate) {
+    if constexpr (requires { runtime.DefineRecycledContents(image, may_allocate); }) {
+        if (recycled) {
+            RecycledFill fill{};
+            try {
+                fill = runtime.DefineRecycledContents(image, may_allocate);
+            } catch (...) {
+                // The refresh consumed the mark: given back, as bookkeeping. Nothing above catches
+                // this today, so it ends the process; were it caught, the next refresh that leaves
+                // the image without contents would give it zeros instead of only its layout.
+                image.recycled = true;
+                throw;
+            }
+            switch (fill) {
+            case RecycledFill::Zeroed:
+                ++tc_recycled_defined[static_cast<size_t>(what)];
+                break;
+            case RecycledFill::HadContents:
+                break;
+            case RecycledFill::Left:
+                ++tc_recycled_left;
+                break;
+            }
+            return;
+        }
+    }
+    runtime.TransitionImageLayout(image);
+}
+
+template <class P>
 void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     if (False(image.flags & ImageFlagBits::CpuModified)) {
         // Only upload modified images
         return;
     }
+    // From here on the image is defined, by an upload or by LeaveWithoutContents, so only its
+    // first refresh can see a pooled image's previous contents (LeaveWithoutContents gives the
+    // mark back if it throws).
+    const bool recycled = std::exchange(image.recycled, false);
     if (frame_tick < host_oom_retry_frame && image.guest_size_bytes >= 64_MiB) {
-        runtime.TransitionImageLayout(image);
+        // Sampled as it is until the retry frame uploads it.
+        LeaveWithoutContents(image, recycled, RecycledCase::MemoryBackoff, false);
         return;
     }
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::TextureUpload};
@@ -3711,7 +3758,8 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
                 }
                 ++tc_stale_skips;
                 tc_stale_skip_bytes += image.guest_size_bytes;
-                runtime.TransitionImageLayout(image);
+                // Nothing is uploaded, and it is sampled as it is.
+                LeaveWithoutContents(image, recycled, RecycledCase::StaleSkip, true);
                 return;
             }
         } else {
@@ -3748,7 +3796,8 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             image.load_tick = previous_load_tick;
             image.storage_written_levels = previous_storage_written_levels;
             NoteHostOutOfMemory("upload", image);
-            runtime.TransitionImageLayout(image);
+            // Sampled as it is until it is uploaded again.
+            LeaveWithoutContents(image, recycled, RecycledCase::LayersNoMemory, false);
         }
         runtime.InsertUploadMemoryBarrier();
         return;
@@ -3767,6 +3816,7 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
 
     if (image.info.num_samples > 1 && !runtime.CanUploadMSAA()) {
         LOG_WARNING(HW_GPU, "MSAA image uploads are not implemented");
+        // Not a pooled image's path: the pool is Vulkan's, whose runtime uploads MSAA.
         runtime.TransitionImageLayout(image);
         return;
     }
@@ -3782,6 +3832,7 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             image.info.resources.levels == 1 && image.info.resources.layers == 1 &&
             MapSizeBytes(image) >= gpu_unswizzle_maxsize &&
             False(image.flags & ImageFlagBits::GpuModified)) {
+            // Not covered for a pooled image: it shows its old contents until its slices land.
             QueueAsyncUnswizzle(image, image_id);
             return;
         }
@@ -3818,7 +3869,8 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             UntrackImage(image, image_id);
         }
         NoteHostOutOfMemory(whole_upload ? "upload" : "upload in chunks", image);
-        runtime.TransitionImageLayout(image);
+        // Sampled as it is until it is uploaded again (#1955: a recycled image gets zeros).
+        LeaveWithoutContents(image, recycled, RecycledCase::UploadNoMemory, false);
         return;
     }
     ++images_uploaded;
@@ -5182,9 +5234,16 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     }
     if (overwritten_by_clear()) {
         // Stays CpuModified: UpdateRenderTargets' PrepareImage drops the upload only when
-        // IsFullClear agrees the clear covers the whole image, and uploads it otherwise.
+        // IsFullClear agrees the clear covers the whole image, and uploads it otherwise. The
+        // clear writes it whole (ClearWritesWhole), so a pooled image is not marked as such any
+        // more. A whole clear that does not land after its invalidate (a view that failed to
+        // create, a clear with no layers or an empty rectangle) leaves the previous pixels, with
+        // or without the pool: not covered.
+        new_image.recycled = false;
         runtime.TransitionImageLayout(new_image);
     } else if (copied_whole) {
+        // The copies write it whole.
+        new_image.recycled = false;
         // What RefreshContents does, without the upload.
         new_image.flags &= ~ImageFlagBits::CpuModified;
         if (False(new_image.flags & ImageFlagBits::Tracked)) {

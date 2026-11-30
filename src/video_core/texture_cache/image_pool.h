@@ -8,7 +8,9 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <type_traits>
+#include <utility>
 
 #include "common/common_types.h"
 #include "common/logging.h"
@@ -47,6 +49,16 @@ struct ImagePool {
     /// Images that left the pool (expired, over the cap, trimmed) are destroyed a few at a time by
     /// the pool's later calls, outside its lock, instead of all at once where they left.
     static constexpr size_t DestroysPerCall = 2;
+    /// Images this large, on the host or in guest memory, are not kept. A pooled image whose first
+    /// use defines none of it is given zeros, and where that happens because host memory ran
+    /// short (the upload backoff, for images of 64 MiB or more in guest memory) a block-compressed
+    /// one could not get the staging for them.
+    static constexpr u64 MaxImageBytes = 64ULL << 20;
+    /// Whether an image of `guest_size` bytes in guest memory may be kept or taken: Put checks it
+    /// for the image given back, Vulkan's Image for the one about to take.
+    [[nodiscard]] static constexpr bool KeepsGuestSize(u64 guest_size) noexcept {
+        return guest_size < MaxImageBytes;
+    }
 
     explicit ImagePool(u64 fixed_cap_ = 0)
         : fixed_cap{fixed_cap_}, cap{fixed_cap_ != 0 ? fixed_cap_ : 256ULL << 20} {}
@@ -61,6 +73,8 @@ struct ImagePool {
     u64 cap;
     // Per window, for the log.
     u64 hits = 0, misses = 0, puts = 0, expired = 0, trimmed = 0, destroyed = 0, not_kept = 0;
+    /// Puts not kept for their size (MaxImageBytes or more), their bytes, and all bytes put.
+    u64 too_large = 0, too_large_bytes = 0, put_bytes = 0;
     Clock::time_point last_log = Clock::now();
 
     /// `mutex` held: the oldest entry leaves for `doomed`, or is destroyed at once if that cannot
@@ -117,11 +131,14 @@ struct ImagePool {
         const double s = std::chrono::duration<double>(now - last_log).count();
         LOG_INFO(Render_Vulkan,
                  "image pool {:.1f}s (per s): taken {:.1f}, made new {:.1f}, kept {:.1f}, expired "
-                 "{:.1f}, trimmed {}, destroyed {:.1f}, not kept for lack of memory {} | now {} "
-                 "images {} MiB, {} to destroy {} MiB",
+                 "{:.1f}, trimmed {}, destroyed {:.1f}, not kept for lack of memory {}, not kept "
+                 "for size (64 MiB or more) {} ({} of {} MiB put) | now {} images {} MiB, {} to "
+                 "destroy {} MiB",
                  s, hits / s, misses / s, puts / s, expired / s, trimmed, destroyed / s, not_kept,
-                 entries.size(), bytes >> 20, doomed.size(), doomed_bytes >> 20);
+                 too_large, too_large_bytes >> 20, put_bytes >> 20, entries.size(), bytes >> 20,
+                 doomed.size(), doomed_bytes >> 20);
         hits = misses = puts = expired = trimmed = destroyed = not_kept = 0;
+        too_large = too_large_bytes = put_bytes = 0;
         last_log = now;
     }
 
@@ -151,10 +168,16 @@ struct ImagePool {
 
     /// Keeps `image` (of `size` bytes) if it fits. Best effort: an image that is not kept (too
     /// large, or no memory for its entry) is destroyed, after the lock, as without the pool.
-    void Put(const Key& key, Image&& image, u64 size) noexcept {
+    void Put(const Key& key, Image&& image, u64 size, u64 guest_size = 0) noexcept {
         Entry entry{key, std::move(image), size, {}};
         {
             std::scoped_lock lock{mutex};
+            put_bytes += size;
+            if (size >= MaxImageBytes || !KeepsGuestSize(guest_size)) {
+                ++too_large;
+                too_large_bytes += size;
+                return;
+            }
             if (size == 0 || size > cap) {
                 return;
             }
@@ -213,5 +236,17 @@ struct ImagePool {
         }
     }
 };
+
+/// Makes `storage`'s pool from `args`, for a pool made once and kept: constructing one can
+/// allocate (std::deque does, even empty, with libstdc++), and if that fails `storage` stays empty
+/// and null is returned, so that the caller goes on without a pool. It does not throw.
+template <typename Pool, typename... Args>
+[[nodiscard]] Pool* TryMakePool(std::optional<Pool>& storage, Args&&... args) noexcept {
+    try {
+        return &storage.emplace(std::forward<Args>(args)...);
+    } catch (...) {
+        return nullptr;
+    }
+}
 
 } // namespace VideoCommon
