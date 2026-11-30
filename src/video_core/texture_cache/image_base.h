@@ -65,6 +65,9 @@ enum class ImageFlagBits : u32 {
     NonContiguous = 1 << 24,
     GuestReplacedContents = 1 << 25,
     CompactLayers = 1 << 26,
+    /// Temporary: reached by RefuseScaleGroup's walk, cleared before it returns. Separate from
+    /// CheckingRescalable, which a caller's ImageCanRescale walk may still hold.
+    RefusingScale = 1 << 27,
 };
 DECLARE_ENUM_FLAG_OPERATORS(ImageFlagBits)
 

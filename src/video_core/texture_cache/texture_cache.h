@@ -2263,17 +2263,13 @@ bool TextureCache<P>::RescaleRenderTargets() {
 
         if (can_rescale) {
             rescaled = any_rescaled || scale_rating >= 2;
-            const auto scale_up = [this](ImageId image_id) {
-                if (image_id != CORRUPT_ID) {
-                    Image& image = slot_images[image_id];
-                    ScaleUp(image);
-                }
-            };
             if (rescaled) {
-                for (size_t index = 0; index < NUM_RT; ++index) {
-                    scale_up(tmp_color_images[index]);
-                }
-                scale_up(tmp_depth_image);
+                std::array<ImageId, NUM_RT + 1> targets{};
+                std::ranges::copy(tmp_color_images, targets.begin());
+                targets[NUM_RT] = tmp_depth_image;
+                // Stops at the first refusal: the set goes back down below, so scaling the rest
+                // would only allocate copies to keep and not use.
+                ScaleUpTogether(targets);
                 scale_rating = 2;
                 // All or none: a target whose scaled copy could not be allocated stays unscaled
                 // (refused from then on), so the others go back down rather than sharing a
@@ -4518,27 +4514,50 @@ bool TextureCache<P>::ImageCanRescale(ImageBase& image) {
 }
 
 template <class P>
-void TextureCache<P>::RefuseScaleGroup(ImageBase& image) {
+void TextureCache<P>::RefuseScaleGroup(ImageBase& image) noexcept {
     // Every image of the group is refused, not only told to ask again: ImageCanRescale answers yes
     // for an image already scaled without walking its aliases, so a scaled member would keep
     // scaling its neighbours up while the refused one takes them down. Refused, each says no at
     // its first check, and the group comes down at its next sync or bind and stays down.
-    // Refusals are rare and alias groups small: a plain walk, each image once.
-    std::vector<ImageBase*> pending{&image};
-    std::vector<const ImageBase*> seen{&image};
-    while (!pending.empty()) {
-        ImageBase& current = *pending.back();
-        pending.pop_back();
-        current.scale_refused = true;
-        current.flags &= ~ImageFlagBits::IsRescalable;
-        for (const auto& alias : current.aliased_images) {
-            ImageBase& other = slot_images[alias.id];
-            if (std::ranges::find(seen, &other) == seen.end()) {
-                seen.push_back(&other);
-                pending.push_back(&other);
+    //
+    // It runs when a scaled copy could not be allocated, which includes the host being out of
+    // memory, so it allocates nothing. It also runs from ImageCanRescale's guard, for every new
+    // image whose scaled copy would be too large to back, which a title can do every frame. An
+    // image with no aliases is its own group, refused at once. Otherwise the images reached are
+    // marked with a flag, and the live images are scanned, marking the aliases of the marked
+    // ones, until a scan marks none: at least two scans of the cache.
+    //
+    // `image` must be a live element of slot_images: the scans reach only those. It is refused
+    // and its flag cleared directly as well, so a root the scans missed is not left flagged.
+    if (image.aliased_images.empty()) {
+        image.flags &= ~ImageFlagBits::IsRescalable;
+        image.scale_refused = true;
+        return;
+    }
+    image.flags |= ImageFlagBits::RefusingScale;
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const auto [image_id, candidate] : slot_images) {
+            if (False(candidate->flags & ImageFlagBits::RefusingScale)) {
+                continue;
+            }
+            for (const auto& alias : candidate->aliased_images) {
+                ImageBase& other = slot_images[alias.id];
+                if (False(other.flags & ImageFlagBits::RefusingScale)) {
+                    other.flags |= ImageFlagBits::RefusingScale;
+                    grew = true;
+                }
             }
         }
     }
+    for (const auto [image_id, candidate] : slot_images) {
+        if (True(candidate->flags & ImageFlagBits::RefusingScale)) {
+            candidate->flags &= ~(ImageFlagBits::RefusingScale | ImageFlagBits::IsRescalable);
+            candidate->scale_refused = true;
+        }
+    }
+    image.flags &= ~(ImageFlagBits::RefusingScale | ImageFlagBits::IsRescalable);
+    image.scale_refused = true;
 }
 
 template <class P>
@@ -4847,7 +4866,28 @@ void TextureCache<P>::TickAsyncUnswizzle() {
 }
 
 template <class P>
+bool TextureCache<P>::ScaleUpTogether(std::span<const ImageId> image_ids) {
+    for (const ImageId image_id : image_ids) {
+        if (image_id == CORRUPT_ID) {
+            continue;
+        }
+        Image& image = slot_images[image_id];
+        ScaleUp(image);
+        if (ScaleRefused(image)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+template <class P>
 bool TextureCache<P>::ScaleUp(Image& image) {
+    if (ScaleRefused(image)) {
+        // Refused (its own scaled copy could not be made, or its alias group's): no path makes a
+        // copy for it again. One refused while still scaled is let through, and it is scaled
+        // already.
+        return false;
+    }
     const bool has_copy = image.HasScaled();
     const bool was_refused = image.scale_refused;
     const bool rescaled = image.ScaleUp();
@@ -4856,7 +4896,21 @@ bool TextureCache<P>::ScaleUp(Image& image) {
     }
     if (!was_refused && image.scale_refused) {
         // Its scaled copy could not be allocated: its whole alias group stays at its own size.
+        // Logged only after the group is refused, so that a log line failing under host memory
+        // pressure finds the group consistent.
         RefuseScaleGroup(image);
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+            const auto& resolution = Settings::values.resolution_info;
+            const bool is_2d = image.info.type == ImageType::e2D;
+            LOG_WARNING(HW_GPU,
+                        "Could not allocate the {}x{} scaled copy of a {}x{} image (format {}; no "
+                        "memory, or too large to back): it and its alias group stay unscaled",
+                        resolution.ScaleUp(image.info.size.width),
+                        is_2d ? resolution.ScaleUp(image.info.size.height) : image.info.size.height,
+                        image.info.size.width, image.info.size.height,
+                        static_cast<u32>(image.info.format));
+        }
     }
     if (!rescaled) {
         return false;
@@ -6417,7 +6471,10 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
             // The image joins the refusal: it may have become an alias after it was made (an
             // alias added later is not refused), and its group would otherwise scale it up again.
             can_rescale = false;
-            RefuseScaleGroup(image);
+            // The wrapper's walk for the alias usually reached the image already.
+            if (!image.scale_refused) {
+                RefuseScaleGroup(image);
+            }
             ScaleDown(image);
         }
         CopyImage(image_id, aliased->id, aliased->copies);

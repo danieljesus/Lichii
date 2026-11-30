@@ -4774,15 +4774,8 @@ bool Image::ScaleUp(bool ignore) {
         scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
                                  runtime->ViewFormats(info.format), {}, false, false, true);
         if (!scaled_image) {
+            // The texture cache refuses the image's alias group, then logs it.
             scale_refused = true;
-            static std::atomic<u32> logged{};
-            if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
-                LOG_WARNING(Render_Vulkan,
-                            "Could not allocate the {}x{} scaled copy of a {}x{} image (format "
-                            "{}; no memory, or too large to back): it stays unscaled",
-                            scaled_width, scaled_height, info.size.width, info.size.height,
-                            static_cast<u32>(info.format));
-            }
             return false;
         }
         ignore = false;

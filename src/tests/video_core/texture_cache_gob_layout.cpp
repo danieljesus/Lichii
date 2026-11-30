@@ -193,6 +193,15 @@ struct TestImage : VideoCommon::ImageBase {
             scale_refused = true;
             return false;
         }
+        if (scale_budget != nullptr) {
+            // A device with `*scale_budget` units of memory left, the copy costing `scale_cost`:
+            // one that does not fit is refused; one that fits is allocated and kept.
+            if (scale_cost > *scale_budget) {
+                scale_refused = true;
+                return false;
+            }
+            *scale_budget -= scale_cost;
+        }
         if (scale_skipped) {
             // As a backend's for an image it cannot scale (OpenGL's compressed images, a format
             // Vulkan's scale helper cannot scale): not scaled, and not refused either.
@@ -216,6 +225,8 @@ struct TestImage : VideoCommon::ImageBase {
     }
     bool scale_fails{};
     bool scale_skipped{};
+    u32* scale_budget{};
+    u32 scale_cost{};
     u32 scale_attempts{};
     u32 scale_downs{};
     TestRuntime* runtime{};
@@ -452,6 +463,14 @@ struct TextureCacheTestAccess {
     template <class C>
     static bool ScaleUp(C& cache, ImageId id) {
         return cache.ScaleUp(cache.slot_images[id]);
+    }
+    template <class C>
+    static void RefuseScaleGroup(C& cache, ImageId id) {
+        cache.RefuseScaleGroup(cache.slot_images[id]);
+    }
+    template <class C>
+    static bool ScaleUpTogether(C& cache, std::span<const ImageId> ids) {
+        return cache.ScaleUpTogether(ids);
     }
     template <class C>
     static bool CanRescale(C& cache, ImageId id) {
@@ -911,6 +930,8 @@ TEST_CASE("Cached XC2 LUT layout is invalidated by a conflicting write",
 
 namespace {
 
+using VideoCommon::ImageId;
+
 /// Resolution scaling at 2x for the scope, as the settings set it.
 struct Scaled2x {
     Settings::ResolutionScalingInfo saved = Settings::values.resolution_info;
@@ -1107,6 +1128,120 @@ TEST_CASE("An image that becomes the alias of a refused one joins the refusal",
     CHECK(f.runtime.copies_mixed == 0);
 }
 
+TEST_CASE("A render target set stops scaling at the first refusal",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // RomainROCH's case: 5 units of memory left, three targets whose scaled copies cost 9, 3 and 2.
+    // The first does not fit and is refused, and the set goes back down. Scaling the other two
+    // anyway would allocate 5 units for copies nobody uses.
+    u32 budget = 5;
+    const std::array costs{9u, 3u, 2u};
+    std::array<ImageId, 3> targets{};
+    for (size_t i = 0; i < targets.size(); ++i) {
+        targets[i] =
+            Access::Insert(*f.cache, Rescaleable(), 0x100000 + i * 0x40000, 0x10000 + i * 0x40000);
+        auto& image = Access::Image(*f.cache, targets[i]);
+        image.scale_budget = &budget;
+        image.scale_cost = costs[i];
+    }
+    CHECK_FALSE(Access::ScaleUpTogether(*f.cache, targets));
+    CHECK(Access::Image(*f.cache, targets[0]).scale_refused);
+    CHECK(Access::Image(*f.cache, targets[1]).scale_attempts == 0);
+    CHECK(Access::Image(*f.cache, targets[2]).scale_attempts == 0);
+    CHECK_FALSE(Access::Image(*f.cache, targets[1]).HasScaled());
+    CHECK_FALSE(Access::Image(*f.cache, targets[2]).HasScaled());
+    CHECK(budget == 5);
+    // All fit: every one is scaled, as before.
+    u32 plenty = 100;
+    std::array<ImageId, 3> fitting{};
+    for (size_t i = 0; i < fitting.size(); ++i) {
+        fitting[i] =
+            Access::Insert(*f.cache, Rescaleable(), 0x400000 + i * 0x40000, 0x400000 + i * 0x40000);
+        auto& image = Access::Image(*f.cache, fitting[i]);
+        image.scale_budget = &plenty;
+        image.scale_cost = costs[i];
+    }
+    CHECK(Access::ScaleUpTogether(*f.cache, fitting));
+    for (const ImageId id : fitting) {
+        CHECK(Access::Image(*f.cache, id).IsRescaled());
+    }
+    CHECK(plenty == 100 - 9 - 3 - 2);
+}
+
+TEST_CASE("A target refused through its alias group in the same pass is not scaled up",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    // A's copy cannot be made; B, an alias of A, is the next target of the same set. A's refusal
+    // refuses B with it, and no path makes B a copy afterwards, the wrapper included.
+    const auto a = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto b = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    Access::AliasNewer(*f.cache, a, b);
+    Access::Image(*f.cache, a).scale_fails = true;
+    const std::array targets{a, b};
+    CHECK_FALSE(Access::ScaleUpTogether(*f.cache, targets));
+    CHECK(Access::Image(*f.cache, b).scale_refused);
+    CHECK(Access::Image(*f.cache, b).scale_attempts == 0);
+    CHECK_FALSE(Access::ScaleUp(*f.cache, b));
+    CHECK(Access::Image(*f.cache, b).scale_attempts == 0);
+    CHECK_FALSE(Access::Image(*f.cache, b).HasScaled());
+}
+
+TEST_CASE("A refusal reaches exactly the refused image's alias group and clears its walk flag",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    // RomainROCH's model on the fixture: five images, several alias graphs (a chain, a star, a
+    // cycle, two components, and one with an image refused beforehand on the path), every root.
+    // The walk allocates nothing (it runs when memory has just run out); what it reaches must be
+    // the root's connected component, and nothing outside it.
+    using Edge = std::pair<int, int>;
+    const std::array<std::vector<Edge>, 5> graphs{{
+        {{0, 1}, {1, 2}, {2, 3}, {3, 4}},
+        {{0, 1}, {0, 2}, {0, 3}, {0, 4}},
+        {{0, 1}, {1, 2}, {2, 0}, {3, 4}},
+        {{0, 1}, {2, 3}},
+        {{0, 1}, {1, 2}, {2, 3}, {3, 4}},
+    }};
+    for (size_t graph = 0; graph < graphs.size(); ++graph) {
+        for (int root = 0; root < 5; ++root) {
+            Fixture f;
+            std::array<ImageId, 5> images{};
+            for (int i = 0; i < 5; ++i) {
+                images[i] = Access::Insert(*f.cache, Rescaleable(), 0x100000 + i * 0x40000,
+                                           0x10000 + i * 0x40000);
+            }
+            for (const auto& [a, b] : graphs[graph]) {
+                Access::AliasNewer(*f.cache, images[a], images[b]);
+            }
+            // The last graph: image 2, on the chain's path, refused already.
+            if (graph == 4) {
+                Access::Image(*f.cache, images[2]).scale_refused = true;
+            }
+            // Reachability in the test itself.
+            std::array<bool, 5> reached{};
+            reached[root] = true;
+            for (bool grew = true; grew;) {
+                grew = false;
+                for (const auto& [a, b] : graphs[graph]) {
+                    if (reached[a] != reached[b]) {
+                        reached[a] = reached[b] = true;
+                        grew = true;
+                    }
+                }
+            }
+            Access::RefuseScaleGroup(*f.cache, images[root]);
+            INFO("graph " << graph << ", root " << root);
+            for (int i = 0; i < 5; ++i) {
+                const auto& image = Access::Image(*f.cache, images[i]);
+                const bool expected = reached[i] || (graph == 4 && i == 2);
+                CHECK(image.scale_refused == expected);
+                CHECK(False(image.flags & VideoCommon::ImageFlagBits::RefusingScale));
+            }
+        }
+    }
+}
+
 TEST_CASE("A scaled copy too large to back is refused before it is attempted, and asked once",
           "[video_core][texture_cache][rescale_fallback]") {
     const Scaled2x scaled;
@@ -1145,8 +1280,9 @@ TEST_CASE("A guard refusal clears the yes an alias cached while the image was be
     // B is refused with A's group, its cached yes notwithstanding.
     CHECK_FALSE(Access::CanRescale(*f.cache, b));
     CHECK(Access::Image(*f.cache, b).scale_refused);
-    // So syncing A from B does not scale B up to take it back down.
-    REQUIRE(Access::ScaleUp(*f.cache, b));
+    // So B is never given a scaled copy, and syncing A from B never scales B up to take it back
+    // down.
+    CHECK_FALSE(Access::ScaleUp(*f.cache, b));
     for (int frame = 0; frame < 3; ++frame) {
         Access::TouchAlias(*f.cache, a, b);
         Access::SynchronizeAliases(*f.cache, a);
@@ -1154,8 +1290,8 @@ TEST_CASE("A guard refusal clears the yes an alias cached while the image was be
             Access::ScaleUp(*f.cache, b);
         }
     }
-    CHECK(Access::Image(*f.cache, b).scale_downs == 1);
-    CHECK(Access::Image(*f.cache, b).scale_attempts == 1);
+    CHECK(Access::Image(*f.cache, b).scale_downs == 0);
+    CHECK(Access::Image(*f.cache, b).scale_attempts == 0);
     CHECK(f.runtime.copies_mixed == 0);
 }
 
@@ -1327,6 +1463,25 @@ TEST_CASE("A pooled image whose zeros failed to record keeps its mark if the thr
     CHECK_FALSE(image.recycled);
 }
 
+TEST_CASE("A refusal of an image without aliases refuses it alone and leaves no walk flag",
+          "[video_core][texture_cache][rescale_fallback]") {
+    const Scaled2x scaled;
+    Fixture f;
+    const auto lone = Access::Insert(*f.cache, Rescaleable(), 0x100000, 0x10000);
+    const auto other = Access::Insert(*f.cache, Rescaleable(), 0x104000, 0x14000);
+    Access::Image(*f.cache, lone).flags |= VideoCommon::ImageFlagBits::IsRescalable;
+    Access::Image(*f.cache, other).flags |= VideoCommon::ImageFlagBits::IsRescalable;
+    Access::RefuseScaleGroup(*f.cache, lone);
+    const auto& refused = Access::Image(*f.cache, lone);
+    CHECK(refused.scale_refused);
+    CHECK(False(refused.flags & VideoCommon::ImageFlagBits::IsRescalable));
+    CHECK(False(refused.flags & VideoCommon::ImageFlagBits::RefusingScale));
+    // Not an alias, so not refused with it.
+    const auto& untouched = Access::Image(*f.cache, other);
+    CHECK_FALSE(untouched.scale_refused);
+    CHECK(True(untouched.flags & VideoCommon::ImageFlagBits::IsRescalable));
+}
+
 TEST_CASE("A clear drops only the uploads of the bound targets it writes whole",
           "[video_core][texture_cache]") {
     Fixture f;
@@ -1395,6 +1550,8 @@ TEST_CASE("A clear drops only the uploads of the bound targets it writes whole",
               all_channels(0);
               regs.clear_surface.layer.Assign(1);
           }) == std::vector<GPUVAddr>{color0_addr, color1_addr, depth_addr});
+    // No image was copied (the runtime counts copies, for the rescale cases).
+    CHECK(f.runtime.copies == 0);
 }
 
 TEST_CASE("A clear refreshes a target bound at a slot it does not name and a 3D target",
@@ -1450,4 +1607,5 @@ TEST_CASE("A clear refreshes a target bound at a slot it does not name and a 3D 
     regs.rt[0].address_low = static_cast<u32>(volume_addr);
     regs.rt[1].address_low = 0;
     CHECK(clear(volume_bound, 0) == std::vector<GPUVAddr>{volume_addr});
+    CHECK(f.runtime.copies == 0);
 }

@@ -744,7 +744,11 @@ private:
     bool ImageCanRescale(ImageBase& image);
     /// Refuses `image` and every image reachable from it through aliases (scale_refused, and the
     /// yes ImageCanRescale cached cleared), so that the whole alias group stays at its own size.
-    void RefuseScaleGroup(ImageBase& image);
+    void RefuseScaleGroup(ImageBase& image) noexcept;
+    /// Scales up the images of a set that is to be scaled together (CORRUPT_ID entries are
+    /// skipped), in order, stopping at the first one refused: the caller then takes the set back
+    /// down, and the images after it are never given a scaled copy. False if one was refused.
+    bool ScaleUpTogether(std::span<const ImageId> image_ids);
     /// Whether ScaleUp left `image` unscaled because it refused it (its scaled copy could not be
     /// allocated or is too large to back). The paths that scale a set together take the set back
     /// down only then: an image a backend leaves unscaled for another reason (OpenGL's compressed
