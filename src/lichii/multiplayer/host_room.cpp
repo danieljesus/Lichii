@@ -83,6 +83,10 @@ HostRoomWindow::HostRoomWindow(QWidget* parent, QStandardItemModel* list,
     }
     ui->room_description->setText(
         QString::fromStdString(UISettings::values.multiplayer_room_description.GetValue()));
+
+    // host_room.ui's 607 px can be narrower than the translated contents: open at least at the
+    // size the layout needs.
+    resize(size().expandedTo(minimumSizeHint()));
 }
 
 HostRoomWindow::~HostRoomWindow() = default;

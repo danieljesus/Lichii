@@ -8401,62 +8401,62 @@ Vuelca las claves actuales de tu propia consola e instálalas con Herramientas &
         <translation>Crear sala</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="37"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="40"/>
         <source>Room Name</source>
         <translation>Nombre de la sala</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="51"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="54"/>
         <source>Preferred Game</source>
         <translation>Juego preferido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="68"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="77"/>
         <source>Max Players</source>
         <translation>Jugadores máx.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="105"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="117"/>
         <source>Username</source>
         <translation>Usuario</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="121"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="133"/>
         <source>(Leave blank for open game)</source>
         <translation>(Vacía: sala abierta)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="144"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="156"/>
         <source>Password</source>
         <translation>Contraseña</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="151"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="163"/>
         <source>Port</source>
         <translation>Puerto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="165"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="177"/>
         <source>Room Description</source>
         <translation>Descripción de la sala</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="179"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="191"/>
         <source>Load Previous Ban List</source>
         <translation>Cargar lista de vetos anteriores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="210"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="222"/>
         <source>Public</source>
         <translation>Pública</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="215"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="227"/>
         <source>Unlisted</source>
         <translation>Privada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="223"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="235"/>
         <source>Host Room</source>
         <translation>Crear sala</translation>
     </message>
@@ -8464,12 +8464,12 @@ Vuelca las claves actuales de tu propia consola e instálalas con Herramientas &
 <context>
     <name>HostRoomWindow</name>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.cpp" line="192"/>
+        <location filename="../../src/lichii/multiplayer/host_room.cpp" line="196"/>
         <source>Error</source>
         <translation>Error</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.cpp" line="193"/>
+        <location filename="../../src/lichii/multiplayer/host_room.cpp" line="197"/>
         <source>Failed to announce the room to the public lobby. In order to host a room publicly, you must have a valid Eden account configured in Emulation -&gt; Configure -&gt; Web. If you do not want to publish a room in the public lobby, then select Unlisted instead.
 Debug Message: </source>
         <translation>Se fallo anunciar la sala al vestíbulo público. En orden para Anfitrar el sala publicamente, se require que tienes una cuenta de Eden valida en Emulacion -&gt; Configura -&gt; Web. Si no quieres publicar una sala en el vestibulo publico, seleccione no listada en ves.
