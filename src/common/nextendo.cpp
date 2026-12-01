@@ -153,16 +153,24 @@ bool ScopeRejected(std::string_view error, std::string_view description) {
     return error != "access_denied" && (mentions_scope(error) || mentions_scope(description));
 }
 
-bool TokenScopeRejected(const httplib::Result& result) {
+// The refusal's error and description when the token exchange refused scopes, else nullopt.
+std::optional<std::string> TokenScopeRefusal(const httplib::Result& result) {
     if (!result || result->status == 200) {
-        return false;
+        return std::nullopt;
     }
     try {
         const auto json = nlohmann::json::parse(result->body);
-        return json.is_object() &&
-               ScopeRejected(StringField(json, "error"), StringField(json, "error_description"));
+        if (!json.is_object()) {
+            return std::nullopt;
+        }
+        const std::string error = StringField(json, "error");
+        const std::string description = StringField(json, "error_description");
+        if (!ScopeRejected(error, description)) {
+            return std::nullopt;
+        }
+        return fmt::format("{}: {}", error, description);
     } catch (...) {
-        return false;
+        return std::nullopt;
     }
 }
 
@@ -250,6 +258,36 @@ std::vector<std::string_view> ScopeWords(std::string_view scope) {
 bool HasScope(std::string_view granted, std::string_view scope) {
     const auto words = ScopeWords(granted);
     return std::ranges::find(words, scope) != words.end();
+}
+
+// What to ask for after nextendo.network refused some of requested: without the scopes the refusal
+// names (friends and presence go together), or with OnlineScopes only when it names none of them.
+// nullopt when nothing is left to leave out.
+std::optional<std::string> ScopesAfterRefusal(std::string_view requested,
+                                              std::string_view refusal) {
+    std::string text{refusal};
+    std::ranges::transform(text, text.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto named = [&text](std::string_view scope) {
+        return text.find(scope) != std::string::npos;
+    };
+    const bool social = named("friends") || named("presence");
+    std::vector<std::string_view> kept;
+    for (const auto scope : ScopeWords(requested)) {
+        const bool optional = !HasScope(OnlineScopes, scope);
+        const bool is_social = scope == "friends" || scope == "presence";
+        if (!optional || !(named(scope) || (is_social && social))) {
+            kept.push_back(scope);
+        }
+    }
+    if (kept.size() == ScopeWords(requested).size()) {
+        kept = ScopeWords(OnlineScopes);
+    }
+    std::string next = fmt::format("{}", fmt::join(kept, " "));
+    if (next == requested) {
+        return std::nullopt;
+    }
+    return next;
 }
 
 // Every request to nextendo.network goes through here, so they all share the per-minute budget.
@@ -1006,6 +1044,29 @@ std::optional<OnlineStatus> ParseOnlineStatus(std::string_view body) {
     }
 }
 
+namespace {
+
+// The authorize page answers a scope the app may not use with an error page (HTTP 400) that never
+// comes back to the callback. Asks it for Scopes, then for OnlineScopes, and returns the first it
+// doesn't refuse. A page that can't be reached or answers anything else doesn't count as a refusal.
+// nullopt when it refuses both.
+std::optional<std::string> AllowedScopes(ApiClient& api, std::string_view client_id, u16 port) {
+    for (const std::string_view scope : {Scopes, OnlineScopes}) {
+        const std::string url = BuildAuthorizeUrl(client_id, "preflight", "preflight", port, scope);
+        const auto result = api.Get(std::string_view{url}.substr(ApiBase.size()), {});
+        std::string body = result ? result->body : std::string{};
+        std::ranges::transform(body, body.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (!result || result->status != 400 || body.find("scope") == std::string::npos) {
+            return std::string{scope};
+        }
+        LOG_WARNING(Common, "nextendo.network doesn't let this app use the scopes {}", scope);
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 SignInResult SignIn(std::string_view client_id, const Common::UUID& profile,
                     const std::function<void(const std::string&)>& open_url, std::stop_token stop) {
     SignInResult out;
@@ -1099,9 +1160,18 @@ SignInResult SignIn(std::string_view client_id, const Common::UUID& profile,
     server->wait_until_ready();
 
     ApiClient api{15};
-    // When nextendo.network refuses the social scopes for the app, signs in once more without
-    // them, so online play works whether the app offers them or not.
-    std::string_view scope = Scopes;
+    auto scope = AllowedScopes(api, client_id, callback_port);
+    if (stop.stop_requested()) {
+        out.error = "Sign-in was cancelled.";
+        return out;
+    }
+    if (!scope) {
+        out.error = "nextendo.network doesn't let Lichii sign in: the app may not use the scopes "
+                    "online play needs.";
+        return out;
+    }
+    // When nextendo.network refuses scopes for the app, signs in again without them, so online
+    // play works whether the app offers them or not.
     std::optional<TokenResponse> token;
     while (!token) {
         const auto pkce = MakePkce();
@@ -1115,7 +1185,7 @@ SignInResult SignIn(std::string_view client_id, const Common::UUID& profile,
             std::scoped_lock lock{mutex};
             state = std::move(*next_state);
             callback.reset();
-            url = BuildAuthorizeUrl(client_id, state, pkce->challenge, callback_port, scope);
+            url = BuildAuthorizeUrl(client_id, state, pkce->challenge, callback_port, *scope);
         }
         open_url(url);
         std::optional<Callback> answer;
@@ -1129,15 +1199,18 @@ SignInResult SignIn(std::string_view client_id, const Common::UUID& profile,
             out.error = stop.stop_requested() ? "Sign-in was cancelled." : "Sign-in timed out.";
             return out;
         }
-        const bool can_fall_back = scope == Scopes;
         if (!answer->error.empty()) {
-            if (!answer->scope_rejected || !can_fall_back) {
+            auto next =
+                answer->scope_rejected ? ScopesAfterRefusal(*scope, answer->error) : std::nullopt;
+            if (!next) {
                 out.error = answer->error;
                 return out;
             }
-            LOG_WARNING(Common, "nextendo.network refused friends and presence for this app; "
-                                "signing in without them");
-            scope = OnlineScopes;
+            LOG_WARNING(Common,
+                        "nextendo.network refused scopes for this app ({}); signing in "
+                        "with {}",
+                        answer->error, *next);
+            scope = std::move(*next);
             continue;
         }
         const httplib::Params form{
@@ -1146,11 +1219,15 @@ SignInResult SignIn(std::string_view client_id, const Common::UUID& profile,
             {"code_verifier", pkce->verifier},
         };
         const auto result = api.Post(TokenPath, BaseHeaders(client_id), form);
-        if (can_fall_back && TokenScopeRejected(result)) {
-            LOG_WARNING(Common, "nextendo.network refused the sign-in's friends and presence "
-                                "scopes; signing in without them");
-            scope = OnlineScopes;
-            continue;
+        if (const auto refusal = TokenScopeRefusal(result)) {
+            if (auto next = ScopesAfterRefusal(*scope, *refusal)) {
+                LOG_WARNING(Common,
+                            "nextendo.network refused the sign-in's scopes ({}); signing "
+                            "in with {}",
+                            *refusal, *next);
+                scope = std::move(*next);
+                continue;
+            }
         }
         token = ReadReply(result, "sign-in", out.error);
         if (!token) {
@@ -1167,7 +1244,7 @@ SignInResult SignIn(std::string_view client_id, const Common::UUID& profile,
     ApplyTokens(account, *token);
     // RFC 6749 5.1: the reply leaves the scope out when it grants the one asked for.
     if (account.scope.empty()) {
-        account.scope = scope;
+        account.scope = *scope;
     }
     account.social_unavailable = !HasSocialScopes(account);
     if (account.nex_token.empty() &&
@@ -1352,6 +1429,10 @@ SignOutReason KeepSessionAlive(std::string_view client_id, const Common::UUID& p
 
 bool HasSocialScopes(const Account& account) {
     return HasScope(account.scope, "friends") && HasScope(account.scope, "presence");
+}
+
+bool HasGrantedScope(const Account& account, std::string_view scope) {
+    return HasScope(account.scope, scope);
 }
 
 std::optional<FriendList> ParseFriendList(std::string_view body) {
