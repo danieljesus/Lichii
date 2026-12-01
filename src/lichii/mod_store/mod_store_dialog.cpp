@@ -884,12 +884,17 @@ private:
                     {file, {}, Compatibility::Unknown,
                      file.name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive) &&
                          file.size_bytes <= MaxArchiveBytes});
-                const auto entry =
-                    tr("%1 · %2 · %3")
-                        .arg(file.name, locale().formattedDataSize(file.size_bytes),
-                             locale().toString(file.uploaded_at.date(), QLocale::ShortFormat));
-                release->addItem(entry);
-                release->setItemData(release->count() - 1, entry, Qt::ToolTipRole);
+                const auto size = locale().formattedDataSize(file.size_bytes);
+                const auto date = locale().toString(file.uploaded_at.date(), QLocale::ShortFormat);
+                // The combo box cuts its text on the right, so a long file name hid the date.
+                // Elide the name in the middle instead; the tooltip keeps the full text.
+                const auto metrics = release->fontMetrics();
+                const auto shown_name =
+                    metrics.elidedText(file.name, Qt::ElideMiddle, metrics.averageCharWidth() * 32);
+                release->addItem(tr("%1 · %2 · %3").arg(shown_name, size, date));
+                release->setItemData(release->count() - 1,
+                                     tr("%1 · %2 · %3").arg(file.name, size, date),
+                                     Qt::ToolTipRole);
                 if ((first_match < 0 || (!first_match_has_checksum && !file.sha256.isEmpty())) &&
                     CanInstall(offer_list.back())) {
                     first_match = release->count() - 1;
