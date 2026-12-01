@@ -176,6 +176,7 @@ add_executable(tests
     video_core/spirv_fragment_shuffle.cpp
     video_core/phi_identity_operand.cpp
     video_core/mesh_fallback.cpp
+    video_core/mesh_fallback_distribution.cpp
     video_core/mesh_vertex_input.cpp
     video_core/multi_range_refresh.cpp
     video_core/command_fetch_order.cpp
@@ -280,6 +281,7 @@ add_executable(tests
     common/sparse_large_vector.cpp
     common/unique_function.cpp
     common/zstd_compression.cpp
+    core/cert_store.cpp
     core/core_timing.cpp
     core/host_wait_margin.cpp
     core/local_redirect.cpp
@@ -352,6 +354,7 @@ add_executable(tests
     video_core/indirect_reset.cpp
     video_core/stale_pages.cpp
     input_common/calibration_configuration_job.cpp
+    input_common/udp_release.cpp
 )
 
 create_target_directory_groups(tests)
