@@ -39,6 +39,15 @@ class PipelineCache;
 class PipelineStatistics;
 class Scheduler;
 
+/// The stage create flags of a compute pipeline built from `info`: cooperative matrices need full
+/// subgroups.
+[[nodiscard]] inline VkPipelineShaderStageCreateFlags ComputeStageCreateFlags(
+    const Shader::Info& info) {
+    constexpr VkPipelineShaderStageCreateFlags FullSubgroups =
+        VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+    return info.uses_cooperative_matrix ? FullSubgroups : VkPipelineShaderStageCreateFlags{};
+}
+
 class ComputePipeline {
 public:
     /// `binary_key` is the pipeline's key for shader cache v2's driver layer, `binaries` (or null)
@@ -52,7 +61,8 @@ public:
                              VideoCore::ShaderNotify* shader_notify, const Shader::Info& info,
                              vk::ShaderModule spv_module, u64 shader_hash,
                              std::vector<u8> kept_spirv,
-                             std::function<vk::ShaderModule(std::vector<u8>&)> emit = {});
+                             std::function<vk::ShaderModule(std::vector<u8>&, Shader::Info&)>
+                                 emit = {});
 
     ~ComputePipeline();
 

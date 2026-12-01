@@ -417,6 +417,13 @@ struct Info {
     std::vector<std::vector<u32>> handle_programs;
     ImageDescriptors image_descriptors;
 
+    /// Sets the fields the SPIR-V backend writes while emitting (uses_cooperative_matrix) to
+    /// `emitted`'s, the info of the emission whose SPIR-V the pipeline uses. Leaves every other
+    /// field as it is.
+    void TakeEmissionResults(const Info& emitted) {
+        uses_cooperative_matrix = emitted.uses_cooperative_matrix;
+    }
+
     bool operator==(const Info&) const = default;
 };
 

@@ -213,7 +213,8 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
                                  VideoCore::ShaderNotify* shader_notify, const Shader::Info& info_,
                                  vk::ShaderModule spv_module_, u64 shader_hash_,
                                  std::vector<u8> kept_spirv_,
-                                 std::function<vk::ShaderModule(std::vector<u8>&)> emit)
+                                 std::function<vk::ShaderModule(std::vector<u8>&, Shader::Info&)>
+                                     emit)
     : device{device_},
       pipeline_cache(pipeline_cache_), binaries{binaries_}, binary_key{binary_key_},
       guest_descriptor_queue{guest_descriptor_queue_},
@@ -321,10 +322,7 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
                                  device.IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT)
                              ? &subgroup_size_ci
                              : nullptr,
-                .flags = info.uses_cooperative_matrix
-                             ? VkPipelineShaderStageCreateFlags{
-                                   VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT}
-                             : VkPipelineShaderStageCreateFlags{},
+                .flags = ComputeStageCreateFlags(info),
                 .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                 .module = *spv_module,
                 .pName = "main",
@@ -406,7 +404,9 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
                     }
                 };
                 try {
-                    spv_module = emit(kept_spirv);
+                    // The callback copies the emission's results into info (cooperative
+                    // matrices, which need full subgroups): this pipeline copied info before.
+                    spv_module = emit(kept_spirv, info);
                 } catch (const std::exception& exception) {
                     fail(exception.what());
                     return {};
