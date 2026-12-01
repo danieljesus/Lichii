@@ -403,14 +403,41 @@ if (ENABLE_QT_TRANSLATION)
 
     # Add the QRC file to package in all QM files
     qt_add_resources(LANGUAGES ${LANGUAGES_QRC})
+
+    # Qt's own texts (standard buttons, the macOS application menu, Qt's dialogs) come from Qt's
+    # qtbase_<language>.qm. The packages don't ship Qt's translations (windeployqt runs with
+    # --no-translations, macdeployqt doesn't copy them), so embed the ones for the languages above,
+    # from the Qt this builds with, under their own prefix so the language list doesn't see them.
+    # A Qt without its translations embeds none, and Qt's texts stay in English.
+    set(QT_LANGUAGES_QRC ${CMAKE_CURRENT_BINARY_DIR}/qt_languages.qrc)
+    file(WRITE ${QT_LANGUAGES_QRC} "<RCC><qresource prefix=\"qt_languages\">\n")
+    set(QT_LANGUAGES_EMBEDDED)
+    foreach (TS ${LANGUAGES_TS})
+        get_filename_component(LANGUAGE ${TS} NAME_WE)
+        string(REGEX REPLACE "_.*" "" LANGUAGE_BASE ${LANGUAGE})
+        foreach (CANDIDATE ${LANGUAGE} ${LANGUAGE_BASE})
+            set(QT_QM "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS}/qtbase_${CANDIDATE}.qm")
+            if (EXISTS ${QT_QM})
+                if (NOT CANDIDATE IN_LIST QT_LANGUAGES_EMBEDDED)
+                    list(APPEND QT_LANGUAGES_EMBEDDED ${CANDIDATE})
+                    file(APPEND ${QT_LANGUAGES_QRC} "<file alias=\"qtbase_${CANDIDATE}.qm\">${QT_QM}</file>\n")
+                endif()
+                break()
+            endif()
+        endforeach()
+    endforeach()
+    file(APPEND ${QT_LANGUAGES_QRC} "</qresource></RCC>")
+    qt_add_resources(QT_LANGUAGES ${QT_LANGUAGES_QRC})
 else()
     set(LANGUAGES)
+    set(QT_LANGUAGES)
 endif()
 
 target_sources(lichii
     PRIVATE
         ${ICONS}
         ${LANGUAGES}
+        ${QT_LANGUAGES}
         ${THEMES})
 
 # TODO(crueter): Move Assets.car/icon/icns handling to its own Module.

@@ -7519,6 +7519,14 @@ void MainWindow::LoadTranslation() {
 
     if (loaded) {
         qApp->installTranslator(&translator);
+        // Qt's own texts, from the qtbase_<language>.qm the build embeds for each translation it
+        // has: it tries es_ES, then es. Only with the app's translation, so the two never differ.
+        const QLocale locale =
+            language.empty() ? QLocale() : QLocale(QString::fromStdString(language));
+        if (qt_translator.load(locale, QStringLiteral("qtbase"), QStringLiteral("_"),
+                               QStringLiteral(":/qt_languages/"))) {
+            qApp->installTranslator(&qt_translator);
+        }
     } else if (!language.empty() && language != "en") {
         // A language this build has no translation for shows English, but the setting is kept
         // (the language list marks it as missing), so a build that has the translation shows it
@@ -7533,6 +7541,7 @@ void MainWindow::LoadTranslation() {
 void MainWindow::OnLanguageChanged(const QString& locale) {
     if (UISettings::values.language.GetValue() != std::string("en"))
         qApp->removeTranslator(&translator);
+    qApp->removeTranslator(&qt_translator);
 
     UISettings::values.language = locale.toStdString();
     LoadTranslation();

@@ -3,11 +3,14 @@
 
 #pragma once
 
+#include <QCoreApplication>
 #include <QDialog>
 
 class QListWidget;
 
 class ProfileAvatarDialog : public QDialog {
+    Q_DECLARE_TR_FUNCTIONS(ProfileAvatarDialog)
+
 public:
     explicit ProfileAvatarDialog(QWidget* parent);
     ~ProfileAvatarDialog();

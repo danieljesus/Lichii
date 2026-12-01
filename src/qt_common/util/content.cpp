@@ -18,11 +18,20 @@
 #include "qt_common/qt_common.h"
 
 #include <JlCompress.h>
+#include <QCoreApplication>
 #include <QFuture>
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
 
 namespace QtCommon::Content {
+
+namespace {
+// QtCommon::tr looks strings up in QWidget's context; lupdate files the tr() calls in this
+// file under "QtCommon::Content", so translate them there.
+QString tr(const char* text) {
+    return QCoreApplication::translate("QtCommon::Content", text);
+}
+} // namespace
 
 bool CheckGameFirmware(u64 program_id) {
     if (FirmwareManager::GameRequiresFirmware(program_id) &&

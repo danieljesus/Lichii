@@ -23,6 +23,7 @@
 #include "video_core/shader_cache_v2/cache.h"
 
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QStandardPaths>
 #include <QUrl>
@@ -39,6 +40,14 @@
 #endif
 
 namespace QtCommon::Game {
+
+namespace {
+// QtCommon::tr looks strings up in QWidget's context; lupdate files the tr() calls in this
+// file under "QtCommon::Game", so translate them there.
+QString tr(const char* text) {
+    return QCoreApplication::translate("QtCommon::Game", text);
+}
+} // namespace
 
 bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::string& comment,
                         const std::filesystem::path& icon_path,

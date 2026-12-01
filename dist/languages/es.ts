@@ -94,187 +94,6 @@ li.checked::marker { content: &quot;\2612&quot;; }
     </message>
 </context>
 <context>
-    <name>ArtworkDialog</name>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="40"/>
-        <source>Browse iiDB Artwork</source>
-        <translation>Buscar ilustraciones en iiDB</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="43"/>
-        <source>Game title:</source>
-        <translation>Título del juego:</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="50"/>
-        <source>Only the title you search is sent to iiDB, never your game files or ID.</source>
-        <translation>Solo se envía a iiDB el título que buscas, nunca tus archivos de juego ni su ID.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="52"/>
-        <source>Search</source>
-        <translation>Buscar</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="54"/>
-        <source>API Key…</source>
-        <translation>Clave de API…</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="62"/>
-        <source>iiDB match:</source>
-        <translation>Coincidencia en iiDB:</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="65"/>
-        <source>Choose a search result</source>
-        <translation>Elige un resultado de la búsqueda</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="76"/>
-        <source>iiSU Box Art</source>
-        <translation>Carátula de iiSU</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="77"/>
-        <source>Box Art</source>
-        <translation>Carátula</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="78"/>
-        <source>Icons</source>
-        <translation>Iconos</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="85"/>
-        <source>Artwork gallery</source>
-        <translation>Galería de ilustraciones</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="93"/>
-        <source>Some thumbnails could not load because iiDB asked Lichii to wait.</source>
-        <translation>Algunas miniaturas no se han podido cargar porque iiDB ha pedido a Lichii que espere.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="101"/>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="314"/>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="370"/>
-        <source>Load More</source>
-        <translation>Cargar más</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="103"/>
-        <source>Preview Selected</source>
-        <translation>Vista previa de la selección</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="117"/>
-        <source>Original artwork</source>
-        <translation>Ilustración original</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="117"/>
-        <source>Icon in Lichii</source>
-        <translation>Icono en Lichii</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="135"/>
-        <source>The original is shown in proportion. Lichii crops and scales it to a 256 × 256 icon, just like Upload Icon.</source>
-        <translation>El original se muestra a escala. Lichii lo recorta y lo escala a un icono de 256 × 256, igual que Subir icono.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="155"/>
-        <source>Cancel or a failed download or decode leaves the original artwork intact. Use Artwork stages the new icon; Apply or OK in Properties saves it.</source>
-        <translation>Cancelar, o una descarga o decodificación fallida, deja intacta la ilustración original. Usar ilustración prepara el icono nuevo; Aplicar o Aceptar en Propiedades lo guarda.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="161"/>
-        <source>Catalog data from &lt;a href=&quot;https://iidb.iisu.network&quot;&gt;iiDB&lt;/a&gt;, adapted from the &lt;a href=&quot;https://github.com/libretro/libretro-database&quot;&gt;Libretro Database&lt;/a&gt; and its upstream sources (No-Intro and Redump), &lt;a href=&quot;https://creativecommons.org/licenses/by-sa/4.0/&quot;&gt;CC BY-SA 4.0&lt;/a&gt;. &lt;a href=&quot;https://iisu.network/license&quot;&gt;Artwork and catalog licensing&lt;/a&gt;.</source>
-        <translation>Datos del catálogo de &lt;a href=&quot;https://iidb.iisu.network&quot;&gt;iiDB&lt;/a&gt;, adaptados de la &lt;a href=&quot;https://github.com/libretro/libretro-database&quot;&gt;Libretro Database&lt;/a&gt; y de sus fuentes originales (No-Intro y Redump), &lt;a href=&quot;https://creativecommons.org/licenses/by-sa/4.0/&quot;&gt;CC BY-SA 4.0&lt;/a&gt;. &lt;a href=&quot;https://iisu.network/license&quot;&gt;Licencias de las ilustraciones y del catálogo&lt;/a&gt;.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="173"/>
-        <source>Use Artwork</source>
-        <translation>Usar ilustración</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="263"/>
-        <source>Search for the game by title.</source>
-        <translation>Busca el juego por su título.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="270"/>
-        <source>Searching iiDB…</source>
-        <translation>Buscando en iiDB…</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="293"/>
-        <source>No matching games with artwork. Try another title.</source>
-        <translation>No hay juegos con ilustraciones que coincidan. Prueba con otro título.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="294"/>
-        <source>Choose the matching iiDB game to see its artwork.</source>
-        <translation>Elige el juego de iiDB que coincide para ver sus ilustraciones.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="328"/>
-        <source>Loading %1…</source>
-        <translation>Cargando %1…</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="336"/>
-        <source>Retry Gallery</source>
-        <translation>Reintentar la galería</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="362"/>
-        <source>Artwork %1</source>
-        <translation>Ilustración %1</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="374"/>
-        <source>iiDB repeated a gallery page. No more pages were loaded.</source>
-        <translation>iiDB ha repetido una página de la galería. No se han cargado más páginas.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="376"/>
-        <source>Showing up to %1 pages in this category.</source>
-        <translation>Se muestran hasta %1 páginas en esta categoría.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="378"/>
-        <source>No usable images in this category.</source>
-        <translation>No hay imágenes utilizables en esta categoría.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="379"/>
-        <source>No artwork in this category.</source>
-        <translation>No hay ilustraciones en esta categoría.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="381"/>
-        <source>Select an image to preview the original.</source>
-        <translation>Selecciona una imagen para ver el original.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="444"/>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="445"/>
-        <source>No preview</source>
-        <translation>Sin vista previa</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="459"/>
-        <source>Downloading original…</source>
-        <translation>Descargando el original…</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="475"/>
-        <source>Original: %1 × %2</source>
-        <translation>Original: %1 × %2</translation>
-    </message>
-</context>
-<context>
     <name>BugReportDialog</name>
     <message>
         <location filename="../../src/lichii/bug_report_dialog.cpp" line="19"/>
@@ -944,7 +763,7 @@ Esto vetará su nombre de usuario del foro y su dirección IP.</translation>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="77"/>
         <source>Multicore CPU Emulation</source>
-        <translation>Emulación de la CPU multinúcleo </translation>
+        <translation>Emulación de la CPU multinúcleo</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="78"/>
@@ -1014,7 +833,7 @@ Puede ayudar a reducir los tirones o parpadeos en las tasas de fotogramas bajas.
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="105"/>
         <source>Accuracy:</source>
-        <translation>Precisión: </translation>
+        <translation>Precisión:</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="106"/>
@@ -1071,7 +890,7 @@ Desactivando este opción obliga a que todos los accesos a la memoria utilicen e
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="130"/>
         <source>This option improves speed by reducing accuracy of fused-multiply-add instructions on CPUs without native FMA support.</source>
-        <translation>Esta opción mejora el rendimiento al reducir la precisión de las instrucciones fused-multiply-add en las CPU sin soporte nativo FMA.           </translation>
+        <translation>Esta opción mejora el rendimiento al reducir la precisión de las instrucciones fused-multiply-add en las CPU sin soporte nativo FMA.</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="133"/>
@@ -1301,7 +1120,7 @@ Desactivarlo solo está destinado para depuración.</translation>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="286"/>
         <source>Use asynchronous GPU emulation</source>
-        <translation> Usar emulación asíncrona de la GPU</translation>
+        <translation>Usar emulación asíncrona de la GPU</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="287"/>
@@ -3940,7 +3759,7 @@ Esperar detiene la GPU hasta que la canalización esté lista (no faltan efectos
     <message>
         <location filename="../../src/lichii/configuration/configure_debug.ui" line="380"/>
         <source>Dump Guest (Maxwell) Shaders</source>
-        <translation>Volcar sombreadores huesped (Maxwell)</translation>
+        <translation>Volcar sombreadores huésped (Maxwell)</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_debug.ui" line="387"/>
@@ -3985,7 +3804,7 @@ Esperar detiene la GPU hasta que la canalización esté lista (no faltan efectos
     <message>
         <location filename="../../src/lichii/configuration/configure_debug.ui" line="452"/>
         <source>Enable Shader Feedback</source>
-        <translation>Activar información de shaders</translation>
+        <translation>Activar información de sombreadores</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_debug.ui" line="459"/>
@@ -4075,7 +3894,7 @@ Esperar detiene la GPU hasta que la canalización esté lista (no faltan efectos
     <message>
         <location filename="../../src/lichii/configuration/configure_debug.ui" line="648"/>
         <source>Set debug knobs (bitmask)</source>
-        <translation> Establecer parámetros de depuración (bitmask)</translation>
+        <translation>Establecer parámetros de depuración (bitmask)</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_debug.ui" line="651"/>
@@ -6550,7 +6369,7 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
     <message>
         <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="371"/>
         <source>Ext. Graphics</source>
-        <translation>Extensiones Gráficas</translation>
+        <translation>Gráficos ext.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="372"/>
@@ -7078,7 +6897,7 @@ Once deleted, these can NOT be recovered. Are you 100% sure you want to delete t
     <message>
         <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="384"/>
         <source>Confirm Delete</source>
-        <translation> Confirmar eliminación</translation>
+        <translation>Confirmar eliminación</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="407"/>
@@ -8037,118 +7856,6 @@ Arrastre los puntos para cambiar de posición, o haga doble clic en las celdas d
     </message>
 </context>
 <context>
-    <name>ErrorManager</name>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="11"/>
-        <source>Username is not valid. Must be 4 to 20 alphanumeric characters.</source>
-        <translation>El nombre de usuario no es válido. Debe tener entre 4 y 20 caracteres alfanuméricos.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="13"/>
-        <source>Room name is not valid. Must be 4 to 20 alphanumeric characters.</source>
-        <translation>El nombre de la sala no es válido. Debe tener entre 4 y 20 caracteres alfanuméricos.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="15"/>
-        <source>Username is already in use or not valid. Please choose another.</source>
-        <translation>El nombre de usuario ya está en uso o no es válido. Por favor, selecciona otro.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="17"/>
-        <source>IP is not a valid IPv4 address.</source>
-        <translation>Esta IP no es una dirección IPv4 válida.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="19"/>
-        <source>Port must be a number between 0 to 65535.</source>
-        <translation>El puerto debe ser un numero entre 0 y 65535.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="20"/>
-        <source>You must choose a Preferred Game to host a room. If you do not have any games in your game list yet, add a game folder by clicking on the plus icon in the game list.</source>
-        <translation>Debe elegir un Juego preferente para alojar una sala. Si todavía no tiene ningún juego en la lista de juegos, agregue una carpeta de juegos haciendo clic en el icono de suma en la lista de juegos.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="24"/>
-        <source>Unable to find an internet connection. Check your internet settings.</source>
-        <translation>No se puedo encontrar ninguna conexión al internet. Revisa tu configuración de internet.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="26"/>
-        <source>Unable to connect to the host. Verify that the connection settings are correct. If you still cannot connect, contact the room host and verify that the host is properly configured with the external port forwarded.</source>
-        <translation>No se pudo conectar al anfitrión. Revisa que los configuraciones de conexión estan correctos. Si todavía no puedes conectarte, contacta con el anfitrión de la sala y verifica que el anfitrión tiene configurado correctamente el puerto externo direccionado.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="30"/>
-        <source>Unable to connect to the room because it is already full.</source>
-        <translation>No se pudo conectar a la sala porque esta llena.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="32"/>
-        <source>Creating a room failed. Please retry. Restarting Eden might be necessary.</source>
-        <translation>Error en crear una sala. Por favor reintentelo. Reiniciando Eden podría ser necesario.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="34"/>
-        <source>The host of the room has banned you. Speak with the host to unban you or try a different room.</source>
-        <translation>El anfitrión de la sala te ha prohibido. Habla con el anfitrión para remover el prohibición o intenta usar una sala diferente.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="37"/>
-        <source>Version mismatch! Please update to the latest version of Eden. If the problem persists, contact the room host and ask them to update the server.</source>
-        <translation>Incompatibilidad de versiones! Por favor intenta actualizar al version mas nuevo de Eden. Si la problema persiste, intenta contactar el anfitrión de la sala y pregunta si pueden actualizar el servidor.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="39"/>
-        <source>Incorrect password.</source>
-        <translation>Contraseña incorrecta</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="40"/>
-        <source>An unknown error occurred. If this error continues to occur, please open an issue</source>
-        <translation>Ha ocurrido un error desconocido. Si este error persiste, por favor abra una solicitud de fallos.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="43"/>
-        <source>Connection to room lost. Try to reconnect.</source>
-        <translation>El conexión a la sala se perdió. Intenta reconectarte.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="45"/>
-        <source>You have been kicked by the room host.</source>
-        <translation>Has sido expulsado por el anfitrión.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="47"/>
-        <source>IP address is already in use. Please choose another.</source>
-        <translation>La dirección IP ya se encuentra en uso. Por favor, seleccione otra.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="49"/>
-        <source>You do not have enough permission to perform this action.</source>
-        <translation>No tienes suficiente permisión para realizar esta acción.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="50"/>
-        <source>The user you are trying to kick/ban could not be found.
-They may have left the room.</source>
-        <translation>El usuario que estás intentando expulsar/prohibir no se pudo encontrar.
-Es posible que haya abandonado la sala.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="52"/>
-        <source>No valid network interface is selected.
-Please go to Configure -&gt; System -&gt; Network and make a selection.</source>
-        <translation>No se ha seleccionado ninguna interfaz de red válida.
-Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interfaz.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="63"/>
-        <source>Error</source>
-        <translation>Error</translation>
-    </message>
-</context>
-<context>
     <name>FlyHighDialog</name>
     <message>
         <location filename="../../src/lichii/configuration/flyhigh_dialog.cpp" line="18"/>
@@ -8304,7 +8011,7 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="804"/>
         <source>Open Transferable Pipeline Cache</source>
-        <translation>Abrir caché de canalización de shaders transferibles</translation>
+        <translation>Abrir la caché de canalizaciones transferible</translation>
     </message>
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="808"/>
@@ -8349,12 +8056,12 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="824"/>
         <source>Remove OpenGL Pipeline Cache</source>
-        <translation>Eliminar caché de canalización de OpenGL</translation>
+        <translation>Quitar la caché de canalizaciones de OpenGL</translation>
     </message>
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="825"/>
         <source>Remove Vulkan Pipeline Cache</source>
-        <translation>Eliminar caché de canalización de Vulkan</translation>
+        <translation>Quitar la caché de canalizaciones de Vulkan</translation>
     </message>
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="826"/>
@@ -8364,7 +8071,7 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="828"/>
         <source>Remove All Pipeline Caches</source>
-        <translation>Eliminar todas las cachés de canalización</translation>
+        <translation>Quitar todas las cachés de canalizaciones</translation>
     </message>
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="829"/>
@@ -8500,7 +8207,7 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="813"/>
         <source>Delete Shader Precache</source>
-        <translation>Eliminar la precompilación de sombreadores</translation>
+        <translation>Quitar la precompilación de sombreadores</translation>
     </message>
     <message>
         <location filename="../../src/lichii/game/game_list.cpp" line="841"/>
@@ -8611,7 +8318,7 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/qt_common/game_list/model.cpp" line="257"/>
         <source>File type</source>
-        <translation>Tipo de archivo</translation>
+        <translation>Tipo</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/game_list/model.cpp" line="258"/>
@@ -8621,7 +8328,7 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/qt_common/game_list/model.cpp" line="259"/>
         <source>Play time</source>
-        <translation>Tiempo de juego</translation>
+        <translation>Jugado</translation>
     </message>
 </context>
 <context>
@@ -8638,8 +8345,8 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
         <location filename="../../src/lichii/game/search_field.cpp" line="71"/>
         <source>%1 of %n result(s)</source>
         <translation>
-            <numerusform>%1 de %n resulto(s)</numerusform>
-            <numerusform>%1 de %n resultado(s)</numerusform>
+            <numerusform>%1 de %n resultado</numerusform>
+            <numerusform>%1 de %n resultados</numerusform>
         </translation>
     </message>
     <message>
@@ -9150,6 +8857,187 @@ o haga clic para buscarlo</translation>
         <location filename="../../src/lichii/game/iidb_client.cpp" line="201"/>
         <source>Wait for the current iiDB request to finish.</source>
         <translation>Espera a que termine la solicitud actual a iiDB.</translation>
+    </message>
+</context>
+<context>
+    <name>IiDB::ArtworkDialog</name>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="40"/>
+        <source>Browse iiDB Artwork</source>
+        <translation>Buscar ilustraciones en iiDB</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="43"/>
+        <source>Game title:</source>
+        <translation>Título del juego:</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="50"/>
+        <source>Only the title you search is sent to iiDB, never your game files or ID.</source>
+        <translation>Solo se envía a iiDB el título que buscas, nunca tus archivos de juego ni su ID.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="52"/>
+        <source>Search</source>
+        <translation>Buscar</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="54"/>
+        <source>API Key…</source>
+        <translation>Clave de API…</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="62"/>
+        <source>iiDB match:</source>
+        <translation>Coincidencia en iiDB:</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="65"/>
+        <source>Choose a search result</source>
+        <translation>Elige un resultado de la búsqueda</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="76"/>
+        <source>iiSU Box Art</source>
+        <translation>Carátula de iiSU</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="77"/>
+        <source>Box Art</source>
+        <translation>Carátula</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="78"/>
+        <source>Icons</source>
+        <translation>Iconos</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="85"/>
+        <source>Artwork gallery</source>
+        <translation>Galería de ilustraciones</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="93"/>
+        <source>Some thumbnails could not load because iiDB asked Lichii to wait.</source>
+        <translation>Algunas miniaturas no se han podido cargar porque iiDB ha pedido a Lichii que espere.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="101"/>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="314"/>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="370"/>
+        <source>Load More</source>
+        <translation>Cargar más</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="103"/>
+        <source>Preview Selected</source>
+        <translation>Vista previa de la selección</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="117"/>
+        <source>Original artwork</source>
+        <translation>Ilustración original</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="117"/>
+        <source>Icon in Lichii</source>
+        <translation>Icono en Lichii</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="135"/>
+        <source>The original is shown in proportion. Lichii crops and scales it to a 256 × 256 icon, just like Upload Icon.</source>
+        <translation>El original se muestra a escala. Lichii lo recorta y lo escala a un icono de 256 × 256, igual que Subir icono.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="155"/>
+        <source>Cancel or a failed download or decode leaves the original artwork intact. Use Artwork stages the new icon; Apply or OK in Properties saves it.</source>
+        <translation>Cancelar, o una descarga o decodificación fallida, deja intacta la ilustración original. Usar ilustración prepara el icono nuevo; Aplicar o Aceptar en Propiedades lo guarda.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="161"/>
+        <source>Catalog data from &lt;a href=&quot;https://iidb.iisu.network&quot;&gt;iiDB&lt;/a&gt;, adapted from the &lt;a href=&quot;https://github.com/libretro/libretro-database&quot;&gt;Libretro Database&lt;/a&gt; and its upstream sources (No-Intro and Redump), &lt;a href=&quot;https://creativecommons.org/licenses/by-sa/4.0/&quot;&gt;CC BY-SA 4.0&lt;/a&gt;. &lt;a href=&quot;https://iisu.network/license&quot;&gt;Artwork and catalog licensing&lt;/a&gt;.</source>
+        <translation>Datos del catálogo de &lt;a href=&quot;https://iidb.iisu.network&quot;&gt;iiDB&lt;/a&gt;, adaptados de la &lt;a href=&quot;https://github.com/libretro/libretro-database&quot;&gt;Libretro Database&lt;/a&gt; y de sus fuentes originales (No-Intro y Redump), &lt;a href=&quot;https://creativecommons.org/licenses/by-sa/4.0/&quot;&gt;CC BY-SA 4.0&lt;/a&gt;. &lt;a href=&quot;https://iisu.network/license&quot;&gt;Licencias de las ilustraciones y del catálogo&lt;/a&gt;.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="173"/>
+        <source>Use Artwork</source>
+        <translation>Usar ilustración</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="263"/>
+        <source>Search for the game by title.</source>
+        <translation>Busca el juego por su título.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="270"/>
+        <source>Searching iiDB…</source>
+        <translation>Buscando en iiDB…</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="293"/>
+        <source>No matching games with artwork. Try another title.</source>
+        <translation>No hay juegos con ilustraciones que coincidan. Prueba con otro título.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="294"/>
+        <source>Choose the matching iiDB game to see its artwork.</source>
+        <translation>Elige el juego de iiDB que coincide para ver sus ilustraciones.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="328"/>
+        <source>Loading %1…</source>
+        <translation>Cargando %1…</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="336"/>
+        <source>Retry Gallery</source>
+        <translation>Reintentar la galería</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="362"/>
+        <source>Artwork %1</source>
+        <translation>Ilustración %1</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="374"/>
+        <source>iiDB repeated a gallery page. No more pages were loaded.</source>
+        <translation>iiDB ha repetido una página de la galería. No se han cargado más páginas.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="376"/>
+        <source>Showing up to %1 pages in this category.</source>
+        <translation>Se muestran hasta %1 páginas en esta categoría.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="378"/>
+        <source>No usable images in this category.</source>
+        <translation>No hay imágenes utilizables en esta categoría.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="379"/>
+        <source>No artwork in this category.</source>
+        <translation>No hay ilustraciones en esta categoría.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="381"/>
+        <source>Select an image to preview the original.</source>
+        <translation>Selecciona una imagen para ver el original.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="444"/>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="445"/>
+        <source>No preview</source>
+        <translation>Sin vista previa</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="459"/>
+        <source>Downloading original…</source>
+        <translation>Descargando el original…</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="475"/>
+        <source>Original: %1 × %2</source>
+        <translation>Original: %1 × %2</translation>
     </message>
 </context>
 <context>
@@ -9810,7 +9698,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="565"/>
         <source>&amp;Application Menu</source>
-        <translation>&amp;Menú de la aplicación </translation>
+        <translation>&amp;Menú de la aplicación</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="570"/>
@@ -9916,7 +9804,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="401"/>
         <source>Standard (64x64)</source>
-        <translation>Estandar (64x64)</translation>
+        <translation>Estándar (64x64)</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="402"/>
@@ -10029,7 +9917,7 @@ Remove and sign out those sign-ins? Keep them if the profiles are in another NAN
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="1219"/>
         <source>The amount of shaders currently being built</source>
-        <translation>La cantidad de sombreadores que se están contruyendo actualmente</translation>
+        <translation>La cantidad de sombreadores que se están construyendo ahora</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="1222"/>
@@ -10256,17 +10144,17 @@ Esta configuración no es compatible, así que no abras incidencias ni pidas ayu
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3415"/>
         <source>Delete OpenGL Transferable Shader Cache?</source>
-        <translation>¿Desea eliminar el caché transferible de sombreadores de OpenGL?</translation>
+        <translation>¿Quitar la caché de sombreadores transferible de OpenGL?</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3417"/>
         <source>Delete Vulkan Transferable Shader Cache?</source>
-        <translation>¿Desea eliminar el caché transferible de sombreadores de Vulkan?</translation>
+        <translation>¿Quitar la caché de sombreadores transferible de Vulkan?</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3419"/>
         <source>Delete All Transferable Shader Caches?</source>
-        <translation>¿Desea eliminar todo el caché transferible de sombreadores?</translation>
+        <translation>¿Quitar todas las cachés de sombreadores transferibles?</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3421"/>
@@ -10457,9 +10345,9 @@ Por favor, use solo esta función para instalar actualizaciones y contenido desc
         <source>%n file(s) were newly installed
 </source>
         <translation>
-            <numerusform>%n archivo(s) se instalaron recientemente
+            <numerusform>%n archivo se ha instalado por primera vez
 </numerusform>
-            <numerusform>%n archivo(s) se instalaron recientemente
+            <numerusform>%n archivos se han instalado por primera vez
 </numerusform>
         </translation>
     </message>
@@ -10468,9 +10356,9 @@ Por favor, use solo esta función para instalar actualizaciones y contenido desc
         <source>%n file(s) were overwritten
 </source>
         <translation>
-            <numerusform>%n archivo(s) fueron sobreescritos
+            <numerusform>%n archivo se ha sobrescrito
 </numerusform>
-            <numerusform>%n archivo(s) fueron sobreescritos
+            <numerusform>%n archivos se han sobrescrito
 </numerusform>
         </translation>
     </message>
@@ -10479,9 +10367,9 @@ Por favor, use solo esta función para instalar actualizaciones y contenido desc
         <source>%n file(s) failed to install
 </source>
         <translation>
-            <numerusform>fallo al instalar %n archivo(s)
+            <numerusform>%n archivo no se ha podido instalar
 </numerusform>
-            <numerusform>fallo al instalar %n archivo(s)
+            <numerusform>%n archivos no se han podido instalar
 </numerusform>
         </translation>
     </message>
@@ -12595,36 +12483,148 @@ Mensaje de depuración: </translation>
 <context>
     <name>NetworkMessage</name>
     <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="68"/>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="71"/>
         <source>Game already running</source>
         <translation>El juego ya se está ejecutando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="69"/>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="72"/>
         <source>Joining a room when the game is already running is discouraged and can cause the room feature not to work correctly.
 Proceed anyway?</source>
-        <translation>No se recomienda unirse a una sala cuando el juego ya se está ejecutando porque puede provocar que la funcionalidad de la sala no funcione correctamente.
-¿Proceder de todos modos?</translation>
+        <translation>No se recomienda unirse a una sala con el juego ya en marcha, porque la sala puede no funcionar bien.
+¿Continuar de todos modos?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="75"/>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="78"/>
         <source>Leave Room</source>
         <translation>Salir de la sala</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="76"/>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="79"/>
         <source>You are about to close the room. Any network connections will be closed.</source>
-        <translation>Estás a punto de abandonar la sala. Las conexiones de red serán interrumpidas.</translation>
+        <translation>Vas a cerrar la sala. Se cerrarán todas las conexiones de red.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="81"/>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="84"/>
         <source>Disconnect</source>
         <translation>Desconectar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/message.cpp" line="82"/>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="85"/>
         <source>You are about to leave the room. Any network connections will be closed.</source>
-        <translation>Estás a punto de abandonar la sala. Las conexiones de red serán interrumpidas.</translation>
+        <translation>Vas a salir de la sala. Se cerrarán todas las conexiones de red.</translation>
+    </message>
+</context>
+<context>
+    <name>NetworkMessage::ErrorManager</name>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="12"/>
+        <source>Username is not valid. Must be 4 to 20 alphanumeric characters.</source>
+        <translation>El nombre de usuario no es válido. Debe tener entre 4 y 20 caracteres alfanuméricos.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="14"/>
+        <source>Room name is not valid. Must be 4 to 20 alphanumeric characters.</source>
+        <translation>El nombre de la sala no es válido. Debe tener entre 4 y 20 caracteres alfanuméricos.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="16"/>
+        <source>Username is already in use or not valid. Please choose another.</source>
+        <translation>El nombre de usuario ya está en uso o no es válido. Por favor, selecciona otro.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="18"/>
+        <source>IP is not a valid IPv4 address.</source>
+        <translation>Esta IP no es una dirección IPv4 válida.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="20"/>
+        <source>Port must be a number between 0 to 65535.</source>
+        <translation>El puerto debe ser un numero entre 0 y 65535.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="21"/>
+        <source>You must choose a Preferred Game to host a room. If you do not have any games in your game list yet, add a game folder by clicking on the plus icon in the game list.</source>
+        <translation>Debe elegir un Juego preferente para alojar una sala. Si todavía no tiene ningún juego en la lista de juegos, agregue una carpeta de juegos haciendo clic en el icono de suma en la lista de juegos.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="25"/>
+        <source>Unable to find an internet connection. Check your internet settings.</source>
+        <translation>No se puedo encontrar ninguna conexión al internet. Revisa tu configuración de internet.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="27"/>
+        <source>Unable to connect to the host. Verify that the connection settings are correct. If you still cannot connect, contact the room host and verify that the host is properly configured with the external port forwarded.</source>
+        <translation>No se pudo conectar al anfitrión. Revisa que los configuraciones de conexión estan correctos. Si todavía no puedes conectarte, contacta con el anfitrión de la sala y verifica que el anfitrión tiene configurado correctamente el puerto externo direccionado.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="31"/>
+        <source>Unable to connect to the room because it is already full.</source>
+        <translation>No se pudo conectar a la sala porque esta llena.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="33"/>
+        <source>Creating a room failed. Please retry. Restarting Eden might be necessary.</source>
+        <translation>Error en crear una sala. Por favor reintentelo. Reiniciando Eden podría ser necesario.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="35"/>
+        <source>The host of the room has banned you. Speak with the host to unban you or try a different room.</source>
+        <translation>El anfitrión de la sala te ha prohibido. Habla con el anfitrión para remover el prohibición o intenta usar una sala diferente.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="38"/>
+        <source>Version mismatch! Please update to the latest version of Eden. If the problem persists, contact the room host and ask them to update the server.</source>
+        <translation>Incompatibilidad de versiones! Por favor intenta actualizar al version mas nuevo de Eden. Si la problema persiste, intenta contactar el anfitrión de la sala y pregunta si pueden actualizar el servidor.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="40"/>
+        <source>Incorrect password.</source>
+        <translation>Contraseña incorrecta</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="41"/>
+        <source>An unknown error occurred. If this error continues to occur, please open an issue</source>
+        <translation>Ha ocurrido un error desconocido. Si este error persiste, por favor abra una solicitud de fallos.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="44"/>
+        <source>Connection to room lost. Try to reconnect.</source>
+        <translation>El conexión a la sala se perdió. Intenta reconectarte.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="46"/>
+        <source>You have been kicked by the room host.</source>
+        <translation>Has sido expulsado por el anfitrión.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="48"/>
+        <source>IP address is already in use. Please choose another.</source>
+        <translation>La dirección IP ya se encuentra en uso. Por favor, seleccione otra.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="50"/>
+        <source>You do not have enough permission to perform this action.</source>
+        <translation>No tienes suficiente permisión para realizar esta acción.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="51"/>
+        <source>The user you are trying to kick/ban could not be found.
+They may have left the room.</source>
+        <translation>El usuario que estás intentando expulsar/prohibir no se pudo encontrar.
+Es posible que haya abandonado la sala.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="53"/>
+        <source>No valid network interface is selected.
+Please go to Configure -&gt; System -&gt; Network and make a selection.</source>
+        <translation>No se ha seleccionado ninguna interfaz de red válida.
+Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interfaz.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/multiplayer/message.cpp" line="66"/>
+        <source>Error</source>
+        <translation>Error</translation>
     </message>
 </context>
 <context>
@@ -14383,298 +14383,296 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
 <context>
     <name>QtCommon::Content</name>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="31"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="40"/>
         <source>Game Requires Firmware</source>
         <translation>El juego requiere firmware</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="32"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="41"/>
         <source>This game may require firmware to function properly, and you don&apos;t have any installed. Please install firmware before launching, or press &quot;OK&quot; to launch anyways.</source>
-        <translation>Es posible que este juego necesite firmware para funcionar correctamente y no tiene ninguno instalado. Instale el firmware antes de iniciarlo o pulse &quot;Aceptar&quot; para iniciarlo de todas formas.</translation>
+        <translation>Puede que este juego necesite el firmware para funcionar bien, y no tienes ninguno instalado. Instala el firmware antes de iniciarlo, o pulsa «Aceptar» para iniciarlo igualmente.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="45"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="54"/>
         <source>Installing Firmware...</source>
         <translation>Instalando firmware...</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="45"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="208"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="264"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="383"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="446"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="54"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="217"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="273"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="392"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="455"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="57"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="66"/>
         <source>Firmware Install Failed</source>
-        <translation>Instalación de Firmware Fallida.</translation>
+        <translation>No se ha podido instalar el firmware</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="58"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="67"/>
         <source>Firmware Install Succeeded</source>
-        <translation>Firmware instalado exitosamente.</translation>
+        <translation>Firmware instalado</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="166"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="175"/>
         <source>Firmware integrity verification failed!</source>
-        <translation>¡Error en la verificación de integridad del firmware!</translation>
+        <translation>¡Ha fallado la verificación de integridad del firmware!</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="167"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="289"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="176"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="298"/>
         <source>Verification failed for the following files:
 
 %1</source>
-        <translation>La verificación falló en los siguientes archivos:
+        <translation>Ha fallado la verificación de estos archivos:
 
 %1</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="208"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="264"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="217"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="273"/>
         <source>Verifying integrity...</source>
-        <translation>Verificando integridad...</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="223"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="282"/>
-        <source>Integrity verification succeeded!</source>
-        <translation>¡La verificación de integridad ha sido un éxito!</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="224"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="283"/>
-        <source>The operation completed successfully.</source>
-        <translation>La operación se completó con éxito.</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="227"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="288"/>
-        <source>Integrity verification failed!</source>
-        <translation>¡Verificación de integridad se fallo!</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="228"/>
-        <source>File contents may be corrupt or missing.</source>
-        <translation>Los contenidos del archivo pueden estar corruptos.</translation>
+        <translation>Verificando la integridad...</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/util/content.cpp" line="232"/>
-        <source>Integrity verification couldn&apos;t be performed</source>
-        <translation>No se pudo ejecutar la verificación de integridad</translation>
+        <location filename="../../src/qt_common/util/content.cpp" line="291"/>
+        <source>Integrity verification succeeded!</source>
+        <translation>¡La verificación de integridad ha salido bien!</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/util/content.cpp" line="233"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="292"/>
+        <source>The operation completed successfully.</source>
+        <translation>La operación se ha completado correctamente.</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/content.cpp" line="236"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="297"/>
+        <source>Integrity verification failed!</source>
+        <translation>¡Ha fallado la verificación de integridad!</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/content.cpp" line="237"/>
+        <source>File contents may be corrupt or missing.</source>
+        <translation>Puede que el contenido de los archivos esté dañado o falte.</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/content.cpp" line="241"/>
+        <source>Integrity verification couldn&apos;t be performed</source>
+        <translation>No se ha podido hacer la verificación de integridad</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/content.cpp" line="242"/>
         <source>Firmware installation cancelled, firmware may be in a bad state or corrupted. File contents could not be checked for validity.</source>
-        <translation>Instalacion de firmware cancellado , firmware podria estar en un mal estado o coruptos. contenidos de el archivo no pudieron ser verificados para validez.</translation>
+        <translation>Se ha cancelado la instalación del firmware; puede que el firmware haya quedado en mal estado o dañado. No se ha podido comprobar la validez del contenido de los archivos.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="240"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="249"/>
         <source>Select Dumped Keys Location</source>
-        <translation>Seleccionar ubicación de origen de los llaves volcados</translation>
+        <translation>Selecciona la ubicación de las llaves volcadas</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="253"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="262"/>
         <source>Decryption Keys install succeeded</source>
-        <translation>Instalación de llaves de descifra salo con exito</translation>
+        <translation>Se han instalado las llaves de desencriptación</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="256"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="265"/>
         <source>Decryption Keys install failed</source>
-        <translation>Instalacion de las llaves de descifra se fallo</translation>
+        <translation>No se han podido instalar las llaves de desencriptación</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="328"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="337"/>
         <source>Orphaned Profiles Detected!</source>
-        <translation>¡Se detectaron perfiles huérfanos!
-</translation>
+        <translation>¡Se han detectado perfiles huérfanos!</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="329"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="338"/>
         <source>UNEXPECTED BAD THINGS MAY HAPPEN IF YOU DON&apos;T READ THIS!&lt;br&gt;Eden has detected the following save directories with no attached profile:&lt;br&gt;%1&lt;br&gt;&lt;br&gt;The following profiles are valid:&lt;br&gt;%2&lt;br&gt;&lt;br&gt;Click &quot;OK&quot; to open your save folder and fix up your profiles.&lt;br&gt;Hint: copy the contents of the largest or last-modified folder elsewhere, delete all orphaned profiles, and move your copied contents to the good profile.&lt;br&gt;&lt;br&gt;Still confused? See the &lt;a href=&apos;https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/Orphaned.md&apos;&gt;help page&lt;/a&gt;.&lt;br&gt;</source>
-        <translation>¡PODRÍAN SUCEDER COSAS MALAS E INESPERADAS SI NO LEE ESTO!&lt;br&gt;Eden ha detectado que los siguientes directorios de guardado no tienen perfil asociado:&lt;br&gt;%1&lt;br&gt;&lt;br&gt;Los siguientes perfiles son válidos:&lt;br&gt;%2&lt;br&gt;&lt;br&gt;Haga clic en &quot;Aceptar&quot; para abrir la carpeta de guardado y arreglar sus perfiles.&lt;br&gt;Consejo: copie el contenido de la carpeta más grande o la última modificada en otro lugar, elimine todos los perfiles huérfanos y mueva el contenido copiado al perfil correcto.&lt;br&gt;&lt;br&gt;¿Aún tiene dudas? Consulte la &lt;a href=&apos;https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/Orphaned.md&apos;&gt;página de ayuda&lt;/a&gt;.&lt;br&gt;</translation>
+        <translation>¡PUEDEN PASAR COSAS MALAS E INESPERADAS SI NO LEES ESTO!&lt;br&gt;Eden ha detectado las siguientes carpetas de partidas guardadas sin ningún perfil asociado:&lt;br&gt;%1&lt;br&gt;&lt;br&gt;Estos perfiles son válidos:&lt;br&gt;%2&lt;br&gt;&lt;br&gt;Pulsa «Aceptar» para abrir tu carpeta de partidas guardadas y arreglar tus perfiles.&lt;br&gt;Consejo: copia en otro sitio el contenido de la carpeta más grande o de la modificada más recientemente, borra todos los perfiles huérfanos y mueve el contenido copiado al perfil correcto.&lt;br&gt;&lt;br&gt;¿Sigues con dudas? Consulta la &lt;a href=&apos;https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/Orphaned.md&apos;&gt;página de ayuda&lt;/a&gt;.&lt;br&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="348"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="357"/>
         <source>Really clear data?</source>
-        <translation>¿Realmente deseas borrar los datos?</translation>
+        <translation>¿Seguro que quieres borrar los datos?</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="348"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="357"/>
         <source>Important data may be lost!</source>
         <translation>¡Podrías perder información importante!</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="353"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="362"/>
         <source>Are you REALLY sure?</source>
         <translation>¿Estás REALMENTE seguro?</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="354"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="363"/>
         <source>Once deleted, your data will NOT come back!
 Only do this if you&apos;re 100% sure you want to delete this data.</source>
-        <translation>¡Una vez eliminados, tus datos no podrán recuperarse!
-Haz esto solo si estás 100% seguro de que deseas borrarlos.</translation>
+        <translation>¡Una vez borrados, tus datos NO se podrán recuperar!
+Hazlo solo si estás completamente seguro de que quieres borrarlos.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="361"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="370"/>
         <source>Clearing...</source>
-        <translation>Limpiando...</translation>
+        <translation>Borrando...</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="377"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="386"/>
         <source>Select Export Location</source>
-        <translation>Selecciona la Ubicación de Exportación.</translation>
+        <translation>Selecciona dónde exportar</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="377"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="386"/>
         <source>%1.zip</source>
         <translation>%1.zip</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="377"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="431"/>
-        <location filename="../../src/qt_common/util/content.cpp" line="527"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="386"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="440"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="536"/>
         <source>Zipped Archives (*.zip)</source>
         <translation>Archivos comprimidos (*.zip)</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="383"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="392"/>
         <source>Exporting data. This may take a while...</source>
         <translation>Exportando datos. Esto puede tardar un poco...</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="385"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="394"/>
         <source>Exporting</source>
         <translation>Exportando</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="406"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="415"/>
         <source>Exported Successfully</source>
-        <translation>Exportación Exitosa.</translation>
+        <translation>Exportación completada</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="406"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="415"/>
         <source>Data was exported successfully.</source>
-        <translation>Los datos se exportaron correctamente.</translation>
+        <translation>Los datos se han exportado correctamente.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="408"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="417"/>
         <source>Export Cancelled</source>
-        <translation>Exportación cancelada.</translation>
+        <translation>Exportación cancelada</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="408"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="417"/>
         <source>Export was cancelled by the user.</source>
-        <translation>La exportación fue cancelada por el usuario.</translation>
+        <translation>Has cancelado la exportación.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="411"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="420"/>
         <source>Export Failed</source>
-        <translation>Exportación Fallida</translation>
+        <translation>No se ha podido exportar</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="412"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="421"/>
         <source>Ensure you have write permissions on the targeted directory and try again.</source>
-        <translation>Asegúrate de tener permisos de escritura en el directorio seleccionado e inténtalo nuevamente.</translation>
+        <translation>Comprueba que tienes permiso de escritura en la carpeta elegida y vuelve a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="431"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="440"/>
         <source>Select Import Location</source>
-        <translation>Seleccionar ubicación de importación.</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="437"/>
-        <source>Import Warning</source>
-        <translation>Advertencia al importar datos</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="438"/>
-        <source>All previous data in this directory will be deleted. Are you sure you wish to proceed?</source>
-        <translation>Todos los datos anteriores en este directorio serán eliminados. ¿Estás seguro de que deseas continuar?</translation>
+        <translation>Selecciona desde dónde importar</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/util/content.cpp" line="446"/>
-        <source>Importing data. This may take a while...</source>
-        <translation>Importando datos. Esto puede tomar unos minutos...</translation>
+        <source>Import Warning</source>
+        <translation>Aviso de importación</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="448"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="447"/>
+        <source>All previous data in this directory will be deleted. Are you sure you wish to proceed?</source>
+        <translation>Se borrarán todos los datos que haya en esta carpeta. ¿Seguro que quieres continuar?</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/content.cpp" line="455"/>
+        <source>Importing data. This may take a while...</source>
+        <translation>Importando datos. Puede tardar un rato...</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/content.cpp" line="457"/>
         <source>Importing</source>
         <translation>Importando</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="481"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="490"/>
         <source>Imported Successfully</source>
-        <translation>Importación completada con éxito.
-</translation>
+        <translation>Importación completada</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="481"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="490"/>
         <source>Data was imported successfully.</source>
-        <translation>Los datos se importaron correctamente.</translation>
+        <translation>Los datos se han importado correctamente.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="483"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="492"/>
         <source>Import Cancelled</source>
-        <translation>La importación fue cancelada.</translation>
+        <translation>Importación cancelada</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="483"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="492"/>
         <source>Import was cancelled by the user.</source>
-        <translation>La importación fue cancelada por el usuario.</translation>
+        <translation>Has cancelado la importación.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="485"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="494"/>
         <source>Import Failed</source>
-        <translation>Importación Fallida.</translation>
+        <translation>No se ha podido importar</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="486"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="495"/>
         <source>Ensure you have read permissions on the targeted directory and try again.</source>
-        <translation>Asegúrate de tener permisos de lectura en el directorio seleccionado e inténtalo nuevamente.</translation>
+        <translation>Comprueba que tienes permiso de lectura en la carpeta elegida y vuelve a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="503"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="512"/>
         <source>Keys not installed</source>
-        <translation>Claves no instaladas</translation>
+        <translation>Llaves no instaladas</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="504"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="513"/>
         <source>Install decryption keys and restart Eden before attempting to install firmware.</source>
-        <translation>Instalar las claves de desencriptación y reiniciar Eden antes de intentar instalar el firmware.</translation>
+        <translation>Instala las llaves de desencriptación y reinicia Eden antes de instalar el firmware.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="516"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="525"/>
         <source>Select Dumped Firmware Source Location</source>
-        <translation>Seleccionar ubicación origen del firmware volcado</translation>
+        <translation>Selecciona la ubicación del firmware volcado</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="527"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="536"/>
         <source>Select Dumped Firmware ZIP</source>
-        <translation>Seleccionar el archivo ZIP del firmware volcado</translation>
+        <translation>Selecciona el ZIP del firmware volcado</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="544"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="553"/>
         <source>Firmware cleanup failed</source>
-        <translation>Fallo al limpiar firmware</translation>
+        <translation>No se ha podido limpiar el firmware</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/content.cpp" line="545"/>
+        <location filename="../../src/qt_common/util/content.cpp" line="554"/>
         <source>Failed to clean up extracted firmware cache.
 Check write permissions in the system temp directory and try again.
 OS reported error: %1</source>
-        <translation>Fallo al limpiar el caché del firmware extraído.
-Verifique los permisos de escritura en el directorio temporal del sistema e inténtalo de nuevo.
-Error reportado por el sistema operativo: %1</translation>
+        <translation>No se ha podido limpiar la caché del firmware extraído.
+Comprueba los permisos de escritura en la carpeta temporal del sistema y vuelve a intentarlo.
+Error del sistema operativo: %1</translation>
     </message>
 </context>
 <context>
     <name>QtCommon::FS</name>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="55"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="64"/>
         <source>
 
 Previous save data was kept at:%1</source>
@@ -14683,86 +14681,86 @@ Previous save data was kept at:%1</source>
 Los datos guardados anteriores se han conservado en:%1</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="58"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="67"/>
         <source>Failed to unlink Ryujinx save data</source>
         <translation>No se han podido desvincular los datos guardados de Ryujinx</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="59"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="68"/>
         <source>Could not update the save link:
 %1</source>
         <translation>No se ha podido actualizar el vínculo de la partida guardada:
 %1</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="64"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="73"/>
         <source>Linked Save Data</source>
-        <translation>Datos de guardado enlazados</translation>
+        <translation>Partidas guardadas vinculadas</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="65"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="74"/>
         <source>Save data has been linked.</source>
-        <translation>Los datos de guardado han sido enlazados.</translation>
+        <translation>Se han vinculado las partidas guardadas.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="65"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="74"/>
         <source>The saves are now separate copies.</source>
         <translation>Las partidas guardadas ahora son copias separadas.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="77"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="86"/>
         <source>Save is already linked</source>
         <translation>La partida guardada ya está vinculada</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="78"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="87"/>
         <source>One of these saves links to a different location. No saves were changed.</source>
         <translation>Una de estas partidas guardadas está vinculada a otra ubicación. No se ha cambiado ninguna partida guardada.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="96"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="105"/>
         <source>Could not find Ryujinx save data in the default or previously used location. Would you like to choose a Ryujinx data folder?</source>
         <translation>No se han encontrado datos guardados de Ryujinx en la ubicación predeterminada ni en la usada anteriormente. ¿Quieres elegir una carpeta de datos de Ryujinx?</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="102"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="111"/>
         <source>Ryujinx Data Folder</source>
         <translation>Carpeta de datos de Ryujinx</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="122"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="131"/>
         <source>No committed account or device save for title %1 is available in Ryujinx.</source>
         <translation>En Ryujinx no hay ninguna partida guardada confirmada de cuenta ni de dispositivo para el título %1.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="135"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="144"/>
         <source>Save %1 (device save)</source>
         <translation>Partida guardada %1 (guardado del dispositivo)</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="141"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="150"/>
         <source>Save %1 (last used Ryujinx profile: %2)</source>
         <translation>Partida guardada %1 (último perfil de Ryujinx usado: %2)</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="143"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="152"/>
         <source>Save %1 (Ryujinx profile: %2)</source>
         <translation>Partida guardada %1 (perfil de Ryujinx: %2)</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="148"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="157"/>
         <source>Choose a Ryujinx save</source>
         <translation>Elige una partida guardada de Ryujinx</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="149"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="158"/>
         <source>Select the Ryujinx save you want to link.</source>
         <translation>Selecciona la partida guardada de Ryujinx que quieres vincular.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="58"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="67"/>
         <source>Failed to link save data</source>
-        <translation>Fallo al enlazar datos de guardado</translation>
+        <translation>No se han podido vincular las partidas guardadas</translation>
     </message>
     <message>
         <source>Could not link directory:
@@ -14775,14 +14773,14 @@ A:
 	%2</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="82"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="91"/>
         <source>Already Linked</source>
         <translation>Ya está vinculado</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="83"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="92"/>
         <source>This title is already linked to Ryujinx. Would you like to unlink it?</source>
-        <translation>Este título ya está vinculado a Ryujinx. ¿Desea desvincularlo?</translation>
+        <translation>Este título ya está vinculado a Ryujinx. ¿Quieres desvincularlo?</translation>
     </message>
     <message>
         <source>Failed to unlink old directory</source>
@@ -14797,16 +14795,16 @@ A:
         <translation type="vanished">Fallo al copiar datos de guardado</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="64"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="73"/>
         <source>Unlink Successful</source>
-        <translation>Desvinculación exitosa</translation>
+        <translation>Desvinculado</translation>
     </message>
     <message>
         <source>Successfully unlinked Ryujinx save data. Save data has been kept intact.</source>
         <translation type="vanished">Éxito al desvincular los datos de guardado de Ryujinx. Los datos guardados se han mantenido intactos.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="95"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="104"/>
         <source>Could not find Ryujinx installation</source>
         <translation>No se encontró la instalación de Ryujinx</translation>
     </message>
@@ -14831,328 +14829,328 @@ Would you like to manually select a portable folder to use?</source>
         <translation type="vanished">El directorio indicado no contiene datos válidos de Ryujinx.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/fs.cpp" line="117"/>
-        <location filename="../../src/qt_common/util/fs.cpp" line="121"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="126"/>
+        <location filename="../../src/qt_common/util/fs.cpp" line="130"/>
         <source>Could not find Ryujinx save data</source>
-        <translation>No se pudieron encontrar los datos de guardado de Ryujinx</translation>
+        <translation>No se han encontrado los datos guardados de Ryujinx</translation>
     </message>
 </context>
 <context>
     <name>QtCommon::Game</name>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="203"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="212"/>
         <source>Error Removing Contents</source>
-        <translation>Error en removiendo contenidos</translation>
+        <translation>Error al quitar el contenido</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="205"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="214"/>
         <source>Error Removing Update</source>
-        <translation>Error en removiendo actualizacion</translation>
+        <translation>Error al quitar la actualización</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="207"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="216"/>
         <source>Error Removing DLC</source>
-        <translation>Error en removiendo DLC</translation>
+        <translation>Error al quitar el DLC</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="218"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="231"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="247"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="297"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="341"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="439"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="463"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="227"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="240"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="256"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="306"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="350"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="448"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="472"/>
         <source>Successfully Removed</source>
-        <translation>Se ha eliminado con éxito</translation>
+        <translation>Quitado correctamente</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="219"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="228"/>
         <source>Successfully removed the installed base game.</source>
-        <translation>El juego base se eliminó correctamente.</translation>
+        <translation>Se ha quitado el juego base instalado.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="224"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="233"/>
         <source>The base game is not installed in the NAND and cannot be removed.</source>
-        <translation>El juego base no está instalado en el NAND y no se puede eliminar.</translation>
+        <translation>El juego base no está instalado en la NAND y no se puede quitar.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="232"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="241"/>
         <source>Successfully removed the installed update.</source>
-        <translation>La actualización instalada se eliminó correctamente.</translation>
+        <translation>Se ha quitado la actualización instalada.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="235"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="244"/>
         <source>There is no update installed for this title.</source>
         <translation>No hay ninguna actualización instalada para este título.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="243"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="252"/>
         <source>There are no DLCs installed for this title.</source>
-        <translation>No hay ninguna DLC instalada para este título.</translation>
+        <translation>No hay ningún DLC instalado para este título.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="248"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="257"/>
         <source>Successfully removed %1 installed DLC.</source>
-        <translation>Se ha eliminado con éxito %1 DLC instalado.</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="292"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="300"/>
-        <source>Error Removing Transferable Shader Cache</source>
-        <translation>Error en removiendo la caché de shaders transferibles</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="293"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="335"/>
-        <source>A shader cache for this title does not exist.</source>
-        <translation>No existe caché de shaders para este título.</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="298"/>
-        <source>Successfully removed the transferable shader cache.</source>
-        <translation>El caché de shaders transferibles se ha eliminado con éxito.</translation>
+        <translation>Se han quitado %1 DLC instalados.</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/util/game.cpp" line="301"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="309"/>
+        <source>Error Removing Transferable Shader Cache</source>
+        <translation>Error al quitar la caché de sombreadores transferible</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/game.cpp" line="302"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="344"/>
+        <source>A shader cache for this title does not exist.</source>
+        <translation>No existe una caché de sombreadores para este título.</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/game.cpp" line="307"/>
+        <source>Successfully removed the transferable shader cache.</source>
+        <translation>Se ha quitado la caché de sombreadores transferible.</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/game.cpp" line="310"/>
         <source>Failed to remove the transferable shader cache.</source>
-        <translation>Fallo en eliminar la caché de shaders transferibles.</translation>
+        <translation>No se ha podido quitar la caché de sombreadores transferible.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="313"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="324"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="322"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="333"/>
         <source>Error Removing Vulkan Driver Pipeline Cache</source>
-        <translation>Error al borrar la caché de canalización del controlador de Vulkan</translation>
+        <translation>Error al quitar la caché de canalizaciones del controlador de Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="314"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="323"/>
         <source>Failed to remove the saved compiled shaders.</source>
         <translation>No se han podido quitar los sombreadores compilados guardados.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="325"/>
-        <source>Failed to remove the driver pipeline cache.</source>
-        <translation>Fallo en eliminar la caché de canalización del controlador.</translation>
-    </message>
-    <message>
         <location filename="../../src/qt_common/util/game.cpp" line="334"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="346"/>
+        <source>Failed to remove the driver pipeline cache.</source>
+        <translation>No se ha podido quitar la caché de canalizaciones del controlador.</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/util/game.cpp" line="343"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="355"/>
         <source>Error Removing Transferable Shader Caches</source>
-        <translation>Error en eliminar las cachés de shaders transferibles</translation>
+        <translation>Error al quitar las cachés de sombreadores transferibles</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="342"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="351"/>
         <source>Successfully removed the transferable shader caches.</source>
-        <translation>Cachés de shaders transferibles eliminadas con éxito.</translation>
+        <translation>Se han quitado las cachés de sombreadores transferibles.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="347"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="356"/>
         <source>Failed to remove the transferable shader cache directory.</source>
-        <translation>Fallo en eliminar el directorio de cachés de shaders transferibles.</translation>
+        <translation>No se ha podido quitar la carpeta de cachés de sombreadores transferibles.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="394"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="399"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="426"/>
-        <location filename="../../src/qt_common/util/game.cpp" line="443"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="403"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="408"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="435"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="452"/>
         <source>Error Removing Shader Preparation</source>
         <translation>Error al quitar la preparación de sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="395"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="404"/>
         <source>Failed to read this game&apos;s shader cache directory.</source>
         <translation>No se ha podido leer la carpeta de la caché de sombreadores de este juego.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="400"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="409"/>
         <source>This game&apos;s precompiled shaders have not been prepared.</source>
         <translation>Los sombreadores precompilados de este juego no se han preparado.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="427"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="436"/>
         <source>Another emulator is preparing this game&apos;s precompiled shaders. Close it, then remove them again.</source>
         <translation>Otro emulador está preparando los sombreadores precompilados de este juego. Ciérralo y vuelve a quitarlos.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="429"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="438"/>
         <source>Failed to lock the shader preparation for removal.</source>
         <translation>No se ha podido bloquear la preparación de sombreadores para quitarla.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="440"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="449"/>
         <source>Successfully removed the shader preparation. The precompiled shaders are prepared again at the game&apos;s next launch.</source>
         <translation>Se ha quitado la preparación de sombreadores. Los sombreadores precompilados se vuelven a preparar en el siguiente inicio del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="444"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="453"/>
         <source>Failed to remove the shader preparation.</source>
         <translation>No se ha podido quitar la preparación de sombreadores.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="457"/>
         <location filename="../../src/qt_common/util/game.cpp" line="466"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="475"/>
         <source>Error Removing Custom Configuration</source>
-        <translation>Error removiendo la configuración personalizada del juego</translation>
+        <translation>Error al quitar la configuración personalizada</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="458"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="467"/>
         <source>A custom configuration for this title does not exist.</source>
         <translation>No existe una configuración personalizada para este título.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="464"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="473"/>
         <source>Successfully removed the custom game configuration.</source>
-        <translation>Se eliminó con éxito la configuración personalizada del juego.</translation>
+        <translation>Se ha quitado la configuración personalizada del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="467"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="476"/>
         <source>Failed to remove the custom game configuration.</source>
-        <translation>Fallo en eliminar la configuración personalizada del juego.</translation>
+        <translation>No se ha podido quitar la configuración personalizada del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="489"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="498"/>
         <source>Reset Metadata Cache</source>
-        <translation>Reiniciar caché de metadatos</translation>
+        <translation>Restablecer la caché de metadatos</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="495"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="504"/>
         <source>The metadata cache is already empty.</source>
-        <translation>El caché de metadatos ya está vacío.</translation>
+        <translation>La caché de metadatos ya está vacía.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="500"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="509"/>
         <source>The operation completed successfully.</source>
-        <translation>La operación se completó con éxito.</translation>
+        <translation>La operación se ha completado correctamente.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="506"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="515"/>
         <source>The metadata cache couldn&apos;t be deleted. It might be in use or non-existent.</source>
-        <translation>El caché de metadatos no se pudo eliminar. Podría estar en uso actualmente o no existe.</translation>
+        <translation>No se ha podido borrar la caché de metadatos. Puede que esté en uso o que no exista.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="523"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="532"/>
         <source>Create Shortcut</source>
         <translation>Crear acceso directo</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="523"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="532"/>
         <source>Do you want to launch the game in fullscreen?</source>
-        <translation>¿Desea iniciar el juego en pantalla completa?</translation>
+        <translation>¿Quieres iniciar el juego en pantalla completa?</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="527"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="536"/>
         <source>Shortcut Created</source>
         <translation>Acceso directo creado</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="527"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="536"/>
         <source>Successfully created a shortcut to %1</source>
-        <translation>Se ha creado un acceso directo a %1 con éxito</translation>
+        <translation>Se ha creado un acceso directo a %1</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="532"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="541"/>
         <source>Shortcut may be Volatile!</source>
         <translation>¡El acceso directo podría ser volátil!</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="533"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="542"/>
         <source>This will create a shortcut to the current AppImage. This may not work well if you update. Continue?</source>
-        <translation>Esto creará un acceso directo a la AppImage actual. Puede que no funcione bien si actualiza. ¿Continuar?</translation>
+        <translation>Se creará un acceso directo a la AppImage actual. Puede que deje de funcionar bien si la actualizas. ¿Continuar?</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="539"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="548"/>
         <source>Failed to Create Shortcut</source>
-        <translation>Fallo al crear el acceso directo</translation>
+        <translation>No se ha podido crear el acceso directo</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="540"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="549"/>
         <source>Failed to create a shortcut to %1</source>
-        <translation>Fallo al crear un acceso directo a %1</translation>
+        <translation>No se ha podido crear un acceso directo a %1</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="609"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="618"/>
         <source>Create Icon</source>
         <translation>Crear icono</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="610"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="619"/>
         <source>Cannot create icon file. Path &quot;%1&quot; does not exist and cannot be created.</source>
-        <translation>No se puede crear el archivo de icono. La ruta &quot;%1&quot; no existe y no se pudo creer.</translation>
+        <translation>No se puede crear el archivo del icono. La ruta «%1» no existe y no se ha podido crear.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="663"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="672"/>
         <source>No firmware available</source>
         <translation>No hay firmware disponible</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="664"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="673"/>
         <source>Please install firmware to use the home menu.</source>
-        <translation>Por favor intenta instalar firmware para usar el menu de inicio.</translation>
+        <translation>Instala el firmware para usar el menú de inicio.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="670"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="679"/>
         <source>Home Menu Applet</source>
-        <translation>Applet del Menu de Inicio</translation>
+        <translation>Applet del menú de inicio</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/game.cpp" line="671"/>
+        <location filename="../../src/qt_common/util/game.cpp" line="680"/>
         <source>Home Menu is not available. Please reinstall firmware.</source>
-        <translation>Menu de inicio no esta disponible. Por favor intenta reinstalar firmware.</translation>
+        <translation>El menú de inicio no está disponible. Vuelve a instalar el firmware.</translation>
     </message>
 </context>
 <context>
     <name>QtCommon::Mod</name>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="48"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="57"/>
         <source>Mod Name</source>
         <translation>Nombre del mod</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="48"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="57"/>
         <source>What should this mod be called?</source>
-        <translation> ¿Cómo debería llamarse este mod?</translation>
+        <translation>¿Cómo quieres llamar a este mod?</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="58"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="67"/>
         <source>RomFS</source>
         <translation>RomFS</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="59"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="68"/>
         <source>ExeFS/Patch</source>
         <translation>ExeFS/Parche</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="60"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="69"/>
         <source>Cheat</source>
         <translation>Truco</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="64"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="73"/>
         <source>Mod Type</source>
         <translation>Tipo de mod</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="65"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="74"/>
         <source>Could not detect mod type automatically. Please manually specify the type of mod you downloaded.
 
 Most mods are RomFS mods, but patches (.pchtxt) are typically ExeFS mods.</source>
-        <translation>No se ha podido detectar automáticamente el tipo de mod. Por favor especifique manualmente el tipo de mod que descargó.
+        <translation>No se ha podido detectar automáticamente el tipo de mod. Indica a mano el tipo del mod que has descargado.
 
 La mayoría de los mods son RomFS, pero los parches (.pchtxt) suelen ser ExeFS.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="127"/>
-        <location filename="../../src/qt_common/util/mod.cpp" line="140"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="136"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="149"/>
         <source>Mod Extract Failed</source>
-        <translation>Fallo al extraer el mod</translation>
+        <translation>No se ha podido extraer el mod</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="128"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="137"/>
         <source>Failed to create temporary directory %1</source>
-        <translation>Fallo al crear directorio temporal %1</translation>
+        <translation>No se ha podido crear la carpeta temporal %1</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/mod.cpp" line="141"/>
+        <location filename="../../src/qt_common/util/mod.cpp" line="150"/>
         <source>Zip file %1 is empty</source>
         <translation>El archivo zip %1 está vacío</translation>
     </message>
@@ -15160,114 +15158,110 @@ La mayoría de los mods son RomFS, pero los parches (.pchtxt) suelen ser ExeFS.<
 <context>
     <name>QtCommon::Path</name>
     <message>
-        <location filename="../../src/qt_common/util/path.cpp" line="19"/>
+        <location filename="../../src/qt_common/util/path.cpp" line="28"/>
         <source>Error Opening Shader Cache</source>
-        <translation>Error al abrir la caché de sombreadores.</translation>
+        <translation>Error al abrir la caché de sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/util/path.cpp" line="20"/>
+        <location filename="../../src/qt_common/util/path.cpp" line="29"/>
         <source>Failed to create or open shader cache for this title, ensure your app data directory has write permissions.</source>
-        <translation>No se pudo crear o abrir la caché de sombreadores para este título.
-Asegúrate de que el directorio de datos de la aplicación tenga permisos de escritura.</translation>
+        <translation>No se ha podido crear o abrir la caché de sombreadores de este título. Comprueba que la carpeta de datos de la aplicación tiene permiso de escritura.</translation>
     </message>
 </context>
 <context>
     <name>QtCommon::StringLookup</name>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="69"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="70"/>
         <source>Contains game save data. DO NOT REMOVE UNLESS YOU KNOW WHAT YOU&apos;RE DOING!</source>
-        <translation>Contiene datos guardados del juego. NO LO ELIMINAS A MENOS QUE SEPAS LO QUE ESTAS HACIENDO!</translation>
+        <translation>Contiene las partidas guardadas de los juegos. ¡NO LO BORRES SALVO QUE SEPAS LO QUE HACES!</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="71"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="72"/>
         <source>Contains Vulkan and OpenGL pipeline caches. Generally safe to remove.</source>
         <translation>Contiene las cachés de las canalizaciones de Vulkan y OpenGL. Normalmente es seguro eliminarlas.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="72"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="73"/>
         <source>Contains updates and DLC for games.</source>
-        <translation>Contiene actualizaciones y DLC para juegos</translation>
+        <translation>Contiene las actualizaciones y los DLC de los juegos.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="73"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="74"/>
         <source>Contains firmware and applet data.</source>
         <translation>Contiene datos del firmware y de las aplicaciones del sistema.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="74"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="75"/>
         <source>Contains game mods, patches, and cheats.</source>
         <translation>Contiene mods del juego, parches y trucos.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="78"/>
-        <source>Decryption Keys were successfully installed</source>
-        <translation>Las llaves de cifrado se instalaron exitosamente.</translation>
-    </message>
-    <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="79"/>
-        <source>Unable to read key directory, aborting</source>
-        <translation>No se pudo leer el directorio de claves. Operación cancelada.</translation>
+        <source>Decryption Keys were successfully installed</source>
+        <translation>Las llaves de desencriptación se han instalado correctamente</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="80"/>
+        <source>Unable to read key directory, aborting</source>
+        <translation>No se ha podido leer la carpeta de llaves; operación cancelada</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="81"/>
         <source>One or more keys failed to copy.</source>
-        <translation>No se pudieron copiar una o más llaves.</translation>
+        <translation>No se han podido copiar una o más llaves.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="82"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="83"/>
         <source>Verify your keys file has a .keys extension and try again.</source>
-        <translation>Verifica que tu archivo de llaves tenga la extensión .keys e inténtalo nuevamente.</translation>
+        <translation>Comprueba que tu archivo de llaves tiene la extensión .keys y vuelve a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="84"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="85"/>
         <source>Decryption Keys failed to initialize. Check that your dumping tools are up to date and re-dump keys.</source>
-        <translation>No se pudieron inicializar las claves de descifrado.
-Verifica que tus herramientas de extracción estén actualizadas y vuelve a extraer las claves.</translation>
-    </message>
-    <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="90"/>
-        <source>Successfully installed firmware version %1</source>
-        <translation>Firmware versión %1 instalado correctamente.</translation>
+        <translation>No se han podido inicializar las llaves de desencriptación. Comprueba que tus herramientas de volcado están actualizadas y vuelve a volcar las llaves.</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="91"/>
-        <source>Unable to locate potential firmware NCA files</source>
-        <translation>No se pudieron localizar los posibles archivos NCA del firmware.</translation>
+        <source>Successfully installed firmware version %1</source>
+        <translation>Se ha instalado la versión %1 del firmware</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="92"/>
-        <source>Failed to delete one or more firmware files.</source>
-        <translation>No se pudo eliminar uno o más archivos del firmware.</translation>
+        <source>Unable to locate potential firmware NCA files</source>
+        <translation>No se han encontrado posibles archivos NCA del firmware</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="93"/>
+        <source>Failed to delete one or more firmware files.</source>
+        <translation>No se han podido borrar uno o más archivos del firmware.</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="94"/>
         <source>One or more firmware files failed to copy into NAND.</source>
-        <translation>Uno o más archivos del firmware no pudieron copiarse en la NAND.</translation>
+        <translation>No se han podido copiar a la NAND uno o más archivos del firmware.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="95"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="96"/>
         <source>Firmware installation cancelled, firmware may be in a bad state or corrupted. Restart Eden or re-install firmware.</source>
-        <translation>Instalación del firmware cancelada.
-El firmware podría estar dañado o en un estado incorrecto.
-Reinicia Eden o vuelve a instalar el firmware.</translation>
+        <translation>Se ha cancelado la instalación del firmware; puede que haya quedado en mal estado o dañado. Reinicia Eden o vuelve a instalar el firmware.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="100"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="101"/>
         <source>Firmware missing. Firmware is required to run certain games and use the Home Menu.</source>
-        <translation>Firmware ausente. El firmware se requiere para ejecutar ciertos juegos y para usar el menú Home.</translation>
+        <translation>Falta el firmware. El firmware es necesario para ejecutar algunos juegos y usar el menú de inicio.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="103"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="104"/>
         <source>Firmware reported as present, but was unable to be read. Check for decryption keys and redump firmware if necessary.</source>
-        <translation>El firmware está presente pero no se pudo leer. Verifique las claves de desencriptado y vuelva a volcar el firmware si fuera necesario.</translation>
+        <translation>El firmware figura como presente, pero no se ha podido leer. Comprueba las llaves de desencriptación y vuelve a volcar el firmware si hace falta.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="110"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="111"/>
         <source>Lichii has detected user data for the following emulators:</source>
         <translation>Lichii ha detectado datos de usuario de los siguientes emuladores:</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="112"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="113"/>
         <source>Would you like to migrate your data for use in Lichii?
 Select the corresponding button to migrate data from that emulator.
 This may take a while.</source>
@@ -15276,21 +15270,21 @@ Pulsa el botón correspondiente para migrar los datos de ese emulador.
 Puede tardar un rato.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="115"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="116"/>
         <source>Clearing shader cache is recommended when migrating from another emulator.
 Earlier Lichii builds kept their own cache in Eden&apos;s directory.</source>
         <translation>Se recomienda vaciar la caché de sombreadores al migrar desde otro emulador.
 Las compilaciones anteriores de Lichii guardaban su propia caché en la carpeta de Eden.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="121"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="122"/>
         <source>Copies and verifies the full profile before moving the source aside as a recovery backup.
 Requires enough free space for a full copy. Keep the backup until you have checked your saves.</source>
         <translation>Copia y verifica el perfil completo antes de apartar el original como copia de seguridad para recuperarlo.
 Requiere espacio libre suficiente para una copia completa. Conserva la copia de seguridad hasta que hayas comprobado tus partidas guardadas.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="126"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="127"/>
         <source>Creates a filesystem link between the old directory and Lichii directory.
 This is recommended if you want to share data between emulators.</source>
         <translation>Crea un vínculo en el sistema de archivos entre la carpeta antigua y la carpeta de Lichii.
@@ -15315,11 +15309,11 @@ Do not uncheck unless you know what you&apos;re doing.</source>
 No desmarques esta opción a menos que sepas exactamente lo que estás haciendo.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="119"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="120"/>
         <source>Keeps the old data directory. This is recommended if you aren&apos;t
 space-constrained and want to keep separate data for the old emulator.</source>
-        <translation>Conserva el directorio de datos antiguo.
-Se recomienda si no tienes limitaciones de espacio y deseas mantener los datos del emulador anterior por separado.</translation>
+        <translation>Conserva la carpeta de datos antigua. Es lo recomendado si no te falta espacio
+y quieres mantener datos separados para el emulador anterior.</translation>
     </message>
     <message>
         <source>Deletes the old data directory.
@@ -15334,27 +15328,27 @@ This is recommended if you want to share data between emulators.</source>
 Se recomienda si deseas compartir datos entre emuladores.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="131"/>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="132"/>
         <source>Ryujinx title database does not exist.</source>
         <translation>La base de datos de títulos de Ryujinx no existe.</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/qt_string_lookup.h" line="132"/>
-        <source>Invalid header on Ryujinx title database.</source>
-        <translation>Cabecera inválida en la base de datos de títulos de Ryujinx.</translation>
-    </message>
-    <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="133"/>
-        <source>Invalid magic header on Ryujinx title database.</source>
-        <translation>Cabecera mágica inválida en la base de datos de títulos de Ryujinx.</translation>
+        <source>Invalid header on Ryujinx title database.</source>
+        <translation>Cabecera no válida en la base de datos de títulos de Ryujinx.</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="134"/>
-        <source>Invalid byte alignment on Ryujinx title database.</source>
-        <translation>Alineación de bytes inválidos en la base de datos de títulos de Ryujinx.</translation>
+        <source>Invalid magic header on Ryujinx title database.</source>
+        <translation>Número mágico no válido en la base de datos de títulos de Ryujinx.</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/qt_string_lookup.h" line="135"/>
+        <source>Invalid byte alignment on Ryujinx title database.</source>
+        <translation>Alineación de bytes no válida en la base de datos de títulos de Ryujinx.</translation>
+    </message>
+    <message>
+        <location filename="../../src/qt_common/qt_string_lookup.h" line="136"/>
         <source>No items found in Ryujinx title database.</source>
         <translation>No se encontraron entradas en la base de datos de títulos de Ryujinx.</translation>
     </message>
@@ -15806,7 +15800,7 @@ p, li { white-space: pre-wrap; }
     <message>
         <location filename="../../src/lichii/recommended_settings_dialog.cpp" line="100"/>
         <source>Use recommended settings</source>
-        <translation>Usar los ajustes recomendados</translation>
+        <translation>Sí, usarlos</translation>
     </message>
     <message>
         <location filename="../../src/lichii/recommended_settings_dialog.cpp" line="101"/>
