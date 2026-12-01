@@ -75,15 +75,15 @@ QString SummarizeEnabledAddons(const QList<Addon>& addons) {
         }
     }
     if (labels.isEmpty()) {
-        return QStringLiteral("None listed as enabled at launch.");
+        return Dialog::tr("None listed as enabled at launch.");
     }
     const QString summary =
-        QStringLiteral("Enabled at launch: ") + labels.join(QStringLiteral("; "));
+        Dialog::tr("Enabled at launch: %1").arg(labels.join(QStringLiteral("; ")));
     constexpr int limit = 500;
     if (summary.size() <= limit) {
         return summary;
     }
-    const auto suffix = QStringLiteral("… (list truncated; review)");
+    const QString suffix = Dialog::tr("… (list truncated; review)");
     auto shortened = summary.left(limit - suffix.size());
     if (!shortened.isEmpty() && shortened.back().isHighSurrogate()) {
         shortened.chop(1);

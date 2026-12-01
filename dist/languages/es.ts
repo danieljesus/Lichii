@@ -512,6 +512,21 @@ Esto vetará su nombre de usuario del foro y su dirección IP.</translation>
 <context>
     <name>CompatibilityReporting::Dialog</name>
     <message>
+        <location filename="../../src/lichii/compatibility_report.cpp" line="78"/>
+        <source>None listed as enabled at launch.</source>
+        <translation>Ninguno figuraba como activado al iniciar.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/compatibility_report.cpp" line="81"/>
+        <source>Enabled at launch: %1</source>
+        <translation>Activados al iniciar: %1</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/compatibility_report.cpp" line="86"/>
+        <source>… (list truncated; review)</source>
+        <translation>… (lista recortada; revísala)</translation>
+    </message>
+    <message>
         <location filename="../../src/lichii/compatibility_report.cpp" line="98"/>
         <source>Submit compatibility report</source>
         <translation>Enviar reporte de compatibilidad</translation>
@@ -9469,7 +9484,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="57"/>
         <source>&amp;Recent Files</source>
-        <translation>&amp;Archivos recientes</translation>
+        <translation>Archivos &amp;recientes</translation>
     </message>
     <message>
         <source>Open &amp;Eden Folders</source>
@@ -9488,7 +9503,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="100"/>
         <source>&amp;Reset Window Size</source>
-        <translation>&amp;Reiniciar tamaño de ventana</translation>
+        <translation>Reiniciar &amp;tamaño de ventana</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="105"/>
@@ -9573,7 +9588,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="235"/>
         <source>&amp;Help</source>
-        <translation>&amp;Ayuda</translation>
+        <translation>Ay&amp;uda</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="262"/>
@@ -9593,7 +9608,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="278"/>
         <source>L&amp;oad File...</source>
-        <translation>C&amp;argar archivo...</translation>
+        <translation>Cargar &amp;archivo...</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="283"/>
@@ -9603,7 +9618,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="288"/>
         <source>E&amp;xit</source>
-        <translation>S&amp;alir</translation>
+        <translation>&amp;Salir</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="296"/>
@@ -9678,7 +9693,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="399"/>
         <source>&amp;Direct Connect to Room</source>
-        <translation>&amp;Conexión directa a una sala</translation>
+        <translation>Co&amp;nexión directa a una sala</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="407"/>
@@ -9698,7 +9713,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="431"/>
         <source>Load/Remove &amp;Amiibo...</source>
-        <translation>Cargar/Eliminar &amp;Amiibo...</translation>
+        <translation>Cargar/Eliminar A&amp;miibo...</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="439"/>
@@ -9718,17 +9733,17 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="454"/>
         <source>Apply Recommended &amp;Settings...</source>
-        <translation>Aplicar los &amp;ajustes recomendados...</translation>
+        <translation>A&amp;plicar los ajustes recomendados...</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="459"/>
         <source>Restore My &amp;Previous Settings</source>
-        <translation>Restaurar mis ajustes &amp;anteriores</translation>
+        <translation>&amp;Restaurar mis ajustes anteriores</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="467"/>
         <source>&amp;Capture Screenshot</source>
-        <translation>&amp;Captura de pantalla</translation>
+        <translation>Captura de &amp;pantalla</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="472"/>
@@ -9785,12 +9800,12 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
         <location filename="../../src/lichii/main.ui" line="540"/>
         <location filename="../../src/lichii/main_window.cpp" line="6630"/>
         <source>R&amp;ecord</source>
-        <translation>G&amp;rabar</translation>
+        <translation>&amp;Grabar</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="545"/>
         <source>Open &amp;Controller Menu</source>
-        <translation>Abrir el menú de &amp;mandos</translation>
+        <translation>Abrir el menú de ma&amp;ndos</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="550"/>
@@ -9835,7 +9850,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="590"/>
         <source>&amp;Log Folder</source>
-        <translation>Carpeta de &amp;registros</translation>
+        <translation>Carpeta de re&amp;gistros</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="595"/>
@@ -9859,7 +9874,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="615"/>
         <source>&amp;Mod Store</source>
-        <translation>&amp;Tienda de mods</translation>
+        <translation>Tienda de &amp;mods</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="623"/>
@@ -9901,7 +9916,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/main.ui" line="670"/>
         <source>&amp;Carousel View</source>
-        <translation>Vista de &amp;carrusel</translation>
+        <translation>Vista de ca&amp;rrusel</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="399"/>
@@ -9999,11 +10014,14 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
         <source>Lichii found Nextendo sign-ins for %n profile(s) this NAND doesn&apos;t have. Profiles deleted in an older build left theirs behind.
 
 Remove and sign out those sign-ins? Keep them if the profiles are in another NAND folder.</source>
-        <translation><numerusform>Lichii ha encontrado inicios de sesión de Nextendo de %n perfil que no existe en esta NAND. Los perfiles borrados en una compilación anterior dejaron atrás los suyos.
+        <translation>
+            <numerusform>Lichii ha encontrado inicios de sesión de Nextendo de %n perfil que no existe en esta NAND. Los perfiles borrados en una compilación anterior dejaron atrás los suyos.
 
-¿Quitar esos inicios de sesión y cerrarlos? Consérvalos si los perfiles están en otra carpeta NAND.</numerusform><numerusform>Lichii ha encontrado inicios de sesión de Nextendo de %n perfiles que no existen en esta NAND. Los perfiles borrados en una compilación anterior dejaron atrás los suyos.
+¿Quitar esos inicios de sesión y cerrarlos? Consérvalos si los perfiles están en otra carpeta NAND.</numerusform>
+            <numerusform>Lichii ha encontrado inicios de sesión de Nextendo de %n perfiles que no existen en esta NAND. Los perfiles borrados en una compilación anterior dejaron atrás los suyos.
 
-¿Quitar esos inicios de sesión y cerrarlos? Consérvalos si los perfiles están en otra carpeta NAND.</numerusform></translation>
+¿Quitar esos inicios de sesión y cerrarlos? Consérvalos si los perfiles están en otra carpeta NAND.</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="1051"/>
@@ -10805,7 +10823,7 @@ Puedes cambiarlo en Configurar, Gráficos, Avanzado.</translation>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="6630"/>
         <source>Stop R&amp;ecording</source>
-        <translation>&amp;Parar grabación</translation>
+        <translation>Parar &amp;grabación</translation>
     </message>
     <message numerus="yes">
         <location filename="../../src/lichii/main_window.cpp" line="6709"/>
@@ -10898,7 +10916,10 @@ Puedes cambiarlo en Configurar, Gráficos, Avanzado.</translation>
     <message numerus="yes">
         <location filename="../../src/lichii/main_window.cpp" line="3898"/>
         <source>%n shader(s) were predicted from the %1 your play recorded and the game&apos;s own shader files.</source>
-        <translation><numerusform>Se ha predicho %n sombreador a partir de los %1 que han registrado tus partidas y de los propios archivos de sombreadores del juego.</numerusform><numerusform>Se han predicho %n sombreadores a partir de los %1 que han registrado tus partidas y de los propios archivos de sombreadores del juego.</numerusform></translation>
+        <translation>
+            <numerusform>Se ha predicho %n sombreador a partir de los %1 que han registrado tus partidas y de los propios archivos de sombreadores del juego.</numerusform>
+            <numerusform>Se han predicho %n sombreadores a partir de los %1 que han registrado tus partidas y de los propios archivos de sombreadores del juego.</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3905"/>
@@ -11314,7 +11335,7 @@ Would you like to bypass this and exit anyway?</source>
     <message>
         <location filename="../../src/lichii/main.ui" line="314"/>
         <source>Check for &amp;Updates...</source>
-        <translation>Buscar &amp;actualizaciones...</translation>
+        <translation>&amp;Buscar actualizaciones...</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="319"/>
@@ -12070,7 +12091,10 @@ El perfil original de %1 no ha cambiado. Consérvalo hasta que hayas comprobado 
     <message numerus="yes">
         <location filename="../../src/lichii/mod_store/mod_store_dialog.cpp" line="643"/>
         <source>%n result(s)</source>
-        <translation><numerusform>%n resultado</numerusform><numerusform>%n resultados</numerusform></translation>
+        <translation>
+            <numerusform>%n resultado</numerusform>
+            <numerusform>%n resultados</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../../src/lichii/mod_store/mod_store_dialog.cpp" line="667"/>
@@ -12238,7 +12262,10 @@ Licencia: no declarada</translation>
     <message numerus="yes">
         <location filename="../../src/lichii/mod_store/mod_store_dialog.cpp" line="1016"/>
         <source>%1 and %n more</source>
-        <translation><numerusform>%1 y %n más</numerusform><numerusform>%1 y %n más</numerusform></translation>
+        <translation>
+            <numerusform>%1 y %n más</numerusform>
+            <numerusform>%1 y %n más</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../../src/lichii/mod_store/mod_store_dialog.cpp" line="1021"/>
@@ -13514,7 +13541,10 @@ Puede que esté en uso. Puedes borrarlo tú mismo.</translation>
     <message numerus="yes">
         <location filename="../../src/lichii/nx_tools.cpp" line="1152"/>
         <source>about %n minute(s)</source>
-        <translation><numerusform>unos %n minuto</numerusform><numerusform>unos %n minutos</numerusform></translation>
+        <translation>
+            <numerusform>unos %n minuto</numerusform>
+            <numerusform>unos %n minutos</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../../src/lichii/nx_tools.cpp" line="1154"/>
