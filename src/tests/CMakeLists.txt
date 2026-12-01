@@ -109,6 +109,7 @@ add_executable(tests
     video_core/storage_buffer_control_flow.cpp
     video_core/conditional_barrier.cpp
     video_core/warp_shared_order.cpp
+    video_core/shared_memory_bounds.cpp
     video_core/far_plane_position.cpp
     video_core/storage_buffer_shared_tracking.cpp
     core/nup_validation.cpp
@@ -176,6 +177,7 @@ add_executable(tests
     video_core/spirv_fragment_shuffle.cpp
     video_core/phi_identity_operand.cpp
     video_core/mesh_fallback.cpp
+    video_core/mesh_fallback_distribution.cpp
     video_core/mesh_vertex_input.cpp
     video_core/multi_range_refresh.cpp
     video_core/command_fetch_order.cpp
@@ -280,6 +282,7 @@ add_executable(tests
     common/sparse_large_vector.cpp
     common/unique_function.cpp
     common/zstd_compression.cpp
+    core/cert_store.cpp
     core/core_timing.cpp
     core/host_wait_margin.cpp
     core/local_redirect.cpp
@@ -288,6 +291,7 @@ add_executable(tests
     core/filesystem_full_disk.cpp
     core/filesystem_rename.cpp
     core/thread_startup_policy.cpp
+    core/nup_convert.cpp
     core/nup_writer.cpp
     core/nup_metadata.cpp
     core/nup_read_bench.cpp
@@ -351,6 +355,7 @@ add_executable(tests
     video_core/indirect_reset.cpp
     video_core/stale_pages.cpp
     input_common/calibration_configuration_job.cpp
+    input_common/udp_release.cpp
 )
 
 create_target_directory_groups(tests)
@@ -400,6 +405,7 @@ endif()
 
 target_compile_definitions(tests PRIVATE
     LICHII_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures"
+    LICHII_NEXTENDO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/common/nextendo_fixtures"
     LICHII_TESTS_LOG_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-log")
 
 add_test(NAME tests COMMAND tests)
