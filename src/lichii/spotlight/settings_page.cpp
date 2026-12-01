@@ -2905,6 +2905,9 @@ QWidget* SettingsPage::BindFrameGeneration(QWidget* graphics) {
         case Settings::FrameGenType::FlyHigh:
             short_name = tr("FlyHigh");
             break;
+        case Settings::FrameGenType::OpticalFlowClassic:
+            short_name = tr("Classic Flow");
+            break;
         }
         for (int rate = multiplier->minimum(); rate <= multiplier->maximum(); ++rate) {
             choices.append({i, rate});
