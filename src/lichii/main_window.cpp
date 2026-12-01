@@ -7526,6 +7526,10 @@ void MainWindow::LoadTranslation() {
         if (qt_translator.load(locale, QStringLiteral("qtbase"), QStringLiteral("_"),
                                QStringLiteral(":/qt_languages/"))) {
             qApp->installTranslator(&qt_translator);
+            LOG_INFO(Frontend, "Qt's own texts: loaded {}", qt_translator.filePath().toStdString());
+        } else if (locale.language() != QLocale::English) {
+            LOG_WARNING(Frontend, "Qt's own texts: no translation for {} in this build",
+                        locale.name().toStdString());
         }
     } else if (!language.empty() && language != "en") {
         // A language this build has no translation for shows English, but the setting is kept

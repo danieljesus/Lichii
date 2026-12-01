@@ -214,12 +214,12 @@ li.checked::marker { content: &quot;\2612&quot;; }
     <message>
         <location filename="../../src/lichii/multiplayer/chat_room.cpp" line="318"/>
         <source>%1 has joined</source>
-        <translation>%1 se unió</translation>
+        <translation>%1 se ha unido</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/chat_room.cpp" line="321"/>
         <source>%1 has left</source>
-        <translation>%1 se fué</translation>
+        <translation>%1 se ha ido</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/chat_room.cpp" line="324"/>
@@ -234,7 +234,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
     <message>
         <location filename="../../src/lichii/multiplayer/chat_room.cpp" line="330"/>
         <source>%1 has been unbanned</source>
-        <translation>%1 se le ha retirado el veto</translation>
+        <translation>Se ha retirado el veto a %1</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/chat_room.cpp" line="446"/>
@@ -8416,47 +8416,47 @@ Vuelca las claves actuales de tu propia consola e instálalas con Herramientas &
         <translation>Jugadores máx.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="91"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="98"/>
         <source>Username</source>
-        <translation>Nombre de usuario</translation>
+        <translation>Usuario</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="101"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="114"/>
         <source>(Leave blank for open game)</source>
-        <translation>(Dejar vacío para crear sala abierta)</translation>
+        <translation>(Vacía: sala abierta)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="118"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="137"/>
         <source>Password</source>
         <translation>Contraseña</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="125"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="144"/>
         <source>Port</source>
         <translation>Puerto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="139"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="158"/>
         <source>Room Description</source>
         <translation>Descripción de la sala</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="153"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="172"/>
         <source>Load Previous Ban List</source>
         <translation>Cargar lista de vetos anteriores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="184"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="203"/>
         <source>Public</source>
         <translation>Pública</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="189"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="208"/>
         <source>Unlisted</source>
         <translation>Privada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/multiplayer/host_room.ui" line="197"/>
+        <location filename="../../src/lichii/multiplayer/host_room.ui" line="216"/>
         <source>Host Room</source>
         <translation>Crear sala</translation>
     </message>
@@ -8951,7 +8951,7 @@ o haga clic para buscarlo</translation>
     <message>
         <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="155"/>
         <source>Cancel or a failed download or decode leaves the original artwork intact. Use Artwork stages the new icon; Apply or OK in Properties saves it.</source>
-        <translation>Cancelar, o una descarga o decodificación fallida, deja intacta la ilustración original. Usar ilustración prepara el icono nuevo; Aplicar o Aceptar en Propiedades lo guarda.</translation>
+        <translation>Cancelar, o una descarga o decodificación fallida, deja intacta la ilustración original. Usar imagen prepara el icono nuevo; Aplicar o Aceptar en Propiedades lo guarda.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="161"/>
@@ -8961,7 +8961,7 @@ o haga clic para buscarlo</translation>
     <message>
         <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="173"/>
         <source>Use Artwork</source>
-        <translation>Usar ilustración</translation>
+        <translation>Usar imagen</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/iidb_artwork_dialog.cpp" line="263"/>
@@ -9138,7 +9138,7 @@ o haga clic para buscarlo</translation>
     <message>
         <location filename="../../src/lichii/install_dialog.cpp" line="31"/>
         <source>Please confirm these are the files you wish to install.</source>
-        <translation>Por favor, confirma que estos son los archivos que desea instalar.</translation>
+        <translation>Confirma que estos son los archivos que quieres instalar.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/install_dialog.cpp" line="34"/>
@@ -9296,7 +9296,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/multiplayer/lobby.ui" line="110"/>
         <source>Refresh Lobby</source>
-        <translation>Actualizar la sala</translation>
+        <translation>Actualizar salas</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/lobby.cpp" line="122"/>
@@ -9321,7 +9321,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/multiplayer/lobby.cpp" line="231"/>
         <source>Preferred Game</source>
-        <translation>Juego preferente</translation>
+        <translation>Juego preferido</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/lobby.cpp" line="232"/>
@@ -10024,12 +10024,12 @@ Remove and sign out those sign-ins? Keep them if the profiles are in another NAN
         <location filename="../../src/lichii/main_window.cpp" line="2352"/>
         <source>%1&lt;br&gt;Please redump your files or ask on Discord/Stoat for help.</source>
         <comment>%1 signifies an error string.</comment>
-        <translation>%1&lt;br&gt;Por favor vuelva a volcar sus archivos, o pida ayuda en Discord/Stoat.</translation>
+        <translation>%1&lt;br&gt;Vuelve a volcar tus archivos o pide ayuda en Discord/Stoat.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="2360"/>
         <source>An unknown error occurred. Please see the log for more details.</source>
-        <translation>Ha ocurrido un error desconocido. Por favor mire el registro para más detalles.</translation>
+        <translation>Ha ocurrido un error desconocido. Consulta el registro para ver más detalles.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="2397"/>
@@ -10625,7 +10625,7 @@ Puedes cambiarlo en Configurar, Gráficos, Avanzado.</translation>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="6292"/>
         <source>Applet not found. Please reinstall firmware.</source>
-        <translation>Apple no encontrado. Por favor vuelva a instalar el firmware.</translation>
+        <translation>No se ha encontrado el applet. Vuelve a instalar el firmware.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="6324"/>
@@ -10973,7 +10973,7 @@ Se recomienda usar X11 en su lugar.
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="7172"/>
         <source>Please select which RomFS you would like to dump.</source>
-        <translation>Por favor seleccione que RomFS desea volcar.</translation>
+        <translation>Selecciona qué RomFS quieres volcar.</translation>
     </message>
     <message>
         <source>Are you sure you want to close Eden?</source>
@@ -12530,7 +12530,7 @@ Proceed anyway?</source>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="16"/>
         <source>Username is already in use or not valid. Please choose another.</source>
-        <translation>El nombre de usuario ya está en uso o no es válido. Por favor, selecciona otro.</translation>
+        <translation>El nombre de usuario ya está en uso o no es válido. Elige otro.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="18"/>
@@ -12540,86 +12540,86 @@ Proceed anyway?</source>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="20"/>
         <source>Port must be a number between 0 to 65535.</source>
-        <translation>El puerto debe ser un numero entre 0 y 65535.</translation>
+        <translation>El puerto debe ser un número entre 0 y 65535.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="21"/>
         <source>You must choose a Preferred Game to host a room. If you do not have any games in your game list yet, add a game folder by clicking on the plus icon in the game list.</source>
-        <translation>Debe elegir un Juego preferente para alojar una sala. Si todavía no tiene ningún juego en la lista de juegos, agregue una carpeta de juegos haciendo clic en el icono de suma en la lista de juegos.</translation>
+        <translation>Para crear una sala tienes que elegir un juego preferido. Si aún no tienes juegos en la lista de juegos, añade una carpeta de juegos con el icono + de la lista de juegos.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="25"/>
         <source>Unable to find an internet connection. Check your internet settings.</source>
-        <translation>No se puedo encontrar ninguna conexión al internet. Revisa tu configuración de internet.</translation>
+        <translation>No se ha encontrado ninguna conexión a Internet. Revisa tu configuración de Internet.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="27"/>
         <source>Unable to connect to the host. Verify that the connection settings are correct. If you still cannot connect, contact the room host and verify that the host is properly configured with the external port forwarded.</source>
-        <translation>No se pudo conectar al anfitrión. Revisa que los configuraciones de conexión estan correctos. Si todavía no puedes conectarte, contacta con el anfitrión de la sala y verifica que el anfitrión tiene configurado correctamente el puerto externo direccionado.</translation>
+        <translation>No se ha podido conectar con el anfitrión. Comprueba que los ajustes de conexión son correctos. Si sigues sin poder conectarte, ponte en contacto con el anfitrión de la sala y comprueba que tiene bien configurada la redirección del puerto externo.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="31"/>
         <source>Unable to connect to the room because it is already full.</source>
-        <translation>No se pudo conectar a la sala porque esta llena.</translation>
+        <translation>No se ha podido conectar a la sala porque está llena.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="33"/>
         <source>Creating a room failed. Please retry. Restarting Eden might be necessary.</source>
-        <translation>Error en crear una sala. Por favor reintentelo. Reiniciando Eden podría ser necesario.</translation>
+        <translation>No se ha podido crear la sala. Vuelve a intentarlo; puede que haga falta reiniciar Eden.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="35"/>
         <source>The host of the room has banned you. Speak with the host to unban you or try a different room.</source>
-        <translation>El anfitrión de la sala te ha prohibido. Habla con el anfitrión para remover el prohibición o intenta usar una sala diferente.</translation>
+        <translation>El anfitrión de la sala te ha vetado. Habla con él para que te retire el veto o prueba con otra sala.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="38"/>
         <source>Version mismatch! Please update to the latest version of Eden. If the problem persists, contact the room host and ask them to update the server.</source>
-        <translation>Incompatibilidad de versiones! Por favor intenta actualizar al version mas nuevo de Eden. Si la problema persiste, intenta contactar el anfitrión de la sala y pregunta si pueden actualizar el servidor.</translation>
+        <translation>¡Las versiones no coinciden! Actualiza a la última versión de Eden. Si el problema continúa, ponte en contacto con el anfitrión de la sala y pídele que actualice el servidor.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="40"/>
         <source>Incorrect password.</source>
-        <translation>Contraseña incorrecta</translation>
+        <translation>Contraseña incorrecta.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="41"/>
         <source>An unknown error occurred. If this error continues to occur, please open an issue</source>
-        <translation>Ha ocurrido un error desconocido. Si este error persiste, por favor abra una solicitud de fallos.</translation>
+        <translation>Ha ocurrido un error desconocido. Si el error se repite, abre una incidencia</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="44"/>
         <source>Connection to room lost. Try to reconnect.</source>
-        <translation>El conexión a la sala se perdió. Intenta reconectarte.</translation>
+        <translation>Se ha perdido la conexión con la sala. Intenta volver a conectarte.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="46"/>
         <source>You have been kicked by the room host.</source>
-        <translation>Has sido expulsado por el anfitrión.</translation>
+        <translation>El anfitrión de la sala te ha expulsado.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="48"/>
         <source>IP address is already in use. Please choose another.</source>
-        <translation>La dirección IP ya se encuentra en uso. Por favor, seleccione otra.</translation>
+        <translation>La dirección IP ya está en uso. Elige otra.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="50"/>
         <source>You do not have enough permission to perform this action.</source>
-        <translation>No tienes suficiente permisión para realizar esta acción.</translation>
+        <translation>No tienes permiso para hacer esto.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="51"/>
         <source>The user you are trying to kick/ban could not be found.
 They may have left the room.</source>
-        <translation>El usuario que estás intentando expulsar/prohibir no se pudo encontrar.
-Es posible que haya abandonado la sala.</translation>
+        <translation>No se ha encontrado al usuario que intentas expulsar o vetar.
+Puede que haya salido de la sala.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="53"/>
         <source>No valid network interface is selected.
 Please go to Configure -&gt; System -&gt; Network and make a selection.</source>
-        <translation>No se ha seleccionado ninguna interfaz de red válida.
-Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interfaz.</translation>
+        <translation>No hay ninguna interfaz de red válida seleccionada.
+Ve a Configurar -&gt; Sistema -&gt; Red y elige una.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="66"/>
@@ -12687,7 +12687,7 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/lichii/configuration/system/new_user_dialog.cpp" line="172"/>
         <source>Please install the firmware to use firmware avatars.</source>
-        <translation>Por favor instala el firmware para usar los avatares del firmware.</translation>
+        <translation>Instala el firmware para usar sus avatares.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/system/new_user_dialog.cpp" line="177"/>
@@ -12698,7 +12698,7 @@ Por favor, vaya a Configuración -&gt; Sistema -&gt; Red y selecciona una interf
     <message>
         <location filename="../../src/lichii/configuration/system/new_user_dialog.cpp" line="178"/>
         <source>Archive is not available. Please install/reinstall firmware.</source>
-        <translation>Archivo no disponible. Por favor instalar/reinstala el firmware.</translation>
+        <translation>Archivo no disponible. Instala o reinstala el firmware.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/system/new_user_dialog.cpp" line="185"/>
