@@ -31,10 +31,13 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStyle>
+#include <QStyleOptionComboBox>
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QToolButton>
@@ -162,6 +165,72 @@ protected:
     }
 };
 
+// The file selector: shows "name · size · date" and cuts on the right, so the file name is elided
+// in the middle to the width left after the size and date, again whenever the box is resized.
+// The box's own tooltip is the current item's full text.
+class FileCombo final : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+
+    void AddFile(const QString& name, const QString& size, const QString& date) {
+        addItem(QString{});
+        const int index = count() - 1;
+        setItemData(index, name, NameRole);
+        setItemData(index, size, SizeRole);
+        setItemData(index, date, DateRole);
+        setItemData(index, Format(name, size, date), Qt::ToolTipRole);
+        Elide(index);
+    }
+
+protected:
+    bool event(QEvent* event) override {
+        // Read at hover time: the dialog fills the box with its signals blocked.
+        if (event->type() == QEvent::ToolTip) {
+            setToolTip(currentIndex() < 0 ? QString{}
+                                          : itemData(currentIndex(), Qt::ToolTipRole).toString());
+        }
+        return QComboBox::event(event);
+    }
+
+    void resizeEvent(QResizeEvent* event) override {
+        QComboBox::resizeEvent(event);
+        for (int index = 0; index < count(); ++index) {
+            Elide(index);
+        }
+    }
+
+private:
+    static constexpr int NameRole = Qt::UserRole + 10;
+    static constexpr int SizeRole = Qt::UserRole + 11;
+    static constexpr int DateRole = Qt::UserRole + 12;
+
+    static QString Format(const QString& name, const QString& size, const QString& date) {
+        return QCoreApplication::translate("ModStore::Dialog", "%1 · %2 · %3")
+            .arg(name, size, date);
+    }
+
+    void Elide(int index) {
+        const auto name = itemData(index, NameRole);
+        if (!name.isValid()) {
+            return;
+        }
+        const auto size = itemData(index, SizeRole).toString();
+        const auto date = itemData(index, DateRole).toString();
+        QStyleOptionComboBox option;
+        initStyleOption(&option);
+        const int field =
+            style()
+                ->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, this)
+                .width();
+        const auto metrics = fontMetrics();
+        const int rest = metrics.horizontalAdvance(Format(QString{}, size, date));
+        const int budget = std::max(field - rest - metrics.averageCharWidth(),
+                                    metrics.horizontalAdvance(QStringLiteral("x…x")));
+        setItemText(index, Format(metrics.elidedText(name.toString(), Qt::ElideMiddle, budget),
+                                  size, date));
+    }
+};
+
 class Dialog final : public QDialog {
     Q_DECLARE_TR_FUNCTIONS(ModStore::Dialog)
 
@@ -284,7 +353,7 @@ public:
         target_picker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         target_picker->setMinimumContentsLength(20);
         detail->addWidget(target_picker);
-        release = new QComboBox(pane);
+        release = new FileCombo(pane);
         release->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         release->setMinimumContentsLength(20);
         auto* media_options = new QHBoxLayout;
@@ -884,17 +953,8 @@ private:
                     {file, {}, Compatibility::Unknown,
                      file.name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive) &&
                          file.size_bytes <= MaxArchiveBytes});
-                const auto size = locale().formattedDataSize(file.size_bytes);
-                const auto date = locale().toString(file.uploaded_at.date(), QLocale::ShortFormat);
-                // The combo box cuts its text on the right, so a long file name hid the date.
-                // Elide the name in the middle instead; the tooltip keeps the full text.
-                const auto metrics = release->fontMetrics();
-                const auto shown_name =
-                    metrics.elidedText(file.name, Qt::ElideMiddle, metrics.averageCharWidth() * 32);
-                release->addItem(tr("%1 · %2 · %3").arg(shown_name, size, date));
-                release->setItemData(release->count() - 1,
-                                     tr("%1 · %2 · %3").arg(file.name, size, date),
-                                     Qt::ToolTipRole);
+                release->AddFile(file.name, locale().formattedDataSize(file.size_bytes),
+                                 locale().toString(file.uploaded_at.date(), QLocale::ShortFormat));
                 if ((first_match < 0 || (!first_match_has_checksum && !file.sha256.isEmpty())) &&
                     CanInstall(offer_list.back())) {
                     first_match = release->count() - 1;
@@ -1366,7 +1426,7 @@ private:
     QComboBox* game_picker{};
     QComboBox* type{};
     QComboBox* sort{};
-    QComboBox* release{};
+    FileCombo* release{};
     QComboBox* target_picker{};
     QComboBox* preview_select{};
     QLineEdit* search{};
