@@ -512,21 +512,6 @@ Esto vetará su nombre de usuario del foro y su dirección IP.</translation>
 <context>
     <name>CompatibilityReporting::Dialog</name>
     <message>
-        <location filename="../../src/lichii/compatibility_report.cpp" line="78"/>
-        <source>None listed as enabled at launch.</source>
-        <translation>Ninguno figuraba como activado al iniciar.</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/compatibility_report.cpp" line="81"/>
-        <source>Enabled at launch: %1</source>
-        <translation>Activados al iniciar: %1</translation>
-    </message>
-    <message>
-        <location filename="../../src/lichii/compatibility_report.cpp" line="86"/>
-        <source>… (list truncated; review)</source>
-        <translation>… (lista recortada; revísala)</translation>
-    </message>
-    <message>
         <location filename="../../src/lichii/compatibility_report.cpp" line="98"/>
         <source>Submit compatibility report</source>
         <translation>Enviar reporte de compatibilidad</translation>
