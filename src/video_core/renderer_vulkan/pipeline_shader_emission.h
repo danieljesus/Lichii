@@ -55,13 +55,14 @@ inline std::vector<u32> EmitComputeShader(const Shader::Profile& profile,
 }
 
 /// The SPIR-V of a compute program whose pipeline copied the program's info before emitting it
-/// (shader cache v2's deferred emission), and, in `pipeline_info`, the emission results that SPIR-V
-/// goes with (Info::TakeEmissionResults). Those are the program's after this emission, or, when a
-/// `reference` (Nx2Perf::Verify) replaces a differing emission, `reference_info`: the program's
-/// info as the reference emission left it.
+/// (shader cache v2's deferred emission), and, in `uses_cooperative_matrix`, whether that SPIR-V
+/// uses cooperative matrices (which need full subgroups). That is the program's after this
+/// emission, or, when a `reference` (Nx2Perf::Verify) replaces a differing emission,
+/// `reference_info`'s: the program's info as the reference emission left it. The pipeline's own
+/// info is not written: the render thread reads it while the emission runs.
 inline std::vector<u32> EmitDeferredComputeShader(const Shader::Profile& profile,
                                                   Shader::IR::Program& program, u64 shader_hash,
-                                                  Shader::Info& pipeline_info,
+                                                  bool& uses_cooperative_matrix,
                                                   std::span<const u32> reference = {},
                                                   const Shader::Info* reference_info = nullptr) {
     // A reference that may replace the emission comes with the results it goes with.
@@ -69,8 +70,8 @@ inline std::vector<u32> EmitDeferredComputeShader(const Shader::Profile& profile
     bool used_reference{};
     std::vector<u32> code{
         EmitComputeShader(profile, program, shader_hash, reference, &used_reference)};
-    pipeline_info.TakeEmissionResults(used_reference && reference_info ? *reference_info
-                                                                       : program.info);
+    uses_cooperative_matrix =
+        (used_reference && reference_info ? *reference_info : program.info).uses_cooperative_matrix;
     return code;
 }
 

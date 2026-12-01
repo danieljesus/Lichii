@@ -3874,10 +3874,10 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
         // Copied by the pipeline before its job can run
         const Shader::Info& info = job->program.info;
         auto emit = [this, job, shader_hash = key.unique_hash](
-                        std::vector<u8>& kept_spirv, Shader::Info& pipeline_info) mutable {
+                        std::vector<u8>& kept_spirv, bool& uses_cooperative_matrix) mutable {
             const auto begin = std::chrono::steady_clock::now();
             const std::vector<u32> code{EmitDeferredComputeShader(
-                profile, job->program, shader_hash, pipeline_info, job->reference_spirv,
+                profile, job->program, shader_hash, uses_cooperative_matrix, job->reference_spirv,
                 job->reference_info ? &*job->reference_info : nullptr)};
             vk::ShaderModule module{MakeComputeModule(device, code, shader_hash, kept_spirv)};
             auto completed_pools = std::move(job->pools);

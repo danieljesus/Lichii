@@ -39,13 +39,13 @@ class PipelineCache;
 class PipelineStatistics;
 class Scheduler;
 
-/// The stage create flags of a compute pipeline built from `info`: cooperative matrices need full
-/// subgroups.
+/// The stage create flags of a compute pipeline whose SPIR-V uses cooperative matrices, or not:
+/// cooperative matrices need full subgroups.
 [[nodiscard]] inline VkPipelineShaderStageCreateFlags ComputeStageCreateFlags(
-    const Shader::Info& info) {
+    bool uses_cooperative_matrix) {
     constexpr VkPipelineShaderStageCreateFlags FullSubgroups =
         VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
-    return info.uses_cooperative_matrix ? FullSubgroups : VkPipelineShaderStageCreateFlags{};
+    return uses_cooperative_matrix ? FullSubgroups : VkPipelineShaderStageCreateFlags{};
 }
 
 class ComputePipeline {
@@ -61,8 +61,7 @@ public:
                              VideoCore::ShaderNotify* shader_notify, const Shader::Info& info,
                              vk::ShaderModule spv_module, u64 shader_hash,
                              std::vector<u8> kept_spirv,
-                             std::function<vk::ShaderModule(std::vector<u8>&, Shader::Info&)>
-                                 emit = {});
+                             std::function<vk::ShaderModule(std::vector<u8>&, bool&)> emit = {});
 
     ~ComputePipeline();
 
@@ -201,7 +200,11 @@ private:
     const u64 binary_key;
     GuestDescriptorQueue& guest_descriptor_queue;
     DescriptorBufferRing& descriptor_buffer_ring;
+    /// Read on the render thread while a deferred emission runs: never written after construction.
     Shader::Info info;
+    /// Whether the SPIR-V uses cooperative matrices, for the build only: info's at construction,
+    /// then the deferred emission's, set in the job's CPU stage before its driver stage builds.
+    bool uses_cooperative_matrix{};
     u64 shader_hash{};
     u32 num_descriptor_entries{};
     bool unlend_ok{};
