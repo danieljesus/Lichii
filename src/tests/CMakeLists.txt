@@ -6,6 +6,7 @@
 add_executable(tests
     common/addon_config.cpp
     common/thread_worker.cpp
+    lichii_cmd/key_script.cpp
     video_core/vulkan_overlay_filter.cpp
     video_core/vulkan_pipeline_cache_save_oom.cpp
     video_core/vk_shader_pool_reuse.cpp
@@ -572,6 +573,7 @@ if (NOT ANDROID)
 
     add_executable(config_tests
         common/first_run_config.cpp
+        common/online_speed.cpp
         common/recommended_settings.cpp
         common/resolution_scaling.cpp
         ../frontend_common/profile_import.cpp
