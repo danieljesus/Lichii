@@ -41,6 +41,7 @@
 #include "common/settings.h"
 #include "lichii/configuration/configuration_shared.h"
 #include "lichii/configuration/shared_widget.h"
+#include "lichii/spotlight/dither.h"
 #include "lichii/spotlight/settings_page.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/top_bar.h"
@@ -75,18 +76,23 @@ public:
         : fill{fill_}, border{border_}, radius{radius_} {
         setProperty("spotlightTransparent", true);
     }
+    /// Follows the background brightness, which can change while the surface is shown.
+    Surface(Color::Source source_, int radius_) : Surface(source_(), radius_) {
+        source = source_;
+    }
 
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(fill);
+        painter.setBrush(source ? source() : fill);
         painter.setPen(border.alpha() == 0 ? QPen(Qt::NoPen) : QPen(border));
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
     }
 
 private:
     QColor fill;
+    Color::Source source = nullptr;
     QColor border;
     int radius;
 };
@@ -95,11 +101,18 @@ class SettingsBackdrop final : public QWidget {
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
-        QLinearGradient fill(0, 0, width() * 0.3, height());
-        fill.setColorAt(0, Color::SettingsTop());
-        fill.setColorAt(1, Color::SettingsBottom());
-        painter.fillRect(rect(), fill);
+        const QColor top = Color::SettingsTop();
+        const QColor bottom = Color::SettingsBottom();
+        backdrop.Draw(painter, {top, bottom}, [&](QPainter& image) {
+            QLinearGradient fill(0, 0, width() * 0.3, height());
+            fill.setColorAt(0, top);
+            fill.setColorAt(1, bottom);
+            image.fillRect(rect(), fill);
+        });
     }
+
+private:
+    DitheredBackdrop backdrop{this};
 };
 
 class IconTile final : public QWidget {
@@ -1306,7 +1319,7 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game) : QWidget(parent) {
     shell->setContentsMargins(0, 0, 0, 0);
     shell->setSpacing(0);
 
-    navigation = new Surface(Color::SettingsSidebar(), 0);
+    navigation = new Surface(Color::SettingsSidebar, 0);
     navigation->setFixedWidth(264);
     sidebar = new QVBoxLayout(navigation);
     sidebar->setContentsMargins(14, 18, 14, 18);
@@ -1432,7 +1445,7 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game) : QWidget(parent) {
     auto* header_bar = new WindowDragBar(background);
     header_bar->setProperty("spotlightTransparent", true);
     header_row = new QHBoxLayout(header_bar);
-    header_row->setContentsMargins(40, 22, ClientFrame ? 14 : 40, 14);
+    header_row->setContentsMargins(40, 22, ClientFrame() ? 14 : 40, 14);
     header_row->setSpacing(12);
     header_row->addLayout(header, 1);
     mode_switch = new Surface(Color::Field(), 19);
@@ -1446,7 +1459,7 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game) : QWidget(parent) {
     mode_layout->addWidget(everyday_mode);
     mode_layout->addWidget(advanced_mode);
     header_row->addWidget(mode_switch, 0, Qt::AlignTop);
-    if constexpr (ClientFrame) {
+    if (ClientFrame()) {
         header_bar->AddWindowControls(header_row);
         header_row->itemAt(header_row->count() - 1)->setAlignment(Qt::AlignTop);
         edges = new FrameEdges(this);
@@ -2369,7 +2382,7 @@ void SettingsPage::SetCategory(int category) {
             !ShowsAdvanced(category));
     }
     content->setContentsMargins(entry.wide ? 24 : 40, 0, entry.wide ? 24 : 40, 24);
-    header_row->setContentsMargins(entry.wide ? 24 : 40, 22, ClientFrame ? 14 : 40, 14);
+    header_row->setContentsMargins(entry.wide ? 24 : 40, 22, ClientFrame() ? 14 : 40, 14);
     scroll->setHorizontalScrollBarPolicy(entry.wide ? Qt::ScrollBarAsNeeded
                                                     : Qt::ScrollBarAlwaysOff);
     if (entry.parent != -1) {
