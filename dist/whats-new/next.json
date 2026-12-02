@@ -1,30 +1,35 @@
 {
-  "summary": "Frame generation without sparkles, 2x on a Mac that no longer closes, steadier stops, and Lichii nx2 of late November.",
+  "summary": "Lichii in Spanish, the new design from Lichii nx2, precompiled shaders from your play, and MoltenVK with cooperative matrices.",
   "changes": [
     {
-      "icon": "sparkles",
-      "title": "Frame generation without sparkles",
-      "body": "Lichii Optical Flow Frame Generation no longer scatters bright dots and streaks over stairs, edges and menus. A motion match that does not hold both ways is no longer used, and where the motion is uncertain the nearer real frame is shown instead. The estimator from before this change is kept as \"Lichii Optical Flow Frame Generation (classic)\" in the frame generation settings, if you prefer its picture."
+      "icon": "globe",
+      "title": "Lichii in Spanish",
+      "body": "Menus, settings, dialogs and the in-game menu are translated into Spanish. Choose the language in Settings › General › Launcher language, where each language is now listed by its own name. Games keep using the language set in System › Language."
     },
     {
-      "icon": "layers",
-      "title": "Higher resolutions that do not run out of memory",
-      "body": "When an image's scaled copy cannot be allocated, or would be too large to back with memory, the image now stays at its own size instead of ending the emulator. On macOS, Ocarina of Time at 2x internal resolution no longer closes about a minute after starting."
-    },
-    {
-      "icon": "cpu",
-      "title": "Steadier",
-      "body": "A race in the GPU query cache that could crash the emulator, rarely and mostly while quitting, is fixed. Stopping a game shuts the video decoder's devices down before the GPU goes away, and a GPU wait no longer holds up the stop. The host-image pool keeps working when memory runs short."
-    },
-    {
-      "icon": "download",
-      "title": "Linux optimization profile that applies",
-      "body": "The Linux PGO build is compiled against the same standard library its profile was trained with, so the profile applies in full, and the release job warns if it ever stops fitting."
+      "icon": "apps",
+      "title": "The new design",
+      "body": "This build follows Lichii nx2 up to early December, including its new launcher design: a new game library, settings pages with search and an Advanced view, and a new in-game menu."
     },
     {
       "icon": "clock",
+      "title": "Precompiled shaders from your play",
+      "body": "In the game list, Precompile All Shaders builds a game's precompiled shaders from what you have played. Prepare precompiled shaders in Settings chooses when they are made ready: while you play, in the background, with the progress shown; before the game starts, on the loading screen, where Start anyway lets you keep playing while the rest finishes; or never. Work already done is kept between launches."
+    },
+    {
+      "icon": "layers",
+      "title": "MoltenVK from Lichii nx2 on macOS",
+      "body": "The Mac build uses the MoltenVK that Lichii nx2 ships, which exposes cooperative matrices, instead of this branch's own. Compute pipelines that use them get the full subgroups they need."
+    },
+    {
+      "icon": "cpu",
       "title": "From Lichii nx2",
-      "body": "A fast-draw fix for writes that end across a resolve, safer destruction of the video devices, bounds checks on several guest-supplied values, NUP containers that no longer leak memory after a crash, search in the grid and carousel game views, fast draws kept across report semaphore methods, two fixes in the native shader capture, No sharpening now also applying on 1.1.1 when the game tonemaps at a smaller size, and other fixes."
+      "body": "Fixes for video decoding that stays within the surfaces the game describes, syncpoint waits that are released when abandoned, uploads that are no longer dropped for clears that don't write them, NCA tables larger than their file refused instead of read, the GPU thread getting its own core on four-core Linux machines with SMT, the right rounding in a CPU instruction fallback, and other fixes. Several of these came from this branch."
+    },
+    {
+      "icon": "download",
+      "title": "Linux optimization profile",
+      "body": "The Linux PGO build uses a profile trained again on this build's code, so it fits the new design."
     },
     {
       "icon": "sparkles",
