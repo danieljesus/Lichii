@@ -350,7 +350,7 @@ void ConfigurePostProcessing::BuildUniformRow(int index, const VideoCore::FxUnif
         auto* detail =
             SettingsPage::AddRow(slots_layout, title, category, {}, {}, control, tooltip);
         SettingsPage::NestRow(detail);
-        body.append(detail->parentWidget());
+        body.append(SettingsPage::RowOf(detail));
     };
 
     if (uniform.ui_type == VideoCore::FxUiType::CheckBox) {
