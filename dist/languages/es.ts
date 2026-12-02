@@ -5099,7 +5099,7 @@ Esperar detiene la GPU hasta que la canalización esté lista (no faltan efectos
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1276"/>
         <source>Switch 2 compute write mark</source>
-        <translation>Marca de escritura de cómputo de Switch 2</translation>
+        <translation>Marca de cómputo de Switch 2</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1277"/>
@@ -5319,7 +5319,7 @@ Esperar detiene la GPU hasta que la canalización esté lista (no faltan efectos
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1338"/>
         <source>Switch 2 refresh limit</source>
-        <translation>Límite de refresco de Switch 2</translation>
+        <translation>Refresco de Switch 2</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1339"/>

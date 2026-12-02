@@ -463,6 +463,13 @@ public:
         return qRound((width - 16) * 9.0 / 16) + 94;
     }
 
+    /// The part of the subtitle to shorten first when it doesn't fit (the authors, before the
+    /// type and the date).
+    void SetShrinkable(QString value) {
+        shrinkable = std::move(value);
+        update();
+    }
+
     void SetImage(QImage value) {
         picture.Set(std::move(value));
         update();
@@ -539,8 +546,16 @@ protected:
             painter.fontMetrics().elidedText(text(), Qt::ElideRight, title_rect.width()));
         painter.setFont(Spotlight::Font(12, QFont::Normal));
         painter.setPen(Color::TextSecondary());
+        QString shown = subtitle;
+        const int excess = painter.fontMetrics().horizontalAdvance(shown) - content_width;
+        if (excess > 0 && !shrinkable.isEmpty() && shown.contains(shrinkable)) {
+            const int room = painter.fontMetrics().horizontalAdvance(shrinkable) - excess;
+            shown.replace(shown.indexOf(shrinkable), shrinkable.size(),
+                          painter.fontMetrics().elidedText(shrinkable, Qt::ElideRight,
+                                                           std::max(room, 0)));
+        }
         painter.drawText(QRect(14, title_top + 24, content_width, 16), Qt::AlignVCenter,
-                         painter.fontMetrics().elidedText(subtitle, Qt::ElideRight, content_width));
+                         painter.fontMetrics().elidedText(shown, Qt::ElideRight, content_width));
         const int verification_width =
             verification.isEmpty()
                 ? 0
@@ -553,6 +568,7 @@ protected:
 
 private:
     QString subtitle;
+    QString shrinkable;
     QString source;
     QString verification;
     QString installed;
@@ -1481,6 +1497,7 @@ private:
                                     mod.source == Source::GameBanana ? tr("Unverified") : QString{},
                                     browse_page);
                     card->setToolTip(mod.summary);
+                    card->SetShrinkable(mod.author);
                     SetCardStatus(card, mod);
                     card_grid->addWidget(card, position / CardColumns, position % CardColumns);
                     cards.insert(id, card);
