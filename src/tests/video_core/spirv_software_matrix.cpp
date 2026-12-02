@@ -601,11 +601,11 @@ TEST_CASE("A deferred compute pipeline asks for full subgroups for its cooperati
 TEST_CASE("A deferred compute pipeline that uses the reference SPIR-V takes the reference's "
           "requirements",
           "[video_core][tensor][ampere]") {
-    // Nx2Perf::Verify emits a reference before the pipeline copies the info. On the 16x16x16
-    // path that reserves cooperative scratch in the program's shared memory, so the job's own
-    // emission reserves again from the raised size. Past the limit, it falls back to the
-    // software helper, its SPIR-V differs, and the reference's cooperative SPIR-V is used: the
-    // pipeline must keep the full subgroups that SPIR-V needs.
+    // Nx2Perf::Verify emits a reference before the pipeline copies the info. When the job's own
+    // emission differs (here: emitted where the 16x16x16 path is unavailable, so it falls back
+    // to the software helper), the reference's cooperative SPIR-V is used: the pipeline must keep
+    // the full subgroups that SPIR-V needs. (Each emission now gives its HMMA scratch back
+    // before reserving it, so a second emission under the same profile no longer falls back.)
     TensorProgram fixture{3, 16};
     fixture.profile.support_cooperative_hmma_16x16x16 = true;
     fixture.profile.max_compute_shared_memory_size = 2 * 384 * 4;
@@ -614,9 +614,11 @@ TEST_CASE("A deferred compute pipeline that uses the reference SPIR-V takes the 
     REQUIRE(HasCapability(reference, CAPABILITY_COOPERATIVE_MATRIX));
     const Shader::Info reference_info = fixture.program.info;
     REQUIRE(reference_info.uses_cooperative_matrix);
+    Shader::Profile job_profile = fixture.profile;
+    job_profile.support_cooperative_hmma_16x16x16 = false;
     bool uses_cooperative_matrix = fixture.program.info.uses_cooperative_matrix;
     const auto code =
-        Vulkan::EmitDeferredComputeShader(fixture.profile, fixture.program, 0x1234,
+        Vulkan::EmitDeferredComputeShader(job_profile, fixture.program, 0x1234,
                                           uses_cooperative_matrix, reference, &reference_info);
     // The job's emission fell back, and the reference replaced it.
     REQUIRE_FALSE(fixture.program.info.uses_cooperative_matrix);
