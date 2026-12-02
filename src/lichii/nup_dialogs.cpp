@@ -3,6 +3,7 @@
 
 #include "lichii/nup_dialogs.h"
 
+#include <QCoreApplication>
 #include <QBuffer>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -670,6 +671,8 @@ private:
 };
 
 class CropDialog final : public ArchiveCardDialog {
+    Q_DECLARE_TR_FUNCTIONS(CropDialog)
+
 public:
     CropDialog(const QImage& image, QWidget* parent)
         : ArchiveCardDialog(tr("Crop icon"), 520, parent) {

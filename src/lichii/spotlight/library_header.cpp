@@ -4,6 +4,7 @@
 #include <array>
 #include <tuple>
 
+#include <QCoreApplication>
 #include <QActionGroup>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -88,6 +89,8 @@ void AttachMenu(LibraryMenuButton* button, QMenu* menu) {
 }
 
 class ViewButtons final : public QWidget {
+    Q_DECLARE_TR_FUNCTIONS(Spotlight::ViewButtons)
+
 public:
     ViewButtons(QAction* grid, QAction* list, QWidget* parent) : QWidget(parent) {
         setFixedSize(72, 34);
