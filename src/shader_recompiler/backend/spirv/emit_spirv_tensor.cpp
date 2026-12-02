@@ -551,7 +551,9 @@ bool CanRoundHalfNatively(const Profile& profile, const Info& info) {
 // uvec4 a 32-lane subgroup in the software helpers' staging array: A's 16 rows and B's 8
 // columns of 8 words, 2 uvec4 each.
 constexpr u32 StagedVectorsPerWarp = 48;
-constexpr u32 StagedColumnsVector = 32;
+// Build 12 takes route A for the software HMMA, so #2772's staged path below stays compiled but
+// unused (kept as is for unifying with upstream later); clang warns on it under -Werror.
+[[maybe_unused]] constexpr u32 StagedColumnsVector = 32;
 
 // Whether every HMMA sits at the top level of the structured program, so that every lane of a warp
 // reaches the subgroup barriers of the staged helper. Calls inside an If, or after a loop, keep
@@ -608,7 +610,7 @@ bool HasUniformMatrixCalls(const IR::Program& program) {
 // takes 47 ms through shuffles, 8 ms staged). Each warp must be one 32-lane subgroup, and a module
 // with explicit workgroup layout would need the array in its Block layout, which no such host
 // needs yet.
-bool UsesStagedSoftwareHmma(const EmitContext& ctx, const IR::Program& program) {
+[[maybe_unused]] bool UsesStagedSoftwareHmma(const EmitContext& ctx, const IR::Program& program) {
     if (!ctx.profile.software_hmma_through_shared_memory || program.stage != Stage::Compute ||
         ctx.profile.max_subgroup_size != GUEST_WARP_LANES || ctx.uses_explicit_workgroup_layout ||
         program.workgroup_size[0] == 0 || program.workgroup_size[0] % GUEST_WARP_LANES != 0) {
@@ -624,7 +626,7 @@ bool UsesStagedSoftwareHmma(const EmitContext& ctx, const IR::Program& program) 
     return HasUniformMatrixCalls(program);
 }
 
-void DefineSoftwareHmmaStage(EmitContext& ctx, const IR::Program& program) {
+[[maybe_unused]] void DefineSoftwareHmmaStage(EmitContext& ctx, const IR::Program& program) {
     const u32 invocations = program.workgroup_size[0] * program.workgroup_size[1] *
                             program.workgroup_size[2];
     const Id array = ctx.TypeArray(
