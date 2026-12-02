@@ -1066,7 +1066,7 @@ void ConfigurePerGame::BuildSettings() {
               QStringLiteral("use_vulkan_driver_pipeline_cache"),
               QStringLiteral("native_async_draws"), QStringLiteral("native_pipeline_wait_ms"),
               QStringLiteral("skip_unbuilt_mesh_draws"), QStringLiteral("precache_shaders"),
-              QStringLiteral("build_all_cached_shaders"),
+              QStringLiteral("build_all_cached_shaders"), QStringLiteral("precompiled_prepare"),
               QStringLiteral("enable_compute_pipelines"), QStringLiteral("use_reactive_flushing"),
               QStringLiteral("barrier_feedback_loops"), QStringLiteral("enable_buffer_history"),
               QStringLiteral("render_thread")},

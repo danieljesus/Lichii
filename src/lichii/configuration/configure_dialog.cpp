@@ -1287,6 +1287,9 @@ void ConfigureDialog::BuildSettings() {
                      .arg(tr("Precache shaders before a game starts")),
                  QStringLiteral("build_all_cached_shaders|%1|%2")
                      .arg(tr("Build all cached shaders first"), tr("Longer start, fewer hitches")),
+                 QStringLiteral("precompiled_prepare|%1|%2")
+                     .arg(tr("Prepare precompiled shaders"),
+                          tr("Only for games with precompiled shaders")),
                  QStringLiteral("use_asynchronous_shaders|%1|%2")
                      .arg(tr("Don't wait for shaders still compiling"),
                           tr("Draws skip effects that are not ready")),
