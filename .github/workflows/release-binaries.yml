@@ -49,7 +49,7 @@ env:
   # The Linux PGO summary warns when the build gives more missing-profile warnings than this
   # (one per function and translation unit the profile has no entry for). Measured on a Steam
   # Deck with the job's flags, training in one checkout and building in another: the committed
-  # profile gives 1,282 on its own tree, and eglantine.profdata 31,799. Code added after training
+  # profile gives 1,280 on its own tree, and eglantine.profdata 31,799. Code added after training
   # raises the count, so 3000 leaves room for that drift and still flags a profile that no
   # longer fits the tree or its paths (docs/CI.md).
   PGO_MISSING_MAX: "3000"
