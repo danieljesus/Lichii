@@ -4,6 +4,7 @@
 #include "shader_recompiler/info_serialize.h"
 
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 
@@ -12,13 +13,15 @@ namespace {
 
 // Every field of Info is listed in VisitInfo below. An info that grows a field has to be listed
 // there too: this size check fails the build until it is (update the size with it).
+// A field that fits in padding leaves the size as it was (position_on_far_plane did, and went
+// unlisted), so compare the lists with the structs by hand as well.
 #if defined(_MSC_VER) && defined(_WIN64)
-static_assert(sizeof(Info) == 6992,
+static_assert(sizeof(Info) == 7024,
               "Shader::Info changed: list the new fields in VisitInfo, then update this size");
 // The descriptors are held in vectors, so a field they grow does not change sizeof(Info).
 static_assert(sizeof(ConstantBufferDescriptor) == 8 && sizeof(StorageBufferDescriptor) == 80 &&
                   sizeof(TextureBufferDescriptor) == 40 && sizeof(ImageBufferDescriptor) == 28 &&
-                  sizeof(TextureDescriptor) == 48 && sizeof(ImageDescriptor) == 36,
+                  sizeof(TextureDescriptor) == 48 && sizeof(ImageDescriptor) == 44,
               "A Shader::Info descriptor changed: list the new fields in its Visit function below, "
               "then update these sizes and PrecompiledInfosMagic (vk_pipeline_cache.cpp)");
 static_assert(sizeof(StorageWriteExtent) == 60,
@@ -38,6 +41,13 @@ struct Writer {
     void operator()(const std::array<T, N>& values) {
         for (const T& value : values) {
             (*this)(value);
+        }
+    }
+    template <typename T>
+    void operator()(const std::optional<T>& value) {
+        (*this)(static_cast<u8>(value.has_value()));
+        if (value) {
+            (*this)(*value);
         }
     }
     template <size_t N>
@@ -99,6 +109,21 @@ struct Reader {
         for (T& value : values) {
             (*this)(value);
         }
+    }
+    template <typename T>
+    void operator()(std::optional<T>& value) {
+        u8 present{};
+        (*this)(present);
+        if (present > 1) {
+            throw std::out_of_range{"shader info"};
+        }
+        if (present == 0) {
+            value.reset();
+            return;
+        }
+        T contained{};
+        (*this)(contained);
+        value = contained;
     }
     template <size_t N>
     void operator()(std::bitset<N>& bits) {
@@ -245,6 +270,7 @@ void VisitImage(Io& io, D& d) {
     io(d.size_shift);
     io(d.is_byte_addressed);
     io(d.handle_program);
+    io(d.read_format);
 }
 
 template <typename Io, typename D>
@@ -302,6 +328,7 @@ void VisitInfo(Io& io, I& info) {
     io(info.stores_tess_level_outer);
     io(info.stores_tess_level_inner);
     io(info.stores_indexed_attributes);
+    io(info.position_on_far_plane);
     io(info.stores_global_memory);
     io(info.uses_local_memory);
     io(info.uses_fp16);

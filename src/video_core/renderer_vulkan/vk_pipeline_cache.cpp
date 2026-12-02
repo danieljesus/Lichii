@@ -460,6 +460,9 @@ void CountPrecompiledReason(const char* reason) {
     ++precompiled_reasons[reason];
 }
 
+// NX2INFO8: image descriptors keep read_format (#2814), the format a typeless read declares on
+// hosts without formatless storage image reads, and infos keep position_on_far_plane (#1915),
+// which older files dropped (sky draws prepared from them missed the far plane).
 // NX2INFO7: infos keep orders_warp_shared_memory (#2082), so a precompiled pipeline asks for full
 // subgroups where its shared-memory order needs them, and older files hold SPIR-V without the
 // warp shared-memory barrier.
@@ -469,7 +472,7 @@ void CountPrecompiledReason(const char* reason) {
 // demoted_conditional_barrier, uses_barrier_vote and binds_unmapped_pointer_word (NX2INFO3:
 // storage buffer descriptors keep their write extent). A file of another version is prepared
 // again.
-constexpr std::string_view PrecompiledInfosMagic{"NX2INFO7"};
+constexpr std::string_view PrecompiledInfosMagic{"NX2INFO8"};
 
 /// EDEN_NX2_PRECOMPILED_FAST=0: precompiled pipelines are translated on the GPU thread like the
 /// others (their kept infos and SPIR-V unused), to compare.
