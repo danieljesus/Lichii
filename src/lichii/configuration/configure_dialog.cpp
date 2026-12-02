@@ -1976,8 +1976,39 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
                 return tr("System");
             }
             const QLocale parsed(locale);
-            return parsed.language() == QLocale::C ? combo.itemText(index)
-                                                   : QLocale::languageToString(parsed.language());
+            if (parsed.language() == QLocale::C) {
+                return combo.itemText(index);
+            }
+            // Each language by its own name, as language lists show them ("Español", "Deutsch").
+            const auto native_name = [](const QLocale& named) {
+                QString name = named.nativeLanguageName();
+                if (name.isEmpty()) {
+                    return QLocale::languageToString(named.language());
+                }
+                // Qt names the locale's variant ("español de España" for es): keep the language.
+                // " de <territory>" is how Spanish names a variant; of the 27 languages in
+                // dist/languages, Spanish is the only one whose native name has a variant this
+                // way. A language added later that names its variant otherwise keeps it.
+                const QString variant = QStringLiteral(" de ") + named.nativeTerritoryName();
+                if (name.endsWith(variant)) {
+                    name.chop(variant.size());
+                }
+                name[0] = name[0].toUpper();
+                return name;
+            };
+            const QString name = native_name(parsed);
+            // The territory its locale names, only where another item would read the same
+            // (vi_VN beside vi): pt_BR and pt_PT, zh_CN and zh_TW have their own names already.
+            if (locale.contains(u'_')) {
+                for (int other = 0; other < combo.count(); ++other) {
+                    const QString other_locale = combo.itemData(other).toString();
+                    if (other != index && !other_locale.isEmpty() &&
+                        native_name(QLocale(other_locale)) == name) {
+                        return QStringLiteral("%1 (%2)").arg(name, parsed.nativeTerritoryName());
+                    }
+                }
+            }
+            return name;
         });
     language_combo->setMinimumWidth(170);
     SettingsPage::AddRow(look_rows, tr("Launcher language"),
