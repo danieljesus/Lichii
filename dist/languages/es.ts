@@ -23174,33 +23174,38 @@ Si elige &quot;Desde Lichii&quot;, se eliminarán los datos de guardado anterior
         <translation>FlyHigh</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2911"/>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2912"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2909"/>
+        <source>Classic Flow</source>
+        <translation>Flujo clásico</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2914"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2915"/>
         <source>%1 %2×</source>
         <translation>%1 %2×</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2920"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2923"/>
         <source>On</source>
         <translation>Activado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3002"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3005"/>
         <source>Global · %1</source>
         <translation>Global · %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3032"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3035"/>
         <source>Auto</source>
         <translation>Auto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3080"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3083"/>
         <source>Changed</source>
         <translation>Cambiado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3088"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3091"/>
         <source>Use global setting</source>
         <translation>Usar el ajuste global</translation>
     </message>
