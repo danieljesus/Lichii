@@ -181,11 +181,16 @@ VirtualFile DenseSparseSection(const NcaReader& reader, const NcaFsHeaderReader&
     // Compared without sums that could overflow: the table and the data it maps lie in the
     // NCA's file, and the table no further than the bytes the file holds.
     const s64 nca_size = static_cast<s64>(nca->GetSize());
+    const s64 nca_held = static_cast<s64>(nca->GetHeldSize());
     const s64 physical_offset = info.physical_offset;
     if (nca_size < 0 || physical_offset < 0 || info.bucket.offset < 0 || info.bucket.size <= 0 ||
-        info.bucket.size > static_cast<s64>(nca->GetHeldSize()) ||
-        info.bucket.offset > nca_size - info.bucket.size ||
+        info.bucket.size > nca_held || info.bucket.offset > nca_size - info.bucket.size ||
         info.GetPhysicalSize() > nca_size - physical_offset) {
+        if (info.bucket.size > nca_held) {
+            LOG_WARNING(Loader,
+                        "Refused the sparse table of {}: it declares {} bytes, the file holds {}",
+                        GetLogName(*nca), static_cast<s64>(info.bucket.size), nca_held);
+        }
         error = "sparse data is out of range";
         return nullptr;
     }
@@ -285,7 +290,14 @@ VirtualFile DecryptSection(const NcaReader& reader, const NcaFsHeaderReader& hea
                                                    NcaHeader::XtsBlockSize);
             // The table lies in the NCA's file: a sparse section's size is virtual. A size near
             // the top of s64 aligns up to a negative one.
-            if (meta_size <= 0 || meta_size > static_cast<s64>(nca->GetHeldSize())) {
+            const s64 nca_held = static_cast<s64>(nca->GetHeldSize());
+            if (meta_size <= 0 || meta_size > nca_held) {
+                if (meta_size > nca_held) {
+                    LOG_WARNING(Loader,
+                                "Refused the AES-CTR-EX table of {}: it declares {} bytes "
+                                "(rounded up to the block size), the file holds {}",
+                                GetLogName(*nca), meta_size, nca_held);
+                }
                 error = "AES-CTR-EX table out of range";
                 return nullptr;
             }

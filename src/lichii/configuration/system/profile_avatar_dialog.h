@@ -3,12 +3,15 @@
 
 #pragma once
 
+#include <vector>
 #include <QCoreApplication>
 #include <QDialog>
+#include "lichii/spotlight/dialog.h"
 
 class QListWidget;
+class QToolButton;
 
-class ProfileAvatarDialog : public QDialog {
+class ProfileAvatarDialog : public Spotlight::Dialog {
     Q_DECLARE_TR_FUNCTIONS(ProfileAvatarDialog)
 
 public:
@@ -27,5 +30,5 @@ private:
     QVector<QPixmap> avatar_image_store;
     QListWidget* avatar_list;
     QColor avatar_bg_color;
-    QPushButton* bg_color_button;
+    std::vector<std::pair<QToolButton*, QColor>> swatches;
 };

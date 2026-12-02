@@ -31,8 +31,17 @@ void Start() noexcept {
 #ifdef __linux__
             // Once: Start runs again each time a paused game resumes.
             static bool warned = false;
-            if (Settings::values.pin_gpu_threads.GetValue() && Common::PlansGpuThreadPinning() &&
-                !warned) {
+            // The plan is read only with GPU thread pinning on (its first read logs it and keeps
+            // it for the process). Start is noexcept: a plan that cannot be built (its first use)
+            // only leaves the warning out.
+            bool pins = false;
+            if (Settings::values.pin_gpu_threads.GetValue() && !warned) {
+                try {
+                    pins = Common::PlansGpuThreadPinning();
+                } catch (...) {
+                }
+            }
+            if (pins) {
                 warned = true;
                 LOG_WARNING(Frontend,
                             "GameMode 1.8 and later sets every thread of a game to a CPU mask it "

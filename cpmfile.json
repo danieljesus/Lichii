@@ -45,7 +45,7 @@
     },
     "cubeb": {
         "find_args": "CONFIG",
-        "hash": "df3958b82d6fc93527638ca7e0569e8e8bf96f121f736e98eb69aa265de4247b0f9d235ef4612556708db51de4f8536ab2a607cfc0f5ae8674b198f1da615688",
+        "hash": "8a4bcb2f83ba590f52c66626e895304a73eb61928dbc57777e1822e55378e3568366f17f9da4b80036cc2ef4ea9723c32abf6e7d9bbe00fb03654f0991596ab0",
         "options": [
             "USE_SANITIZERS OFF",
             "BUILD_TESTS OFF",
@@ -53,7 +53,7 @@
             "BUNDLE_SPEEX ON"
         ],
         "repo": "mozilla/cubeb",
-        "version": "dcd7cddafa"
+        "version": "fa02160712"
     },
     "discord-rpc": {
         "find_args": "MODULE",
@@ -177,11 +177,11 @@
         "version": "ebb370ca83"
     },
     "moltenvk": {
-        "artifact": "MoltenVK-macos.tar",
+        "artifact": "MoltenVK-macOS-95fe5ad4-r651bae27.tar",
         "bundled": true,
-        "hash": "90f5979041ab2ae5b3f386cd5596dd699765da91b8034a2a7b06455d6d56e7468d9ef9c05635ed83699d0cee56fe2d61e69ac1371e64df42d11d9d0a33d3378e",
-        "repo": "danieljesus/Ryujinx.MoltenVK",
-        "version": "v1.4.1-ryujinx-coopmat.3"
+        "hash": "ee375697f30e3ce11ed53b1b3cc56c0217ad2d8806b61593ad49f740bd77bcd2aabab3880d190507bca351ec3eef430d6c34923363914ed1a0162ec45b191541",
+        "repo": "zortos293/Lichii",
+        "version": "moltenvk-1.4.1-ryujinx-spirvcross-95fe5ad4-r651bae27"
     },
     "nlohmann": {
         "hash": "6cc1e86261f8fac21cc17a33da3b6b3c3cd5c116755651642af3c9e99bb3538fd42c1bd50397a77c8fb6821bc62d90e6b91bcdde77a78f58f2416c62fc53b97d",

@@ -148,6 +148,8 @@ add_library(core STATIC
     file_sys/nup_container.h
     file_sys/nx2_shader_extract.cpp
     file_sys/nx2_shader_extract.h
+    file_sys/nup_convert.cpp
+    file_sys/nup_convert.h
     file_sys/nup_writer.cpp
     file_sys/nup_writer.h
     file_sys/romfs.cpp

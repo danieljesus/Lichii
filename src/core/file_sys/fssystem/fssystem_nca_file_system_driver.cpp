@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <bit>
+#include <string_view>
 
 #include "core/file_sys/fssystem/fssystem_aes_ctr_counter_extended_storage.h"
 #include "core/file_sys/fssystem/fssystem_aes_ctr_storage.h"
@@ -48,6 +49,21 @@ s64 GetBodySize(const std::shared_ptr<NcaReader>& reader) {
 // that file holds, whatever size the file's container claims and whatever layers lie between.
 s64 GetBodyHeldSize(const std::shared_ptr<NcaReader>& reader) {
     return reader != nullptr ? static_cast<s64>(reader->GetSharedBodyStorage()->GetHeldSize()) : 0;
+}
+
+// Whether a table of `size` bytes fits the bytes the NCA's file holds. A refusal is logged with
+// both sizes and the file: a valid dump refused here is a title that will not open, and this line
+// is what its user can send. `note` qualifies the size, when it is not the header's own field.
+bool TableFitsHeldSize(const std::shared_ptr<NcaReader>& reader, s64 size, std::string_view table,
+                       std::string_view note = {}) {
+    const s64 held = GetBodyHeldSize(reader);
+    if (size <= held) {
+        return true;
+    }
+    LOG_WARNING(Loader, "Refused the {} table of {}: it declares {} bytes{}, the file holds {}",
+                table, reader != nullptr ? GetLogName(*reader->GetSharedBodyStorage()) : "", size,
+                note, held);
+    return false;
 }
 
 class SharedNcaBodyStorage : public IReadOnlyStorage {
@@ -551,7 +567,7 @@ Result NcaFileSystemDriver::CreateSparseStorageMetaStorage(VirtualFile* out,
     R_UNLESS(offset >= 0 && meta_offset >= 0 && meta_size >= 0 && meta_size <= base_size &&
                  meta_offset - offset <= base_size - meta_size,
              ResultNcaBaseStorageOutOfRangeB);
-    R_UNLESS(meta_size <= GetBodyHeldSize(m_reader), ResultNcaBaseStorageOutOfRangeB);
+    R_UNLESS(TableFitsHeldSize(m_reader, meta_size, "sparse"), ResultNcaBaseStorageOutOfRangeB);
 
     // Create the encrypted storage.
     auto enc_storage =
@@ -878,7 +894,9 @@ Result NcaFileSystemDriver::CreateAesCtrExStorageMetaStorage(
         Common::AlignUp(static_cast<s64>(patch_info.aes_ctr_ex_size), NcaHeader::XtsBlockSize);
     R_UNLESS(IsRangeWithin(meta_offset, meta_size, base_size), ResultNcaBaseStorageOutOfRangeB);
 
-    R_UNLESS(meta_size <= GetBodyHeldSize(m_reader), ResultNcaBaseStorageOutOfRangeB);
+    R_UNLESS(
+        TableFitsHeldSize(m_reader, meta_size, "AES-CTR-EX", " (rounded up to the block size)"),
+        ResultNcaBaseStorageOutOfRangeB);
 
     // Create the encrypted storage.
     auto enc_storage =
@@ -1017,7 +1035,7 @@ Result NcaFileSystemDriver::CreateIndirectStorageMetaStorage(VirtualFile* out,
     R_UNLESS(IsRangeWithin(patch_info.indirect_offset, patch_info.indirect_size, base_size),
              ResultNcaBaseStorageOutOfRangeE);
 
-    R_UNLESS(patch_info.indirect_size <= GetBodyHeldSize(m_reader),
+    R_UNLESS(TableFitsHeldSize(m_reader, patch_info.indirect_size, "indirect"),
              ResultNcaBaseStorageOutOfRangeE);
 
     // Create the meta storage.

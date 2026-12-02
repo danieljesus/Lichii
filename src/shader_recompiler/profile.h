@@ -48,6 +48,7 @@ struct Profile {
     bool support_workgroup_layout_8bit_access{};
     bool support_workgroup_layout_16bit_access{};
     bool support_shader_quad_control{};
+    bool support_maximal_reconvergence{};
     bool support_quad_shuffles{};
     bool support_vote{};
     bool support_shuffle_relative{};
@@ -143,8 +144,6 @@ struct Profile {
     /// The device's compute workgroup limits: the subgroup probe's workgroups are within them
     std::array<u32, 3> max_compute_workgroup_size{};
     u32 max_compute_workgroup_invocations{};
-    /// Shaders can ask for maximal reconvergence (SPV_KHR_maximal_reconvergence)
-    bool support_maximal_reconvergence{};
     /// The guest's HMMA.16816.F16 runs on a cooperative matrix, in compute shaders
     bool support_cooperative_hmma{};
     /// Without the above, HMMA runs on 16x16x16 cooperative matrices through shared memory
@@ -152,6 +151,9 @@ struct Profile {
     /// Without either, HMMA runs on four 8x8x8 cooperative matrix products (fp16 inputs, fp32
     /// accumulators) through shared memory, rounding to fp16 between the two K halves
     bool support_cooperative_hmma_8x8x8{};
+    /// The software HMMA reads its operands from shared memory instead of subgroup shuffles,
+    /// where shuffles cost more (Apple GPUs through MoltenVK)
+    bool software_hmma_through_shared_memory{};
     u32 max_subgroup_size{};
 
     u32 gl_max_compute_smem_size{};

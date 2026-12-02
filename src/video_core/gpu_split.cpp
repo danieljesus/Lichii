@@ -1483,9 +1483,11 @@ void GpuSplit::RenderLoop() {
     }
     if (payload_e) {
         LOG_INFO(HW_GPU,
-                 "GPU render payload releases on the back: {} written, {} lent for a read "
-                 "download; must be 0: {} posted syncs with payload host syncs left on the back",
-                 payloads.written, payloads.lent, payloads.syncs_left);
+                 "GPU render payload releases on the back: {} written, lent: {} GPURender "
+                 "behind, {} read download; must be 0: {} written ahead of GPURender, {} posted "
+                 "syncs with payload host syncs left on the back",
+                 payloads.written, payloads.behind, payloads.lent, payloads.ahead,
+                 payloads.syncs_left);
     }
     if (query_sync_e) {
         LOG_INFO(HW_GPU,
@@ -1704,13 +1706,30 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         // The transcode pool lives for the process and is created on first use, often from here:
         // created after the pin, its threads would start on the back's reserved core. Created
         // now, they start with the back's old mask.
-        if (Common::ReservesGpuBackCore()) {
-            Tegra::Texture::GetThreadWorkers();
+        // The plan is built on its first use, which can throw: then the back is left as it is,
+        // neither reserved nor pinned (ReserveGpuBackCore would build it again, and could pin the
+        // back before the pool above was created).
+        bool plan_read = true;
+        bool reserves = false;
+        try {
+            reserves = Common::ReservesGpuBackCore();
+        } catch (...) {
+            plan_read = false;
+            try {
+                LOG_WARNING(HW_GPU,
+                            "GPU back thread not pinned: the pinning plan could not be read");
+            } catch (...) {
+            }
         }
-        // Pinned only if nothing has to be reserved or the reservation was made: pinned to a core
-        // nobody was moved off, the threads it creates would stay there for good.
-        if (Common::ReserveGpuBackCore()) {
-            Common::PinCurrentThread(Common::PinnedRole::GpuBack);
+        if (plan_read) {
+            if (reserves) {
+                Tegra::Texture::GetThreadWorkers();
+            }
+            // Pinned only if nothing has to be reserved or the reservation was made: pinned to a
+            // core nobody was moved off, the threads it creates would stay there for good.
+            if (Common::ReserveGpuBackCore()) {
+                Common::PinCurrentThread(Common::PinnedRole::GpuBack);
+            }
         }
     }
     SCOPE_EXIT {

@@ -563,10 +563,19 @@ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noe
 }
 
 bool BufferCacheRuntime::RetireBufferIfSparseSource(Buffer& buffer) {
+    // Check the aliases first: a buffer with no active or retired alias returns
+    // without allocating retirement storage, exactly as before this path cared
+    // about allocation failure.
     if (!multi_range_buffers.DropOwner(scheduler, buffer.Handle())) {
         return false;
     }
-    retired_sparse_sources.push_back({.buffer = std::move(buffer)});
+    // Allocate the retirement slot before ownership changes hands: if the deque
+    // node allocation throws, the buffer is untouched and still owned, instead of
+    // the half-constructed RetiredSparseSource destroying it while the GPU may
+    // still be reading it. The aliases retired above keep their sparse_sources
+    // record, so a later retry of this call still reports a match.
+    RetiredSparseSource& slot = retired_sparse_sources.emplace_back();
+    slot.buffer.emplace(std::move(buffer));
     return true;
 }
 
@@ -681,7 +690,7 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
 
 void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
                                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
-                                    bool can_reorder_upload) {
+                                    bool can_reorder_upload, std::source_location location) {
     if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
         return;
     }
@@ -694,10 +703,15 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         arena.Copy(src_buffer, dst_buffer, span, BufferArena::CopyMode::UploadBuffer, false);
         return;
     }
-    arena.OutsideRenderPass();
+    arena.OutsideRenderPass(location);
     // Only in-order stream uploads share barriers. Dedicated staging buffers retain their normal
     // recording path and tick-based reuse.
     const bool batched = barrier && stream && !vk_copies.empty();
+    if (batched) {
+        Scheduler::CountBatchedUpload(location);
+    } else {
+        Scheduler::CountCopy(1, location);
+    }
     arena.Copy(src_buffer, dst_buffer, span,
                batched ? BufferArena::CopyMode::Batched : BufferArena::CopyMode::Plain, barrier);
 }

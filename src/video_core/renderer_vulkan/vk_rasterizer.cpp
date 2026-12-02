@@ -426,7 +426,7 @@ void RasterizerVulkan::ReadMeshEmulationProbe() {
         }
         return result;
     };
-    u64 triangles{}, degenerate{}, outside{}, bad_index{};
+    u64 triangles{}, unused_slots{}, outside{}, bad_index{};
     std::string sample;
     const u32 corners{probe.primitive_vertices};
     for (u32 group = 0; group < probe.groups; ++group) {
@@ -438,13 +438,8 @@ void RasterizerVulkan::ReadMeshEmulationProbe() {
                 storage[corner] = word(index_base + u64{primitive} * corners + corner);
             }
             const std::span<const u32> indices{storage.data(), corners};
-            // Slots past the primitive count: 0 0 0 for triangles, the unused marker otherwise.
-            const bool unused{
-                corners == 3
-                    ? indices[0] == indices[1] && indices[1] == indices[2]
-                    : indices[0] == Shader::Backend::SPIRV::MESH_EMULATION_UNUSED_VERTEX};
-            if (unused) {
-                ++degenerate;
+            if (indices[0] == Shader::Backend::SPIRV::MESH_EMULATION_UNUSED_VERTEX) {
+                ++unused_slots;
                 continue;
             }
             ++triangles;
@@ -473,7 +468,8 @@ void RasterizerVulkan::ReadMeshEmulationProbe() {
     LOG_INFO(Render_Vulkan,
              "Mesh emulation probe frame {}: {} groups, {} primitives of {} vertices ({} unused "
              "slots), {} with every vertex off screen, {} with a bad index; first primitives:{}",
-             probe.frame, probe.groups, triangles, corners, degenerate, outside, bad_index, sample);
+             probe.frame, probe.groups, triangles, corners, unused_slots, outside, bad_index,
+             sample);
 }
 
 const RasterizerVulkan::MeshArena& RasterizerVulkan::AcquireMeshArena() {
@@ -3863,9 +3859,13 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
     if (GpuSplit::PayloadsOnBack() && type == VideoCommon::QueryType::Payload &&
         False(flags & VideoCommon::QueryPropertiesFlags::IsAFence) && !Settings::IsGPULevelHigh()) {
         // EDEN_NX2_RENDER_PAYLOAD_E: such a release registers no query and writes at once, so the
-        // back writes it at its place in the stream. Its later writes follow on this thread; an
-        // unplayed draw reading the pools there is waited for. The host sync waits in
-        // back_payload_sync for the next lent call, and fence_query_owed lends the next sync.
+        // back writes it at its place in the stream when GPURender has played every packet
+        // before it. The game sees the value at once: written with GPURender behind, it saw it
+        // before GPURender recorded the work it follows, and Ocarina of Time drew its scene as
+        // one flat colour after an enemy's killing hit (#2479). Then, and while a read download
+        // may still land there (FinishRead stays on GPURender), the write is lent. Its later
+        // writes follow on this thread. The host sync waits in back_payload_sync for the next
+        // lent call, and fence_query_owed lends the next sync.
         const auto cpu_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
         if (!cpu_addr) {
             return;
@@ -3874,13 +3874,13 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
         const bool mirrored = True(flags & VideoCommon::QueryPropertiesFlags::Nx2Mirror);
         const u64 size = wide ? 16 : 4;
         auto& split = GpuSplit::Get();
-        split.GuardStreamWrite(gpu_addr, size);
-        split.StampWrite(*cpu_addr, size, GpuSplit::Writer::Payload);
         VideoCommon::Nx2FastDraw::NoteSync();
-        // A read download still to land there is finished on GPURender.
-        const bool lent = VideoCore::ReadDownloadsMayCover(*cpu_addr, size);
-        split.NotePayloadOnBack(lent);
-        if (lent) {
+        const auto where = split.Guarding() ? GpuSplit::PayloadWrite::LentBehind
+                           : VideoCore::ReadDownloadsMayCover(*cpu_addr, size)
+                               ? GpuSplit::PayloadWrite::LentDownload
+                               : GpuSplit::PayloadWrite::OnBack;
+        split.NotePayloadOnBack(where);
+        if (where != GpuSplit::PayloadWrite::OnBack) {
             split.LendRender(
                 [&] { query_cache.WriteImmediate(gpu_addr, *cpu_addr, payload, wide, mirrored); });
         } else {
@@ -5235,13 +5235,17 @@ void RasterizerVulkan::ApplyOcarinaFacts(const OcarinaDrawFacts& facts) {
 
 void RasterizerVulkan::UpdateOcarinaJitter() {
     std::array<f32, 2> want{};
-    // Only while FSR replaced the previous frame's upscale: a frame the game upscales itself
+    // Only while FSR or DLSS replaced the previous frame's upscale: a frame the game upscales itself
     // would show the offset as a shake. Only draws that depth-test against the scene depth at
     // the scene size, so a depth pre-pass and the colour passes move together; shadow maps,
     // half-size passes and full-screen passes (which keep the depth bound without using it, as
     // #678 found, some with depth writes on: with the test off nothing writes depth) stay put.
     const auto& regs = DrawEngine().regs;
-    if (oot_backend == VideoCommon::OcarinaUpscaleBackend::Fsr && oot_motion.extent.width != 0 &&
+    // DLSS takes the same offsets as FSR: unjittered, it saw the same samples every frame and
+    // built horizontal stripes in its history over smooth skies and haze.
+    const bool jittered = oot_backend == VideoCommon::OcarinaUpscaleBackend::Fsr ||
+                          oot_backend == VideoCommon::OcarinaUpscaleBackend::Dlss;
+    if (jittered && oot_motion.extent.width != 0 &&
         oot_dlss_frame && *oot_dlss_frame + 1 >= render_trace_frame && regs.depth_test_enable) {
         const auto& targets = texture_cache.GetRenderTargets();
         if (targets.depth_buffer_id) {
@@ -7067,7 +7071,20 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
 
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
     auto& dirty{DrawEngine().dirty.flags};
-    const bool record = dirty[Dirty::VertexInput] || dirty[VideoCommon::Dirty::VertexBuffers];
+    bool record = dirty[Dirty::VertexInput] || dirty[VideoCommon::Dirty::VertexBuffers];
+    if (!record && !device.IsExtExtendedDynamicStateSupported()) {
+        // Without extended dynamic state the vertex buffer binds carry no strides: only the vertex
+        // input gives them to the host. A stride written alone raises only the vertex buffer flags,
+        // which the buffer cache consumed when it bound this draw's buffers (Pokopia's shadow
+        // casters differ only in stride, and were drawn with the stride of the caster before).
+        for (u32 streams = input_stride_streams; streams != 0; streams &= streams - 1) {
+            const u32 stream = static_cast<u32>(std::countr_zero(streams));
+            if (regs.vertex_streams[stream].stride.Value() != input_strides[stream]) {
+                record = true;
+                break;
+            }
+        }
+    }
     if (!record && !verify_vertex_input) {
         return;
     }
@@ -7112,6 +7129,15 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
     // into the command again (jpkto/Lichii e7581fa9f6): converting every attribute's format and
     // copying both arrays into the command was ~0.5 ms a frame of Mario Kart World's back.
     const VideoCommon::VertexInputKey key = VertexInputKeyOf(regs, max_attributes, max_bindings);
+    input_strides = key.strides;
+    input_stride_streams = 0;
+    for (u32 index = 0; index < max_attributes; ++index) {
+        const Maxwell::VertexAttribute attribute{regs.vertex_attrib_format[index]};
+        const u32 binding{attribute.buffer};
+        if (!attribute.constant && binding < max_bindings) {
+            input_stride_streams |= 1U << binding;
+        }
+    }
     if (RenderVerifyEvery() != 0) {
         recorded_input_key = key;
         recorded_input_tick = scheduler.CurrentTick();

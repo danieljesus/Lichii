@@ -38,6 +38,7 @@ add_executable(tests
     video_core/semaphore_waiters.cpp
     video_core/hdr_output.cpp
     video_core/host_vsync.cpp
+    video_core/wait_stall.cpp
     video_core/present_recovery.cpp
     core/mii_model.cpp
     core/address_space.cpp
@@ -92,6 +93,7 @@ add_executable(tests
     video_core/padded_square.cpp
     audio_core/batch_decoder.cpp
     audio_core/adpcm_decode.cpp
+    audio_core/resample.cpp
     audio_core/microphone.cpp
     audio_core/hardware_audio_codec.cpp
     core/gpu_dirty_memory.cpp
@@ -116,6 +118,7 @@ add_executable(tests
     video_core/ampere_fast_fusion_logged.cpp
     video_core/fast_fusion_surface_store.cpp
     video_core/fast_fusion_byte_store.cpp
+    video_core/typeless_read_format.cpp
     video_core/vk_byte_addressed_shadow.cpp
     video_core/canonical_native_key.cpp
     video_core/global_memory_coherence.cpp
@@ -124,6 +127,7 @@ add_executable(tests
     video_core/storage_buffer_control_flow.cpp
     video_core/conditional_barrier.cpp
     video_core/warp_shared_order.cpp
+    video_core/shared_memory_bounds.cpp
     video_core/far_plane_position.cpp
     video_core/storage_buffer_shared_tracking.cpp
     core/nup_validation.cpp
@@ -133,6 +137,7 @@ add_executable(tests
     frontend_common/nx_archive.cpp
     core/vfs_vector.cpp
     core/vfs_real.cpp
+    core/vfs_file_flush.cpp
     core/kip_ini.cpp
     core/add_on_application_id.cpp
     core/ncz_cache.cpp
@@ -192,6 +197,7 @@ add_executable(tests
     video_core/spirv_fragment_shuffle.cpp
     video_core/phi_identity_operand.cpp
     video_core/mesh_fallback.cpp
+    video_core/mesh_fallback_distribution.cpp
     video_core/mesh_vertex_input.cpp
     video_core/multi_range_refresh.cpp
     video_core/command_fetch_order.cpp
@@ -306,6 +312,7 @@ add_executable(tests
     common/sparse_large_vector.cpp
     common/unique_function.cpp
     common/zstd_compression.cpp
+    core/cert_store.cpp
     core/core_timing.cpp
     core/host_wait_margin.cpp
     core/local_redirect.cpp
@@ -314,6 +321,7 @@ add_executable(tests
     core/filesystem_full_disk.cpp
     core/filesystem_rename.cpp
     core/thread_startup_policy.cpp
+    core/nup_convert.cpp
     core/nup_writer.cpp
     core/nup_metadata.cpp
     core/nup_read_bench.cpp
@@ -329,11 +337,13 @@ add_executable(tests
     core/bsd_sockopt_ipc.cpp
     core/bsd_ipv6_ipc.cpp
     core/bsd_airplane_loopback_ipc.cpp
+    core/bsd_nosf_nomem_ipc.cpp
     core/ipv6_sockets.cpp
     core/numeric_name_info.cpp
     core/numeric_name_info_ipc.cpp
     core/nifm_request.cpp
     core/prepo_async_context.cpp
+    core/acc_licence_kind_async.cpp
     core/cmif_out_buffer.cpp
     core/time_zone_fallback.cpp
     video_core/memory_tracker.cpp
@@ -377,6 +387,7 @@ add_executable(tests
     video_core/indirect_reset.cpp
     video_core/stale_pages.cpp
     input_common/calibration_configuration_job.cpp
+    input_common/udp_release.cpp
 )
 
 create_target_directory_groups(tests)
@@ -428,6 +439,7 @@ endif()
 
 target_compile_definitions(tests PRIVATE
     LICHII_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures"
+    LICHII_NEXTENDO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/common/nextendo_fixtures"
     LICHII_TESTS_LOG_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-log")
 
 add_test(NAME tests COMMAND tests)
@@ -589,6 +601,7 @@ if (NOT ANDROID)
     add_executable(config_tests
         common/first_run_config.cpp
         common/recommended_settings.cpp
+        common/resolution_scaling.cpp
         ../frontend_common/profile_import.cpp
         ../frontend_common/config.cpp
         ../frontend_common/recommended_settings.cpp)

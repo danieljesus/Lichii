@@ -15,6 +15,7 @@
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/program_metadata.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs_factory.h"
 #include "core/hle/kernel/k_process.h"
@@ -277,6 +278,14 @@ ResultStatus AppLoader_NCA::ReadProgramId(u64& out_program_id) {
 
     out_program_id = GetProgramId();
     return ResultStatus::Success;
+}
+
+std::optional<u64> AppLoader_NCA::ReadSwitch2ProgramId(u64 program_id) const {
+    if (nca->GetStatus() != ResultStatus::Success ||
+        nca->GetType() != FileSys::NCAContentType::Program) {
+        return AppLoader::ReadSwitch2ProgramId(program_id);
+    }
+    return FileSys::ProgramMetadata::ReadSwitch2ProgramId(nca->GetExeFS());
 }
 
 ResultStatus AppLoader_NCA::ReadControlData(FileSys::NACP& out_control) {

@@ -547,6 +547,99 @@ bool CanRoundHalfNatively(const Profile& profile, const Info& info) {
     return profile.fp16_float_controls_shared_with_fp64 && profile.support_fp64_rounding_rte &&
            profile.support_fp64_denorm_preserve;
 }
+
+// uvec4 a 32-lane subgroup in the software helpers' staging array: A's 16 rows and B's 8
+// columns of 8 words, 2 uvec4 each.
+constexpr u32 StagedVectorsPerWarp = 48;
+constexpr u32 StagedColumnsVector = 32;
+
+// Whether every HMMA sits at the top level of the structured program, so that every lane of a warp
+// reaches the subgroup barriers of the staged helper. Calls inside an If, or after a loop, keep
+// the shuffles. From Eglantine PR 758 (EDEN_NX2_HMMA_SHARED_B, unmerged).
+bool HasUniformMatrixCalls(const IR::Program& program) {
+    const IR::AbstractSyntaxNode* last_call{};
+    for (const auto& node : program.syntax_list) {
+        if (node.type != IR::AbstractSyntaxNode::Type::Block) {
+            continue;
+        }
+        for (const auto& inst : node.data.block->Instructions()) {
+            if (inst.GetOpcode() == IR::Opcode::TensorMulAdd) {
+                last_call = &node;
+            }
+        }
+    }
+    if (!last_call) {
+        return false;
+    }
+    u32 nesting{};
+    for (const auto& node : program.syntax_list) {
+        switch (node.type) {
+        case IR::AbstractSyntaxNode::Type::Block:
+            if (nesting) {
+                for (const auto& inst : node.data.block->Instructions()) {
+                    if (inst.GetOpcode() == IR::Opcode::TensorMulAdd) {
+                        return false;
+                    }
+                }
+            }
+            if (&node == last_call) {
+                return nesting == 0;
+            }
+            break;
+        case IR::AbstractSyntaxNode::Type::If:
+            ++nesting;
+            break;
+        case IR::AbstractSyntaxNode::Type::EndIf:
+            if (nesting == 0) {
+                return false;
+            }
+            --nesting;
+            break;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
+// Whether the software helpers read their operands from a staging array in shared memory: each
+// lane stores its six fragment words and reads the rows and columns it multiplies as four uvec4 a
+// K=8 group, where 32 subgroup shuffles a call cost more (Apple GPUs: Ocarina's output network
+// takes 47 ms through shuffles, 8 ms staged). Each warp must be one 32-lane subgroup, and a module
+// with explicit workgroup layout would need the array in its Block layout, which no such host
+// needs yet.
+bool UsesStagedSoftwareHmma(const EmitContext& ctx, const IR::Program& program) {
+    if (!ctx.profile.software_hmma_through_shared_memory || program.stage != Stage::Compute ||
+        ctx.profile.max_subgroup_size != GUEST_WARP_LANES || ctx.uses_explicit_workgroup_layout ||
+        program.workgroup_size[0] == 0 || program.workgroup_size[0] % GUEST_WARP_LANES != 0) {
+        return false;
+    }
+    const u32 invocations = program.workgroup_size[0] * program.workgroup_size[1] *
+                            program.workgroup_size[2];
+    const u32 stage_bytes = invocations / GUEST_WARP_LANES * StagedVectorsPerWarp * 16;
+    if (ctx.profile.max_compute_shared_memory_size != 0 &&
+        program.shared_memory_size + stage_bytes > ctx.profile.max_compute_shared_memory_size) {
+        return false;
+    }
+    return HasUniformMatrixCalls(program);
+}
+
+void DefineSoftwareHmmaStage(EmitContext& ctx, const IR::Program& program) {
+    const u32 invocations = program.workgroup_size[0] * program.workgroup_size[1] *
+                            program.workgroup_size[2];
+    const Id array = ctx.TypeArray(
+        ctx.U32[4], ctx.Const(invocations / GUEST_WARP_LANES * StagedVectorsPerWarp));
+    ctx.software_hmma_stage = ctx.AddGlobalVariable(
+        ctx.TypePointer(spv::StorageClass::Workgroup, array), spv::StorageClass::Workgroup);
+    ctx.Name(ctx.software_hmma_stage, "hmma_stage");
+    if (ctx.profile.supported_spirv >= 0x00010400) {
+        ctx.interfaces.push_back(ctx.software_hmma_stage);
+    }
+    const Id input_u32 = ctx.TypePointer(spv::StorageClass::Input, ctx.U32[1]);
+    ctx.tensor_subgroup_id = ctx.AddGlobalVariable(input_u32, spv::StorageClass::Input);
+    ctx.Decorate(ctx.tensor_subgroup_id, spv::Decoration::BuiltIn, spv::BuiltIn::SubgroupId);
+    ctx.interfaces.push_back(ctx.tensor_subgroup_id);
+}
 } // Anonymous namespace
 
 std::optional<u32> ReserveCooperativeHmma8x8x8Scratch(const Profile& profile,

@@ -608,6 +608,10 @@ bool Replayer::Present(const Record& record, std::string& error) {
 bool Replayer::Stream(std::string& error) {
     auto& gpu = system.GPU();
     while (!stop) {
+        if (gpu.HasSyncRequestFailed()) {
+            error = "GPU sync request failed while replaying";
+            return false;
+        }
         auto record = reader.Next();
         if (!record) {
             error = reader.Error().empty() ? "the trace has no end record" : reader.Error();
@@ -702,7 +706,10 @@ bool Replayer::Stream(std::string& error) {
             break;
         }
     }
-    gpu.WaitForIdle();
+    if (!gpu.WaitForIdle()) {
+        error = "GPU sync request failed while replaying";
+        return false;
+    }
     // WaitForIdle's request can run at a tick that comes before the queued memory writes and
     // maps: an ordered callback runs after them, as in Present.
     std::promise<void> drained;
@@ -717,7 +724,10 @@ bool Replayer::Stream(std::string& error) {
         // The recorder ends at the GPU thread's next command.
         StopRecording();
         while (GetRecorderStatus().requested) {
-            gpu.WaitForIdle();
+            if (!gpu.WaitForIdle()) {
+                error = "GPU sync request failed while stopping recording";
+                return false;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds{1});
         }
         if (const auto status = GetRecorderStatus(); !status.last_error.empty()) {
@@ -733,7 +743,7 @@ void Replayer::Shutdown() {
         return;
     }
     powered = false;
-    system.GPU().WaitForIdle();
+    (void)system.GPU().WaitForIdle();
     channels.clear();
     system.ShutdownMainProcess();
     memory_managers.clear();
