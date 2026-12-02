@@ -382,7 +382,13 @@ QWidget* NumberField(QAbstractSpinBox* editor) {
     editor->setAlignment(Qt::AlignCenter);
     editor->setFrame(false);
     editor->setFont(Font(13, 600));
-    editor->setStyleSheet(FieldStyle(QString::fromLatin1(editor->metaObject()->className())));
+    // With a style sheet and NoButtons, Qt leaves the line edit 1 px wide unless the buttons
+    // are given a size, so the value was never drawn.
+    const QString type = QString::fromLatin1(editor->metaObject()->className());
+    editor->setStyleSheet(FieldStyle(type) +
+                          QStringLiteral("%1::up-button, %1::down-button { subcontrol-origin: "
+                                         "border; width: 0px; }")
+                              .arg(type));
     editor->setMinimumWidth(56);
     QObject::connect(minus, &QAbstractButton::clicked, editor, &QAbstractSpinBox::stepDown);
     QObject::connect(plus, &QAbstractButton::clicked, editor, &QAbstractSpinBox::stepUp);
