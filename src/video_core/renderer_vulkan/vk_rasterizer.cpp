@@ -435,7 +435,7 @@ void RasterizerVulkan::ReadMeshEmulationProbe() {
         }
         return result;
     };
-    u64 triangles{}, degenerate{}, outside{}, bad_index{};
+    u64 triangles{}, unused_slots{}, outside{}, bad_index{};
     std::string sample;
     const u32 corners{probe.primitive_vertices};
     for (u32 group = 0; group < probe.groups; ++group) {
@@ -447,13 +447,8 @@ void RasterizerVulkan::ReadMeshEmulationProbe() {
                 storage[corner] = word(index_base + u64{primitive} * corners + corner);
             }
             const std::span<const u32> indices{storage.data(), corners};
-            // Slots past the primitive count: 0 0 0 for triangles, the unused marker otherwise.
-            const bool unused{
-                corners == 3
-                    ? indices[0] == indices[1] && indices[1] == indices[2]
-                    : indices[0] == Shader::Backend::SPIRV::MESH_EMULATION_UNUSED_VERTEX};
-            if (unused) {
-                ++degenerate;
+            if (indices[0] == Shader::Backend::SPIRV::MESH_EMULATION_UNUSED_VERTEX) {
+                ++unused_slots;
                 continue;
             }
             ++triangles;
@@ -482,7 +477,8 @@ void RasterizerVulkan::ReadMeshEmulationProbe() {
     LOG_INFO(Render_Vulkan,
              "Mesh emulation probe frame {}: {} groups, {} primitives of {} vertices ({} unused "
              "slots), {} with every vertex off screen, {} with a bad index; first primitives:{}",
-             probe.frame, probe.groups, triangles, corners, degenerate, outside, bad_index, sample);
+             probe.frame, probe.groups, triangles, corners, unused_slots, outside, bad_index,
+             sample);
 }
 
 const RasterizerVulkan::MeshArena& RasterizerVulkan::AcquireMeshArena() {
@@ -2582,12 +2578,26 @@ void RasterizerVulkan::DrawIndirect() {
 }
 
 VideoCommon::OotNetwork::BypassState* RasterizerVulkan::OotNetworkBypass() {
-    // Temporal upscaling replaces the same output pass and takes precedence until it fails.
-    if (OcarinaTemporalEnabled() && !(oot_live_dlss && oot_live_dlss->EvaluationFailed())) {
+    // Temporal upscaling replaces the same output pass, so the network is skipped only while it
+    // really runs. Without it the bypass applies as always; with it, the network runs unless the
+    // upscaler is parked between declines, because that dispatch is how it is tried again.
+    const bool temporal = OcarinaTemporalEnabled();
+    const bool failed = oot_live_dlss && oot_live_dlss->EvaluationFailed();
+    const bool upscaling = VideoCommon::OotNetwork::UpscaleRanRecently(
+        temporal, oot_live_dlss != nullptr, failed, oot_dlss_frame.value_or(0), render_trace_frame);
+    if (upscaling) {
         static bool logged = false;
         if (!std::exchange(logged, true)) {
             LOG_INFO(Render_Vulkan, "Ocarina of Time: No sharpening is off while temporal upscaling is on");
         }
+        return nullptr;
+    }
+    // A failed evaluation is latched for the session and nothing clears it, so temporal upscaling
+    // is not in play any more: the bypass applies as it does with the setting off, instead of
+    // cycling the network for the retries the park leaves it.
+    const bool upscalable = temporal && !failed;
+    if (!VideoCommon::OotNetwork::BypassOotNetworkNow(upscalable, oot_fallback_retry_frame,
+                                                      render_trace_frame)) {
         return nullptr;
     }
     return &oot_network_bypass;
@@ -3872,9 +3882,13 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
     if (GpuSplit::PayloadsOnBack() && type == VideoCommon::QueryType::Payload &&
         False(flags & VideoCommon::QueryPropertiesFlags::IsAFence) && !Settings::IsGPULevelHigh()) {
         // EDEN_NX2_RENDER_PAYLOAD_E: such a release registers no query and writes at once, so the
-        // back writes it at its place in the stream. Its later writes follow on this thread; an
-        // unplayed draw reading the pools there is waited for. The host sync waits in
-        // back_payload_sync for the next lent call, and fence_query_owed lends the next sync.
+        // back writes it at its place in the stream when GPURender has played every packet
+        // before it. The game sees the value at once: written with GPURender behind, it saw it
+        // before GPURender recorded the work it follows, and Ocarina of Time drew its scene as
+        // one flat colour after an enemy's killing hit (#2479). Then, and while a read download
+        // may still land there (FinishRead stays on GPURender), the write is lent. Its later
+        // writes follow on this thread. The host sync waits in back_payload_sync for the next
+        // lent call, and fence_query_owed lends the next sync.
         const auto cpu_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
         if (!cpu_addr) {
             return;
@@ -3883,13 +3897,13 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
         const bool mirrored = True(flags & VideoCommon::QueryPropertiesFlags::Nx2Mirror);
         const u64 size = wide ? 16 : 4;
         auto& split = GpuSplit::Get();
-        split.GuardStreamWrite(gpu_addr, size);
-        split.StampWrite(*cpu_addr, size, GpuSplit::Writer::Payload);
         VideoCommon::Nx2FastDraw::NoteSync();
-        // A read download still to land there is finished on GPURender.
-        const bool lent = VideoCore::ReadDownloadsMayCover(*cpu_addr, size);
-        split.NotePayloadOnBack(lent);
-        if (lent) {
+        const auto where = split.Guarding() ? GpuSplit::PayloadWrite::LentBehind
+                           : VideoCore::ReadDownloadsMayCover(*cpu_addr, size)
+                               ? GpuSplit::PayloadWrite::LentDownload
+                               : GpuSplit::PayloadWrite::OnBack;
+        split.NotePayloadOnBack(where);
+        if (where != GpuSplit::PayloadWrite::OnBack) {
             split.LendRender(
                 [&] { query_cache.WriteImmediate(gpu_addr, *cpu_addr, payload, wide, mirrored); });
         } else {
@@ -5460,15 +5474,25 @@ bool RasterizerVulkan::TryOcarinaUpscale(const ComputePipeline& pipeline, u64 na
         }
         return false;
     }
-    // Logs why the game's own upscale draws, when the reason changes and every 120th repeat.
+    // Logs why the game's own upscale draws, when the reason changes and every 120th repeat. A
+    // reason it keeps declining parks the upscaler for a while, so a scene it cannot take is not
+    // walked on every frame; the park ends early enough to notice a scene that does suit it.
+    constexpr u32 GiveUpAfter = 4;
+    constexpr u64 RetryFrames = 30;
     const auto fail = [this](const char* reason, std::string_view detail = {}) {
-        if (reason != oot_fallback_reason || ++oot_fallback_repeats % 120 == 0) {
-            LOG_INFO(Render_Vulkan, "Ocarina temporal: the game's upscale draws frame {} ({}{})",
-                     render_trace_frame, reason, detail);
-        }
         if (reason != oot_fallback_reason) {
             oot_fallback_reason = reason;
             oot_fallback_repeats = 0;
+            LOG_INFO(Render_Vulkan, "Ocarina temporal: the game's upscale draws frame {} ({}{})",
+                     render_trace_frame, reason, detail);
+        } else {
+            if (++oot_fallback_repeats % 120 == 0) {
+                LOG_INFO(Render_Vulkan, "Ocarina temporal: the game's upscale draws frame {} ({}{})",
+                         render_trace_frame, reason, detail);
+            }
+            if (oot_fallback_repeats % GiveUpAfter == 0) {
+                oot_fallback_retry_frame = render_trace_frame + RetryFrames;
+            }
         }
         return false;
     };

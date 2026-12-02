@@ -93,6 +93,7 @@ struct Values {
     QByteArray renderwindow_geometry;
 
     QByteArray gamelist_header_state;
+    QByteArray chat_room_splitter_state;
 
     Setting<bool> single_window_mode{linkage, true, "singleWindowMode", Category::Ui};
     Setting<bool> fullscreen{linkage, false, "fullscreen", Category::Ui};
@@ -100,6 +101,9 @@ struct Values {
     Setting<bool> show_filter_bar{linkage, true, "showFilterBar", Category::Ui};
     Setting<bool> show_status_bar{linkage, true, "showStatusBar", Category::Ui};
     Setting<bool> show_menu_bar{linkage, false, "showMenuBar", Category::Ui};
+    Setting<bool> system_title_bar{linkage, false, "system_title_bar", Category::UiGeneral};
+    // Spotlight::SetBackgroundTone: the new design's background brightness, 0 by default.
+    Setting<int> background_tone{linkage, 0, "backgroundTone", Category::Ui};
 
     SwitchableSetting<ConfirmStop> confirm_before_stopping{linkage,
                                                            ConfirmStop::Ask_Always,
@@ -229,6 +233,7 @@ struct Values {
     Setting<bool> show_game_name{linkage, false, "show_game_name", Category::UiGameList};
 
     std::atomic_bool is_game_list_reload_pending{false};
+    bool reset_game_list_cache_pending = false;
     Setting<bool> cache_game_list{linkage, true, "cache_game_list", Category::UiGameList};
     Setting<bool> favorites_expanded{linkage, true, "favorites_expanded", Category::UiGameList};
     QVector<u64> favorited_ids;
