@@ -3,21 +3,32 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spirv/unified1/spirv.hpp11>
 
 // Before the Vulkan headers: Xlib defines Success, which NvResult (nvdata.h) declares.
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 
 #include "common/common_types.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/frontend/ir/ir_emitter.h"
+#include "shader_recompiler/frontend/ir/program.h"
+#include "shader_recompiler/object_pool.h"
 #include "shader_recompiler/profile.h"
+#include "shader_recompiler/runtime_info.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -224,6 +235,227 @@ u32 Saturate(u64 value) {
     return static_cast<u32>((std::min)(value, u64{SATURATED}));
 }
 
+constexpr u32 LOOKUP_PAYLOAD_WORDS = 3;
+constexpr u32 LOOKUP_GROUPS = 2;
+
+std::vector<u32> MeshComputeCode(const Shader::MeshInfo& mesh, u32 spirv_version,
+                                 const auto& emit_guest, u32 workgroup_width = 1,
+                                 u32 task_payload_stride = LOOKUP_PAYLOAD_WORDS) {
+    namespace IR = Shader::IR;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::Program program;
+    program.stage = Shader::Stage::Mesh;
+    program.workgroup_size = {workgroup_width, 1, 1};
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                           {{}, IR::AbstractSyntaxNode::Type::Return}};
+    program.mesh = mesh;
+    program.info.is_mesh = true;
+    program.info.uses_workgroup_id = true;
+    program.info.uses_local_invocation_id = true;
+
+    IR::IREmitter ir{block};
+    ir.Prologue();
+    emit_guest(ir);
+    ir.Epilogue();
+
+    Shader::Profile profile;
+    profile.supported_spirv = spirv_version;
+    Shader::RuntimeInfo runtime;
+    runtime.mesh_as_compute = true;
+    runtime.mesh_output_binding = 0;
+    if (task_payload_stride != 0) {
+        runtime.mesh_task_payload_binding = 1;
+        runtime.mesh_task_offsets_binding = 2;
+        runtime.mesh_task_args_binding = 3;
+        runtime.mesh_task_payload_stride = task_payload_stride;
+    }
+    Shader::Backend::Bindings bindings;
+    return SPIRV::EmitSPIRV(profile, runtime, program, bindings);
+}
+
+class MeshCompute : public Vulkan::ComputePass {
+public:
+    explicit MeshCompute(Harness& harness_, std::span<const u32> code)
+        : ComputePass(harness_.device, harness_.scheduler, harness_.descriptor_pool, BINDINGS,
+                      TEMPLATE, BANK_INFO, {}, code),
+          harness{harness_} {}
+
+    std::vector<u32> Run(u32 tasks, u32 live_task, u32 leading_groups, u32 block_words) {
+        const u32 groups = leading_groups + LOOKUP_GROUPS;
+        std::vector<u32> payload(size_t{tasks} * LOOKUP_PAYLOAD_WORDS);
+        std::vector<u32> offsets(tasks);
+        for (u32 task = 0; task < tasks; ++task) {
+            offsets[task] = (task > 0 ? leading_groups : 0) +
+                            (task > live_task ? LOOKUP_GROUPS : 0);
+            payload[size_t{task} * LOOKUP_PAYLOAD_WORDS + 2] = task;
+        }
+        payload[1] = leading_groups;
+        payload[size_t{live_task} * LOOKUP_PAYLOAD_WORDS + 1] = LOOKUP_GROUPS;
+        std::array<u32, SPIRV::MESH_EMULATION_ARGS_WORDS> args{};
+        args[SPIRV::MESH_EMULATION_ARGS_TASKS] = tasks;
+        std::vector<u32> result(groups * block_words);
+        Dispatch(groups, result, payload, offsets, args);
+        return result;
+    }
+
+    void Dispatch(u32 groups, std::span<u32> result, std::span<const u32> payload,
+                  std::span<const u32> offsets, std::span<const u32> args) {
+        std::array<Vulkan::vk::Buffer, 4> buffers;
+        auto& scheduler = harness.scheduler;
+        auto& queue = harness.queue;
+        queue.Acquire(scheduler, buffers.size());
+        const std::array<std::span<const u32>, 4> data{result, payload, offsets, args};
+        for (size_t binding = 0; binding < data.size(); ++binding) {
+            const auto words = data[binding];
+            auto& buffer = buffers[binding];
+            buffer = HostBuffer(harness.allocator, words.size_bytes());
+            std::memcpy(buffer.Mapped().data(), words.data(), words.size_bytes());
+            buffer.Flush();
+            queue.AddBuffer(*buffer, 0, words.size_bytes());
+        }
+        const void* const descriptor_data{queue.UpdateData()};
+        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.Record([this, descriptor_data, groups](Vulkan::vk::CommandBuffer cmdbuf) {
+            const VkDescriptorSet set = descriptor_allocator.Commit();
+            device.GetLogical().UpdateDescriptorSet(set, *descriptor_template, descriptor_data);
+            cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
+            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *layout, 0, set, {});
+            cmdbuf.Dispatch(groups, 1, 1);
+            const VkMemoryBarrier barrier{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+            };
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                   VK_PIPELINE_STAGE_HOST_BIT, 0, barrier);
+        });
+        scheduler.Finish();
+        buffers[0].Invalidate();
+        std::memcpy(result.data(), buffers[0].Mapped().data(), result.size_bytes());
+    }
+
+private:
+    Harness& harness;
+};
+
+std::vector<u32> CountPrologueStores(std::span<const u32> code, std::string_view array_name,
+                                     u32 counter_base) {
+    std::vector<u32> instrumented(code.begin(), code.begin() + 5);
+    const auto next_id = [&] { return instrumented[3]++; };
+    const auto emit = [&](spv::Op op, std::initializer_list<u32> operands) {
+        instrumented.push_back((static_cast<u32>(operands.size() + 1) << 16) |
+                               static_cast<u32>(op));
+        instrumented.insert(instrumented.end(), operands);
+    };
+    u32 array{}, output{}, u32_type{}, storage_pointer{};
+    u32 zero{}, one{}, scope{}, base{};
+    size_t store_sites{};
+    bool before_barrier{true};
+    std::unordered_map<u32, u32> indices;
+    for (size_t offset = 5; offset < code.size();) {
+        const u32 count{code[offset] >> 16};
+        REQUIRE(count != 0);
+        REQUIRE(offset + count <= code.size());
+        const auto op{static_cast<spv::Op>(code[offset] & 0xffff)};
+        const auto args{code.subspan(offset + 1, count - 1)};
+        if (op == spv::Op::OpFunction && base == 0) {
+            REQUIRE(array != 0);
+            REQUIRE(output != 0);
+            REQUIRE(storage_pointer != 0);
+            const auto constant = [&](u32 value) {
+                const u32 id{next_id()};
+                emit(spv::Op::OpConstant, {u32_type, id, value});
+                return id;
+            };
+            zero = constant(0);
+            one = constant(1);
+            scope = constant(static_cast<u32>(spv::Scope::Workgroup));
+            base = constant(counter_base);
+        }
+        const auto original{code.subspan(offset, count)};
+        instrumented.insert(instrumented.end(), original.begin(), original.end());
+        offset += count;
+        if (!before_barrier) {
+            continue;
+        }
+        switch (op) {
+        case spv::Op::OpName: {
+            const std::string_view name{reinterpret_cast<const char*>(args.data() + 1)};
+            if (name == array_name) {
+                array = args[0];
+            } else if (name == "mesh_emulation_output") {
+                output = args[0];
+            }
+            break;
+        }
+        case spv::Op::OpTypeInt:
+            if (args[1] == 32 && args[2] == 0) {
+                u32_type = args[0];
+            }
+            break;
+        case spv::Op::OpTypePointer:
+            if (args[1] == static_cast<u32>(spv::StorageClass::StorageBuffer) &&
+                args[2] == u32_type) {
+                storage_pointer = args[0];
+            }
+            break;
+        case spv::Op::OpAccessChain:
+            if (args.size() == 4 && args[2] == array) {
+                indices.emplace(args[1], args[3]);
+            }
+            break;
+        case spv::Op::OpStore:
+            if (const auto index{indices.find(args[0])}; index != indices.end()) {
+                // Preserve the index and value but keep the probe defined if lanes alias again.
+                instrumented.resize(instrumented.size() - count);
+                emit(spv::Op::OpAtomicExchange,
+                     {u32_type, next_id(), args[0], scope, zero, args[1]});
+                const u32 slot{next_id()};
+                const u32 pointer{next_id()};
+                emit(spv::Op::OpIAdd, {u32_type, slot, base, index->second});
+                emit(spv::Op::OpAccessChain, {storage_pointer, pointer, output, zero, slot});
+                emit(spv::Op::OpAtomicIAdd, {u32_type, next_id(), pointer, scope, zero, one});
+                ++store_sites;
+            }
+            break;
+        case spv::Op::OpControlBarrier:
+            before_barrier = false;
+            break;
+        default:
+            break;
+        }
+    }
+    REQUIRE_FALSE(before_barrier);
+    REQUIRE(store_sites > 0);
+    return instrumented;
+}
+
+std::vector<u32> RunPrologueProbe(Harness& harness, std::span<const u32> code,
+                                  std::string_view array_name, const char* dump_name,
+                                  u32 value_words, u32 counter_words) {
+    const auto instrumented{CountPrologueStores(code, array_name, value_words)};
+    if (const char* directory{std::getenv("EDEN_MESH_FALLBACK_TEST_OUTPUT")}) {
+        std::filesystem::create_directories(directory);
+        std::ofstream file{std::filesystem::path{directory} / dump_name, std::ios::binary};
+        file.write(reinterpret_cast<const char*>(instrumented.data()),
+                   static_cast<std::streamsize>(instrumented.size() * sizeof(u32)));
+        REQUIRE(file.good());
+    }
+    MeshCompute compute{harness, instrumented};
+    std::vector<u32> result(value_words + counter_words);
+    std::fill_n(result.begin(), value_words, 0xcccccccc);
+    constexpr std::array payload{0x11111111U, 0U, 0x22222222U, 0xdeadbeefU, 1U, 0x11223344U};
+    constexpr std::array offsets{0U, 0U};
+    std::array<u32, SPIRV::MESH_EMULATION_ARGS_WORDS> args{};
+    args[SPIRV::MESH_EMULATION_ARGS_TASKS] = static_cast<u32>(offsets.size());
+    compute.Dispatch(1, result, payload, offsets, args);
+    return result;
+}
+
 } // Anonymous namespace
 
 // #2774: the arena counter of a submission grew by every draw's demand in 32-bit arithmetic.
@@ -280,4 +512,182 @@ TEST_CASE("Mesh fallback distribution: task offsets stay ordered when their sum 
     CHECK(result.args[0] == (1U << 20) / 64);
     CHECK(result.counter == SATURATED);
     CHECK(std::ranges::is_sorted(result.offsets));
+}
+
+TEST_CASE("Mesh fallback selects the live task and its payload across the 17-bit boundary",
+          "[video_core][mesh_fallback][mesh_task_lookup]") {
+    TestDevice test;
+    const u32 spirv_version = test.device->SupportedSpirvVersion();
+    if (spirv_version < 0x00010400) {
+        SKIP("The mesh compute shader requires SPIR-V 1.4 workgroup interfaces");
+    }
+    Harness harness{*test.device};
+    Shader::MeshInfo mesh;
+    mesh.payload_words = LOOKUP_PAYLOAD_WORDS;
+    mesh.max_vertices = 1;
+    mesh.max_primitives = 1;
+    mesh.vertex_lines = {static_cast<u32>(Shader::IR::Attribute::PositionX),
+                         static_cast<u32>(Shader::IR::Attribute::PositionY)};
+    const u32 block_words = SPIRV::MeshEmulationBlockWords(mesh);
+    const auto code = MeshComputeCode(mesh, spirv_version, [](Shader::IR::IREmitter& ir) {
+        ir.IsbeWriteAttribute(ir.Imm32(0), ir.IsbeRead(ir.Imm32(8)));
+        ir.IsbeWriteAttribute(ir.Imm32(128), ir.IsbeRead(ir.Imm32(0)));
+    });
+    MeshCompute lookup{harness, code};
+
+    constexpr u32 boundary = 1U << 17;
+    struct Case {
+        u32 tasks;
+        u32 live_task;
+        u32 leading_groups;
+    };
+    for (const auto [tasks, live_task, leading_groups] :
+         {Case{1, 0, 0}, Case{boundary - 1, boundary - 2, 0}, Case{boundary, boundary - 1, 0},
+          Case{boundary + 1, boundary, 0}, Case{boundary + 1, boundary - 1, 1}}) {
+        CAPTURE(tasks, live_task, leading_groups);
+        const auto result = lookup.Run(tasks, live_task, leading_groups, block_words);
+        for (u32 group = 0; group < leading_groups + LOOKUP_GROUPS; ++group) {
+            const u32 base = group * block_words;
+            const bool leading = group < leading_groups;
+            CHECK(result[base] == (leading ? 0 : live_task));
+            CHECK(result[base + 1] == (leading ? group : group - leading_groups));
+        }
+    }
+}
+
+TEST_CASE("Mesh fallback marks every index of an out-of-range primitive as unused",
+          "[video_core][mesh_fallback][mesh_index_bounds]") {
+    TestDevice test;
+    const u32 spirv_version = test.device->SupportedSpirvVersion();
+    if (spirv_version < 0x00010400) {
+        SKIP("The mesh compute shader requires SPIR-V 1.4 workgroup interfaces");
+    }
+    Harness harness{*test.device};
+    constexpr u32 max_vertices = 3;
+    constexpr u32 marker = SPIRV::MESH_EMULATION_UNUSED_VERTEX;
+    constexpr std::array expected{
+        std::array{2U, 0U, 1U},
+        std::array{marker, marker, marker},
+        std::array{marker, marker, marker},
+        std::array{2U, 2U, 2U},
+        std::array{marker, marker, marker},
+    };
+    for (const u32 topology : {0U, 1U, 4U}) {
+        CAPTURE(topology);
+        Shader::MeshInfo mesh;
+        mesh.topology = topology;
+        mesh.max_vertices = max_vertices;
+        mesh.max_primitives = static_cast<u32>(expected.size());
+        mesh.payload_words = LOOKUP_PAYLOAD_WORDS;
+        mesh.vertex_lines = {static_cast<u32>(Shader::IR::Attribute::PositionX)};
+        const u32 corners = mesh.PrimitiveVertices();
+        const u32 block_words = SPIRV::MeshEmulationBlockWords(mesh);
+        auto indices = std::array{
+            std::array{2U, 0U, 1U}, std::array{0U, 1U, 2U}, std::array{255U, 4U, 3U},
+            std::array{2U, 2U, 2U}, std::array{0U, 1U, 2U},
+        };
+        indices[1][corners - 1] = max_vertices;
+        const auto code = MeshComputeCode(mesh, spirv_version, [&](Shader::IR::IREmitter& ir) {
+            for (u32 primitive = 0; primitive < mesh.max_primitives; ++primitive) {
+                for (u32 corner = 0; corner < corners; ++corner) {
+                    ir.IsbeWriteMapU8(ir.Imm32(4 + primitive * corners + corner),
+                                      ir.Imm32(indices[primitive][corner]));
+                }
+            }
+            ir.IsbeWriteMapU32(ir.Imm32(3), ir.Imm32(mesh.max_primitives - 1));
+        });
+        MeshCompute compute{harness, code};
+        const auto output = compute.Run(1, 0, 0, block_words);
+        for (u32 group = 0; group < LOOKUP_GROUPS; ++group) {
+            for (u32 primitive = 0; primitive < mesh.max_primitives; ++primitive) {
+                for (u32 corner = 0; corner < corners; ++corner) {
+                    CAPTURE(group, primitive, corner);
+                    const u32 word =
+                        group * block_words + max_vertices + primitive * corners + corner;
+                    CHECK(output[word] == expected[primitive][corner]);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Mesh fallback initializes each position word exactly once",
+          "[video_core][mesh_fallback][mesh_prologue]") {
+    TestDevice test;
+    const u32 spirv_version = test.device->SupportedSpirvVersion();
+    if (spirv_version < 0x00010400) {
+        SKIP("The mesh compute shader requires SPIR-V 1.4 workgroup interfaces");
+    }
+    Harness harness{*test.device};
+    namespace IR = Shader::IR;
+    constexpr u32 lanes = 32;
+    Shader::MeshInfo mesh;
+    mesh.max_vertices = 3;
+    mesh.payload_words = 1;
+    mesh.vertex_lines = {
+        static_cast<u32>(IR::Attribute::PositionX),
+        static_cast<u32>(IR::Attribute::PositionY),
+        static_cast<u32>(IR::Attribute::PositionZ),
+        static_cast<u32>(IR::Attribute::PositionW),
+    };
+    const u32 lines = static_cast<u32>(mesh.vertex_lines.size());
+    const u32 block_words = SPIRV::MeshEmulationBlockWords(mesh);
+    const auto code = MeshComputeCode(mesh, spirv_version, [](IR::IREmitter&) {}, lanes, 0);
+    const auto output = RunPrologueProbe(harness, code, "isbe_attributes",
+                                         "prologue-probe-position.spv", block_words, lines * lanes);
+    for (u32 line = 0; line < lines; ++line) {
+        for (u32 lane = 0; lane < lanes; ++lane) {
+            CAPTURE(line, lane);
+            const bool vertex = lane < mesh.max_vertices;
+            CHECK(output[block_words + line * lanes + lane] == (vertex ? 1U : 0U));
+            if (vertex) {
+                CHECK(output[lane * lines + line] == 0x7fc00000U);
+            }
+        }
+    }
+}
+
+TEST_CASE("Mesh fallback initializes each payload word exactly once",
+          "[video_core][mesh_fallback][mesh_prologue]") {
+    TestDevice test;
+    const u32 spirv_version = test.device->SupportedSpirvVersion();
+    if (spirv_version < 0x00010400) {
+        SKIP("The mesh compute shader requires SPIR-V 1.4 workgroup interfaces");
+    }
+    Harness harness{*test.device};
+    namespace IR = Shader::IR;
+    constexpr u32 lanes = 48;
+    constexpr std::array source{0xdeadbeefU, 1U, 0x11223344U};
+    Shader::MeshInfo mesh;
+    mesh.max_vertices = lanes * 2;
+    mesh.payload_words = 64;
+    mesh.vertex_lines = {static_cast<u32>(IR::Attribute::Generic0X)};
+    const u32 block_words = SPIRV::MeshEmulationBlockWords(mesh);
+    for (const u32 stride : {0U, LOOKUP_PAYLOAD_WORDS}) {
+        CAPTURE(stride);
+        const auto code = MeshComputeCode(
+            mesh, spirv_version,
+            [](IR::IREmitter& ir) {
+                for (const u32 first : {0U, lanes}) {
+                    const IR::U32 word{ir.IAdd(ir.LocalInvocationIdX(), ir.Imm32(first))};
+                    const IR::U32 addr{ir.ShiftLeftLogical(word, ir.Imm32(2U))};
+                    // ISBE address 0 is the workgroup ID; address 1 reads raw payload word 0.
+                    const IR::U32 read_addr{ir.IAdd(addr, ir.Imm32(1U))};
+                    ir.IsbeWriteAttribute(addr, ir.IsbeRead(read_addr));
+                }
+            },
+            lanes, stride);
+        const auto output =
+            RunPrologueProbe(harness, code, "task_payload",
+                             stride != 0 ? "prologue-probe-copy.spv" : "prologue-probe-zero.spv",
+                             block_words, lanes * 2);
+        for (u32 word = 0; word < lanes * 2; ++word) {
+            CAPTURE(word);
+            const bool in_payload = word < mesh.payload_words;
+            CHECK(output[block_words + word] == (in_payload ? 1U : 0U));
+            if (in_payload) {
+                CHECK(output[word] == (word < stride ? source[word] : 0U));
+            }
+        }
+    }
 }

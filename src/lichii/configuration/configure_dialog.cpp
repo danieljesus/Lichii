@@ -15,6 +15,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
 #include <QFontMetrics>
@@ -39,6 +40,7 @@
 #include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -47,6 +49,7 @@
 #include "lichii/configuration/configure_applets.h"
 #include "lichii/configuration/configure_audio.h"
 #include "lichii/configuration/configure_cpu.h"
+#include "lichii/configuration/configure_debug.h"
 #include "lichii/configuration/configure_debug_tab.h"
 #include "lichii/configuration/configure_dialog.h"
 #include "lichii/configuration/configure_filesystem.h"
@@ -351,6 +354,8 @@ private:
 };
 
 class ProfileCard final : public QAbstractButton {
+    Q_DECLARE_TR_FUNCTIONS(ProfileCard)
+
 public:
     ProfileCard(const QString& name, const QPixmap& avatar_, bool current_, QColor tint_)
         : avatar{avatar_}, tint{tint_}, current{current_} {
@@ -536,6 +541,8 @@ QPixmap AvatarDot(const QColor& tint, qreal ratio) {
 }
 
 class FriendsDialog final : public Spotlight::Dialog {
+    Q_DECLARE_TR_FUNCTIONS(FriendsDialog)
+
 public:
     FriendsDialog(ConfigureNetwork* network_, QWidget* parent)
         : Spotlight::Dialog(parent), network{network_} {
@@ -738,31 +745,59 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                                  std::vector<VkDeviceInfo::Record>& vk_device_records,
                                  Core::System& system_, QtConfig& config_, bool enable_web_config)
     : QDialog(parent), ui{std::make_unique<Ui::ConfigureDialog>()}, registry(registry_),
-      config{config_}, auto_preset{config.IsAutoGraphicsPreset()},
-      system{system_}, devices{vk_device_records}, input_subsystem{input_subsystem_},
+      config{config_}, auto_preset{config.IsAutoGraphicsPreset()}, system{system_},
+      devices{vk_device_records}, input_subsystem{input_subsystem_},
       builder{std::make_unique<ConfigurationShared::Builder>(this, !system_.IsPoweredOn())},
-      applets_tab{std::make_unique<ConfigureApplets>(system_, nullptr, *builder, this)},
-      audio_tab{std::make_unique<ConfigureAudio>(system_, nullptr, *builder, this)},
-      cpu_tab{std::make_unique<ConfigureCpu>(system_, nullptr, *builder, this)},
-      debug_tab_tab{std::make_unique<ConfigureDebugTab>(system_, this)},
-      filesystem_tab{std::make_unique<ConfigureFilesystem>(this)},
+      applets_tab{
+          [this] { return std::make_unique<ConfigureApplets>(system, nullptr, *builder, this); }},
+      audio_tab{
+          [this] { return std::make_unique<ConfigureAudio>(system, nullptr, *builder, this); }},
+      cpu_tab{[this] { return std::make_unique<ConfigureCpu>(system, nullptr, *builder, this); }},
+      debug_tab_tab{[this] { return std::make_unique<ConfigureDebugTab>(system, this); }},
+      filesystem_tab{[this] { return std::make_unique<ConfigureFilesystem>(this); }},
       general_tab{std::make_unique<ConfigureGeneral>(system_, nullptr, *builder, this)},
-      graphics_advanced_tab{
-          std::make_unique<ConfigureGraphicsAdvanced>(system_, nullptr, *builder, this)},
-      graphics_extensions_tab{
-          std::make_unique<ConfigureGraphicsExtensions>(system_, nullptr, *builder, this)},
+      graphics_advanced_tab{[this] {
+          auto tab = std::make_unique<ConfigureGraphicsAdvanced>(system, nullptr, *builder, this);
+          if (expose_compute_option) {
+              tab->ExposeComputeOption();
+          }
+          return tab;
+      }},
+      graphics_extensions_tab{[this] {
+          return std::make_unique<ConfigureGraphicsExtensions>(system, nullptr, *builder, this);
+      }},
       ui_tab{std::make_unique<ConfigureUi>(system_, this)},
       graphics_tab{std::make_unique<ConfigureGraphics>(
-          system_, vk_device_records, [&]() { graphics_advanced_tab->ExposeComputeOption(); },
+          system_, vk_device_records,
+          [this] {
+              expose_compute_option = true;
+              if (auto* tab = graphics_advanced_tab.Built()) {
+                  tab->ExposeComputeOption();
+              }
+          },
           [this](Settings::AspectRatio ratio, Settings::ResolutionSetup setup) {
               ui_tab->UpdateScreenshotInfo(ratio, setup);
           },
           nullptr, *builder, this)},
-      hotkeys_tab{std::make_unique<ConfigureHotkeys>(system_.HIDCore(), this)},
-      input_tab{std::make_unique<ConfigureInput>(system_, this)},
-      network_tab{std::make_unique<ConfigureNetwork>(system_, this)},
-      profile_tab{std::make_unique<ConfigureProfileManager>(system_, this)},
-      system_tab{std::make_unique<ConfigureSystem>(system_, nullptr, *builder, this)},
+      hotkeys_tab{[this] {
+          auto tab = std::make_unique<ConfigureHotkeys>(system.HIDCore(), this);
+          tab->Populate(registry);
+          tab->hide();
+          return tab;
+      }},
+      input_tab{[this] {
+          auto tab = std::make_unique<ConfigureInput>(system, this);
+          tab->hide();
+          return tab;
+      }},
+      network_tab{[this] { return std::make_unique<ConfigureNetwork>(system, this); }},
+      profile_tab{[this] {
+          auto tab = std::make_unique<ConfigureProfileManager>(system, this);
+          tab->hide();
+          return tab;
+      }},
+      system_tab{
+          [this] { return std::make_unique<ConfigureSystem>(system, nullptr, *builder, this); }},
       web_tab{std::make_unique<ConfigureWeb>(this)} {
     Settings::SetConfiguringGlobal(true);
 
@@ -770,12 +805,9 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     Spotlight::FadeInOnShow(this);
 
     web_tab->SetWebServiceConfigEnabled(enable_web_config);
-    hotkeys_tab->Populate(registry);
     game_dirs = UISettings::values.game_dirs;
     general_tab->SetResetCallback([this] { done(QDialog::Rejected); });
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
-    connect(general_tab.get(), &ConfigureGeneral::ExternalContentDirsChanged, this,
-            &ConfigureDialog::ExternalContentDirsChanged);
 
     ui->footer->setVisible(system.IsPoweredOn());
     const auto sources = FindPresetSources();
@@ -803,9 +835,18 @@ ConfigureDialog::~ConfigureDialog() = default;
 void ConfigureDialog::ApplyConfiguration() {
     general_tab->ApplyConfiguration();
     ui_tab->ApplyConfiguration();
-    system_tab->ApplyConfiguration();
-    profile_tab->ApplyConfiguration();
-    filesystem_tab->ApplyConfiguration();
+    if (background_tone != nullptr) {
+        UISettings::values.background_tone = Spotlight::BackgroundTone();
+    }
+    if (auto* tab = system_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
+    if (auto* tab = profile_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
+    if (auto* tab = filesystem_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
     if (input_initialized) {
         input_tab->ApplyConfiguration();
         auto& players = Settings::values.players.GetValue();
@@ -816,17 +857,35 @@ void ConfigureDialog::ApplyConfiguration() {
             }
         }
     }
-    hotkeys_tab->ApplyConfiguration(registry);
-    cpu_tab->ApplyConfiguration();
+    if (auto* tab = hotkeys_tab.Built()) {
+        tab->ApplyConfiguration(registry);
+    }
+    if (auto* tab = cpu_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
     graphics_tab->ApplyConfiguration();
     config.SetAutoGraphicsPreset(auto_preset);
-    graphics_advanced_tab->ApplyConfiguration();
-    graphics_extensions_tab->ApplyConfiguration();
-    audio_tab->ApplyConfiguration();
-    debug_tab_tab->ApplyConfiguration();
+    if (auto* tab = graphics_advanced_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
+    if (auto* tab = graphics_extensions_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
+    if (auto* tab = audio_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
+    if (auto* tab = debug_tab_tab.Built()) {
+        tab->ApplyConfiguration();
+    } else {
+        ConfigureDebug::ApplyRuntimeState();
+    }
     web_tab->ApplyConfiguration();
-    network_tab->ApplyConfiguration();
-    applets_tab->ApplyConfiguration();
+    if (auto* tab = network_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
+    if (auto* tab = applets_tab.Built()) {
+        tab->ApplyConfiguration();
+    }
     if (start_fullscreen != nullptr && start_fullscreen->isEnabled() &&
         UISettings::values.fullscreen.GetValue() != start_fullscreen->isChecked()) {
         UISettings::values.fullscreen.SetValue(start_fullscreen->isChecked());
@@ -834,7 +893,6 @@ void ConfigureDialog::ApplyConfiguration() {
     }
     if (game_dirs_changed) {
         UISettings::values.game_dirs = game_dirs;
-        UISettings::values.is_game_list_reload_pending = true;
         game_dirs_changed = false;
     }
     system.ApplySettings();
@@ -860,14 +918,13 @@ void ConfigureDialog::reject() {
 
 void ConfigureDialog::OnLanguageChanged(const QString& locale) {
     emit LanguageChanged(locale);
-    UISettings::values.is_game_list_reload_pending = true;
     ApplyConfiguration();
     reopen_requested = true;
     accept();
 }
 
 void ConfigureDialog::BuildSettings() {
-    setWindowFlag(Qt::FramelessWindowHint, Spotlight::ClientFrame);
+    setWindowFlag(Qt::FramelessWindowHint, Spotlight::ClientFrame());
     settings_page = new SettingsPage(this, false);
     for (const char* name :
          {"label_external_desc", "external_content_list", "add_external_dir_button",
@@ -948,13 +1005,23 @@ void ConfigureDialog::BuildSettings() {
                  {"airplane_mode", tr("Airplane mode"), tr("Games see no network at all"),
                   QStringLiteral("airplane"), Tints::Blue()},
                  {"nextendo_enabled", tr("Play online through Nextendo"),
-                  tr("A community service for online play"), QStringLiteral("globe"),
+                  tr("Locks game speed during online play. Stop the game to change this setting."),
+                  QStringLiteral("globe"),
                   Color::Accent()},
              }) {
             if (auto* source = network_tab->findChild<QCheckBox*>(QLatin1String(name))) {
                 SettingsPage::AddRow(connection, title, detail, icon, tint,
                                      SettingsPage::BindToggle(source));
             }
+        }
+        if (auto* adapter =
+                network_tab->findChild<QComboBox*>(QStringLiteral("network_interface"))) {
+            auto* detail = SettingsPage::AddRow(
+                connection, tr("Network adapter"), network_tab->NetworkInterfaceNote(),
+                QStringLiteral("link"), Tints::Gold(), SettingsPage::BindCombo(adapter),
+                tr("Stop the game to change the adapter."));
+            connect(adapter, &QComboBox::activated, detail,
+                    [this, detail] { detail->setText(network_tab->NetworkInterfaceNote()); });
         }
         auto* profile = network_tab->findChild<QComboBox*>(QStringLiteral("nextendo_profile"));
         auto* sign_in = network_tab->findChild<QPushButton*>(QStringLiteral("nextendo_sign_in"));
@@ -1007,28 +1074,32 @@ void ConfigureDialog::BuildSettings() {
         connect(network_tab.get(), &ConfigureNetwork::NextendoChanged, state, refresh);
         settings_page->AddBlock(
             multiplayer,
-            SettingsPage::Note(tr("Network adapter, custom servers, lobby token and the Mod Store "
-                                  "address are under Advanced.")),
-            tr("Network adapter"));
+            SettingsPage::Note(
+                tr("Custom servers, lobby token and the Mod Store address are under Advanced.")),
+            tr("Custom servers"));
     });
 
-    for (const auto& [category, widget, name] :
-         std::initializer_list<std::tuple<int, QWidget*, QString>>{
-             {general, general_tab.get(), tr("General")},
-             {general, debug_tab_tab.get(), tr("Debug")},
-             {library, ui_tab.get(), tr("Interface and game list")},
-             {graphics, graphics_tab.get(), tr("Graphics")},
-             {graphics, graphics_advanced_tab.get(), tr("Advanced graphics")},
-             {graphics, graphics_extensions_tab.get(), tr("Extras")},
-             {audio, audio_tab.get(), tr("Audio")},
-             {system_page, system_tab.get(), tr("System")},
-             {system_page, cpu_tab.get(), tr("CPU")},
-             {system_page, filesystem_tab.get(), tr("Filesystem")},
-             {system_page, applets_tab.get(), tr("Applets")},
-             {multiplayer, network_tab.get(), tr("Network")},
-             {multiplayer, web_tab.get(), tr("Web")},
+    for (QWidget* page : std::initializer_list<QWidget*>{general_tab.get(), ui_tab.get(),
+                                                         graphics_tab.get(), web_tab.get()}) {
+        page->hide();
+    }
+    for (const auto& [category, make, name] :
+         std::initializer_list<std::tuple<int, std::function<QWidget*()>, QString>>{
+             {general, [this] { return general_tab.get(); }, tr("General")},
+             {general, [this] { return debug_tab_tab.get(); }, tr("Debug")},
+             {library, [this] { return ui_tab.get(); }, tr("Interface and game list")},
+             {graphics, [this] { return graphics_tab.get(); }, tr("Graphics")},
+             {graphics, [this] { return graphics_advanced_tab.get(); }, tr("Advanced graphics")},
+             {graphics, [this] { return graphics_extensions_tab.get(); }, tr("Extras")},
+             {audio, [this] { return audio_tab.get(); }, tr("Audio")},
+             {system_page, [this] { return system_tab.get(); }, tr("System")},
+             {system_page, [this] { return cpu_tab.get(); }, tr("CPU")},
+             {system_page, [this] { return filesystem_tab.get(); }, tr("Filesystem")},
+             {system_page, [this] { return applets_tab.get(); }, tr("Applets")},
+             {multiplayer, [this] { return network_tab.get(); }, tr("Network")},
+             {multiplayer, [this] { return web_tab.get(); }, tr("Web")},
          }) {
-        settings_page->AddPage(category, widget, name);
+        settings_page->AddPage(category, make, name);
     }
     settings_page->SetBuilder(shortcuts, [this, shortcuts] { BuildShortcuts(shortcuts); });
     using Spotlight::AdvancedSection;
@@ -1039,7 +1110,8 @@ void ConfigureDialog::BuildSettings() {
                            "section says when to touch it.")},
              {audio, tr("Set the host audio backend and the sound mode games see.")},
              {system_page, tr("Advanced: CPU, speed, console identity, storage and applets.")},
-             {multiplayer, tr("Advanced: network adapter, custom servers and the public lobby.")},
+             {multiplayer,
+              tr("Advanced: Nextendo profile sync, custom servers and the public lobby.")},
          }) {
         settings_page->SetAdvancedSubtitle(category, text);
     }
@@ -1083,6 +1155,7 @@ void ConfigureDialog::BuildSettings() {
                  QStringLiteral("perform_vulkan_check|%1").arg(tr("Check Vulkan at startup"))}},
         },
         {QStringLiteral("select_user_on_boot"),
+         QStringLiteral("system_title_bar"),
          QStringLiteral("toggle_gdbstub"),
          QStringLiteral("gdbport_spinbox"),
          QStringLiteral("gpu_log_level"),
@@ -1435,11 +1508,10 @@ void ConfigureDialog::BuildSettings() {
     settings_page->SetAdvancedSections(
         multiplayer,
         {
-            AdvancedSection{tr("Network"),
-                            tr("Adapter changes are unavailable while a game runs"),
+            AdvancedSection{tr("Nextendo"),
+                            {},
                             0,
-                            {QStringLiteral("network_interface|%1").arg(tr("Network interface")),
-                             QStringLiteral("nextendo_sync_profile|%1|%2")
+                            {QStringLiteral("nextendo_sync_profile|%1|%2")
                                  .arg(tr("Sync Nextendo name and picture to the profile"),
                                       tr("Requires an enabled, signed-in account"))}},
             AdvancedSection{tr("Public lobby"),
@@ -1463,11 +1535,12 @@ void ConfigureDialog::BuildSettings() {
                              QStringLiteral(">redirect_loopback_only|%1")
                                  .arg(tr("Block all other network access"))}},
         },
-        {QStringLiteral("nextendo_client_id"), QStringLiteral("nextendo_sign_in"),
-         QStringLiteral("nextendo_sign_out"), QStringLiteral("nextendo_profile"),
-         QStringLiteral("nextendo_friend_list"), QStringLiteral("nextendo_accept"),
-         QStringLiteral("nextendo_decline"), QStringLiteral("nextendo_remove"),
-         QStringLiteral("nextendo_add_code"), QStringLiteral("nextendo_add")});
+        {QStringLiteral("network_interface"), QStringLiteral("nextendo_client_id"),
+         QStringLiteral("nextendo_sign_in"), QStringLiteral("nextendo_sign_out"),
+         QStringLiteral("nextendo_profile"), QStringLiteral("nextendo_friend_list"),
+         QStringLiteral("nextendo_accept"), QStringLiteral("nextendo_decline"),
+         QStringLiteral("nextendo_remove"), QStringLiteral("nextendo_add_code"),
+         QStringLiteral("nextendo_add")});
     for (const char* name : {"edit_token", "button_generate", "edit_mod_store_api_url"}) {
         if (auto* widget = web_tab->findChild<QWidget*>(QLatin1String(name))) {
             widget->setProperty("spotlightBound", true);
@@ -1495,9 +1568,6 @@ void ConfigureDialog::BuildSettings() {
                                           tr("Mod Store API base URL"), {}, field);
         }
     });
-    hotkeys_tab->hide();
-    profile_tab->hide();
-    input_tab->hide();
     settings_page->SetCategory(general);
 }
 
@@ -1915,6 +1985,49 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
             });
     SettingsPage::AddRow(look_rows, tr("Look"), tr("Choose the launcher appearance"),
                          QStringLiteral("palette"), Color::Accent(), look);
+
+    // The slider shows brightness, so Light runs it the other way round from the stored tone.
+    const int tone_sign = Spotlight::IsLight() ? -1 : 1;
+    background_tone = new QSlider(Qt::Horizontal, this);
+    background_tone->hide();
+    background_tone->setRange(std::min(Spotlight::MinBackgroundTone * tone_sign,
+                                       Spotlight::MaxBackgroundTone * tone_sign),
+                              std::max(Spotlight::MinBackgroundTone * tone_sign,
+                                       Spotlight::MaxBackgroundTone * tone_sign));
+    background_tone->setSingleStep(5);
+    background_tone->setPageStep(25);
+    background_tone->setValue(UISettings::values.background_tone.GetValue() * tone_sign);
+    auto* tone_value = SettingsPage::Text({}, 13, 600);
+    tone_value->setMinimumWidth(52);
+    tone_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    const auto show_tone = [tone_value](int value) {
+        tone_value->setText(value == 0  ? tr("Default")
+                            : value > 0 ? QStringLiteral("+%1").arg(value)
+                                        : QStringLiteral("\u2212%1").arg(-value));
+    };
+    show_tone(background_tone->value());
+    auto* preview = new QTimer(background_tone);
+    preview->setSingleShot(true);
+    preview->setInterval(50);
+    connect(preview, &QTimer::timeout, this, &ConfigureDialog::BackgroundTonePreviewed);
+    connect(background_tone, &QSlider::valueChanged, this,
+            [show_tone, preview, tone_sign](int value) {
+                show_tone(value);
+                Spotlight::SetBackgroundTone(value * tone_sign);
+                if (!preview->isActive()) {
+                    preview->start();
+                }
+            });
+    auto* tone_control = new QWidget;
+    tone_control->setProperty("spotlightTransparent", true);
+    auto* tone_layout = new QHBoxLayout(tone_control);
+    tone_layout->setContentsMargins(0, 0, 0, 0);
+    tone_layout->setSpacing(6);
+    tone_layout->addWidget(SettingsPage::BindSlider(background_tone));
+    tone_layout->addWidget(tone_value);
+    SettingsPage::AddRow(look_rows, tr("Background brightness"),
+                         tr("Lift the dark look towards grey, or soften the light look's white"),
+                         QStringLiteral("sun"), Tints::Gold(), tone_control);
     auto* language = view->findChild<QComboBox*>(QStringLiteral("language_combobox"));
     auto* language_combo =
         SettingsPage::BindCombo(language, {}, [](const QComboBox& combo, int index) {
@@ -1922,14 +2035,20 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
             if (locale.isEmpty()) {
                 return tr("System");
             }
-            const QLocale parsed(locale);
-            return parsed.language() == QLocale::C ? combo.itemText(index)
-                                                   : QLocale::languageToString(parsed.language());
+            // The list's own labels: each language by its own name (ConfigureUi's LanguageName).
+            return combo.itemText(index);
         });
     language_combo->setMinimumWidth(170);
     SettingsPage::AddRow(look_rows, tr("Launcher language"),
                          tr("Menus and settings. Games use System › Language."),
                          QStringLiteral("translate"), Tints::Blue(), language_combo);
+#ifndef __APPLE__
+    AddSettingRow(
+        look_rows, general_tab.get(), UISettings::values.system_title_bar,
+        tr("Use system title bar"),
+        tr("Your desktop draws the title bar. Restart Lichii to apply."),
+        QStringLiteral("frame-corners"), Tints::Lavender());
+#endif
 
     auto* play_rows = settings_page->AddSection(general, tr("While you play"));
     AddSettingRow(play_rows, general_tab.get(), UISettings::values.pause_when_in_background,
@@ -2662,8 +2781,6 @@ void ConfigureDialog::OpenGetStarted(int controls, const QList<PresetCard*>& pre
                                          input_tab->PlayerConnected(0)->isChecked(),
                                      .presets = presets,
                                  });
-    connect(&wizard, &Spotlight::GetStarted::ContentInstalled, this,
-            &ConfigureDialog::ContentInstalled);
     wizard.exec();
     if (wizard.MapButtonsRequested()) {
         settings_page->SetCategory(controls);

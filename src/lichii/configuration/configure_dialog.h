@@ -6,7 +6,9 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <QDialog>
 #include "qt_common/config/uisettings.h"
@@ -40,6 +42,7 @@ class QCheckBox;
 class QColor;
 class QComboBox;
 class QLabel;
+class QSlider;
 class QtConfig;
 class QVBoxLayout;
 
@@ -91,12 +94,11 @@ private slots:
 
 signals:
     void LanguageChanged(const QString& locale);
-    void ExternalContentDirsChanged();
     void FullscreenOnStartChanged(bool enabled);
     void OpenGameFolderRequested(const QString& folder);
-    /// The Get Started wizard installed keys or firmware.
-    void ContentInstalled();
     void GraphicsPresetChanged();
+    /// The background brightness slider moved; Spotlight::BackgroundTone holds the preview.
+    void BackgroundTonePreviewed();
 
 private:
     void changeEvent(QEvent* event) override;
@@ -150,25 +152,51 @@ private:
     QList<int> vibration_strength;
     std::unique_ptr<ConfigurationShared::Builder> builder;
 
-    std::unique_ptr<ConfigureApplets> applets_tab;
-    std::unique_ptr<ConfigureAudio> audio_tab;
-    std::unique_ptr<ConfigureCpu> cpu_tab;
-    std::unique_ptr<ConfigureDebugTab> debug_tab_tab;
-    std::unique_ptr<ConfigureFilesystem> filesystem_tab;
+    template <typename T>
+    class LazyTab {
+    public:
+        explicit LazyTab(std::function<std::unique_ptr<T>()> make_) : make{std::move(make_)} {}
+
+        T* get() {
+            if (!tab) {
+                tab = std::exchange(make, {})();
+            }
+            return tab.get();
+        }
+        T* operator->() {
+            return get();
+        }
+        T* Built() const {
+            return tab.get();
+        }
+
+    private:
+        std::function<std::unique_ptr<T>()> make;
+        std::unique_ptr<T> tab;
+    };
+
+    bool expose_compute_option = false;
+
+    LazyTab<ConfigureApplets> applets_tab;
+    LazyTab<ConfigureAudio> audio_tab;
+    LazyTab<ConfigureCpu> cpu_tab;
+    LazyTab<ConfigureDebugTab> debug_tab_tab;
+    LazyTab<ConfigureFilesystem> filesystem_tab;
     std::unique_ptr<ConfigureGeneral> general_tab;
-    std::unique_ptr<ConfigureGraphicsAdvanced> graphics_advanced_tab;
-    std::unique_ptr<ConfigureGraphicsExtensions> graphics_extensions_tab;
+    LazyTab<ConfigureGraphicsAdvanced> graphics_advanced_tab;
+    LazyTab<ConfigureGraphicsExtensions> graphics_extensions_tab;
     std::unique_ptr<ConfigureUi> ui_tab;
     std::unique_ptr<ConfigureGraphics> graphics_tab;
-    std::unique_ptr<ConfigureHotkeys> hotkeys_tab;
-    std::unique_ptr<ConfigureInput> input_tab;
-    std::unique_ptr<ConfigureNetwork> network_tab;
-    std::unique_ptr<ConfigureProfileManager> profile_tab;
-    std::unique_ptr<ConfigureSystem> system_tab;
+    LazyTab<ConfigureHotkeys> hotkeys_tab;
+    LazyTab<ConfigureInput> input_tab;
+    LazyTab<ConfigureNetwork> network_tab;
+    LazyTab<ConfigureProfileManager> profile_tab;
+    LazyTab<ConfigureSystem> system_tab;
     std::unique_ptr<ConfigureWeb> web_tab;
 
     Spotlight::SettingsPage* settings_page = nullptr;
     Spotlight::ToggleSwitch* start_fullscreen = nullptr;
+    QSlider* background_tone = nullptr;
     QVector<UISettings::GameDir> game_dirs;
     QVBoxLayout* folders_layout = nullptr;
     QLabel* folder_summary = nullptr;
