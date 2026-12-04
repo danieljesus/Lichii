@@ -475,11 +475,8 @@ std::vector<u32> EmitStageSpirv(const Device& device, const Shader::Profile& pro
 }
 
 /// Also keeps the SPIR-V, compressed, for frame dumps.
-vk::ShaderModule EmitComputeModule(const Device& device, const Shader::Profile& profile,
-                                   Shader::IR::Program& program, u64 shader_hash,
-                                   std::vector<u8>& kept_spirv,
-                                   std::span<const u32> reference = {}) {
-    const std::vector<u32> code{EmitComputeShader(profile, program, shader_hash, reference)};
+vk::ShaderModule MakeComputeModule(const Device& device, std::span<const u32> code, u64 shader_hash,
+                                   std::vector<u8>& kept_spirv) {
     kept_spirv = Common::Compression::CompressDataZSTD(reinterpret_cast<const u8*>(code.data()),
                                                        code.size() * sizeof(u32), 1);
     device.SaveShader(code);
@@ -503,12 +500,21 @@ vk::ShaderModule EmitComputeModule(const Device& device, const Shader::Profile& 
     return spv_module;
 }
 
+vk::ShaderModule EmitComputeModule(const Device& device, const Shader::Profile& profile,
+                                   Shader::IR::Program& program, u64 shader_hash,
+                                   std::vector<u8>& kept_spirv) {
+    const std::vector<u32> code{EmitComputeShader(profile, program, shader_hash)};
+    return MakeComputeModule(device, code, shader_hash, kept_spirv);
+}
+
 /// A compute program whose SPIR-V the CPU stage of its pipeline's job emits (shader cache v2)
 struct DeferredCompute {
     std::unique_ptr<QueuedIrBudget::Reservation> reservation;
     std::shared_ptr<ShaderPools> pools;
     Shader::IR::Program program;
     std::vector<u32> reference_spirv;
+    /// The program's info as the reference emission left it, which goes with reference_spirv
+    std::optional<Shader::Info> reference_info;
 };
 
 struct DeferredStages {
@@ -616,6 +622,11 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) {
         supported_subgroup_stages &= ~(1u << static_cast<u32>(Shader::Stage::Geometry));
     }
+    const bool formatless_reads{device.IsFormatlessImageLoadSupported()};
+    if (!formatless_reads) {
+        LOG_INFO(Render_Vulkan, "No formatless storage image reads: typeless reads declare the "
+                                "format of the image bound at translation");
+    }
     profile = Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
@@ -663,6 +674,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_workgroup_layout_16bit_access =
             device.IsWorkgroupMemoryExplicitLayout16BitAccessSupported(),
         .support_shader_quad_control = device.IsKhrShaderQuadControlSupported(),
+        .support_maximal_reconvergence = device.IsKhrShaderMaximalReconvergenceSupported(),
         .support_quad_shuffles = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_QUAD_BIT),
         .support_vote = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_VOTE_BIT),
         .support_shuffle_relative =
@@ -671,7 +683,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_viewport_index_layer_non_geometry =
             device.IsExtShaderViewportIndexLayerSupported(),
         .support_viewport_mask = device.IsNvViewportArray2Supported(),
-        .support_typeless_image_loads = device.IsFormatlessImageLoadSupported(),
+        .support_typeless_image_loads = formatless_reads,
         .support_demote_to_helper_invocation =
             device.IsExtShaderDemoteToHelperInvocationSupported(),
         .support_int64_atomics = device.IsExtShaderAtomicInt64Supported(),
@@ -738,6 +750,24 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     if (profile.support_cooperative_hmma_16x16x16) {
         LOG_INFO(Render_Vulkan, "Guest tensor operations run on 16x16x16 cooperative matrices");
     }
+    // Apple GPUs run compute in 32-lane SIMD groups, the tiles' and the staging's granularity,
+    // though MoltenVK reports a minimum subgroup size of 4; other MoltenVK hosts may run smaller
+    // subgroups.
+    constexpr u32 APPLE_VENDOR_ID = 0x106B;
+    profile.support_cooperative_hmma_8x8x8 =
+        !profile.support_cooperative_hmma && !profile.support_cooperative_hmma_16x16x16 &&
+        device.GetVendorID() == APPLE_VENDOR_ID && device.IsCooperativeHmma8x8x8Supported() &&
+        TestCooperativeHmmaTiles(device);
+    // Ocarina's output network (145 HMMAs a thread): 47 ms a dispatch on an M4 Pro through
+    // shuffles, 8 ms through shared memory.
+    profile.software_hmma_through_shared_memory = device.IsMoltenVK() &&
+                                                  device.GetVendorID() == APPLE_VENDOR_ID &&
+                                                  !profile.support_cooperative_hmma &&
+                                                  !profile.support_cooperative_hmma_16x16x16 &&
+                                                  !profile.support_cooperative_hmma_8x8x8;
+    if (profile.software_hmma_through_shared_memory) {
+        LOG_INFO(Render_Vulkan, "Software guest tensor operations read shared memory");
+    }
     if (profile.has_broken_mesh_user_sgprs) {
         LOG_INFO(Render_Vulkan, "RADV before 26.2.5: native mesh shaders read the grid size to "
                                 "avoid the stale mesh user SGPR hang");
@@ -783,6 +813,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         // The arrays are indexed per invocation, which needs nonuniform indexing to be defined.
         .support_handle_table_arrays = device.IsSampledImageArrayNonUniformIndexingSupported(),
         .needs_lrz_disable = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        .needs_typeless_read_formats = !formatless_reads,
+        .support_storage_image_extended_formats = device.IsStorageImageExtendedFormatsSupported(),
     };
     // MoltenVK allows 16 samplers a stage, but more in sets from update-after-bind pools, which
     // it puts in Metal argument buffers. Layouts over the core limits take such a pool
@@ -3860,16 +3892,20 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
         auto job = std::make_shared<DeferredCompute>();
         if (VideoCommon::Nx2Perf::Verify()) {
             job->reference_spirv = EmitComputeShader(profile, program, key.unique_hash);
+            job->reference_info = program.info;
         }
         job->reservation = std::move(ir_reservation);
         job->pools = std::move(emit_pools);
         job->program = std::move(program);
         // Copied by the pipeline before its job can run
         const Shader::Info& info = job->program.info;
-        auto emit = [this, job, shader_hash = key.unique_hash](std::vector<u8>& kept_spirv) mutable {
+        auto emit = [this, job, shader_hash = key.unique_hash](
+                        std::vector<u8>& kept_spirv, bool& uses_cooperative_matrix) mutable {
             const auto begin = std::chrono::steady_clock::now();
-            vk::ShaderModule module{EmitComputeModule(device, profile, job->program, shader_hash,
-                                                      kept_spirv, job->reference_spirv)};
+            const std::vector<u32> code{EmitDeferredComputeShader(
+                profile, job->program, shader_hash, uses_cooperative_matrix, job->reference_spirv,
+                job->reference_info ? &*job->reference_info : nullptr)};
+            vk::ShaderModule module{MakeComputeModule(device, code, shader_hash, kept_spirv)};
             auto completed_pools = std::move(job->pools);
             job.reset();
             ReturnPools(std::move(completed_pools));

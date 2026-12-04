@@ -124,8 +124,9 @@ static VkPresentModeKHR ChooseSwapPresentMode(bool has_imm, bool has_mailbox,
         if (Settings::values.frame_gen.GetValue()) {
             return mode == Settings::VSyncMode::FifoRelaxed ? mode : Settings::VSyncMode::Fifo;
         }
-        if (Settings::values.use_speed_limit.GetValue() &&
-            Settings::values.current_speed_mode.GetValue() != Settings::SpeedMode::Turbo) {
+        if (Settings::OnlineSpeedLocked() ||
+            (Settings::SpeedLimitEnabled() &&
+             Settings::values.current_speed_mode.GetValue() != Settings::SpeedMode::Turbo)) {
             return mode;
         }
         switch (mode) {
@@ -321,7 +322,7 @@ bool Swapchain::AcquireNextImage(bool may_flush, u32 game_frame_presents) {
     const WaitScope waiting{*this, "scheduler wait for the image's last use", image_index,
                             resource_ticks[image_index]};
     const auto wait_with_frame_pacing = [this, may_flush, game_frame_presents] {
-    switch (Settings::values.frame_pacing_mode.GetValue()) {
+    switch (Settings::HostFramePacingMode()) {
     case Settings::FramePacingMode::Target_Auto:
         scheduler.Wait(resource_ticks[image_index], 0.0, may_flush);
         break;
@@ -412,6 +413,9 @@ bool Swapchain::Present(VkSemaphore render_semaphore, u64 present_id) {
         ReportRecovery(result, "vkQueuePresentKHR", std::chrono::steady_clock::now() - began);
         break;
     case PresentResult::Failed:
+        if (result == VK_ERROR_DEVICE_LOST) {
+            device.ReportLoss();
+        }
         LOG_CRITICAL(Render_Vulkan, "Failed to present with error {}", string_VkResult(result));
         break;
     }
