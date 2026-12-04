@@ -6,6 +6,7 @@
 add_executable(tests
     common/addon_config.cpp
     common/thread_worker.cpp
+    lichii_cmd/display_target.cpp
     lichii_cmd/key_script.cpp
     video_core/vulkan_overlay_filter.cpp
     video_core/vulkan_pipeline_cache_save_oom.cpp
@@ -202,6 +203,7 @@ add_executable(tests
     video_core/maxwell_fast_method.cpp
     video_core/nx2_fast_draw_landing.cpp
     hid_core/emulated_controller_config.cpp
+    hid_core/joycon2_pair.cpp
     hid_core/npad_assignment.cpp
     hid_core/sensor_info.cpp
     common/flat_allocator.cpp
