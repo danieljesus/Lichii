@@ -1086,10 +1086,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     // though MoltenVK reports a minimum subgroup size of 4; other MoltenVK hosts may run smaller
     // subgroups.
     constexpr u32 APPLE_VENDOR_ID = 0x106B;
-    profile.support_cooperative_hmma_8x8x8 =
-        !profile.support_cooperative_hmma && !profile.support_cooperative_hmma_16x16x16 &&
-        device.GetVendorID() == APPLE_VENDOR_ID && device.IsCooperativeHmma8x8x8Supported() &&
-        TestCooperativeHmmaTiles(device);
+    if (!profile.support_cooperative_hmma && !profile.support_cooperative_hmma_16x16x16 &&
+        device.GetVendorID() == APPLE_VENDOR_ID && device.IsCooperativeHmma8x8x8Supported()) {
+        // Kept for the precache and preparation stamps too (ProfileVerdictsHash).
+        hmma_tiles_test_passed = TestCooperativeHmmaTiles(device);
+    }
+    profile.support_cooperative_hmma_8x8x8 = hmma_tiles_test_passed.value_or(false);
     // Ocarina's output network (145 HMMAs a thread): 47 ms a dispatch on an M4 Pro through
     // shuffles, 8 ms through shared memory.
     profile.software_hmma_through_shared_memory = device.IsMoltenVK() &&
@@ -2625,7 +2627,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::stop_token stop_loading,
     const auto stamp = [&](u64 entries) {
         return ShaderWarm::CurrentWarmStamp(warm_file, entries, device.GetDriverVersion(),
                                             device.GetDeviceID(), CACHE_VERSION,
-                                            WarmVariant(persisted, {}));
+                                            WarmVariant(persisted, {hmma_tiles_test_passed}));
     };
     // Compute programs of the precache file, unless a matching marker says they were built.
     size_t file_entries = 0;
@@ -3008,7 +3010,8 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
     const auto index_path =
         base_dir / fmt::format("precompiled_kept_index.fork-v{}.bin", CACHE_VERSION);
     const auto& resolution = Settings::values.resolution_info;
-    const std::optional<u64> verdicts_hash = VideoCommon::ShaderWarm::ProfileVerdictsHash({});
+    const std::optional<u64> verdicts_hash =
+        VideoCommon::ShaderWarm::ProfileVerdictsHash({hmma_tiles_test_passed});
     const std::string stamp = fmt::format(
         "{} {} {:#x} {} {} scale {} {}/{} bloom {} loops {} debug {} {}{}\n", file_size, modified,
         device.GetDriverVersion(), Common::g_scm_rev, device.GetModelName(), resolution.active,

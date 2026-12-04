@@ -74,17 +74,16 @@ struct WarmStamp {
 [[nodiscard]] u64 EmissionStamp();
 
 /// The verdicts of the checks run on the device that decide how guest programs are lowered, each
-/// only where it ran: the compute subgroup probe (the staged or the shuffled software HMMA) and the
-/// 8x8x8 cooperative HMMA's self-test (cooperative matrices or the staged HMMA). The same build and
-/// driver version emit other SPIR-V when one of them changes, under another MoltenVK for one.
+/// only where it ran: the self-test of the HMMA on 8x8x8 cooperative matrices
+/// (TestCooperativeHmmaTiles, #2779: the tiles, or the staged software HMMA). The same build and
+/// driver version emit other SPIR-V when it changes, under another MoltenVK for one.
 struct ProfileVerdicts {
-    std::optional<bool> subgroup_probe_passed;
-    std::optional<bool> hmma_8x8x8_test_passed;
+    std::optional<bool> hmma_tiles_test_passed;
 };
 
 /// A hash of `verdicts` for the stamps of what was built with them (the precache marker's variant,
-/// the precompiled preparation's stamp). Empty where neither check ran, as on every device but an
-/// Apple GPU, so that a stamp made there is the same as before they existed.
+/// the precompiled preparation's stamp). Empty where no check ran, as on every device but an Apple
+/// GPU with 8x8x8 cooperative matrices, so that a stamp made there is the same as without them.
 [[nodiscard]] std::optional<u64> ProfileVerdictsHash(const ProfileVerdicts& verdicts);
 
 /// The stamp of `warm_file` as it is now, empty when it cannot be read.

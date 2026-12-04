@@ -359,15 +359,11 @@ u64 EmissionStamp() {
 }
 
 std::optional<u64> ProfileVerdictsHash(const ProfileVerdicts& verdicts) {
-    if (!verdicts.subgroup_probe_passed && !verdicts.hmma_8x8x8_test_passed) {
+    if (!verdicts.hmma_tiles_test_passed) {
         return std::nullopt;
     }
-    // A check that did not run is 0, one that failed 1 and one that passed 2.
-    const auto code = [](std::optional<bool> verdict) -> u64 {
-        return verdict ? (*verdict ? 2 : 1) : 0;
-    };
-    const std::array<u64, 2> codes{code(verdicts.subgroup_probe_passed),
-                                   code(verdicts.hmma_8x8x8_test_passed)};
+    // A check that failed is 1 and one that passed 2.
+    const std::array<u64, 1> codes{*verdicts.hmma_tiles_test_passed ? 2ULL : 1ULL};
     return Common::CityHash64(reinterpret_cast<const char*>(codes.data()), sizeof(codes));
 }
 
