@@ -3,10 +3,6 @@
 
 #pragma once
 
-namespace Shader {
-struct Profile;
-}
-
 namespace Vulkan {
 
 class Device;
@@ -16,11 +12,9 @@ class Device;
 /// and the lowering relies on it, so a driver with another order keeps the shader emulation.
 [[nodiscard]] bool TestCooperativeHmma(const Device& device);
 
-/// Runs HMMA.16816.F16 on known matrices through the lowering guest programs get with `profile`,
-/// on 8x8x8 cooperative matrices through shared memory, in two warps of one workgroup, and
-/// compares every lane's result with the CPU's. The device's matrices, its SIMD groups as guest
-/// warps and the conversion to Metal (MoltenVK) all have to hold for it, so any of them failing
-/// keeps the shader emulation. `profile` must run HMMA on 8x8x8 matrices.
-[[nodiscard]] bool TestCooperativeHmma8x8x8(const Device& device, const Shader::Profile& profile);
+/// Runs the 8x8 tile lowering of HMMA.16816.F16 on matrices whose sums need rounding, and compares
+/// every result with Ampere's: fp32 sums of each 8 products, rounded to fp16 once per 8. Also logs
+/// how many results differ from the software helper's on random halves.
+[[nodiscard]] bool TestCooperativeHmmaTiles(const Device& device);
 
 } // namespace Vulkan

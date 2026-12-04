@@ -171,6 +171,8 @@ struct CooperativeHmmaTypes {
     Id matrix_a{};
     Id matrix_b{};
     Id matrix_c{};
+    Id matrix_f32{}; ///< The fp32 accumulator of 8x8 tiles, unset for the other shapes
+    Id product{};    ///< The type multiply-adds return
 };
 
 class EmitContext final : public Sirit::Module {
@@ -419,13 +421,11 @@ public:
 
     std::array<Id, 2> software_matrix_functions{};
     std::optional<CooperativeHmmaTypes> cooperative_hmma; ///< Set when a program lowers HMMA to it
-    /// Set when HMMA runs on 16x16x16 matrices: each 32-lane subgroup owns 384 words of shared
-    /// memory from this word (A, B and C/D tiles of 16x16 fp16, 128 words each).
+    /// Set when HMMA runs through shared memory on 16x16x16 matrices or 8x8 tiles: each 32-lane
+    /// subgroup owns 384 words (16x16x16: A, B and C/D of 16x16 fp16) or 256 words (8x8 tiles:
+    /// 16x16 A, 16x8 B and C/D) of shared memory from this word.
     std::optional<u32> tensor_scratch_word;
-    /// That memory is the 8x8x8 path's (320 words a subgroup, Hmma8x8x8WordsPerWarp)
-    bool tensor_scratch_8x8x8{};
-    /// First shared memory word of the software HMMA's per-warp fragment exchange
-    std::optional<u32> software_hmma_scratch_word;
+    u32 tensor_scratch_warps{}; ///< The 32-lane warps tensor_scratch_word reserves for
     Id tensor_subgroup_id{};
     /// Set when the software matrix helpers stage their operands in shared memory: 48 uvec4 a
     /// 32-lane subgroup, A's 16 rows then B's 8 columns, 2 uvec4 each.
@@ -433,9 +433,6 @@ public:
     /// The software matrix functions round to fp16 with a native conversion, which needs the
     /// entry point's fp16 round-to-nearest-even and denorm preserve modes.
     bool native_half_rounding{};
-    /// The native rounding needs the entry point's fp16 (and maybe fp64) float control modes; not
-    /// where the profile says the conversion rounds that way by itself
-    bool native_half_rounding_modes{};
     std::vector<Id> interfaces;
     std::vector<std::pair<u32, spv::Op>> opcode_rewrites;
 

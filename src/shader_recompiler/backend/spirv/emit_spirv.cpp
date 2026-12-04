@@ -295,6 +295,16 @@ void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
         execution_model = spv::ExecutionModel::GLCompute;
         ctx.AddExecutionMode(main, spv::ExecutionMode::LocalSize, workgroup_size[0],
                              workgroup_size[1], workgroup_size[2]);
+        // The staged software HMMA and the 8x8 tile HMMA wait on subgroup barriers that need every
+        // lane of the warp, and a call may follow a closed If; only maximal reconvergence
+        // guarantees the lanes rejoin there.
+        const bool tile_hmma =
+            ctx.tensor_scratch_word.has_value() && ctx.profile.support_cooperative_hmma_8x8x8;
+        if ((Sirit::ValidId(ctx.software_hmma_stage) || tile_hmma) &&
+            ctx.profile.support_maximal_reconvergence) {
+            ctx.AddExtension("SPV_KHR_maximal_reconvergence");
+            ctx.AddExecutionMode(main, spv::ExecutionMode::MaximallyReconvergesKHR);
+        }
         break;
     }
     case Stage::VertexB:
@@ -432,7 +442,7 @@ void SetupDenormControl(const Profile& profile, const IR::Program& program, Emit
             LOG_DEBUG(Shader_SPIRV, "Fp32 denorm preserve used in shader without host support");
         }
     }
-    if (ctx.native_half_rounding_modes) {
+    if (ctx.native_half_rounding) {
         // The software matrix functions convert to fp16 natively (emit_spirv_tensor.cpp).
         ctx.AddCapability(spv::Capability::DenormPreserve);
         ctx.AddCapability(spv::Capability::RoundingModeRTE);
@@ -687,76 +697,15 @@ void PatchMeshInstructions(std::vector<u32>& code, const EmitContext& ctx) {
 }
 } // Anonymous namespace
 
-namespace {
-struct HmmaPlan {
-    std::optional<u32> tensor_scratch_word;
-    bool tensor_8x8x8; ///< That area is the 8x8x8 path's
-    bool cooperative_hmma;
-    std::optional<u32> software_hmma_scratch_word;
-};
-
-HmmaPlan PlanHmma(const Profile& profile, IR::Program& program) {
-    // Looked at again for each plan, in case the IR changed since the last one.
-    program.hmma_summary.reset();
-    std::optional<u32> tensor_scratch_word{ReserveCooperativeHmmaScratch(profile, program)};
-    const bool tensor_8x8x8{!tensor_scratch_word &&
-                            (tensor_scratch_word = ReserveCooperativeHmma8x8x8Scratch(profile, program))
-                                .has_value()};
+std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_info, IR::Program& program, Bindings& bindings) {
+    const std::optional<u32> tensor_scratch_word{ReserveCooperativeHmmaScratch(profile, program)};
     const bool cooperative_hmma{tensor_scratch_word.has_value() ||
                                 UsesCooperativeHmma(profile, program)};
-    const std::optional<u32> software_hmma_scratch_word{
-        cooperative_hmma ? std::nullopt : ReserveSoftwareHmmaScratch(profile, program)};
-    if (!tensor_scratch_word && !software_hmma_scratch_word) {
-        // An earlier emission's area, with another profile, that no path uses now.
-        ReleaseHmmaScratch(program);
-    }
-    return {
-        .tensor_scratch_word = tensor_scratch_word,
-        .tensor_8x8x8 = tensor_8x8x8,
-        .cooperative_hmma = cooperative_hmma,
-        .software_hmma_scratch_word = software_hmma_scratch_word,
-    };
-}
-
-void SetHmmaRequirements(IR::Program& program, const HmmaPlan& plan) {
-    program.info.uses_cooperative_matrix = plan.cooperative_hmma;
-    program.info.requires_full_guest_warps = plan.software_hmma_scratch_word.has_value();
-}
-} // Anonymous namespace
-
-void PrepareHmma(const Profile& profile, IR::Program& program) {
-    SetHmmaRequirements(program, PlanHmma(profile, program));
-    program.hmma_prepared = true;
-}
-
-std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_info, IR::Program& program, Bindings& bindings) {
-    const HmmaPlan plan{PlanHmma(profile, program)};
-    if (program.hmma_prepared) {
-        // A deferred pipeline copied these flags before this emission: SPIR-V that needs others
-        // would run on a pipeline built without them.
-        if (program.info.uses_cooperative_matrix != plan.cooperative_hmma ||
-            program.info.requires_full_guest_warps != plan.software_hmma_scratch_word.has_value()) {
-            throw LogicError("HMMA plan changed after PrepareHmma");
-        }
-    } else {
-        SetHmmaRequirements(program, plan);
-    }
-    const auto [tensor_scratch_word, tensor_8x8x8, cooperative_hmma, software_hmma_scratch_word] =
-        plan;
     EmitContext ctx{profile, runtime_info, program, bindings, cooperative_hmma};
     ctx.tensor_scratch_word = tensor_scratch_word;
-    ctx.tensor_scratch_8x8x8 = tensor_8x8x8;
-    ctx.software_hmma_scratch_word = software_hmma_scratch_word;
     DefineSoftwareMatrixFunctions(ctx, program);
     const Id main{DefineMain(ctx, program)};
     DefineEntryPoint(program, ctx, main);
-    if ((software_hmma_scratch_word || tensor_8x8x8) && profile.support_maximal_reconvergence) {
-        // The staged HMMA exchange and the 8x8x8 path wait on subgroup barriers: lanes that took different paths
-        // through the ifs and loops before it meet again there (HmmaInConvergedFlow keeps every
-        // HMMA itself out of them).
-        ctx.AddExtension("SPV_KHR_maximal_reconvergence");
-        ctx.AddExecutionMode(main, spv::ExecutionMode::MaximallyReconvergesKHR);
-    }
     if (profile.support_float_controls) {
         ctx.AddExtension("SPV_KHR_float_controls");
         SetupDenormControl(profile, program, ctx, main);
@@ -771,9 +720,7 @@ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_in
     if (ctx.cooperative_hmma) {
         PatchCooperativeHmma(code, *ctx.cooperative_hmma);
     }
-    if (program.info.uses_cooperative_matrix != ctx.cooperative_hmma.has_value()) {
-        throw LogicError("Cooperative matrix use differs from the HMMA plan");
-    }
+    program.info.uses_cooperative_matrix = ctx.cooperative_hmma.has_value();
     return code;
 }
 

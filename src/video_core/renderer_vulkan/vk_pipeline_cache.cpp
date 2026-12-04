@@ -84,7 +84,6 @@
 #include "video_core/renderer_vulkan/vk_shader_pool_reuse.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
-#include "video_core/renderer_vulkan/vk_subgroup_probe.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/shader_cache.h"
 #include "video_core/shader_cache_v2/cache_file.h"
@@ -472,7 +471,10 @@ void CountPrecompiledReason(const char* reason) {
 // demoted_conditional_barrier, uses_barrier_vote and binds_unmapped_pointer_word (NX2INFO3:
 // storage buffer descriptors keep their write extent). A file of another version is prepared
 // again.
-constexpr std::string_view PrecompiledInfosMagic{"NX2INFO8"};
+// NX2INFO9: infos no longer keep requires_full_guest_warps: the HMMA paths are upstream's again
+// (#2772, #2779), which ask for full subgroups through uses_cooperative_matrix, and the kept
+// SPIR-V of older files may use the 8x8x8 or staged paths this build no longer has.
+constexpr std::string_view PrecompiledInfosMagic{"NX2INFO9"};
 
 /// EDEN_NX2_PRECOMPILED_FAST=0: precompiled pipelines are translated on the GPU thread like the
 /// others (their kept infos and SPIR-V unused), to compare.
@@ -952,8 +954,6 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) {
         supported_subgroup_stages &= ~(1u << static_cast<u32>(Shader::Stage::Geometry));
     }
-    // Apple's own GPUs through MoltenVK (not Intel or AMD GPUs in a Mac).
-    const bool is_apple_gpu = device.IsAppleGpu();
     const bool formatless_reads{device.IsFormatlessImageLoadSupported()};
     if (!formatless_reads) {
         LOG_INFO(Render_Vulkan, "No formatless storage image reads: typeless reads declare the "
@@ -1062,13 +1062,6 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             device.GetDriverVersion() < VK_MAKE_VERSION(512, 672, 0),
         .has_broken_spirv_subgroup_shuffle = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
         .has_broken_spirv_fragment_shuffle = driver_id == VK_DRIVER_ID_AMD_PROPRIETARY,
-        .support_float16 = device.IsFloat16Supported(),
-        // Measured on Apple GPUs only (an M6): Intel and AMD Macs keep the default paths.
-        .fp16_conversion_rounds_rte_with_denorms =
-            is_apple_gpu && device.IsFloat16Supported(),
-        .has_slow_dynamic_shuffle = is_apple_gpu,
-        .support_compute_full_subgroups = device.IsComputeFullSubgroupsSupported(),
-        .compute_subgroups_are_guest_warps = device.AreComputeSubgroupsGuestWarps(),
         .max_subgroup_size = device.GetMaxSubgroupSize(),
         .has_broken_robust =
             device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
@@ -1084,29 +1077,28 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     };
     profile.support_cooperative_hmma =
         device.IsCooperativeHmmaSupported() && TestCooperativeHmma(device);
-    if (profile.compute_subgroups_are_guest_warps && profile.support_compute_full_subgroups &&
-        device.AssumesAppleComputeSubgroupsAreGuestWarps()) {
-        // Nothing in Vulkan says so on an Apple GPU: check it once on the device.
-        // The verdict is kept three times: the shaders read the profile's two bits, the precache
-        // marker the optional (set only where the probe ran).
-        subgroup_probe_passed = ProbeComputeSubgroupsAreGuestWarps(device);
-        profile.compute_subgroups_are_guest_warps = *subgroup_probe_passed;
-        profile.compute_subgroup_layout_probed = *subgroup_probe_passed;
-        profile.max_compute_workgroup_size = device.GetMaxComputeWorkGroupSize();
-        profile.max_compute_workgroup_invocations = device.GetMaxComputeWorkGroupInvocations();
-    }
     profile.support_cooperative_hmma_16x16x16 =
         !profile.support_cooperative_hmma && device.IsCooperativeHmma16x16x16Supported();
     if (profile.support_cooperative_hmma_16x16x16) {
         LOG_INFO(Render_Vulkan, "Guest tensor operations run on 16x16x16 cooperative matrices");
     }
-    if (!profile.support_cooperative_hmma && !profile.support_cooperative_hmma_16x16x16 &&
-        device.IsCooperativeHmma8x8x8Supported() && profile.compute_subgroups_are_guest_warps) {
-        // Checked against the CPU once with this profile: the staged software HMMA stays if
-        // anything on the way (the device's matrices, the subgroups, the conversion) gets it wrong.
-        profile.support_cooperative_hmma_8x8x8 = true;
-        hmma_8x8x8_test_passed = TestCooperativeHmma8x8x8(device, profile);
-        profile.support_cooperative_hmma_8x8x8 = *hmma_8x8x8_test_passed;
+    // Apple GPUs run compute in 32-lane SIMD groups, the tiles' and the staging's granularity,
+    // though MoltenVK reports a minimum subgroup size of 4; other MoltenVK hosts may run smaller
+    // subgroups.
+    constexpr u32 APPLE_VENDOR_ID = 0x106B;
+    profile.support_cooperative_hmma_8x8x8 =
+        !profile.support_cooperative_hmma && !profile.support_cooperative_hmma_16x16x16 &&
+        device.GetVendorID() == APPLE_VENDOR_ID && device.IsCooperativeHmma8x8x8Supported() &&
+        TestCooperativeHmmaTiles(device);
+    // Ocarina's output network (145 HMMAs a thread): 47 ms a dispatch on an M4 Pro through
+    // shuffles, 8 ms through shared memory.
+    profile.software_hmma_through_shared_memory = device.IsMoltenVK() &&
+                                                  device.GetVendorID() == APPLE_VENDOR_ID &&
+                                                  !profile.support_cooperative_hmma &&
+                                                  !profile.support_cooperative_hmma_16x16x16 &&
+                                                  !profile.support_cooperative_hmma_8x8x8;
+    if (profile.software_hmma_through_shared_memory) {
+        LOG_INFO(Render_Vulkan, "Software guest tensor operations read shared memory");
     }
     if (profile.has_broken_mesh_user_sgprs) {
         LOG_INFO(Render_Vulkan, "RADV before 26.2.5: native mesh shaders read the grid size to "
@@ -2633,8 +2625,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::stop_token stop_loading,
     const auto stamp = [&](u64 entries) {
         return ShaderWarm::CurrentWarmStamp(warm_file, entries, device.GetDriverVersion(),
                                             device.GetDeviceID(), CACHE_VERSION,
-                                            WarmVariant(persisted, {subgroup_probe_passed,
-                                                                    hmma_8x8x8_test_passed}));
+                                            WarmVariant(persisted, {}));
     };
     // Compute programs of the precache file, unless a matching marker says they were built.
     size_t file_entries = 0;
@@ -3017,8 +3008,7 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
     const auto index_path =
         base_dir / fmt::format("precompiled_kept_index.fork-v{}.bin", CACHE_VERSION);
     const auto& resolution = Settings::values.resolution_info;
-    const std::optional<u64> verdicts_hash = VideoCommon::ShaderWarm::ProfileVerdictsHash(
-        {subgroup_probe_passed, hmma_8x8x8_test_passed});
+    const std::optional<u64> verdicts_hash = VideoCommon::ShaderWarm::ProfileVerdictsHash({});
     const std::string stamp = fmt::format(
         "{} {} {:#x} {} {} scale {} {}/{} bloom {} loops {} debug {} {}{}\n", file_size, modified,
         device.GetDriverVersion(), Common::g_scm_rev, device.GetModelName(), resolution.active,
@@ -3792,7 +3782,6 @@ void PipelineCache::AuditPrecompiled(std::span<Shader::Environment* const> envs,
             // As CreateComputePipeline emits it: through EmitPipelineShader, which routes global
             // memory with route_single_candidates on the NVIDIA proprietary driver, so a plain
             // EmitSPIRV would differ from every kept module of a program that routes.
-            Shader::Backend::SPIRV::PrepareHmma(profile, program);
             live_code[0] = EmitComputeShader(profile, program, compute_shader_hash);
             Shader::SerializeInfo(program.info, live_info[0]);
             present[0] = true;
@@ -5613,8 +5602,6 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
         Shader::Optimization::SharedMemoryBoundsPass(program, max_shared_memory);
         program.shared_memory_size = max_shared_memory;
     }
-    // Before a deferred pipeline copies the info: its HMMA path sets what the pipeline requires.
-    Shader::Backend::SPIRV::PrepareHmma(profile, program);
     std::unique_ptr<ComputePipeline> pipeline;
     const u64 ir_bytes = emit_pools ? IrBytes(std::span(&program, 1)) : 0;
     if (auto ir_reservation = emit_pools ? queued_ir.TryReserve(ir_bytes) : nullptr) {
