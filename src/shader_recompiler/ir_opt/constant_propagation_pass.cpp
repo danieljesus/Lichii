@@ -1159,11 +1159,18 @@ void ConstantPropagation(Environment& env, IR::Block& block, IR::Inst& inst) {
         return;
     case IR::Opcode::BitFieldInsert:
         FoldWhenAllImmediates(inst, [](u32 base, u32 insert, u32 offset, u32 bits) {
-            if (bits >= 32 || offset >= 32) {
-                throw LogicError("Undefined result in {}({}, {}, {}, {})",
-                                 IR::Opcode::BitFieldInsert, base, insert, offset, bits);
+            // Only the low `bits` bits of insert go in, as the instruction does at run time. An
+            // empty field, or one that starts past the word, leaves base unchanged; a field of 32
+            // bits at offset 0 is the whole word. Folding never throws: the Maxwell translator
+            // emits these forms for in-range BFI operands (a count of 32) and for ones it then
+            // discards through a select (an offset past the word).
+            if (bits == 0 || offset >= 32) {
+                return base;
             }
-            return (base & ~(~(~0u << bits) << offset)) | (insert << offset);
+            // A field that runs past bit 31 keeps the bits that fit.
+            const u32 width{(std::min)(bits, 32 - offset)};
+            const u32 field{width == 32 ? ~0U : (1U << width) - 1};
+            return (base & ~(field << offset)) | ((insert & field) << offset);
         });
         return;
     case IR::Opcode::CompositeExtractU32x2:
