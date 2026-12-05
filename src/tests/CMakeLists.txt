@@ -47,6 +47,7 @@ add_executable(tests
     core/general_channel.cpp
     core/home_menu.cpp
     core/window_system.cpp
+    core/applet_system_data.cpp
     core/native_home_bootstrap.cpp
     core/kernel_finish_termination.cpp
     core/nx2_thread_stats.cpp
@@ -106,6 +107,7 @@ add_executable(tests
     video_core/ampere_capture_end.cpp
     video_core/ampere_fast_fusion_logged.cpp
     video_core/fast_fusion_surface_store.cpp
+    video_core/native_local_memory.cpp
     video_core/fast_fusion_byte_store.cpp
     video_core/typeless_read_format.cpp
     video_core/vk_byte_addressed_shadow.cpp
@@ -177,6 +179,7 @@ add_executable(tests
     video_core/oot_network.cpp
     video_core/page_filter.cpp
     video_core/query_flush_race.cpp
+    video_core/query_prefix_scan.cpp
     video_core/query_stream.cpp
     video_core/pipeline_optimization.cpp
     video_core/spirv_atomic_retry.cpp
@@ -204,6 +207,8 @@ add_executable(tests
     video_core/nx2_fast_draw_landing.cpp
     hid_core/emulated_controller_config.cpp
     hid_core/joycon2_pair.cpp
+    hid_core/jcms.cpp
+    hid_core/nmouse.cpp
     hid_core/npad_assignment.cpp
     hid_core/sensor_info.cpp
     common/flat_allocator.cpp
@@ -269,6 +274,7 @@ add_executable(tests
     common/event.cpp
     common/fibers.cpp
     common/fs_iterate.cpp
+    common/fs_utf8_path.cpp
     frontend_common/install_keys.cpp
     frontend_common/play_time.cpp
     common/game_presets.cpp
@@ -302,6 +308,7 @@ add_executable(tests
     core/thread_startup_policy.cpp
     core/nup_convert.cpp
     core/nup_writer.cpp
+    core/launch_params.cpp
     core/nup_metadata.cpp
     core/nup_read_bench.cpp
     core/nup_zstd_read.cpp
@@ -428,6 +435,25 @@ target_compile_definitions(tests PRIVATE
     LICHII_TESTS_LOG_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-log")
 
 add_test(NAME tests COMMAND tests)
+
+# The query prefix scans built with QUERY_SCAN_CHECK_BOUNDS, which count out-of-range indices.
+set(QUERY_SCAN_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/query_scan_shaders)
+set(QUERY_SCAN_HOST_SHADERS ${PROJECT_SOURCE_DIR}/src/video_core/host_shaders)
+foreach(QUERY_SCAN_SHADER IN ITEMS queries_prefix_scan_sum queries_prefix_scan_sum_nosubgroups)
+    string(TOUPPER ${QUERY_SCAN_SHADER}_CHECKED_SPV QUERY_SCAN_VARIABLE)
+    set(QUERY_SCAN_HEADER ${QUERY_SCAN_SHADER_DIR}/${QUERY_SCAN_SHADER}_checked_spv.h)
+    add_custom_command(
+        OUTPUT ${QUERY_SCAN_HEADER}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${QUERY_SCAN_SHADER_DIR}"
+        COMMAND ${GLSLANGVALIDATOR} -V -DQUERY_SCAN_CHECK_BOUNDS
+                --variable-name ${QUERY_SCAN_VARIABLE} -o ${QUERY_SCAN_HEADER}
+                ${QUERY_SCAN_HOST_SHADERS}/${QUERY_SCAN_SHADER}.comp --target-env spirv1.3
+        MAIN_DEPENDENCY ${QUERY_SCAN_HOST_SHADERS}/${QUERY_SCAN_SHADER}.comp
+        DEPENDS ${QUERY_SCAN_HOST_SHADERS}/queries_prefix_scan_common.glsl
+    )
+    target_sources(tests PRIVATE ${QUERY_SCAN_HEADER})
+endforeach()
+target_include_directories(tests PRIVATE ${QUERY_SCAN_SHADER_DIR})
 
 if ((HAS_NCE AND LINUX) OR HAS_HYPERVISOR)
     enable_language(ASM)

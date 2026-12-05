@@ -995,6 +995,10 @@ struct Values {
     Setting<u8, true> mouse_panning_sensitivity{
                                                 linkage, 50, 1, 100, "mouse_panning_sensitivity", Category::Controls};
     Setting<bool> mouse_enabled{linkage, false, "mouse_enabled", Category::Controls};
+    Setting<bool> joycon2_mouse_left{linkage, false, "joycon2_mouse_left", Category::Controls};
+    // 0: mouse back button, 1: mouse forward button, 2: right mouse button.
+    Setting<u8, true> joycon2_mouse_both_hands_button{
+        linkage, 0, 0, 2, "joycon2_mouse_both_hands_button", Category::Controls};
 
     Setting<u8, true> mouse_panning_x_sensitivity{
                                                   linkage, 50, 1, 100, "mouse_panning_x_sensitivity", Category::Controls};
@@ -1203,6 +1207,12 @@ bool IsGPUFenceBehaviorAccurate();
 bool IsFastmemEnabled();
 void SetNceEnabled(bool enabled);
 bool IsNceEnabled();
+
+// A GDB stub port given on the command line: enables the stub for this run without changing
+// the saved use_gdbstub and gdbstub_port.
+void SetGdbStubLaunchPort(u16 port);
+bool IsGdbStubEnabled();
+u16 GdbStubPort();
 
 void SetCurrentProgramID(u64 program_id);
 u64 GetCurrentProgramID();
