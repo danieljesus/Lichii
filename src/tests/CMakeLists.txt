@@ -124,6 +124,7 @@ add_executable(tests
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
     core/vfs_vector.cpp
+    core/vfs_bounds.cpp
     core/vfs_real.cpp
     core/vfs_file_flush.cpp
     core/kip_ini.cpp

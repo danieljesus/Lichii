@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 #include "core/file_sys/vfs/vfs_vector.h"
 
@@ -48,6 +49,11 @@ std::size_t VectorVfsFile::Read(u8* data_, std::size_t length, std::size_t offse
 }
 
 std::size_t VectorVfsFile::Write(const u8* data_, std::size_t length, std::size_t offset) {
+    // offset + length must not wrap: the resize below would be skipped and the copy would land
+    // before the buffer.
+    if (length > std::numeric_limits<std::size_t>::max() - offset) {
+        return 0;
+    }
     if (offset + length > data.size())
         data.resize(offset + length);
     const auto write = (std::min)(length, data.size() - offset);
