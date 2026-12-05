@@ -48,7 +48,10 @@ public:
 
     std::size_t Read(u8* data_, std::size_t length, std::size_t offset) const override {
         const auto read = (std::min)(length, size - offset);
-        std::memcpy(data_, data.data() + offset, read);
+        // As in VectorVfsFile::Read: no memcpy with a possibly null buffer when nothing is read.
+        if (read != 0) {
+            std::memcpy(data_, data.data() + offset, read);
+        }
         return read;
     }
 

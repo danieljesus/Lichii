@@ -22,4 +22,30 @@ TEST_CASE("VectorVfsFile reads stop at the end of the data", "[core][vfs]") {
     const FileSys::VectorVfsFile empty;
     REQUIRE(empty.Read(out.data(), out.size(), 0) == 0);
 }
+
+// A zero-length copy may come with a null buffer (an empty vector's data()). memcpy must not be
+// given a null pointer even to copy nothing, which only UBSan reports; these pin the results.
+TEST_CASE("VectorVfsFile reads nothing into a null buffer", "[core][vfs]") {
+    const FileSys::VectorVfsFile file(std::vector<u8>{1, 2, 3, 4});
+    REQUIRE(file.Read(nullptr, 0, 0) == 0);
+    REQUIRE(file.Read(nullptr, 0, 3) == 0);
+
+    const FileSys::VectorVfsFile empty;
+    REQUIRE(empty.Read(nullptr, 0, 0) == 0);
+}
+
+TEST_CASE("VectorVfsFile writes nothing from a null buffer and still grows", "[core][vfs]") {
+    FileSys::VectorVfsFile file;
+    REQUIRE(file.Write(nullptr, 0, 0) == 0);
+    REQUIRE(file.GetSize() == 0);
+    // A zero-length write past the end still grows the file to its offset, as before.
+    REQUIRE(file.Write(nullptr, 0, 6) == 0);
+    REQUIRE(file.ReadAllBytes() == std::vector<u8>(6, 0));
+}
+
+TEST_CASE("ArrayVfsFile reads nothing into a null buffer", "[core][vfs]") {
+    const FileSys::ArrayVfsFile<4> file(std::array<u8, 4>{1, 2, 3, 4});
+    REQUIRE(file.Read(nullptr, 0, 0) == 0);
+    REQUIRE(file.Read(nullptr, 0, 4) == 0);
+}
 } // namespace

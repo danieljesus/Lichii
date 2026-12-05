@@ -43,7 +43,11 @@ std::size_t VectorVfsFile::Read(u8* data_, std::size_t length, std::size_t offse
         return 0;
     }
     const auto read = (std::min)(length, data.size() - offset);
-    std::memcpy(data_, data.data() + offset, read);
+    // A zero-length read may come with a null buffer (an empty vector's data()), and memcpy must
+    // not be given a null pointer even to copy nothing.
+    if (read != 0) {
+        std::memcpy(data_, data.data() + offset, read);
+    }
     return read;
 }
 
@@ -51,7 +55,11 @@ std::size_t VectorVfsFile::Write(const u8* data_, std::size_t length, std::size_
     if (offset + length > data.size())
         data.resize(offset + length);
     const auto write = (std::min)(length, data.size() - offset);
-    std::memcpy(data.data() + offset, data_, write);
+    // The resize above still applies to a zero-length write; only the copy is skipped, as for
+    // Read.
+    if (write != 0) {
+        std::memcpy(data.data() + offset, data_, write);
+    }
     return write;
 }
 
