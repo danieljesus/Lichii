@@ -459,6 +459,9 @@ void CountPrecompiledReason(const char* reason) {
     ++precompiled_reasons[reason];
 }
 
+// NX2INFO9: infos no longer keep requires_full_guest_warps: the HMMA paths are upstream's again
+// (#2772, #2779), which ask for full subgroups through uses_cooperative_matrix, and the kept
+// SPIR-V of older files may use the 8x8x8 or staged paths this build no longer has.
 // NX2INFO8: image descriptors keep read_format (#2814), the format a typeless read declares on
 // hosts without formatless storage image reads, and infos keep position_on_far_plane (#1915),
 // which older files dropped (sky draws prepared from them missed the far plane).
@@ -471,9 +474,6 @@ void CountPrecompiledReason(const char* reason) {
 // demoted_conditional_barrier, uses_barrier_vote and binds_unmapped_pointer_word (NX2INFO3:
 // storage buffer descriptors keep their write extent). A file of another version is prepared
 // again.
-// NX2INFO9: infos no longer keep requires_full_guest_warps: the HMMA paths are upstream's again
-// (#2772, #2779), which ask for full subgroups through uses_cooperative_matrix, and the kept
-// SPIR-V of older files may use the 8x8x8 or staged paths this build no longer has.
 constexpr std::string_view PrecompiledInfosMagic{"NX2INFO9"};
 
 /// EDEN_NX2_PRECOMPILED_FAST=0: precompiled pipelines are translated on the GPU thread like the
@@ -1075,8 +1075,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .min_ssbo_alignment = device.GetStorageBufferAlignment(),
         .max_user_clip_distances = device.GetMaxUserClipDistances()
     };
-    profile.support_cooperative_hmma =
-        device.IsCooperativeHmmaSupported() && TestCooperativeHmma(device);
+    if (device.IsCooperativeHmmaSupported()) {
+        // Kept for the precache and preparation stamps too (ProfileVerdictsHash): the self-test
+        // can fail on a boot where its dispatch times out, and then the SPIR-V differs.
+        cooperative_hmma_test_passed = TestCooperativeHmma(device);
+    }
+    profile.support_cooperative_hmma = cooperative_hmma_test_passed.value_or(false);
     profile.support_cooperative_hmma_16x16x16 =
         !profile.support_cooperative_hmma && device.IsCooperativeHmma16x16x16Supported();
     if (profile.support_cooperative_hmma_16x16x16) {
@@ -2627,7 +2631,8 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::stop_token stop_loading,
     const auto stamp = [&](u64 entries) {
         return ShaderWarm::CurrentWarmStamp(warm_file, entries, device.GetDriverVersion(),
                                             device.GetDeviceID(), CACHE_VERSION,
-                                            WarmVariant(persisted, {hmma_tiles_test_passed}));
+                                            WarmVariant(persisted, {cooperative_hmma_test_passed,
+                                                                    hmma_tiles_test_passed}));
     };
     // Compute programs of the precache file, unless a matching marker says they were built.
     size_t file_entries = 0;
@@ -3011,7 +3016,8 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
         base_dir / fmt::format("precompiled_kept_index.fork-v{}.bin", CACHE_VERSION);
     const auto& resolution = Settings::values.resolution_info;
     const std::optional<u64> verdicts_hash =
-        VideoCommon::ShaderWarm::ProfileVerdictsHash({hmma_tiles_test_passed});
+        VideoCommon::ShaderWarm::ProfileVerdictsHash(
+        {cooperative_hmma_test_passed, hmma_tiles_test_passed});
     const std::string stamp = fmt::format(
         "{} {} {:#x} {} {} scale {} {}/{} bloom {} loops {} debug {} {}{}\n", file_size, modified,
         device.GetDriverVersion(), Common::g_scm_rev, device.GetModelName(), resolution.active,

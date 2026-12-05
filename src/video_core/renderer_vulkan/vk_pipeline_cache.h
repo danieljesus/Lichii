@@ -539,6 +539,8 @@ private:
 
     Shader::Profile profile;
     Shader::HostTranslateInfo host_info;
+    /// Whether the 16x8x16 HMMA passed its self-test (TestCooperativeHmma), where it ran.
+    std::optional<bool> cooperative_hmma_test_passed;
     /// Whether the 8x8x8 tiles passed their self-test (TestCooperativeHmmaTiles), where it ran.
     std::optional<bool> hmma_tiles_test_passed;
 

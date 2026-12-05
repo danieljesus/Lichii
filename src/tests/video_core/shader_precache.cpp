@@ -1009,20 +1009,26 @@ TEST_CASE("ShaderPrecache: device check verdicts change a stamp only where a che
           "[video_core]") {
     using VideoCommon::ShaderWarm::ProfileVerdicts;
     using VideoCommon::ShaderWarm::ProfileVerdictsHash;
-    // Where the 8x8x8 tiles' self-test did not run (every device but an Apple GPU with 8x8x8
-    // cooperative matrices), the precache variant and the precompiled preparation's stamp are what
-    // they were without it.
+    // Where neither HMMA self-test ran (devices without cooperative matrices for HMMA), the
+    // precache variant and the precompiled preparation's stamp are what they were without them.
     REQUIRE_FALSE(ProfileVerdictsHash({}).has_value());
 
+    const std::array<std::optional<bool>, 3> verdicts{std::nullopt, false, true};
     std::vector<u64> hashes;
-    for (const bool passed : {false, true}) {
-        const ProfileVerdicts profile{passed};
-        const auto hash = ProfileVerdictsHash(profile);
-        REQUIRE(hash.has_value());
-        REQUIRE(ProfileVerdictsHash(profile) == hash);
-        hashes.push_back(*hash);
+    for (const auto cooperative : verdicts) {
+        for (const auto tiles : verdicts) {
+            if (!cooperative && !tiles) {
+                continue;
+            }
+            const ProfileVerdicts profile{cooperative, tiles};
+            const auto hash = ProfileVerdictsHash(profile);
+            REQUIRE(hash.has_value());
+            REQUIRE(ProfileVerdictsHash(profile) == hash);
+            hashes.push_back(*hash);
+        }
     }
-    // A failed and a passed self-test are told apart: a change of the verdict prepares and
-    // precaches again.
-    REQUIRE(hashes[0] != hashes[1]);
+    // Every combination where a self-test ran is told apart: a change of either verdict, such as
+    // a 16x8x16 self-test that timed out on one boot, prepares and precaches again.
+    REQUIRE(hashes.size() == 8);
+    REQUIRE(std::unordered_set<u64>(hashes.begin(), hashes.end()).size() == hashes.size());
 }

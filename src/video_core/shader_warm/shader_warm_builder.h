@@ -74,10 +74,13 @@ struct WarmStamp {
 [[nodiscard]] u64 EmissionStamp();
 
 /// The verdicts of the checks run on the device that decide how guest programs are lowered, each
-/// only where it ran: the self-test of the HMMA on 8x8x8 cooperative matrices
-/// (TestCooperativeHmmaTiles, #2779: the tiles, or the staged software HMMA). The same build and
-/// driver version emit other SPIR-V when it changes, under another MoltenVK for one.
+/// only where it ran: the self-tests of the HMMA on 16x8x16 cooperative matrices
+/// (TestCooperativeHmma) and on 8x8x8 ones (TestCooperativeHmmaTiles, #2779). Either decides
+/// between cooperative matrices and the software HMMA, and either can fail on one boot and pass on
+/// the next (a dispatch that times out after 10 s), so the same build and driver version emit
+/// other SPIR-V when one of them changes.
 struct ProfileVerdicts {
+    std::optional<bool> cooperative_hmma_test_passed;
     std::optional<bool> hmma_tiles_test_passed;
 };
 
