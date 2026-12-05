@@ -24,6 +24,7 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "video_core/delayed_destruction_ring.h"
+#include "video_core/fire_emblem_upscale.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
 #include "video_core/host1x/host1x.h"
@@ -94,8 +95,8 @@ public:
     }
 
 private:
-    /// `forced_wait`: the fence of WaitPendingFences(true), whose caller blocks until `func` runs.
-    /// It is always delayed: with fences that run their operation at once (Immediate, or Default
+    /// `forced_wait`: the fence of WaitPendingFences(true) where ForcedWaitDelays, whose caller
+    /// blocks until `func` runs. It is always delayed: with fences that run their operation at once (Immediate, or Default
     /// below High accuracy) `func` ran inside this call, so the forced wait returned without
     /// waiting for anything, and the code after it read GPU results the host GPU had not made yet
     /// (Fire Emblem: Fortune's Weave drew its lit scene black for a frame whenever the GPU ran
@@ -210,7 +211,7 @@ public:
                 wait_finished.store(true, std::memory_order_relaxed);
                 wait_cv.notify_all();
             });
-            SignalFenceImpl(std::move(func), true);
+            SignalFenceImpl(std::move(func), ForcedWaitDelays());
             // The fence's commands can be held back by a deferred flush that only this thread
             // submits. The fencing thread waits for that submission before releasing the fence,
             // so waiting here without submitting deadlocks (Ocarina of Time entering gameplay).
@@ -219,6 +220,16 @@ public:
             wait_cv.wait(
                 lk, [&wait_finished] { return wait_finished.load(std::memory_order_relaxed); });
         }
+    }
+
+    /// Whether a forced wait delays its fence under every fence setting (#2818), so that it waits
+    /// for that fence and every one before it. Only for Fire Emblem: Fortune's Weave, the title
+    /// #2818 was shown on (a black lit scene for a frame whenever the host GPU ran behind). Every
+    /// other title delays it only as the setting delays any fence, as before #2818: on the Steam
+    /// Deck the always-delayed wait held the split GPU thread's back on work in flight for about
+    /// 45 % of its off-CPU samples in Ocarina of Time.
+    [[nodiscard]] static bool ForcedWaitDelays() {
+        return Settings::GetCurrentProgramID() == FireEmblemUpscale::ProgramId;
     }
 
 protected:
