@@ -3,6 +3,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <thread>
 
@@ -30,14 +31,20 @@ TEST_CASE("Input device callbacks can be replaced while another thread triggers 
     std::atomic<bool> stop{false};
     std::atomic<std::size_t> calls{0};
     std::atomic<std::size_t> bad_calls{0};
+    std::atomic<bool> polling{false};
 
     std::thread poller([&] {
+        polling = true;
         const Common::Input::CallbackStatus status{.type = Common::Input::InputType::Button};
         while (!stop.load(std::memory_order_relaxed)) {
             device.TriggerOnChange(status);
         }
     });
 
+    // Overlap the rounds with the poller even on a loaded machine.
+    while (!polling.load()) {
+        std::this_thread::yield();
+    }
     for (int round = 0; round < 20000; ++round) {
         Payload payload;
         payload.words.fill(Marker);
@@ -53,6 +60,11 @@ TEST_CASE("Input device callbacks can be replaced while another thread triggers 
                     calls.fetch_add(1, std::memory_order_relaxed);
                 },
         });
+    }
+    // The last callback stays set: let the poller reach it at least once before stopping.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (calls.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
     }
     stop = true;
     poller.join();
