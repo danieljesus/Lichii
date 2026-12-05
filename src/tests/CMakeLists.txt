@@ -280,6 +280,7 @@ add_executable(tests
     common/host_memory_failure.cpp
     common/host_memory_test_access.h
     core/host_memory_failure.cpp
+    common/input_device_callback.cpp
     common/library_exceptions.cpp
     common/memory_detect.cpp
     common/multi_level_page_table.cpp
