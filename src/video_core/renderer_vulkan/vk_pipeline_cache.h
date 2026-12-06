@@ -369,9 +369,12 @@ private:
     /// Cancels the v2 prebuild and waits for its running stages
     void StopBackgroundJobs();
 
-    /// Returns true when the file was written and replaced the previous one.
+    /// Returns true when the file was written and replaced the previous one. `whole`, if given,
+    /// says whether what was written holds all of the cache: false after a build overtook the
+    /// read (VK_INCOMPLETE) and the smaller cache the driver returned was written instead.
     bool SerializeVulkanPipelineCache(const std::filesystem::path& filename,
-                                      const vk::PipelineCache& pipeline_cache, u32 cache_version);
+                                      const vk::PipelineCache& pipeline_cache, u32 cache_version,
+                                      bool* whole = nullptr);
 
     /// Sets vulkan_pipeline_cache_restored when the file's contents were read back.
     vk::PipelineCache LoadVulkanPipelineCache(const std::filesystem::path& filename,

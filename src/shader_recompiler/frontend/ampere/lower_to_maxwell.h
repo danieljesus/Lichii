@@ -365,7 +365,10 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 // @!UP6 ULEA UR16, UP1, UR34, UR16, 0x4) saves the carry's guest P(6-n) in R252.
                 const bool guarded_lea_carry = opcode == 0x291 && !insn.Bits(74, 1) && !insn.Bits(80, 1) &&
                     insn.Bits(81, 3) != 7 && insn.Bits(12, 3) != insn.Bits(81, 3);
-                if (!guarded_add && !guarded_lea && !guarded_lea_carry && !guarded_multiply)
+                // So does the UIADD3.X that adds that carry into the high word (Drag x Drive:
+                // @!UP6 UIADD3.X UR17, URZ, UR17, URZ, UP1, !UPT).
+                const bool guarded_extended_add = opcode == 0x290 && insn.Bits(74, 1) && insn.Bits(81, 6) == 0x3f;
+                if (!guarded_add && !guarded_lea && !guarded_lea_carry && !guarded_extended_add && !guarded_multiply)
                     return fail(index, "native uniform arithmetic predication");
             }
             uniform_guard = insn.Bits(12, 4) != 7;
@@ -3810,8 +3813,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0x210: case 0x810: case 0xa10: case 0xc10: { // IADD3 with zero third source and no carry outputs
             if (rewritten_uniform && opcode == 0x210 && insn.Bits(74, 1) &&
                 insn.Bits(81, 6) == 0x3f) {
-                if (guarded_uniform || (insn.words[2] & ~0x0781e0ffU) != 0x007e0400U ||
-                    (insn.words[1] & ~0xffU))
+                if ((insn.words[2] & ~0x0781e0ffU) != 0x007e0400U || (insn.words[1] & ~0xffU))
                     return fail(index, "native uniform extended add mode");
                 emit(0x5c10000000000000ULL | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
                      (u64{insn.Bits(32, 8)} << 20));
@@ -3822,7 +3824,11 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                     const u32 source = insn.Bits(bit, 3);
                     if (source != 7) mask |= 1U << (6 - source);
                 }
-                save_predicate(mask);
+                // A uniform guard keeps its guest predicate in R253, so the carries' go to R254. Its
+                // own slot already holds R239's bit and is restored with the guard.
+                const u32 saved = guarded_uniform ? 254U : 253U;
+                const u32 saved_mask = guarded_uniform ? mask & ~guard_mask : mask;
+                emit(0x38e8000000070000ULL | saved | (u64{255} << 8) | (u64{saved_mask} << 20));
                 emit(0x38f0000000070000ULL | (u64{239} << 8) | (u64{mask} << 20));
                 mov_imm(252, 1);
                 for (u32 bit : {77U, 87U}) {
@@ -3833,7 +3839,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                     emit(0x5c10000000000000ULL | predicate | 250 | (u64{250} << 8) |
                          (u64{251} << 20));
                 }
-                restore_predicate(mask);
+                emit(0x38f0000000070000ULL | (u64{saved} << 8) | (u64{saved_mask} << 20));
                 emit(base(0x5c98000000000000ULL) | (u64{15} << 39) | (u64{250} << 20));
                 break;
             }
