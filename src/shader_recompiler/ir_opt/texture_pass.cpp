@@ -553,8 +553,18 @@ thread_local u64 g_track_calls{}; // TrackCalls(): for tests
 struct TrackSearch {
     std::vector<const IR::Inst*> resolving; // the keys being tracked, outermost first
     std::vector<const IR::Inst*> cached;    // the keys this search added to the cache
-    bool cut{};                             // the search came back to a key it was resolving
+    bool cut{};                             // the search came back to a key it was resolving,
+                                            // or nested past MaxTrackDepth
 };
+
+// How many keys one search may be resolving at once, the outermost included (so 63 nested
+// searches). Each Or, shift and And on a path the search walks, the handle's own or the
+// arithmetic of an index or offset feeding it, nests another search of an operand's whole value,
+// a few stack frames deep, so a long chain of them overflowed the stack. One title's handle
+// searches never nest. A search that would go deeper is cut, as for a re-entry. Only searches not
+// answered from the cache nest, so this depends on what the block searched before: a value whose
+// result is already kept adds no levels.
+constexpr size_t MaxTrackDepth = 64;
 thread_local TrackSearch* g_track_search{};
 
 static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
@@ -565,14 +575,15 @@ static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Env
     if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
     // A value carried around a loop through one of those operations (shifted or masked each time
     // round) brings the search back to a key it is still resolving. A result is cached only once
-    // found, so the search would recurse until the stack ran out; answering the re-entry with
-    // nothing would leave a guess (the loop's entry word with one application of the operation).
-    // A re-entry cuts the whole search instead: nothing more is tracked, nothing it found is kept,
-    // and the outermost call answers that it cannot track, as for any other value computed in a
-    // way it can't follow. A search that never comes back to a key is not changed.
+    // its search ends, so the search would recurse until the stack ran out; answering the re-entry
+    // with nothing would leave a guess (the loop's entry word with one application of the
+    // operation). A re-entry cuts the whole search instead: nothing more is tracked, nothing it
+    // found is kept, and the outermost call answers that it cannot track, as for any other value
+    // computed in a way it can't follow. A search that never comes back to a key is not changed.
     if (g_track_search) {
         TrackSearch& search{*g_track_search};
-        if (search.cut || std::ranges::find(search.resolving, key) != search.resolving.end()) {
+        if (search.cut || search.resolving.size() >= MaxTrackDepth ||
+            std::ranges::find(search.resolving, key) != search.resolving.end()) {
             search.cut = true;
             return std::nullopt;
         }
@@ -582,10 +593,12 @@ static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Env
         if (search.cut) {
             return std::nullopt;
         }
-        if (found) {
-            env.track_cache.emplace(key, *found);
-            search.cached.push_back(key);
-        }
+        // Not found is kept too: otherwise every operation's nested searches searched each
+        // operand below it again, doubling the work per level (2^33 searches for 33 levels). A
+        // search that was not cut never met a key it was resolving, so its answer depends on the
+        // key alone and holds for the whole block.
+        env.track_cache.emplace(key, found);
+        search.cached.push_back(key);
         return found;
     }
     TrackSearch search;
@@ -603,7 +616,7 @@ static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Env
         }
         return std::nullopt;
     }
-    if (found) env.track_cache.emplace(key, *found);
+    env.track_cache.emplace(key, found);
     return found;
 }
 
