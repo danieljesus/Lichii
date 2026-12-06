@@ -266,8 +266,11 @@ public:
                                        VK_SHADER_STAGE_MESH_BIT_EXT
                                  : VK_SHADER_STAGE_ALL_GRAPHICS)),
             .offset = 0,
-            .size = static_cast<u32>(sizeof(RescalingLayout)) - size_offset +
-                    static_cast<u32>(sizeof(RenderAreaLayout)),
+            .size = mesh_emulation
+                        ? Shader::Backend::SPIRV::MESH_EMULATION_BASE_OFFSET +
+                              static_cast<u32>(sizeof(u32))
+                        : static_cast<u32>(sizeof(RescalingLayout)) - size_offset +
+                              static_cast<u32>(sizeof(RenderAreaLayout)),
         };
         return device->GetLogical().CreatePipelineLayout({
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -474,7 +477,8 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             const VideoCommon::ImageViewId image_view_id{(views++)->id};
             ImageView& image_view{texture_cache.GetImageView(image_view_id)};
             const VkImageView vk_image_view{
-                image_view.StorageView(desc.type, desc.format, desc.is_byte_addressed)};
+                image_view.StorageView(desc.type, desc.format, desc.is_byte_addressed,
+                                       desc.read_format)};
             if (desc.is_written) {
                 texture_cache.MarkStorageWrite(image_view_id);
             }

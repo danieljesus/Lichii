@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
 #include <boost/container/static_vector.hpp>
 
 #include "common/common_types.h"
@@ -465,6 +466,9 @@ private:
     bool oot_live_failed{};
     const char* oot_fallback_reason{};
     u32 oot_fallback_repeats{};
+    /// The frame the upscaler may be asked again after a reason it keeps declining, 0 when it is
+    /// not parked. Parked frames keep the network bypassed, which costs no upscaler attempt.
+    u64 oot_fallback_retry_frame{};
     std::optional<u64> oot_dlss_frame;
     std::array<f32, 2> oot_jitter_applied{}; ///< in the viewport state now (render pixels)
     std::array<f32, 2> oot_jitter_offset{};  ///< what oot_jitter_frame's scene draws used
@@ -520,8 +524,6 @@ private:
     /// The render targets' formats the integer mask above was taken from
     u64 last_target_formats{};
     VideoCommon::OotNetwork::BypassState oot_network_bypass;
-    u32 mesh_emulation_groups{};             ///< mesh workgroups of the emulated draw
-    u32 mesh_emulation_vertices_per_group{}; ///< 0 unless the draw is an emulated mesh draw
     /// Mesh emulation diagnostics with a task program: one draw's distribution arguments.
     struct {
         std::span<const u8> args;
@@ -530,11 +532,6 @@ private:
         u32 capacity{};
         bool pending{};
     } mesh_task_probe;
-    /// With a task program: the vkCmdDrawIndirect arguments the distribution pass writes.
-    struct {
-        VkBuffer buffer{};
-        VkDeviceSize offset{};
-    } mesh_emulation_indirect;
     /// Mesh emulation diagnostics: one draw's output, read back once the GPU has written it.
     struct MeshEmulationProbe {
         std::span<const u8> data;
@@ -567,8 +564,10 @@ private:
     /// Mesh emulation: the draw's staging buffers, held until its commands are recorded.
     /// Configure can submit (an ASTC decode, a full descriptor buffer ring), so the tick when
     /// they were requested may be older than the submission that writes them.
-    boost::container::static_vector<StagingBufferRef, 4> mesh_draw_buffers;
+    boost::container::small_vector<StagingBufferRef, 4> mesh_draw_buffers;
     bool mesh_arena_used{};
+    bool mesh_chunking_logged{};
+    bool PrepareMeshEmulation(GraphicsPipeline& pipeline, bool is_indexed);
     void ReleaseMeshEmulationBuffers();
 
     /// Fast draw (nx2_fast_draw.h): what the last recorded draw left bound.
