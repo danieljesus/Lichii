@@ -85,6 +85,7 @@
 #include "video_core/shader_notify.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #include "video_core/surface.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -647,6 +648,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     profile = Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
+        .separate_texture_arrays = UsesSeparateTextureArrays(device),
         .support_descriptor_aliasing = device.IsDescriptorAliasingSupported(),
         .support_int8 = device.IsInt8Supported(),
         .support_uniform_and_storage_buffer_8bit =
@@ -2425,11 +2427,13 @@ void PipelineCache::QueueVulkanPipelineCacheSave(std::function<void()> after_sav
         return;
     }
     const auto save = [this, after_save = std::move(after_save)] {
+        bool whole = false;
         if (!SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
-                                          CACHE_VERSION)) {
+                                          CACHE_VERSION, &whole)) {
             return;
         }
-        if (after_save) {
+        // What the precache recorded vouches for its builds: only a whole save holds them all.
+        if (after_save && whole) {
             after_save();
         }
         size_t size = 0;
@@ -3997,7 +4001,48 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
 
 bool PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& filename,
                                                  const vk::PipelineCache& pipeline_cache,
-                                                 u32 cache_version) {
+                                                 u32 cache_version, bool* whole) {
+    // Read before the file is opened: a cache read that failed, or that gave less than a cache
+    // header, leaves the file as it was instead of replacing it with a cache no driver can use.
+    if (whole != nullptr) {
+        *whole = false;
+    }
+    if (!pipeline_cache) {
+        // No cache to read: writing the file's header alone would replace a good one.
+        return false;
+    }
+    size_t cache_size = 0;
+    std::vector<char> cache_data;
+    const VkResult result = TryReadVulkanPipelineCacheData(
+        [&](size_t* size, void* data) { return pipeline_cache.Read(size, data); }, cache_size,
+        cache_data);
+    if (!UsableVulkanPipelineCacheData(result, cache_size)) {
+        // A driver that keeps giving less than a header would say so at every timed flush: once a
+        // process is enough. The message is dropped if it can't be made (as LOG_WARNING_NOTHROW in
+        // common/thread.cpp does), as often as not right after the cache's own allocation failed:
+        // ~PipelineCache saves through here, where an exception ends the process.
+        static std::atomic_bool warned_short{};
+        const bool short_read = result == VK_SUCCESS || result == VK_INCOMPLETE;
+        if (!short_read || !warned_short.exchange(true, std::memory_order_relaxed)) {
+            try {
+                LOG_WARNING(Render_Vulkan,
+                            "Vulkan driver pipeline cache not saved ({}, {} bytes{}); {} is kept "
+                            "as it was",
+                            string_VkResult(result), cache_size,
+                            result == VK_ERROR_OUT_OF_HOST_MEMORY ? " asked for" : "",
+                            Common::FS::PathToUTF8String(filename));
+            } catch (...) {
+            }
+        }
+        return false;
+    }
+    if (result == VK_INCOMPLETE) {
+        LOG_INFO(Render_Vulkan,
+                 "Saving part of the Vulkan driver pipeline cache ({} bytes): pipelines were "
+                 "built into it while it was read",
+                 cache_size);
+    }
+    Common::NoteShutdownProgress();
     // Written beside the cache and renamed over it: the emulator stopped mid-write left the cache
     // empty, and every later boot failed to read it.
     auto temporary = filename;
@@ -4015,30 +4060,11 @@ bool PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
         std::filesystem::remove(temporary, remove_error);
     };
     try {
-        file.exceptions(std::ifstream::failbit);
-        file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
-            .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
-
-        size_t cache_size = 0;
-        std::vector<char> cache_data;
-        if (pipeline_cache) {
-            const VkResult result = TryReadVulkanPipelineCacheData(
-                [&](size_t* size, void* data) { pipeline_cache.Read(size, data); }, cache_size,
-                cache_data);
-            if (result == VK_ERROR_OUT_OF_HOST_MEMORY) {
-                discard_temporary();
-                return false;
-            }
-        }
-        Common::NoteShutdownProgress();
         // In pieces: a cache of tens of thousands of pipelines is gigabytes, and a shutdown
         // waiting on it is told the write still moves.
-        constexpr size_t Chunk = size_t{64} << 20;
-        for (size_t offset = 0; offset < cache_size; offset += Chunk) {
-            file.write(cache_data.data() + offset,
-                       static_cast<std::streamsize>((std::min)(Chunk, cache_size - offset)));
-            Common::NoteShutdownProgress();
-        }
+        WriteVulkanPipelineCacheFile(file, VULKAN_CACHE_MAGIC_NUMBER, cache_version,
+                                     std::span<const char>{cache_data.data(), cache_size},
+                                     size_t{64} << 20, [] { Common::NoteShutdownProgress(); });
         file.close();
     } catch (const std::ios_base::failure& e) {
         // The cache stays as it was: only the file being written goes.
@@ -4057,6 +4083,9 @@ bool PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
 
     LOG_INFO(Render_Vulkan, "Vulkan driver pipelines cached at: {}",
              Common::FS::PathToUTF8String(filename));
+    if (whole != nullptr) {
+        *whole = result == VK_SUCCESS;
+    }
     return true;
 }
 

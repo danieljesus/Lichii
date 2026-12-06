@@ -232,7 +232,7 @@ void InstallFirmware(const QString& location, bool recursive) {
 
     const auto pair = FirmwareManager::GetFirmwareVersion(*system);
     const auto firmware_data = pair.first;
-    const std::string display_version(firmware_data.display_version.data());
+    const std::string display_version = firmware_data.DisplayVersion();
 
     result = FirmwareInstallResult::Success;
     QtCommon::Frontend::Success(successTitle, GetFirmwareInstallResultString(result).arg(
