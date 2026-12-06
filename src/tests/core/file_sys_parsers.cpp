@@ -901,6 +901,35 @@ TEST_CASE("NCA rejects a file shorter than its header", "[core][file_sys]") {
                                GetNcaCompressionConfiguration()) == ResultInvalidNcaHeader);
 }
 
+TEST_CASE("NCA rejects a file that holds less than its header, whatever size it claims",
+          "[core][file_sys]") {
+    // The first 0x300 bytes of a plaintext NCA3 header (its magic included) in a range that claims
+    // 64 KiB: the header read comes back short and the NCA is refused, instead of the raw bytes
+    // being taken for a decrypted header.
+    std::vector<u8> bytes = MakeSha256Nca().Bytes();
+    bytes.resize(0x300);
+    const VirtualFile file =
+        std::make_shared<OffsetVfsFile>(MakeFile(std::move(bytes)), size_t{0x10000}, 0);
+    auto reader = std::make_shared<NcaReader>();
+    REQUIRE(reader->Initialize(file, GetCryptoConfiguration(), GetNcaCompressionConfiguration()) ==
+            ResultInvalidNcaHeader);
+}
+
+TEST_CASE("NCA headers that are whole still open, plaintext NCA3 and decrypted",
+          "[core][file_sys]") {
+    for (const bool decrypted : {false, true}) {
+        INFO("decrypted " << decrypted);
+        auto nca = MakeSha256Nca();
+        if (decrypted) {
+            nca.header.magic = NcaHeader::MagicDecrypted;
+        }
+        auto reader = std::make_shared<NcaReader>();
+        REQUIRE(reader->Initialize(MakeFile(nca.Bytes()), GetCryptoConfiguration(),
+                                   GetNcaCompressionConfiguration()) == ResultSuccess);
+        CHECK(reader->GetMagic() == nca.header.magic);
+    }
+}
+
 TEST_CASE("NCA rejects a SHA-256 block smaller than a hash", "[core][file_sys]") {
     auto nca = MakeSha256Nca();
     nca.fs.hash_data.hierarchical_sha256_data.hash_block_size = 8;
