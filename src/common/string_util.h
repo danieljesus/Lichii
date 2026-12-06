@@ -61,10 +61,14 @@ bool SplitPath(const std::string& full_path, std::string* _pPath, std::string* _
 [[nodiscard]] std::string ReplaceAll(std::string result, const std::string& src,
                                      const std::string& dest);
 
-/// Input these cannot convert (bytes that are not UTF-8; a lone surrogate, where the library
-/// treats it as an error) makes the whole result a single U+FFFD: valid text around it is
-/// dropped. Text cut short at its end is replaced the same way with libc++, but converts to
-/// what comes before the cut with libstdc++.
+/// Whether `input` is well formed: UTF-8 with no overlong form, no encoded surrogate, nothing past
+/// U+10FFFF and no sequence cut short; UTF-16 with every surrogate in a high-low pair.
+[[nodiscard]] bool IsValidUTF8(std::string_view input);
+[[nodiscard]] bool IsValidUTF16(std::u16string_view input);
+
+/// Input that is not well formed (see IsValidUTF8 and IsValidUTF16), including text cut short at
+/// its end, makes the whole result a single U+FFFD, with every standard library: valid text
+/// around it is dropped.
 /// UTF8ToUTF32 still throws std::range_error on such input.
 [[nodiscard]] std::string UTF16ToUTF8(std::u16string_view input);
 [[nodiscard]] std::u16string UTF8ToUTF16(std::string_view input);
