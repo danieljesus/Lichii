@@ -61,6 +61,11 @@ bool SplitPath(const std::string& full_path, std::string* _pPath, std::string* _
 [[nodiscard]] std::string ReplaceAll(std::string result, const std::string& src,
                                      const std::string& dest);
 
+/// Input these cannot convert (bytes that are not UTF-8; a lone surrogate, where the library
+/// treats it as an error) makes the whole result a single U+FFFD: valid text around it is
+/// dropped. Text cut short at its end is replaced the same way with libc++, but converts to
+/// what comes before the cut with libstdc++.
+/// UTF8ToUTF32 still throws std::range_error on such input.
 [[nodiscard]] std::string UTF16ToUTF8(std::u16string_view input);
 [[nodiscard]] std::u16string UTF8ToUTF16(std::string_view input);
 [[nodiscard]] std::u32string UTF8ToUTF32(std::string_view input);

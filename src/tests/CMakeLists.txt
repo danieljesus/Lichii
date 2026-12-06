@@ -301,6 +301,7 @@ add_executable(tests
     common/slot_vector.cpp
     common/sparse_large_vector.cpp
     common/unique_function.cpp
+    common/utf_convert.cpp
     common/zstd_compression.cpp
     core/cert_store.cpp
     core/core_timing.cpp

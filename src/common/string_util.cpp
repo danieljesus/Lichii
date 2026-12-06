@@ -115,13 +115,23 @@ std::string ReplaceAll(std::string result, const std::string& src, const std::st
     return result;
 }
 
+namespace {
+// Given error strings, the conversion returns them for input it cannot convert instead of
+// throwing: the text can come from a guest (names, keyboard text). libc++ throws all the same
+// when they are empty, so they hold U+FFFD, the replacement character.
+using UTF8UTF16Convert = std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>;
+UTF8UTF16Convert MakeUTF8UTF16Convert() {
+    return UTF8UTF16Convert{"\xEF\xBF\xBD", u"\uFFFD"};
+}
+} // Anonymous namespace
+
 std::string UTF16ToUTF8(std::u16string_view input) {
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
+    auto convert = MakeUTF8UTF16Convert();
     return convert.to_bytes(input.data(), input.data() + input.size());
 }
 
 std::u16string UTF8ToUTF16(std::string_view input) {
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
+    auto convert = MakeUTF8UTF16Convert();
     return convert.from_bytes(input.data(), input.data() + input.size());
 }
 
