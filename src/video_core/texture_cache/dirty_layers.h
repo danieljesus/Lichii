@@ -68,4 +68,37 @@ private:
     int exceptions;
 };
 
+/// A compact-layer image's refresh: uploads, through `upload`, the layers the bitmap names, or
+/// every layer when it is empty (the whole image is dirty). The bitmap is taken out as by
+/// TakenDirtyLayers, so a write during the upload starts a bitmap of its own, which a successful
+/// upload leaves for the next refresh. If the upload throws, a bitmap that named some layers gets
+/// them back, ORed with any such write's; one that stood for the whole image is left empty, so the
+/// retry uploads the whole image again instead of only what was written during the upload.
+template <typename AllDirty, typename Upload>
+void UploadCompactLayers(std::vector<u64>& bitmap, u32 num_layers, AllDirty all_dirty,
+                         Upload&& upload) {
+    TakenDirtyLayers written{bitmap, std::move(all_dirty)};
+    const bool whole = written.Words().empty();
+    std::vector<u32> layers;
+    if (whole) {
+        layers.reserve(num_layers);
+        for (u32 layer = 0; layer < num_layers; ++layer) {
+            layers.push_back(layer);
+        }
+    } else {
+        layers = DirtyLayerList(written.Words(), num_layers);
+    }
+    if (layers.empty()) {
+        return;
+    }
+    try {
+        upload(std::span<const u32>{layers});
+    } catch (...) {
+        if (whole) {
+            bitmap.clear();
+        }
+        throw;
+    }
+}
+
 } // namespace VideoCommon

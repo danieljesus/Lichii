@@ -5,6 +5,7 @@
 #include <new>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -152,4 +153,118 @@ TEST_CASE("Dirty layers: a bitmap shorter than the layers", "[texture_cache]") {
     std::vector<u64> words{2, 4};
     VideoCommon::MergeDirtyLayers(into, words);
     CHECK(into == std::vector<u64>{3, 4});
+}
+
+namespace {
+
+// TextureCache::RefreshContents' compact-layer branch over a bitmap and a CPU-modified flag.
+template <typename Upload>
+void UploadCompact(std::vector<u64>& bitmap, bool& cpu_modified, u32 num_layers, Upload&& upload) {
+    VideoCommon::UploadCompactLayers(
+        bitmap, num_layers, [&] { return cpu_modified && bitmap.empty(); },
+        std::forward<Upload>(upload));
+}
+
+std::vector<u32> Retry(std::vector<u64>& bitmap, bool& cpu_modified, u32 num_layers) {
+    // RefreshContents marked the image CPU modified again after the failure; the retry's refresh
+    // clears the flag before it uploads, as the first one did. The layers the retry uploads.
+    REQUIRE(cpu_modified);
+    cpu_modified = false;
+    std::vector<u32> uploaded;
+    UploadCompact(bitmap, cpu_modified, num_layers, [&](std::span<const u32> layers) {
+        uploaded.assign(layers.begin(), layers.end());
+    });
+    return uploaded;
+}
+
+} // Anonymous namespace
+
+TEST_CASE("Compact layers: the named layers, or all of them, are uploaded", "[texture_cache]") {
+    SECTION("Named") {
+        auto bitmap = Bitmap(4, {0, 3});
+        bool cpu_modified = false;
+        std::vector<u32> uploaded;
+        UploadCompact(bitmap, cpu_modified, 4, [&](std::span<const u32> layers) {
+            uploaded.assign(layers.begin(), layers.end());
+        });
+        CHECK(uploaded == std::vector<u32>{0, 3});
+        CHECK(bitmap.empty());
+    }
+    SECTION("Whole") {
+        std::vector<u64> bitmap;
+        bool cpu_modified = false;
+        std::vector<u32> uploaded;
+        UploadCompact(bitmap, cpu_modified, 4, [&](std::span<const u32> layers) {
+            uploaded.assign(layers.begin(), layers.end());
+        });
+        CHECK(uploaded == std::vector<u32>{0, 1, 2, 3});
+        CHECK(bitmap.empty());
+    }
+}
+
+TEST_CASE("Compact layers: a write during a successful upload stays for the next refresh",
+          "[texture_cache]") {
+    auto bitmap = Bitmap(4, {0});
+    bool cpu_modified = false;
+    UploadCompact(bitmap, cpu_modified, 4,
+                  [&](std::span<const u32>) { SetLayer(bitmap, cpu_modified, 4, 1); });
+    CHECK(cpu_modified);
+    CHECK(bitmap == Bitmap(4, {1}));
+}
+
+TEST_CASE("Compact layers: a failure after a write during the upload keeps the layers being "
+          "uploaded",
+          "[texture_cache]") {
+    SECTION("Layer 0 dirty, layer 1 written during the upload, failure before layer 0 lands") {
+        auto bitmap = Bitmap(4, {0});
+        bool cpu_modified = false;
+        CHECK_THROWS_AS(UploadCompact(bitmap, cpu_modified, 4,
+                                      [&](std::span<const u32>) {
+                                          SetLayer(bitmap, cpu_modified, 4, 1);
+                                          throw std::bad_alloc{};
+                                      }),
+                        std::bad_alloc);
+        cpu_modified = true; // RefreshContents' catch
+        CHECK(Retry(bitmap, cpu_modified, 4) == std::vector<u32>{0, 1});
+    }
+    SECTION("The whole image dirty, a layer written during the upload") {
+        std::vector<u64> bitmap;
+        bool cpu_modified = false;
+        CHECK_THROWS_AS(UploadCompact(bitmap, cpu_modified, 4,
+                                      [&](std::span<const u32>) {
+                                          SetLayer(bitmap, cpu_modified, 4, 2);
+                                          throw std::bad_alloc{};
+                                      }),
+                        std::bad_alloc);
+        // Not only the layer written during the upload: the whole image again.
+        CHECK(bitmap.empty());
+        cpu_modified = true; // RefreshContents' catch
+        CHECK(Retry(bitmap, cpu_modified, 4) == std::vector<u32>{0, 1, 2, 3});
+    }
+    SECTION("Some layers dirty, the whole image marked dirty during the upload") {
+        auto bitmap = Bitmap(4, {1});
+        bool cpu_modified = false;
+        CHECK_THROWS_AS(UploadCompact(bitmap, cpu_modified, 4,
+                                      [&](std::span<const u32>) {
+                                          // A full write: the flag set, the bitmap left empty.
+                                          cpu_modified = true;
+                                          bitmap.clear();
+                                          throw std::bad_alloc{};
+                                      }),
+                        std::bad_alloc);
+        CHECK(bitmap.empty());
+        CHECK(Retry(bitmap, cpu_modified, 4) == std::vector<u32>{0, 1, 2, 3});
+    }
+    SECTION("Any exception, not only bad_alloc") {
+        auto bitmap = Bitmap(4, {3});
+        bool cpu_modified = false;
+        CHECK_THROWS_AS(UploadCompact(bitmap, cpu_modified, 4,
+                                      [&](std::span<const u32>) {
+                                          SetLayer(bitmap, cpu_modified, 4, 0);
+                                          throw std::runtime_error{"lost"};
+                                      }),
+                        std::runtime_error);
+        cpu_modified = true; // RefreshContents' catch
+        CHECK(Retry(bitmap, cpu_modified, 4) == std::vector<u32>{0, 3});
+    }
 }
