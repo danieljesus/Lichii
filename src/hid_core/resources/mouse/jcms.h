@@ -79,6 +79,22 @@ inline void ApplyJcmsPlacedPose(Core::HID::SixAxisSensorState& state, JcmsHand h
     state.attribute.is_connected.Assign(1);
 }
 
+// A hand counts as lifted off its surface while its controller turns fast enough for a throw.
+// Resting noise and hand tremor stay far below LiftRate, and a lifted hand comes back down only
+// after LandAfterNs below LandRate.
+class JcmsLiftDetector {
+public:
+    static constexpr f32 LiftRate = 0.75f; // Rotations per second.
+    static constexpr f32 LandRate = 0.1f;
+    static constexpr s64 LandAfterNs = 300'000'000;
+
+    bool Update(f32 gyro_rate, s64 now_ns);
+
+private:
+    bool lifted{};
+    std::optional<s64> calm_since_ns;
+};
+
 class DesktopJcms {
 public:
     /// With motion, the deltas come from it (touch screen units) instead of from the change in
@@ -235,6 +251,9 @@ private:
         bool both_hands{};
         bool relative{};
         std::array<s64, 2> motion_seen{};
+        std::array<JcmsLiftDetector, JcmsHandCount> lift_detectors{};
+        std::array<bool, JcmsHandCount> lifted{};
+        bool logged_lift{};
         std::optional<s64> paired_contact_since_ns;
         bool logged_paired_hold{};
         bool logged_both_hands{};
