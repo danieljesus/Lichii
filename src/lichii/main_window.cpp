@@ -179,6 +179,31 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
     return dir->CreateFile(path);
 }
 
+// Moves a window's frame into the available area of its screen, shrinking it only where it is
+// larger than that area.
+static void KeepOnScreen(QWidget* window) {
+    const QScreen* screen = window->screen();
+    if (!screen || window->isMaximized() || window->isFullScreen()) {
+        return;
+    }
+    const QRect available = screen->availableGeometry();
+    const QSize frame_margins = window->frameGeometry().size() - window->size();
+    const QSize size = window->size()
+                           .boundedTo(available.size() - frame_margins)
+                           .expandedTo(window->minimumSize());
+    if (size != window->size()) {
+        window->resize(size);
+    }
+    const QRect frame = window->frameGeometry();
+    const int x = std::clamp(frame.x(), available.left(),
+                             std::max(available.left(), available.right() + 1 - frame.width()));
+    const int y = std::clamp(frame.y(), available.top(),
+                             std::max(available.top(), available.bottom() + 1 - frame.height()));
+    if (x != frame.x() || y != frame.y()) {
+        window->move(x, y);
+    }
+}
+
 // Frontend //
 #include "frontend_common/play_time_manager.h"
 #include "frontend_common/recommended_settings.h"
@@ -728,6 +753,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         }
         launch =
             Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
+        if (launch->override_gdb_port) {
+            Settings::SetGdbStubLaunchPort(*launch->override_gdb_port);
+        }
     }
     const bool launch_home = launch && launch->filepath.empty() && !launch->launch_setup &&
                              launch->launch_qlaunch;
@@ -1930,11 +1958,7 @@ void MainWindow::SetDefaultUIGeometry() {
 
 #ifdef Q_OS_WIN
 bool MainWindow::event(QEvent* event) {
-    if (event->type() == QEvent::WinIdChange && internalWinId() &&
-        !windowFlags().testFlag(Qt::FramelessWindowHint)) {
-        SetWindowPos(reinterpret_cast<HWND>(internalWinId()), nullptr, 0, 0, 0, 0,
-                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    Spotlight::WindowsWindowFrame::HandleEvent(*this, event);
     return QMainWindow::event(event);
 }
 
@@ -3204,6 +3228,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         } else {
             ResetWindowSize720();
         }
+    } else if (ui->action_Single_Window_Mode->isChecked()) {
+        KeepOnScreen(this);
     }
     CheckNextendoOnlineStatus();
     CheckNextendoGameVersion(title_id, title_version);
@@ -4992,8 +5018,10 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
 
     if (!single_window) {
         render_window->resize(target_w, target_h);
+        KeepOnScreen(render_window);
     } else {
         resize(target_w, target_h + extra_height);
+        KeepOnScreen(this);
     }
 }
 
@@ -5787,7 +5815,7 @@ void MainWindow::LoadAmiibo(const QString& filename) {
         QMessageBox::warning(this, title, tr("The selected file is not a valid amiibo"));
         break;
     case InputCommon::VirtualAmiibo::Info::UnableToLoad:
-        QMessageBox::warning(this, title, tr("The selected file is already on use"));
+        QMessageBox::warning(this, title, tr("The selected file could not be opened"));
         break;
     case InputCommon::VirtualAmiibo::Info::WrongDeviceState:
         QMessageBox::warning(this, title, tr("The current game is not looking for amiibos"));

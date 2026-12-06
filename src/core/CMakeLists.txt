@@ -50,6 +50,7 @@ add_library(core STATIC
     debugger/gdbstub_arch.h
     debugger/nx2_bug_bundle.cpp
     debugger/nx2_bug_bundle.h
+    debugger/nx2_bug_bundle_order.h
     debugger/nx2_debug_server.cpp
     debugger/nx2_debug_server.h
     debugger/nx2_debug_tools.cpp
@@ -429,6 +430,8 @@ add_library(core STATIC
     hle/service/am/applet_data_broker.cpp
     hle/service/am/applet_data_broker.h
     hle/service/am/applet_manager.h
+    hle/service/am/applet_system_data.cpp
+    hle/service/am/applet_system_data.h
     hle/service/am/button_poller.cpp
     hle/service/am/button_poller.h
     hle/service/am/display_layer_manager.cpp
