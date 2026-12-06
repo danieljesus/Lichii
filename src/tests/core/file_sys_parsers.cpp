@@ -41,6 +41,7 @@
 #include "core/file_sys/fssystem/fssystem_integrity_verification_storage.h"
 #include "core/file_sys/fssystem/fssystem_nca_file_system_driver.h"
 #include "core/file_sys/fssystem/fssystem_nca_header.h"
+#include "core/file_sys/fssystem/fssystem_switch_storage.h"
 #include "core/file_sys/ips_layer.h"
 #include "core/file_sys/partition_filesystem.h"
 #include "core/file_sys/program_metadata.h"
@@ -1033,7 +1034,9 @@ PlaintextNca MakeHeldSha256Nca(const std::vector<u8>& data,
     sha.hash_layer_region[1].size = static_cast<s64>(data.size());
     nca.section.assign(0x1000, 0);
     nca.section.insert(nca.section.end(), data.begin(), data.end());
-    nca.header.fs_info[0].end_sector = static_cast<u32>(6 + (nca.section.size() + 0x1FF) / 0x200);
+    // The file covers the section's last sector, as a real NCA's does: sections are whole sectors.
+    nca.section.resize((nca.section.size() + 0x1FF) & ~size_t{0x1FF});
+    nca.header.fs_info[0].end_sector = static_cast<u32>(6 + nca.section.size() / 0x200);
     return nca;
 }
 
@@ -1045,7 +1048,8 @@ TEST_CASE("Reading in steps gives what one read gives through an NCA section's l
         data[i] = static_cast<u8>(i * 7 + (i >> 9));
     }
     for (const auto encryption :
-         {NcaFsHeader::EncryptionType::None, NcaFsHeader::EncryptionType::AesCtr}) {
+         {NcaFsHeader::EncryptionType::None, NcaFsHeader::EncryptionType::AesCtr,
+          NcaFsHeader::EncryptionType::AesXts}) {
         for (const size_t claimed : {size_t{0}, size_t{1} << 41}) {
             INFO("encryption " << static_cast<int>(encryption) << ", claimed " << claimed);
             const auto storage = MakeHeldSha256Nca(data, encryption).OpenSection(claimed);
@@ -1074,6 +1078,107 @@ TEST_CASE("PFS0 with more than one step of metadata parses in an NCA section", "
     const PartitionFilesystem fs{storage};
     REQUIRE(fs.GetStatus() == Loader::ResultStatus::Success);
     REQUIRE(fs.GetFiles().size() == names.size());
+}
+
+TEST_CASE("An AES-XTS NCA section that claims more than its file holds delivers nothing of a step "
+          "the file cannot complete",
+          "[core][file_sys]") {
+    // The section's data layer claims 16 GiB; the file holds a few KiB of it, less than the first
+    // 64 KiB step. That step reads nothing instead of making up the rest, and the read stops there.
+    auto nca = MakeClaimedSha256Nca(std::vector<u8>(0x100, 0xA5));
+    nca.fs.encryption_type = NcaFsHeader::EncryptionType::AesXts;
+    ReadCounter reads;
+    const auto storage = nca.OpenSection(size_t{1} << 41, &reads);
+    REQUIRE(storage != nullptr);
+    REQUIRE(storage->GetSize() == size_t{1} << 34);
+    reads = {};
+    const auto delivered = ReadDeliveredBytes(*storage, size_t{64} << 20);
+    REQUIRE(delivered.empty());
+    RequireReadsAsDelivered(reads);
+}
+
+TEST_CASE("A section whose data ends inside a sector reads to its end with every encryption",
+          "[core][file_sys]") {
+    // 0x4FFF3 bytes of data: the section's last sector holds 13 bytes of it and padding. Reads up
+    // to the data's end stay inside the sectors the file holds, so they complete.
+    constexpr size_t size = 0x4FFF3;
+    std::vector<u8> data(size);
+    for (size_t i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<u8>(i * 13 + (i >> 8));
+    }
+    for (const auto encryption :
+         {NcaFsHeader::EncryptionType::None, NcaFsHeader::EncryptionType::AesCtr,
+          NcaFsHeader::EncryptionType::AesXts}) {
+        for (const size_t claimed : {size_t{0}, size_t{1} << 41}) {
+            INFO("encryption " << static_cast<int>(encryption) << ", claimed " << claimed);
+            const auto storage = MakeHeldSha256Nca(data, encryption).OpenSection(claimed);
+            REQUIRE(storage != nullptr);
+            REQUIRE(storage->GetSize() == size);
+            const auto whole = storage->ReadBytes(size, 0);
+            REQUIRE(whole.size() == size);
+            const auto tail = storage->ReadBytes(13, size - 13);
+            REQUIRE(tail.size() == 13);
+            REQUIRE(std::equal(tail.begin(), tail.end(), whole.end() - 13));
+            REQUIRE(ReadDeliveredBytes(*storage, size) == whole);
+            if (encryption == NcaFsHeader::EncryptionType::None) {
+                REQUIRE(whole == data);
+            }
+        }
+    }
+}
+
+// A range of `held` bytes of `fill` that claims to be 1 GiB.
+VirtualFile MakeClaimedFill(size_t held, u8 fill) {
+    return std::make_shared<OffsetVfsFile>(MakeFile(std::vector<u8>(held, fill)), size_t{1} << 30,
+                                           0);
+}
+
+TEST_CASE("A region switch storage stops where the storage it reads from stops",
+          "[core][file_sys]") {
+    // Inside [0x800, 0x1800) reads the first storage, outside it the second; each holds 0x1000.
+    const RegionSwitchStorage storage{
+        MakeClaimedFill(0x1000, 'i'), MakeClaimedFill(0x1000, 'o'), {0x800, 0x1000}};
+    std::vector<u8> buffer(0x3000, 0xEE);
+    // Outside up to 0x800, then inside, whose storage ends at 0x1000.
+    REQUIRE(storage.Read(buffer.data(), buffer.size(), 0) == 0x1000);
+    // Nothing past what was read is written.
+    REQUIRE(std::all_of(buffer.begin() + 0x1000, buffer.end(), [](u8 b) { return b == 0xEE; }));
+    REQUIRE(std::all_of(buffer.begin(), buffer.begin() + 0x800, [](u8 b) { return b == 'o'; }));
+    REQUIRE(std::all_of(buffer.begin() + 0x800, buffer.begin() + 0x1000,
+                        [](u8 b) { return b == 'i'; }));
+    // Everything held reads as before.
+    std::vector<u8> held(0x1000, 0);
+    REQUIRE(storage.Read(held.data(), held.size(), 0) == held.size());
+    REQUIRE(held[0x7FF] == 'o');
+    REQUIRE(held[0x800] == 'i');
+}
+
+TEST_CASE("An AES-CTR-EX storage reads nothing of a read its data storage cannot complete",
+          "[core][file_sys]") {
+    // One entry, not encrypted, over [0, 0x100000); the data storage claims 1 GiB and holds 0x1000.
+    constexpr s64 end = 0x100000;
+    const BucketTree::NodeHeader node{0, 1, end};
+    std::vector<u8> node_storage(AesCtrCounterExtendedStorage::NodeSize);
+    Put(node_storage, 0, node);
+    Put(node_storage, sizeof(node), s64{0});
+    std::vector<u8> entry_storage(AesCtrCounterExtendedStorage::NodeSize);
+    Put(entry_storage, 0, node);
+    AesCtrCounterExtendedStorage::Entry entry{};
+    entry.encryption_value = AesCtrCounterExtendedStorage::Entry::Encryption::NotEncrypted;
+    Put(entry_storage, sizeof(node), entry);
+    std::unique_ptr<AesCtrCounterExtendedStorage::IDecryptor> decryptor;
+    REQUIRE(AesCtrCounterExtendedStorage::CreateSoftwareDecryptor(&decryptor) == ResultSuccess);
+    const std::array<u8, AesCtrCounterExtendedStorage::KeySize> key{};
+    AesCtrCounterExtendedStorage storage;
+    REQUIRE(storage.Initialize(key.data(), key.size(), 0, 0, MakeClaimedFill(0x1000, 'd'),
+                               MakeFile(node_storage), MakeFile(entry_storage), 1,
+                               std::move(decryptor)) == ResultSuccess);
+    std::vector<u8> buffer(0x2000, 0);
+    // Past what the data storage holds: nothing.
+    REQUIRE(storage.Read(buffer.data(), buffer.size(), 0) == 0);
+    // Inside it: read as before.
+    REQUIRE(storage.Read(buffer.data(), 0x1000, 0) == 0x1000);
+    REQUIRE(std::all_of(buffer.begin(), buffer.begin() + 0x1000, [](u8 b) { return b == 'd'; }));
 }
 
 PlaintextNca MakeIntegrityNca() {
