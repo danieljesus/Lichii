@@ -171,8 +171,10 @@ size_t AesCtrCounterExtendedStorage::Read(u8* buffer, size_t size, size_t offset
 
     ASSERT(table_offsets.IsInclude(offset, size));
 
-    // Read the data.
-    m_data_storage->Read(buffer, size, offset);
+    // Read the data. Like AesCtrStorage, a read the data storage cannot complete reads nothing.
+    if (m_data_storage->Read(buffer, size, offset) != size) {
+        return 0;
+    }
 
     // Find the offset in our tree.
     BucketTree::Visitor visitor;
