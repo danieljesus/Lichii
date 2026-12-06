@@ -375,7 +375,7 @@ public:
         scan_ranges.clear();
         VideoCommon::ResolveSamplesQueryRanges(
             pending_sync, reset_boundaries, current_query, has_gpu_carry,
-            [this](size_t id) -> const auto& { return *GetQuery(id); },
+            [this](size_t query_id) -> const auto& { return *GetQuery(query_id); },
             [&](std::span<const size_t> reports, const VideoCommon::HostQueryBase& coverage,
                 size_t packed_offset, bool read_carry, bool scan) {
                 size_t copy_offset = packed_offset * SamplesQueryBank::QUERY_SIZE;
@@ -401,8 +401,8 @@ public:
                     scan_ranges.push_back({packed_offset, coverage.size_slots, read_carry});
                 }
                 auto& sync_values = sync_values_stash[scan ? 1 : 0];
-                for (const auto id : reports) {
-                    auto* query = GetQuery(id);
+                for (const auto report_id : reports) {
+                    auto* query = GetQuery(report_id);
                     if (True(query->flags & (VideoCommon::QueryFlagBits::IsRewritten |
                                              VideoCommon::QueryFlagBits::IsInvalidated))) {
                         continue;
