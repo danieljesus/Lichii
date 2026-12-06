@@ -15,6 +15,7 @@
 #include "common/input.h"
 #include "common/logging.h"
 #include "common/param_package.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "hid_core/frontend/emulated_controller.h"
 
@@ -330,6 +331,10 @@ TEST_CASE("A controller's devices can be called while it is unloaded and reloade
     // test does not register.
     Common::Log::Filter quiet{Common::Log::Level::Critical};
     Common::Log::SetGlobalFilter(quiet);
+    // Put back for the cases that follow, also when a REQUIRE below fails.
+    SCOPE_EXIT {
+        Common::Log::SetGlobalFilter(Common::Log::Filter{});
+    };
     std::atomic<bool> stop{false};
     std::atomic<bool> stopped{false};
     std::atomic<u64> calls{0};
@@ -345,6 +350,11 @@ TEST_CASE("A controller's devices can be called while it is unloaded and reloade
         stopped = true;
     }};
     const Joiner join_caller{caller, stopped};
+    // Declared after the Joiner, so that when a REQUIRE below fails it runs first: the caller
+    // stops and the Joiner joins it, keeping its 10 s abort for a caller that stays stuck.
+    SCOPE_EXIT {
+        stop = true;
+    };
     // The rounds below must overlap the calls: start them once the caller runs.
     REQUIRE(WaitFor([&] { return calls.load() != 0; }));
     // Every round waits for a whole call of the caller's loop after the unload and after the
