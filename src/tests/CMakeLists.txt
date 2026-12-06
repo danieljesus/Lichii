@@ -98,6 +98,7 @@ add_executable(tests
     core/gpu_dirty_memory.cpp
     core/nso_loader.cpp
     core/nsp_loader.cpp
+    core/loader_delivered_reads.cpp
     core/memory_acquire.cpp
     core/kip_sections.cpp
     core/memory_span.cpp

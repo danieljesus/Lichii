@@ -280,8 +280,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData2(
     if (control.second != nullptr) {
         size_t full_size = control.second->GetSize();
         if (full_size > 0) {
-            final_icon_data.resize(full_size);
-            control.second->Read(final_icon_data.data(), full_size);
+            // The icon entry can claim far more than its NCA holds: read what arrives, and tell
+            // the guest that size.
+            final_icon_data = FileSys::ReadDeliveredBytes(*control.second, full_size);
 
             if (flag1 == 1) {
                 SanitizeJPEGImageSize(final_icon_data);
@@ -330,7 +331,7 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationIcon(HLERequestCon
             if (control.second != nullptr) {
                 const auto size = control.second->GetSize();
                 if (size > 0 && size <= t_mem->GetSize() - out_length) {
-                    const auto icon = control.second->ReadBytes(size);
+                    const auto icon = FileSys::ReadDeliveredBytes(*control.second, size);
                     icon_size = icon.size();
                     memory.WriteBlock(t_mem_address + out_length, icon.data(), icon.size());
                     out_length += icon.size();
@@ -415,8 +416,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
     if (control.second != nullptr) {
         size_t full_size = control.second->GetSize();
         if (full_size > 0) {
-            final_icon_data.resize(full_size);
-            control.second->Read(final_icon_data.data(), full_size);
+            // The icon entry can claim far more than its NCA holds: read what arrives, and tell
+            // the guest that size.
+            final_icon_data = FileSys::ReadDeliveredBytes(*control.second, full_size);
 
             if (flag1 == 1) {
                 SanitizeJPEGImageSize(final_icon_data);

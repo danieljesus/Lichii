@@ -2049,7 +2049,8 @@ void ConfigurePerGame::LoadConfiguration() {
 
     file_icon = QPixmap{};
     if (!is_nup_file && control.second != nullptr) {
-        const auto bytes = control.second->ReadAllBytes();
+        // A package's icon entry can claim far more than its NCA holds.
+        const auto bytes = FileSys::ReadDeliveredBytes(*control.second, control.second->GetSize());
         file_icon.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
     } else if (loader != nullptr) {
         std::vector<u8> bytes;

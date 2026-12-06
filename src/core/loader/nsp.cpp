@@ -249,7 +249,9 @@ ResultStatus AppLoader_NSP::ReadIcon(std::vector<u8>& buffer) {
         return ResultStatus::ErrorNoControl;
     }
 
-    buffer = icon_file->ReadAllBytes();
+    // The icon's size is its RomFS entry's, which a package can make claim far more than its
+    // control NCA holds: read only as far as the bytes arrive.
+    buffer = FileSys::ReadDeliveredBytes(*icon_file, icon_file->GetSize());
     return ResultStatus::Success;
 }
 
@@ -263,7 +265,7 @@ ResultStatus AppLoader_NSP::ReadOriginalIcon(std::vector<u8>& buffer) const {
     if (icon == nullptr) {
         return ResultStatus::ErrorNoIcon;
     }
-    buffer = icon->ReadAllBytes();
+    buffer = FileSys::ReadDeliveredBytes(*icon, icon->GetSize());
     return ResultStatus::Success;
 }
 

@@ -104,7 +104,8 @@ Control ReadControl(const NCA* nca) {
     control.nacp = dir->GetFile("control.nacp");
     for (const auto* language : LANGUAGE_NAMES) {
         if (const auto icon = dir->GetFile(fmt::format("icon_{}.dat", language))) {
-            control.icon = icon->ReadAllBytes();
+            // The size is the RomFS entry's, which can claim more than the NCA holds.
+            control.icon = ReadDeliveredBytes(*icon, icon->GetSize());
             break;
         }
     }
