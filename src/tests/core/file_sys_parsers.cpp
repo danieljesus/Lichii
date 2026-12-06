@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -33,6 +34,7 @@
 #include "core/file_sys/errors.h"
 #include "core/file_sys/fssystem/fssystem_aes_ctr_counter_extended_storage.h"
 #include "core/file_sys/fssystem/fssystem_aes_ctr_storage.h"
+#include "core/file_sys/fssystem/fssystem_aes_xts_storage.h"
 #include "core/file_sys/fssystem/fssystem_alignment_matching_storage.h"
 #include "core/file_sys/fssystem/fssystem_bucket_tree.h"
 #include "core/file_sys/fssystem/fssystem_compression_configuration.h"
@@ -1202,12 +1204,38 @@ TEST_CASE("An AES-CTR-EX storage reads nothing of a read its data storage cannot
     REQUIRE(storage.Initialize(key.data(), key.size(), 0, 0, MakeClaimedFill(0x1000, 'd'),
                                MakeFile(node_storage), MakeFile(entry_storage), 1,
                                std::move(decryptor)) == ResultSuccess);
-    std::vector<u8> buffer(0x2000, 0);
-    // Past what the data storage holds: nothing.
+    std::vector<u8> buffer(0x2000, 0xEE);
+    // Past what the data storage holds: nothing, and zeros rather than the raw bytes it read.
     REQUIRE(storage.Read(buffer.data(), buffer.size(), 0) == 0);
+    CHECK(std::all_of(buffer.begin(), buffer.end(), [](u8 b) { return b == 0; }));
     // Inside it: read as before.
     REQUIRE(storage.Read(buffer.data(), 0x1000, 0) == 0x1000);
     REQUIRE(std::all_of(buffer.begin(), buffer.begin() + 0x1000, [](u8 b) { return b == 'd'; }));
+}
+
+TEST_CASE("AES-XTS and AES-CTR storages leave zeros, not the raw bytes, of a read they can't "
+          "complete",
+          "[core][file_sys]") {
+    // Each reads a base that claims 1 GiB and holds 0x1000 bytes of 'r'.
+    const std::array<u8, 0x10> key{};
+    const std::array<u8, 0x10> iv{};
+    AesXtsStorage xts{MakeClaimedFill(0x1000, 'r'),
+                      key.data(),
+                      key.data(),
+                      key.size(),
+                      iv.data(),
+                      iv.size(),
+                      0x200};
+    AesCtrStorage ctr{MakeClaimedFill(0x1000, 'r'), key.data(), key.size(), iv.data(), iv.size()};
+    for (IStorage* const storage : std::initializer_list<IStorage*>{&xts, &ctr}) {
+        std::vector<u8> buffer(0x2000, 0xEE);
+        REQUIRE(storage->Read(buffer.data(), buffer.size(), 0) == 0);
+        CHECK(std::all_of(buffer.begin(), buffer.end(), [](u8 b) { return b == 0; }));
+        // A read the base completes is decrypted as before.
+        REQUIRE(storage->Read(buffer.data(), 0x1000, 0) == 0x1000);
+        CHECK_FALSE(
+            std::all_of(buffer.begin(), buffer.begin() + 0x1000, [](u8 b) { return b == 'r'; }));
+    }
 }
 
 PlaintextNca MakeIntegrityNca() {
