@@ -113,16 +113,22 @@ Control ReadControl(const NCA* nca, std::string_view source) {
         return control;
     }
     control.nacp = dir->GetFile("control.nacp");
+    std::string icon_name;
     for (const auto* language : LANGUAGE_NAMES) {
         if (const auto icon = dir->GetFile(fmt::format("icon_{}.dat", language))) {
+            icon_name = icon->GetName();
             control.icon = icon->ReadAllBytes();
             break;
         }
     }
     if (control.nacp == nullptr || control.icon.empty()) {
+        const std::string icon_state = !control.icon.empty() ? ""
+                                       : icon_name.empty()
+                                           ? " and no icon_<language>.dat"
+                                           : fmt::format(" and no data read from {}", icon_name);
         LOG_INFO(Loader, "NUP conversion: the control RomFS ({}) has {}{}; its root holds {} files",
-                 source, control.nacp == nullptr ? "no control.nacp" : "a control.nacp",
-                 control.icon.empty() ? " and no icon_<language>.dat" : "", dir->GetFiles().size());
+                 source, control.nacp == nullptr ? "no control.nacp" : "a control.nacp", icon_state,
+                 dir->GetFiles().size());
     }
     return control;
 }
@@ -341,13 +347,6 @@ std::optional<GameSource> ReadGameSource(const ContentProvider& provider,
         base_control = ReadControl(provider.GetEntry(program_id, ContentRecordType::Control).get(),
                                    "base, installed");
     }
-    if (base_control.nacp == nullptr) {
-        LOG_WARNING(Loader, "NUP conversion: no control data for the game, so no name or icon "
-                            "(see the lines above)");
-    } else if (base_control.icon.empty()) {
-        LOG_WARNING(Loader, "NUP conversion: the game's control data has no icon (see the lines "
-                            "above)");
-    }
     base.nacp = base_control.nacp;
     base.icon = std::move(base_control.icon);
     base.size = PackageStats(base).bytes;
@@ -460,6 +459,15 @@ std::optional<GameSource> ReadGameSource(const ContentProvider& provider,
                                           ? fmt::format("update v{}", package.version)
                                           : std::string{"base"};
         }
+    }
+    // Warned on what is returned: an update can supply the name and icon its base lacks.
+    if (metadata.title_name.empty() || metadata.icon.empty()) {
+        LOG_WARNING(Loader,
+                    "NUP conversion: the game's control data (base and update) gives {} "
+                    "(see the lines above)",
+                    metadata.title_name.empty() && metadata.icon.empty() ? "no name or icon"
+                    : metadata.title_name.empty()                        ? "no name"
+                                                                         : "no icon");
     }
     return source;
 }
