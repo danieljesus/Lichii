@@ -277,9 +277,15 @@ TEST_CASE("Reloading a controller waits for a motion refresh in progress",
     motion->TriggerOnChange({.type = Common::Input::InputType::Button});
     const int serial = motion->serial;
 
+    // Reached once a refresh from this thread enters the new motion device: by then the old one is
+    // out of reach, as in the output case. The refresh never blocks: the held call took the gate.
     CheckReplaceWaitsForCall(
         serial, [&] { controller.StatusUpdate(); }, [&] { controller.ReloadFromSettings(); },
-        [&] { return last_motion.load() != motion; });
+        [&] {
+            controller.StatusUpdate();
+            const int called = gate.last_called.load();
+            return called != serial && called > serial;
+        });
     controller.UnloadInput();
 }
 
@@ -291,15 +297,23 @@ TEST_CASE("Unloading a controller waits for a call into its output device",
     controller.ReloadFromSettings();
     const int serial = last_output_left.load();
     REQUIRE(serial >= 0);
-    std::atomic<bool> unloading{false};
+    // The motion devices are swapped out together with the output devices, and a refresh reaches
+    // them whatever is_initialized says (unloading clears it first): once a refresh from this
+    // thread calls no device, the old ones are out of reach.
+    TestInput* const motion = last_motion.load();
+    REQUIRE(motion != nullptr);
+    motion->TriggerOnChange({.type = Common::Input::InputType::Button});
+    gate.last_called = -1;
+    controller.StatusUpdate();
+    REQUIRE(gate.last_called.load() == motion->serial);
 
     CheckReplaceWaitsForCall(
-        serial, [&] { controller.IsVibrationEnabled(0); },
+        serial, [&] { controller.IsVibrationEnabled(0); }, [&] { controller.UnloadInput(); },
         [&] {
-            unloading = true;
-            controller.UnloadInput();
-        },
-        [&] { return unloading.load(); });
+            gate.last_called = -1;
+            controller.StatusUpdate();
+            return gate.last_called.load() == -1;
+        });
 }
 
 TEST_CASE("A controller's devices can be called while it is unloaded and reloaded",
@@ -333,12 +347,18 @@ TEST_CASE("A controller's devices can be called while it is unloaded and reloade
     const Joiner join_caller{caller, stopped};
     // The rounds below must overlap the calls: start them once the caller runs.
     REQUIRE(WaitFor([&] { return calls.load() != 0; }));
-    const u64 calls_before = calls.load();
+    // Every round waits for a whole call of the caller's loop after the unload and after the
+    // reload, so each round meets calls however the threads are scheduled.
+    const auto after_a_call = [&] {
+        const u64 before = calls.load();
+        return WaitFor([&] { return calls.load() >= before + 2; });
+    };
     for (int round = 0; round < 200; ++round) {
         controller.UnloadInput();
+        REQUIRE(after_a_call());
         controller.ReloadInput();
+        REQUIRE(after_a_call());
     }
-    CHECK(calls.load() > calls_before);
     stop = true;
     REQUIRE(WaitFor([&] { return stopped.load(); }));
     caller.join();
