@@ -17,6 +17,11 @@
       "body": "In the game list, Precompile All Shaders builds a game's precompiled shaders from what you have played. Prepare precompiled shaders in Settings chooses when they are made ready: while you play, in the background, with the progress shown; before the game starts, on the loading screen, where Start anyway lets you keep playing while the rest finishes; or never. Work already done is kept between launches."
     },
     {
+      "icon": "clock",
+      "title": "A slower first session, once",
+      "body": "After updating, the first session prepares every precompiled shader again, and the graphics driver compiles them anew, so it hitches more and can run slower until that finishes. It happens once: the next start has nothing left to prepare."
+    },
+    {
       "icon": "layers",
       "title": "MoltenVK from Lichii nx2 on macOS",
       "body": "The Mac build uses the MoltenVK that Lichii nx2 ships, which exposes cooperative matrices, instead of this branch's own. Compute pipelines that use them get the full subgroups they need."
@@ -28,8 +33,8 @@
     },
     {
       "icon": "download",
-      "title": "Linux optimization profile",
-      "body": "The Linux PGO build uses a profile trained again on this build's code, so it fits the new design."
+      "title": "Optimization profiles",
+      "body": "The Linux and Windows PGO builds use profiles trained again on this build's code, so they fit the new design."
     },
     {
       "icon": "sparkles",
