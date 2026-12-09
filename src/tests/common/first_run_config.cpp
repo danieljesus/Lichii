@@ -106,6 +106,8 @@ void CheckFreshProfile() {
     CHECK(values.nvdec_emulation.GetValue() == Settings::NvdecEmulation::Gpu);
     CHECK(values.async_presentation.GetValue());
     CHECK(values.use_asynchronous_shaders.GetValue());
+    CHECK(values.device_name.GetValue() == "Lichii");
+    CHECK(values.eden_username.GetValue() == "Lichii");
 }
 
 void CheckLegacyProfile() {
@@ -116,6 +118,8 @@ void CheckLegacyProfile() {
     CHECK_FALSE(values.async_presentation.GetValue());
     // Not waiting for shaders became every config's default, not only a seeded one.
     CHECK(values.use_asynchronous_shaders.GetValue());
+    CHECK(values.device_name.GetValue() == "Eden");
+    CHECK(values.eden_username.GetValue() == "Eden");
 }
 
 void CheckUnchangedProfile() {
@@ -262,7 +266,9 @@ TEST_CASE("Existing default markers and missing keys keep their historical value
                         "gpu_accuracy={}\ngpu_accuracy\\default=true\n"
                         "nvdec_emulation={}\nnvdec_emulation\\default=true\n"
                         "async_presentation=true\nasync_presentation\\default=true\n"
-                        "use_asynchronous_shaders=true\nuse_asynchronous_shaders\\default=true\n",
+                        "use_asynchronous_shaders=true\nuse_asynchronous_shaders\\default=true\n"
+                        "[System]\ndevice_name=Lichii\ndevice_name\\default=true\n"
+                        "[WebService]\neden_username=Lichii\neden_username\\default=true\n",
                         u32(Settings::ScalingFilter::Fsr3), u32(Settings::GpuAccuracy::Low),
                         u32(Settings::NvdecEmulation::Gpu));
     }
@@ -283,6 +289,8 @@ TEST_CASE("Resetting a seeded setting does not reapply the first-run profile", "
         Settings::values.nvdec_emulation.LoadString("");
         Settings::values.async_presentation.LoadString("");
         Settings::values.use_asynchronous_shaders.LoadString("");
+        Settings::values.device_name.LoadString("");
+        Settings::values.eden_username.LoadString("");
         config.SaveValues();
         config.Reload();
         CheckLegacyProfile();
@@ -719,5 +727,46 @@ TEST_CASE("Precompile All Shaders sets only that game's precache to Always", "[c
         CHECK(Settings::values.precache_shaders.UsingGlobal());
         CHECK(Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Ask);
     }
+    Settings::RestoreGlobalState(false);
+}
+
+TEST_CASE("render_thread defaults to true and migrates older disabled configs once", "[config]") {
+    ConfigDirectory directory;
+
+    SECTION("Fresh install enables render_thread by default") {
+        FileConfig config{std::string{"qt-config"}};
+        CHECK(Settings::values.render_thread.GetValue());
+    }
+
+    SECTION("Older global config with render_thread=false is upgraded once, later opt-out sticks") {
+        directory.Write("qt-config.ini",
+                        "[Renderer]\nrender_thread=false\nrender_thread\\default=false\n");
+        {
+            FileConfig config{std::string{"qt-config"}};
+            CHECK(Settings::values.render_thread.GetValue());
+            // Deliberate opt-out after migration persists.
+            Settings::values.render_thread.SetValue(false);
+            config.SaveValues();
+        }
+        Settings::values.render_thread.SetValue(true);
+        {
+            FileConfig config{std::string{"qt-config"}};
+            CHECK_FALSE(Settings::values.render_thread.GetValue());
+        }
+    }
+
+    SECTION("Older per-game config with render_thread=false is upgraded once") {
+        directory.Write("custom/0400C3F00006E000.ini",
+                        "[Renderer]\nrender_thread\\use_global=false\n"
+                        "render_thread\\default=false\nrender_thread=false\n");
+        {
+            FileConfig game{std::string{"0400C3F00006E000"}, Config::ConfigType::PerGameConfig};
+            CHECK_FALSE(Settings::values.render_thread.UsingGlobal());
+            CHECK(Settings::values.render_thread.GetValue());
+        }
+        Settings::RestoreGlobalState(false);
+    }
+
+    Settings::values.render_thread.SetValue(true);
     Settings::RestoreGlobalState(false);
 }
