@@ -359,4 +359,28 @@ TEST_CASE("Native mouse side buttons map to the host's side buttons", "[hid][jcm
           static_cast<int>(InputCommon::MouseButton::Backward));
 }
 
+TEST_CASE("JCMS lift detector ignores rest and tremor and lands with hysteresis", "[hid][jcms]") {
+    constexpr s64 ms = 1'000'000;
+    JcmsLiftDetector detector;
+    s64 now = 0;
+    for (int step = 0; step < 400; ++step, now += 5 * ms) {
+        CHECK_FALSE(detector.Update(step % 2 ? 0.007f : 0.4f, now));
+    }
+    CHECK(detector.Update(JcmsLiftDetector::LiftRate, now));
+    now += 5 * ms;
+    CHECK(detector.Update(0.3f, now));
+
+    const s64 calm = now + 5 * ms;
+    for (now = calm; now < calm + JcmsLiftDetector::LandAfterNs; now += 5 * ms) {
+        CHECK(detector.Update(0.05f, now));
+    }
+    CHECK(detector.Update(0.2f, now));
+    const s64 calm_again = now + 5 * ms;
+    for (now = calm_again; now < calm_again + JcmsLiftDetector::LandAfterNs; now += 5 * ms) {
+        CHECK(detector.Update(JcmsLiftDetector::LandRate, now));
+    }
+    CHECK_FALSE(detector.Update(0.0f, now));
+    CHECK_FALSE(detector.Update(0.5f, now + 5 * ms));
+}
+
 } // namespace
