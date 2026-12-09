@@ -52,6 +52,26 @@ TEST_CASE("The atomic_ref polyfill's compare-exchange updates expected on failur
     CHECK(value == 4);
 }
 
+// A reference to a const object loads; nothing that writes through it is declared for it.
+template <typename Ref>
+concept Stores = requires(Ref ref) { ref.store(0u); };
+template <typename Ref>
+concept FetchAdds = requires(Ref ref) { ref.fetch_add(1u); };
+template <typename Ref>
+concept CompareExchanges =
+    requires(Ref ref, u32 expected) { ref.compare_exchange_strong(expected, 1u); };
+static_assert(Stores<AtomicRefPolyfill<u32>> && FetchAdds<AtomicRefPolyfill<u32>> &&
+              CompareExchanges<AtomicRefPolyfill<u32>>);
+static_assert(!Stores<AtomicRefPolyfill<const u32>> && !FetchAdds<AtomicRefPolyfill<const u32>> &&
+              !CompareExchanges<AtomicRefPolyfill<const u32>>);
+
+TEST_CASE("The atomic_ref polyfill loads through a reference to a const object", "[common]") {
+    const u32 value = 0x1234;
+    const AtomicRefPolyfill<const u32> ref{value};
+    CHECK(ref.load(std::memory_order_relaxed) == 0x1234);
+    CHECK(ref.load() == 0x1234);
+}
+
 TEST_CASE("The atomic_ref polyfill's fetch_add is atomic across threads", "[common]") {
     constexpr int Threads = 4;
     constexpr int Adds = 100000;

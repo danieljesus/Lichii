@@ -45,7 +45,7 @@ public:
         std::memcpy(reservations[processor_id].value.data(), &value, sizeof(T));
 #else
         Lock();
-        std::atomic_ref<VAddr>{reservations[processor_id].address}.store(masked_address, std::memory_order_relaxed);
+        ::Common::AtomicRef<VAddr>{reservations[processor_id].address}.store(masked_address, std::memory_order_relaxed);
         const T value = op();
         std::memcpy(reservations[processor_id].value.data(), &value, sizeof(T));
         Unlock();

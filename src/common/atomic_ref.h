@@ -70,52 +70,63 @@ public:
     }
 
     T load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
-        T value;
+        std::remove_cv_t<T> value;
         __atomic_load(m_ptr, &value, BuiltinOrder(order));
         return value;
     }
 
-    void store(T desired, std::memory_order order = std::memory_order_seq_cst) const noexcept {
+    void store(T desired, std::memory_order order = std::memory_order_seq_cst) const noexcept
+        requires(!std::is_const_v<T>)
+    {
         __atomic_store(m_ptr, &desired, BuiltinOrder(order));
     }
 
-    T exchange(T desired, std::memory_order order = std::memory_order_seq_cst) const noexcept {
+    T exchange(T desired, std::memory_order order = std::memory_order_seq_cst) const noexcept
+        requires(!std::is_const_v<T>)
+    {
         T previous;
         __atomic_exchange(m_ptr, &desired, &previous, BuiltinOrder(order));
         return previous;
     }
 
     bool compare_exchange_strong(T& expected, T desired, std::memory_order success,
-                                 std::memory_order failure) const noexcept {
+                                 std::memory_order failure) const noexcept
+        requires(!std::is_const_v<T>)
+    {
         return __atomic_compare_exchange(m_ptr, &expected, &desired, false, BuiltinOrder(success),
                                          BuiltinOrder(failure));
     }
 
-    bool compare_exchange_strong(
-        T& expected, T desired,
-        std::memory_order order = std::memory_order_seq_cst) const noexcept {
+    bool compare_exchange_strong(T& expected, T desired,
+                                 std::memory_order order = std::memory_order_seq_cst) const noexcept
+        requires(!std::is_const_v<T>)
+    {
         return compare_exchange_strong(expected, desired, order, FailureOrder(order));
     }
 
     bool compare_exchange_weak(T& expected, T desired, std::memory_order success,
-                               std::memory_order failure) const noexcept {
+                               std::memory_order failure) const noexcept
+        requires(!std::is_const_v<T>)
+    {
         return __atomic_compare_exchange(m_ptr, &expected, &desired, true, BuiltinOrder(success),
                                          BuiltinOrder(failure));
     }
 
     bool compare_exchange_weak(T& expected, T desired,
-                               std::memory_order order = std::memory_order_seq_cst) const noexcept {
+                               std::memory_order order = std::memory_order_seq_cst) const noexcept
+        requires(!std::is_const_v<T>)
+    {
         return compare_exchange_weak(expected, desired, order, FailureOrder(order));
     }
 
     T fetch_add(T arg, std::memory_order order = std::memory_order_seq_cst) const noexcept
-        requires(std::is_integral_v<T> && !std::is_same_v<T, bool>)
+        requires(std::is_integral_v<T> && !std::is_same_v<T, bool> && !std::is_const_v<T>)
     {
         return __atomic_fetch_add(m_ptr, arg, BuiltinOrder(order));
     }
 
     T fetch_sub(T arg, std::memory_order order = std::memory_order_seq_cst) const noexcept
-        requires(std::is_integral_v<T> && !std::is_same_v<T, bool>)
+        requires(std::is_integral_v<T> && !std::is_same_v<T, bool> && !std::is_const_v<T>)
     {
         return __atomic_fetch_sub(m_ptr, arg, BuiltinOrder(order));
     }
