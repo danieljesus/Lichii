@@ -22,7 +22,9 @@ if(LICHII_TESTS)
     if(TARGET Qt6::Test)
         add_subdirectory(../tests/qt_compatibility ${CMAKE_BINARY_DIR}/qt_compatibility_tests)
         add_subdirectory(../tests/qt_iidb ${CMAKE_BINARY_DIR}/qt_iidb_tests)
+        add_subdirectory(../tests/qt_mod_store ${CMAKE_BINARY_DIR}/qt_mod_store_tests)
         add_subdirectory(../tests/qt_nup ${CMAKE_BINARY_DIR}/qt_nup_tests)
+        add_subdirectory(../tests/qt_sgdb ${CMAKE_BINARY_DIR}/qt_sgdb_tests)
         add_subdirectory(../tests/qt_whats_new ${CMAKE_BINARY_DIR}/qt_whats_new_tests)
     else()
         message(STATUS "Qt6Test not found: skipping the Qt frontend tests")
@@ -173,6 +175,7 @@ add_executable(lichii
     configuration/configure_ui.h
     configuration/configure_ui.ui
     configuration/iidb_artwork_dialog.cpp configuration/iidb_artwork_dialog.h
+    configuration/steamgriddb_match_dialog.cpp configuration/steamgriddb_match_dialog.h
     configuration/iidb_key_dialog.cpp configuration/iidb_key_dialog.h
     configuration/configure_vibration.cpp
     configuration/configure_vibration.h
@@ -255,6 +258,8 @@ add_executable(lichii
     util/util.h
     util/icon_search.cpp
     util/icon_search.h
+    util/steamgriddb.cpp
+    util/steamgriddb.h
 
     user_data_migration.h user_data_migration.cpp
 
@@ -498,7 +503,7 @@ endif()
 
 target_link_libraries(lichii PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(lichii PRIVATE common core input_common frontend_common network video_core qt_common)
-target_link_libraries(lichii PRIVATE Boost::headers Qt6::Widgets Qt6::Concurrent Qt6::Network QuaZip::QuaZip)
+target_link_libraries(lichii PRIVATE Boost::headers Qt6::Widgets Qt6::Concurrent Qt6::Network QuaZip::QuaZip LibArchive::LibArchive)
 # Unpacks NVIDIA's files from the Streamline release (nvidia_dlss_panel.cpp).
 target_link_libraries(lichii PRIVATE ZLIB::ZLIB)
 if (WIN32)

@@ -100,6 +100,10 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     ui->enable_raw_input->setVisible(false);
     ui->disable_wgi_xinput->setVisible(false);
 #endif
+#if !defined(LICHII_USE_QT_MULTIMEDIA)
+    ui->enable_ir_sensor->setVisible(false);
+    ui->camera_configure->setVisible(false);
+#endif
 
     LoadConfiguration();
 }
@@ -207,10 +211,5 @@ void ConfigureInputAdvanced::RetranslateUI() {
 
 void ConfigureInputAdvanced::UpdateUIEnabled() {
     ui->debug_configure->setEnabled(ui->debug_enabled->isChecked());
-    ui->touchscreen_advanced->setEnabled(ui->touchscreen_enabled->isChecked());
     ui->ring_controller_configure->setEnabled(ui->enable_ring_controller->isChecked());
-#if !defined(LICHII_USE_QT_MULTIMEDIA)
-    ui->enable_ir_sensor->setEnabled(false);
-    ui->camera_configure->setEnabled(false);
-#endif
 }
