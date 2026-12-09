@@ -61,6 +61,9 @@ struct ModeMachine {
             } else if (((word >> 48) & 0xfffe) == 0x5c18) {
                 if (dest != 255) registers[dest] = (read(a) << ((word >> 39) & 31)) +
                     (((word >> 48) & 1) ? -read(b) : read(b));
+            } else if ((word >> 48) == 0x5ca0) {
+                const bool select = predicates[(word >> 39) & 7] != bool((word >> 42) & 1);
+                if (dest != 255) registers[dest] = select ? read(a) : read(b);
             } else if ((word >> 48) == 0x5c98) {
                 if (dest != 255) registers[dest] = read(b);
             } else if ((word >> 48) == 0x5c28 || (word >> 48) == 0x5c48) {
@@ -207,6 +210,45 @@ TEST_CASE("Ampere guarded ULEA with a carry out writes the carry UPn only when t
                     const u32 expected_upreds = executes ? (sum < values[1] ? upreds | bit : upreds & ~bit) : upreds;
                     REQUIRE(machine.registers[220] == (executes ? sum : values[1]));
                     REQUIRE(machine.registers[239] == (expected_upreds | 0xa5a50000U));
+                    REQUIRE(machine.predicates == predicates);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Ampere guarded UIADD3.X adds its carry UPn only when the guard holds",
+          "[video_core][ampere][selevet_modes]") {
+    // @!UP6 UIADD3.X UR17, URZ, UR17, URZ, UP1, !UPT and @!UP0 UIADD3.X UR17, URZ, UR17, URZ, UP5,
+    // !UPT, the high words after the guarded ULEA carries in Drag x Drive's stadium pixel shaders.
+    for (const Instruction logged : {Instruction{{0x3f11e290, 0x11, 0x08ffe43f, 0x000fe200}},
+                                     Instruction{{0x3f118290, 0x11, 0x0affe43f, 0x000fc400}}}) {
+        const auto lowered = LowerToMaxwell(std::array{logged, Exit});
+        INFO(lowered.error);
+        REQUIRE(lowered);
+    }
+    for (u32 guard = 0; guard < 15; ++guard) {
+        for (u32 carry = 0; carry < 8; ++carry) {
+            for (bool negate : {false, true}) {
+                // UIADD3.X UR1, UR2, UR3, URZ, [!]UPcarry, !UPT under each guard.
+                const Instruction instruction{{0x02010290U | (guard << 12), 3,
+                    0x087fe43fU | ((carry & 1) << 23) | ((carry >> 1) << 24) | (u32{negate} << 26), 0}};
+                const auto lowered = LowerToMaxwell(std::array{instruction, Exit});
+                INFO(lowered.error);
+                REQUIRE(lowered);
+                for (u32 upreds : {0U, 0x55U, 0x2aU, 0x7fU}) {
+                    ModeMachine machine;
+                    machine.registers[217] = 0xdeadbeef;
+                    machine.registers[218] = 0xfffffff0;
+                    machine.registers[219] = 0x0000000f;
+                    machine.registers[239] = upreds | 0xa5a50000U;
+                    const auto predicates = machine.predicates;
+                    machine.Run(lowered.instructions);
+                    const bool executes = (guard & 7) == 7 ||
+                        (bool((upreds >> (6 - (guard & 7))) & 1) != bool(guard & 8));
+                    const bool carry_set = (carry == 7 || ((upreds >> (6 - carry)) & 1)) != negate;
+                    REQUIRE(machine.registers[217] == (executes ? 0xffffffffU + u32{carry_set} : 0xdeadbeef));
+                    REQUIRE(machine.registers[239] == (upreds | 0xa5a50000U));
                     REQUIRE(machine.predicates == predicates);
                 }
             }
