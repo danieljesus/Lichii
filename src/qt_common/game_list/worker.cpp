@@ -229,11 +229,14 @@ QString FormatPatchNameVersions(const FileSys::PatchManager& patch_manager,
 
 Scan::Row MakeRow(const QString& path, const std::string& name, u64 size,
                   const std::vector<u8>& icon, Loader::AppLoader& loader, u64 program_id,
-                  const FileSys::PatchManager& patch, GameListPatchCache& patch_cache) {
+                  Core::System& system, const FileSys::PatchManager& patch,
+                  GameListPatchCache& patch_cache) {
     const auto file_type = loader.GetFileType();
     QString patch_versions = patch_cache.Get(
-        patch.GetTitleID(), UISettings::values.cache_game_list.GetValue(), [&patch, &loader] {
-            return FormatPatchNameVersions(patch, loader, loader.IsRomFSUpdatable());
+        patch.GetTitleID(),
+        UISettings::values.cache_game_list.GetValue() && loader.BootsInstalledUpdate(),
+        [&patch, &loader] {
+            return FormatPatchNameVersions(patch, loader, loader.BootsInstalledUpdate());
         });
 
     auto switch2 = loader.ReadSwitch2ProgramId(program_id);
@@ -241,15 +244,11 @@ Scan::Row MakeRow(const QString& path, const std::string& name, u64 size,
         switch2 = patch.GetSwitch2ProgramId(switch2);
     }
 
-    std::string version;
-    // An NX tree snapshot, like a NUP, is already the updated game: no patch manager update.
-    if ((file_type == Loader::FileType::NUP ||
-         (file_type == Loader::FileType::NX && !loader.IsRomFSUpdatable())) &&
-        loader.ReadDisplayVersion(version) == Loader::ResultStatus::Success && !version.empty()) {
+    if (const auto version = loader.ReadContainerUpdateVersion(); version && !version->empty()) {
         if (!patch_versions.isEmpty()) {
             patch_versions += QLatin1Char('\n');
         }
-        patch_versions += QStringLiteral("Update (%1)").arg(QString::fromStdString(version));
+        patch_versions += QStringLiteral("Update (%1)").arg(QString::fromStdString(*version));
     }
 
     return {
@@ -257,6 +256,7 @@ Scan::Row MakeRow(const QString& path, const std::string& name, u64 size,
         .name = QString::fromStdString(name),
         .file_type = QString::fromStdString(Loader::GetFileTypeString(file_type)),
         .patches = std::move(patch_versions),
+        .version = QString::fromStdString(loader.ReadBootVersion(system)),
         .icon = QByteArray{reinterpret_cast<const char*>(icon.data()), qsizetype(icon.size())},
         .program_id = program_id,
         .size = size,
@@ -281,9 +281,8 @@ QList<QStandardItem*> MakeGameListEntry(const Scan::Row& row,
     auto* path_item = new GameListItemPath(
         FormatGameName(row.path.toStdString()), icon,
         custom_title.empty() ? row.name : QString::fromStdString(custom_title), row.file_type,
-        row.program_id, play_time, missing_keys ? QString{} : patches);
+        row.program_id, play_time, row.version);
     if (missing_keys) {
-        path_item->setData({}, GameListItemPath::VersionTooltipRole);
         path_item->setData(
             translate("%1\nDump current keys from your own console and install them with "
                       "Tools > Install Decryption Keys.")
@@ -701,7 +700,7 @@ QList<Scan::Row> GameListWorker::ScanInstalledTitles(GameListItemType type) {
             }
         }
         auto row = MakeRow(QString::fromStdString(file->GetFullPath()), name, file->GetSize(),
-                           icon, *loader, id, patch, patch_cache);
+                           icon, *loader, id, system, patch, patch_cache);
         row.configuration = TitleConfiguration(id);
         rows.append(std::move(row));
     }
@@ -910,8 +909,8 @@ std::optional<QList<Scan::Row>> GameListWorker::ScanFile(const QString& path) {
                                           system.GetContentProvider()};
         auto* const limit = Core::Crypto::SolidDecodeLimit::Current();
         const auto refused = limit != nullptr ? limit->Refused() : 0;
-        auto row = MakeRow(path, name, loose ? 0 : file->GetSize(), icon, app_loader, id, patch,
-                           patch_cache);
+        auto row = MakeRow(path, name, loose ? 0 : file->GetSize(), icon, app_loader, id, system,
+                           patch, patch_cache);
         // Without the NPDM, a Switch 2 title ID still names the platform.
         if (limit != nullptr && limit->Refused() != refused && !row.switch2) {
             row.switch2 = FileSys::GetSwitch1ApplicationID(id) != id;
@@ -1210,10 +1209,28 @@ void GameListWorker::run() {
             source.watch_files.append(path);
             QMap<QString, Scan::Stamp> sidecars;
             if (IsExtractedNCAMain(path.toStdString())) {
-                for (const auto& directory : Scan::LooseMetadataDirectories(path)) {
+                const auto metadata_dirs = Scan::LooseMetadataDirectories(path);
+                for (const auto& directory : metadata_dirs) {
                     const auto listing = read(fs::path{directory.toStdU16String()});
                     if (listing.present) {
                         source.watch_paths.append(directory);
+                    }
+                    if (directory == metadata_dirs.value(1)) {
+                        for (const auto& child : listing.directories) {
+                            if (Scan::ToString(child.filename()).compare(
+                                    QStringLiteral("romfs"), Qt::CaseInsensitive) != 0) {
+                                continue;
+                            }
+                            for (const auto& tag_dir : {child, child / "System",
+                                                        child / "System/Resource",
+                                                        child / "GameData"}) {
+                                const auto tag_path = Scan::ToString(tag_dir);
+                                if (const auto tag_stamp = Scan::ReadStamp(tag_path)) {
+                                    sidecars.insert(tag_path, *tag_stamp);
+                                    source.watch_paths.append(tag_path);
+                                }
+                            }
+                        }
                     }
                     for (const auto& entry : listing.files) {
                         const auto name = Common::FS::PathToUTF8String(entry.filename());

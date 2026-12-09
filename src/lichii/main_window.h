@@ -396,6 +396,7 @@ private slots:
     void OnMenuLoadFolder();
     void IncrementInstallProgress();
     void OnMenuInstallToNAND();
+    void InstallFilesToNAND(u64 program_id);
     void OnMenuRecentFile();
     void OnConfigure();
     void OnConfigureTas();
@@ -485,7 +486,7 @@ private slots:
     void CheckNextendoOnlineStatus();
     // When a game boots with online play on: says when the signed game catalogue doesn't accept
     // its version.
-    void CheckNextendoGameVersion(u64 title_id, std::string version);
+    void CheckNextendoGameVersion(u64 title_id, std::optional<std::string> foreground_version);
     // While a game runs: refreshes the friend list the friend service reads and sends presence.
     void UpdateNextendoSocial();
     // Pulls the Nextendo nickname and picture into the current user. Not while a game runs, as
@@ -686,6 +687,8 @@ private:
     // The path to the game currently running
     QString current_game_path;
     QString current_game_title;
+    QString current_game_version;
+    u64 booted_program_id{};
     // Whether a user was set on the command line (skips UserSelector if it's forced to show up)
     bool user_flag_cmd_line = false;
 

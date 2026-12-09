@@ -281,7 +281,8 @@ void Launcher::UpdateSelection(const QModelIndex& game, int count) {
     }
     const u64 id = game.data(GameListItemPath::ProgramIdRole).toULongLong();
     if (game.isValid()) {
-        hero->SetGame(title, Lichii::PlatformOf(game), playtime.GetPlayTime(id), id);
+        hero->SetGame(title, Lichii::PlatformOf(game), playtime.GetPlayTime(id), id,
+                      game.data(GameListItemPath::VersionRole).toString());
     } else {
         hero->SetEmpty(library_available, count == 0 && !games->IsPopulating());
     }

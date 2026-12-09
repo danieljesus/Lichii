@@ -98,6 +98,8 @@ public:
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void SetScanEnabled(bool enabled, bool stop_worker = true);
     void SetReportableProgramId(u64 program_id);
+    /// The File menu's NAND install action: while it is disabled an install is running.
+    void SetInstallAction(QAction* action);
 
     void SaveInterfaceLayout();
     void LoadInterfaceLayout();
@@ -135,6 +137,7 @@ signals:
     void PrepareShaderWarmRequested(u64 program_id, const std::string& game_path);
     void DeleteShaderWarmRequested(u64 program_id);
     void PrecompileShadersRequested(u64 program_id, const std::string& game_path, bool on);
+    void InstallContentRequested(u64 program_id);
     void RemoveInstalledEntryRequested(u64 program_id, QtCommon::Game::InstalledEntryType type);
     void RemoveFileRequested(u64 program_id, QtCommon::Game::GameListRemoveTarget target,
                              const std::string& game_path);
@@ -228,6 +231,7 @@ private:
     bool nup_conversion_running{};
     bool nx_tool_running{};
     u64 reportable_program_id{};
+    QAction* install_action{};
     QAbstractItemView* m_currentView = nullptr;
     QPersistentModelIndex first_result;
     int result_count = 0;

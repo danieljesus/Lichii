@@ -60,6 +60,7 @@
 
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
+#include "common/nextendo.h"
 #include "common/settings_enums.h"
 #include "common/settings_input.h"
 #include "common/string_util.h"
@@ -79,6 +80,7 @@
 #include "lichii/configuration/configure_graphics_advanced.h"
 #include "lichii/configuration/configure_graphics_extensions.h"
 #include "lichii/configuration/configure_input_per_game.h"
+#include "lichii/configuration/configure_network.h"
 #include "lichii/configuration/configure_per_game.h"
 #include "lichii/configuration/configure_per_game_addons.h"
 #include "lichii/configuration/configure_system.h"
@@ -772,7 +774,7 @@ void ConfigurePerGame::BuildSettings() {
                     {tr("From the Mod Store"), {}, 0, {QStringLiteral("addon_store")}, mods_chip},
                     {tr("Game version"), {}, 0, {QStringLiteral("addon_version")}, content_chip},
                     {tr("Installed"),
-                     tr("Install more from the game's Library menu"),
+                     tr("Use Install update or DLC… in the game's menu"),
                      0,
                      {QStringLiteral("addon_content")},
                      content_chip},
@@ -886,9 +888,6 @@ void ConfigurePerGame::BuildSettings() {
         QStringLiteral("use_asynchronous_gpu_emulation"),
         QStringLiteral("bg_button"),
         QStringLiteral("native_compute_write_mark"),
-        QStringLiteral("native_pipeline_wait_ms"),
-        QStringLiteral("skip_unbuilt_mesh_draws"),
-        QStringLiteral("frame_pacing_mode"),
         QStringLiteral("use_disk_shader_cache"),
         QStringLiteral("use_vulkan_driver_pipeline_cache"),
         QStringLiteral("barrier_feedback_loops"),
@@ -939,6 +938,8 @@ void ConfigurePerGame::BuildSettings() {
          {row("fps_limit", tr("Max FPS"), tr("Auto follows the game")),
           row("nx2_frame_rate_limit", tr("Display refresh rate"),
               tr("The refresh rate games are told the screen runs at (Switch 2)")),
+          row("frame_pacing_mode", tr("Frame pacing override"),
+              tr("Overrides Max FPS on the host presenter; Auto follows Max FPS")),
           row("use_vsync", tr("VSync"))},
          graphics_chip},
         {tr("API settings"),
@@ -1003,7 +1004,9 @@ void ConfigurePerGame::BuildSettings() {
          0,
          {row("precache_shaders", tr("Precache shaders before a game starts")),
           row("build_all_cached_shaders", tr("Build all cached shaders first")),
-          row("native_async_draws", tr("Switch 2 draws with unbuilt shaders"))},
+          row("native_async_draws", tr("Switch 2 draws with unbuilt shaders")),
+          row(">native_pipeline_wait_ms", tr("Wait per frame")),
+          row(">skip_unbuilt_mesh_draws", tr("Skip Switch 2 mesh draws with unbuilt shaders"))},
          advanced_chip},
         {tr("Textures and memory"),
          {},
@@ -1031,7 +1034,8 @@ void ConfigurePerGame::BuildSettings() {
          {},
          1,
          {row("force_max_clock", tr("Force maximum GPU clocks"), tr("Vulkan")),
-          row("render_thread", tr("Render thread"), tr("Experimental"))},
+          row("render_thread", tr("Render thread"),
+              tr("Splits Vulkan recording onto a separate core"))},
          advanced_chip},
         {tr("Hacks"),
          tr("Changing these from their default may cause issues"),
@@ -1091,7 +1095,8 @@ void ConfigurePerGame::BuildSettings() {
              {row("use_docked_mode", tr("Console mode")), row("language_index", tr("Language")),
               row("region_index", tr("Region")), row("time_zone_index", tr("Time zone")),
               row("custom_rtc", tr("Custom RTC date")), row("rng_seed", tr("RNG seed")),
-              row("fast_cpu_time", tr("CPU clocks")), row("fast_gpu_time", tr("GPU clocks"))},
+              row("fast_cpu_time", tr("CPU clocks")), QStringLiteral("nextendo_cpu_clock_note"),
+              row("fast_gpu_time", tr("GPU clocks"))},
              tr("System")},
             {tr("Core"),
              {},
@@ -1101,9 +1106,17 @@ void ConfigurePerGame::BuildSettings() {
               row(">speed_limit", tr("Limit speed percent")),
               row("slow_speed_limit", tr("Slow speed")),
               row("turbo_speed_limit", tr("Turbo speed")),
-              row("sync_core_speed", tr("Synchronize core speed"))},
+              row("sync_core_speed", tr("Synchronize core speed")),
+              QStringLiteral("nextendo_sync_core_note")},
              tr("System")},
         });
+    if (Common::Nextendo::OnlinePlayActive()) {
+        const auto note = ConfigureNetwork::ClockOverrideNote();
+        settings_page->AddAdvancedNote(system_category, QStringLiteral("nextendo_cpu_clock_note"),
+                                       note);
+        settings_page->AddAdvancedNote(system_category, QStringLiteral("nextendo_sync_core_note"),
+                                       note);
+    }
     if (auto* accuracy = SettingsPage::Editor(cpu_tab.get(), Settings::values.cpu_accuracy);
         accuracy != nullptr && accuracy->combobox != nullptr) {
         auto* combo = accuracy->combobox;
@@ -1744,12 +1757,13 @@ void ConfigurePerGame::RebuildAddons() {
 
         if (type != FileSys::PatchType::Mod) {
             const bool embedded = !item->isCheckable() && type == FileSys::PatchType::Update;
-            const QString title = embedded ? tr("Embedded Update (NUP)") : item->text();
+            const QString title = item->text();
             const QString detail =
-                embedded ? tr("An update inside the game file cannot be disabled.")
+                embedded ? (version.isEmpty() ? item->toolTip()
+                                               : tr("%1 · %2").arg(version, item->toolTip()))
                 : type == FileSys::PatchType::DLC
                     ? tr("Installed")
-                    : (version.isEmpty() ? item->toolTip() : tr("v%1").arg(version));
+                    : (version.isEmpty() ? item->toolTip() : version);
             QWidget* control = toggle;
             if (embedded) {
                 control = SmallBadge(tr("Embedded"), Color::Control(), Color::Text());
@@ -1835,7 +1849,7 @@ void ConfigurePerGame::RebuildAddons() {
             ++store_count;
             QStringList facts{tr("Mod Store")};
             if (!found->version.isEmpty()) {
-                facts << tr("v%1").arg(found->version);
+                facts << found->version;
             }
             if (!found->author.isEmpty()) {
                 facts << tr("by %1").arg(found->author);
@@ -1864,7 +1878,7 @@ void ConfigurePerGame::RebuildAddons() {
     }
     if (content_rows->isEmpty()) {
         add_empty(content_rows, tr("No updates or DLC"),
-                  tr("Install them using the game's Library menu."));
+                  tr("Use Install update or DLC… in the game's menu."));
     }
 }
 
@@ -1879,12 +1893,11 @@ void ConfigurePerGame::UpdateSpotlightIdentity() {
     settings_page->SetGame(title, shown_icon);
     const QString version = ui->display_version->text();
     const QString id = title_id == 0 ? QString{} : ui->display_title_id->text();
-    const QString shown_version = version.isEmpty() ? QString{} : tr("v%1").arg(version);
-    game_banner_version->setText(id.isEmpty() || shown_version.isEmpty()
-                                     ? shown_version + id
-                                     : tr("%1 · %2").arg(shown_version, id));
+    game_banner_version->setText(id.isEmpty() || version.isEmpty()
+                                     ? version + id
+                                     : tr("%1 · %2").arg(version, id));
     if (update_summary != nullptr) {
-        update_summary->setText(version.isEmpty() ? tr("Unknown") : tr("v%1").arg(version));
+        update_summary->setText(version.isEmpty() ? tr("Unknown") : version);
     }
 }
 
@@ -2013,8 +2026,9 @@ void ConfigurePerGame::LoadConfiguration() {
         title_id != 0 ? tr("Name shown in the library. Clear it to use the game's own name.")
                       : QString{});
 
+    ui->display_version->setText(loader ? QString::fromStdString(loader->ReadBootVersion(system))
+                                        : QString{});
     if (!is_nup_file && control.first != nullptr) {
-        ui->display_version->setText(QString::fromStdString(control.first->GetVersionString()));
         ui->display_name->setText(QString::fromStdString(control.first->GetApplicationName()));
         ui->display_developer->setText(QString::fromStdString(control.first->GetDeveloperName()));
     } else if (loader != nullptr) {
@@ -2029,13 +2043,6 @@ void ConfigurePerGame::LoadConfiguration() {
         std::string developer;
         if (loader->ReadDeveloper(developer) == Loader::ResultStatus::Success) {
             ui->display_developer->setText(QString::fromStdString(developer));
-        }
-        std::string version;
-        if (loader->ReadDisplayVersion(version) == Loader::ResultStatus::Success &&
-            !version.empty()) {
-            ui->display_version->setText(QString::fromStdString(version));
-        } else {
-            ui->display_version->setText(QStringLiteral("1.0.0"));
         }
     }
     original_title = ui->display_name->text().simplified().toStdString();
@@ -2144,6 +2151,7 @@ void ConfigurePerGame::OnRemoveCustomIcon() {
     }
     // Drops a picked image that is not saved yet, and the saved artwork when Game Settings closes.
     pending_custom_icon = {};
+    archive_icon.reset();
     remove_custom_icon = has_custom_icon;
     UpdateIconPreview(file_icon);
     UpdateRemoveIconButton();
