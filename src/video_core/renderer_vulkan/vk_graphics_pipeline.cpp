@@ -2162,7 +2162,7 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
     bool mesh_reads_target{};
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
-        texture_cache.UpdateRenderTargets(false);
+        texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);
         texture_cache.CheckFeedbackLoop(view_span, bound_view_serial);
