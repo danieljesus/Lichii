@@ -771,9 +771,9 @@ struct Values {
                                                   true};
 
     // The GPU render thread (video_core/gpu_split.cpp, the render follower): records Vulkan
-    // commands off the GPU back thread. Experimental, so off by default; EDEN_NX2_RENDER_FOLLOWER
-    // overrides it either way.
-    SwitchableSetting<bool> render_thread{linkage, false, "render_thread",
+    // commands off the GPU back thread on supported drivers. On by default;
+    // EDEN_NX2_RENDER_FOLLOWER overrides it either way.
+    SwitchableSetting<bool> render_thread{linkage, true, "render_thread",
                                           Category::RendererAdvanced};
 
 #ifdef __ANDROID__
@@ -1117,7 +1117,8 @@ struct Values {
     // Network
     Setting<std::string> network_interface{linkage, std::string(), "network_interface",
                                            Category::Network};
-    SwitchableSetting<bool> airplane_mode{linkage, true, "airplane_mode", Category::Network};
+    SwitchableSetting<bool> airplane_mode{
+        linkage, true, "airplane_mode", Category::Network, Specialization::Default, true, true};
     Setting<bool> lan_play{linkage, false, "lan_play", Category::Network};
     Setting<bool> nextendo_enabled{linkage, false, "nextendo_enabled", Category::Network};
     // Replaces the current user's nickname and icon with the Nextendo account's.
@@ -1250,6 +1251,9 @@ void ToggleSlowMode();
 CpuClock GuestCpuClock();
 bool SyncCoreSpeedEnabled();
 FramePacingMode HostFramePacingMode();
+// Frames per second the Vulkan presenter holds, 0 for none: frame_pacing_mode when it isn't Auto,
+// else fps_limit for a Switch 1 game (a Switch 2 game's present is held to it in nx2:vi2).
+u32 HostFrameRateCap(bool switch_2);
 
 std::string GetTimeZoneString(TimeZone time_zone);
 

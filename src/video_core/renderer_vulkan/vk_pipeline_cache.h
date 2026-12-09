@@ -213,6 +213,10 @@ struct ComputePipelineCacheEntry {
     u32 rebuilds{};
     /// Whether a dispatch looked it up yet (kept only with EDEN_NX2_STUTTER_TRACE)
     bool used{};
+    /// Last Nx2ComputeWrites generation/address published for this entry's native shader.
+    u64 write_schema_generation{};
+    u64 write_schema_addr{};
+    u64 write_schema_as{};
     /// A rebuild whose driver compile runs on a worker; this entry's pipeline is used until it is
     /// built (a compile waited on by the dispatch stalled every GPU channel for 2-3 s)
     std::unique_ptr<ComputePipelineCacheEntry> pending_rebuild;
@@ -246,7 +250,7 @@ public:
         return dynamic_features;
     }
 
-    void TickFrame();
+    void TickFrame(bool allow_evict = true);
 
     [[nodiscard]] ComputePipeline* CurrentComputePipeline(u64& native_key);
     /// EDEN_NX2_RENDER_UNLEND_DISPATCH, on the back: CurrentComputePipeline when it is a plain
@@ -369,9 +373,12 @@ private:
     /// Cancels the v2 prebuild and waits for its running stages
     void StopBackgroundJobs();
 
-    /// Returns true when the file was written and replaced the previous one.
+    /// Returns true when the file was written and replaced the previous one. `whole`, if given,
+    /// says whether what was written holds all of the cache: false after a build overtook the
+    /// read (VK_INCOMPLETE) and the smaller cache the driver returned was written instead.
     bool SerializeVulkanPipelineCache(const std::filesystem::path& filename,
-                                      const vk::PipelineCache& pipeline_cache, u32 cache_version);
+                                      const vk::PipelineCache& pipeline_cache, u32 cache_version,
+                                      bool* whole = nullptr);
 
     /// Sets vulkan_pipeline_cache_restored when the file's contents were read back.
     vk::PipelineCache LoadVulkanPipelineCache(const std::filesystem::path& filename,
