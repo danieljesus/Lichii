@@ -11,6 +11,7 @@ add_executable(tests
     lichii_cmd/key_script.cpp
     video_core/vulkan_overlay_filter.cpp
     video_core/vulkan_pipeline_cache_save_oom.cpp
+    video_core/dirty_layers.cpp
     video_core/vk_shader_pool_reuse.cpp
     video_core/buffer_cache_ports.cpp
     video_core/unswizzle_workers.cpp
@@ -99,6 +100,7 @@ add_executable(tests
     core/nso_loader.cpp
     core/nsp_loader.cpp
     core/memory_acquire.cpp
+    core/memory_read_traps.cpp
     core/kip_sections.cpp
     core/memory_span.cpp
     core/kip_blz.cpp
@@ -229,6 +231,7 @@ add_executable(tests
     common/range_set_subtract.cpp
     video_core/uniform_cache_history.cpp
     video_core/x8d24_conversion.cpp
+    video_core/vulkan_depth_stencil_download.cpp
     video_core/ampere_ported_half_compare.cpp
     video_core/ampere_geometry_capture.cpp
     video_core/ampere_geometry_exit.cpp
@@ -344,6 +347,7 @@ add_executable(tests
     core/nifm_request.cpp
     core/prepo_async_context.cpp
     core/acc_licence_kind_async.cpp
+    core/npns_listen_ipc.cpp
     core/cmif_out_buffer.cpp
     core/time_zone_fallback.cpp
     video_core/memory_tracker.cpp
@@ -441,6 +445,22 @@ if (TARGET dynarmic::dynarmic)
         core/jit_ordered_loads.cpp core/jit_round_int.cpp core/jit_vector_round_int16.cpp
         core/window_trace.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
+
+    # The shared code cache is x64 only.
+    if (ARCHITECTURE_x86_64)
+        target_sources(tests PRIVATE core/jit_shared_cache.cpp)
+        if (DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+            set_property(SOURCE core/jit_shared_cache.cpp APPEND PROPERTY
+                COMPILE_DEFINITIONS DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+        endif()
+
+        # The shared code cache test on its own for ThreadSanitizer: configure a separate build with
+        # -DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread (dynarmic must be
+        # instrumented too), then build and run jit_shared_cache_tests.
+        add_executable(jit_shared_cache_tests EXCLUDE_FROM_ALL core/jit_shared_cache.cpp)
+        target_link_libraries(jit_shared_cache_tests PRIVATE common dynarmic::dynarmic
+            Catch2::Catch2WithMain Threads::Threads)
+    endif()
 endif()
 
 target_compile_definitions(tests PRIVATE
