@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -23,6 +25,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include "common/hex_util.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
@@ -52,12 +55,15 @@
 #include "core/file_sys/submission_package.h"
 #include "core/file_sys/vfs/vfs_concat.h"
 #include "core/file_sys/vfs/vfs_offset.h"
+#include "core/file_sys/vfs/vfs_real.h"
 #include "core/file_sys/vfs/vfs_static.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/file_sys/xts_archive.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/loader/loader.h"
 #include "core/loader/nsp.h"
+#include "core/loader/xci.h"
+#include "frontend_common/content_manager.h"
 #include "tests/common/test_log.h"
 
 namespace {
@@ -758,6 +764,46 @@ TEST_CASE("Packed NSP update input uses the CNMT update type", "[core][file_sys]
     REQUIRE(loader.ReadUpdateRaw(packed) == Loader::ResultStatus::Success);
     REQUIRE(packed);
     CHECK(packed->ReadAllBytes() == update);
+}
+
+TEST_CASE("A secondary update program keeps its package's CNMT version", "[boot-version]") {
+    constexpr u64 Update = GetUpdateTitleID(0x0400ABCD00010000ULL);
+    CNMTHeader header{};
+    header.title_id = Update;
+    header.title_version = 0x90000;
+    header.type = TitleType::Update;
+    header.table_offset = sizeof(OptionalHeader);
+    header.number_content_entries = 2;
+    ContentRecord first{};
+    first.type = ContentRecordType::Program;
+    first.nca_id.fill(0x11);
+    ContentRecord second = first;
+    second.id_offset = 1;
+    second.nca_id.fill(0x22);
+    const CNMT cnmt{header, {}, {first, second}, {}};
+    const auto section = MakePfs0WithFiles({{"main", {0}}});
+    const auto nsp =
+        MakeFile(MakePfs0WithFiles({
+            {"update.cnmt.nca", MakeDiscoveryNca(Update, NcaHeader::ContentType::Meta,
+                                               MakePfs0WithFiles({{"title.cnmt", cnmt.Serialize()}}))},
+            {"11111111111111111111111111111111.nca",
+             MakeDiscoveryNca(Update, NcaHeader::ContentType::Program, section)},
+            {"22222222222222222222222222222222.nca",
+             MakeDiscoveryNca(Update + 1, NcaHeader::ContentType::Program, section)},
+        }));
+    ManualContentProvider provider;
+    REQUIRE(provider.AddEntriesFromContainer(nsp));
+    const auto versions = provider.ListUpdateVersions(Update + 1);
+    REQUIRE(versions.size() == 1);
+    CHECK(versions.front().version == 0x90000);
+}
+
+TEST_CASE("Boot version tolerates an XCI with no secure partition", "[boot-version]") {
+    Core::System system{Service::Account::ProfileStorage::Scratch};
+    const auto file = std::make_shared<VectorVfsFile>(std::vector<u8>(0x200), "broken.xci");
+    Loader::AppLoader_XCI loader{file, system.GetFileSystemController(), system.GetContentProvider(),
+                                 0, 0};
+    CHECK(loader.ReadBootVersion(system).empty());
 }
 
 TEST_CASE("NSP discovery skips unreadable NCA metadata", "[core][file_sys][nca_discovery]") {
@@ -1965,6 +2011,129 @@ TEST_CASE("Game list platform detection reuses the selected loader",
         check_probe(std::make_shared<VectorVfsFile>(card, "test.xci"), id);
         check_probe(std::make_shared<VectorVfsFile>(files[2 * i + 1].second, "test.nca"), id);
     }
+}
+
+// One title for a NAND install: a metadata NCA (named meta_digit x32) whose CNMT lists one NCA
+// (named content_digit x32).
+std::vector<std::pair<std::string, std::vector<u8>>> MakeInstallTitle(u64 id, TitleType type,
+                                                                      u32 version, char meta_digit,
+                                                                      char content_digit) {
+    CNMTHeader header{};
+    header.title_id = id;
+    header.title_version = version;
+    header.type = type;
+    header.table_offset = sizeof(OptionalHeader);
+    header.number_content_entries = 1;
+    ContentRecord record{};
+    record.nca_id = Common::HexStringToArray<16>(std::string(32, content_digit));
+    record.type = type == TitleType::AOC ? ContentRecordType::Data : ContentRecordType::Program;
+    const CNMT cnmt{header, {}, {record}, {}};
+    const auto content_type =
+        type == TitleType::AOC ? NcaHeader::ContentType::Data : NcaHeader::ContentType::Program;
+    return {{std::string(32, meta_digit) + ".cnmt.nca",
+             MakeDiscoveryNca(id, NcaHeader::ContentType::Meta,
+                              MakePfs0WithFiles({{"title.cnmt", cnmt.Serialize()}}))},
+            {std::string(32, content_digit) + ".nca",
+             MakeDiscoveryNca(id, content_type, MakePfs0WithFiles({{"main", {0}}}))}};
+}
+
+// A card image whose secure partition is the given PFS0.
+std::vector<u8> MakeCardWithSecure(const std::vector<u8>& package) {
+    auto card = MakeXci({"normal", "secure"});
+    constexpr size_t SecureEntry = 0x210 + 0x40;
+    Put(card, SecureEntry + 8, static_cast<u64>(package.size()));
+    card.resize(card.size() - 0xC);
+    card.insert(card.end(), package.begin(), package.end());
+    Put(card, 0x138, static_cast<u64>(card.size() - 0x200));
+    return card;
+}
+
+// A registered cache over a new directory, removed with it.
+struct InstallCache {
+    std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        fmt::format("lichii-nand-install-{}",
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+    RealVfsFilesystem vfs;
+    RegisteredCache cache{vfs.CreateDirectory(path.string(), OpenMode::ReadWrite)};
+    ~InstallCache() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+TEST_CASE("NAND install takes the update and DLC a container carries, not its base game",
+          "[core][file_sys][nand_install]") {
+    constexpr u64 Base = 0x0100ABCD00010000ULL;
+    constexpr u64 Update = Base | 0x800;
+    constexpr u64 Dlc = Base + 0x1001;
+    std::vector<std::pair<std::string, std::vector<u8>>> files;
+    for (auto&& title : {MakeInstallTitle(Base, TitleType::Application, 0, 'a', '1'),
+                         MakeInstallTitle(Update, TitleType::Update, 0x10000, 'b', '2'),
+                         MakeInstallTitle(Dlc, TitleType::AOC, 0, 'c', '3')}) {
+        files.insert(files.end(), title.begin(), title.end());
+    }
+    const auto package = MakePfs0WithFiles(files);
+    const auto card = MakeCardWithSecure(package);
+
+    std::string name;
+    std::vector<u8> bytes;
+    SECTION("NSP") {
+        name = "game.nsp";
+        bytes = package;
+    }
+    SECTION("XCI") {
+        name = "game.xci";
+        bytes = card;
+    }
+    SECTION("XCI-shaped XCZ") {
+        name = "game.xcz";
+        bytes = card;
+    }
+    SECTION("PFS0-shaped XCZ") {
+        name = "game.xcz";
+        bytes = package;
+    }
+    CAPTURE(name);
+
+    InstallCache nand;
+    const auto file = std::make_shared<VectorVfsFile>(std::move(bytes), name);
+    REQUIRE(ContentManager::InstallContainer(nand.cache, file, &VfsRawCopy) ==
+            ContentManager::InstallResult::Success);
+    CHECK(nand.cache.HasEntry(Update, ContentRecordType::Meta));
+    CHECK(nand.cache.HasEntry(Update, ContentRecordType::Program));
+    CHECK(nand.cache.HasEntry(Dlc, ContentRecordType::Meta));
+    CHECK(nand.cache.HasEntry(Dlc, ContentRecordType::Data));
+    CHECK_FALSE(nand.cache.HasEntry(Base, ContentRecordType::Meta));
+}
+
+TEST_CASE("NAND install reports a container whose later title fails after others installed",
+          "[core][file_sys][nand_install]") {
+    constexpr u64 Base = 0x0100ABCD00010000ULL;
+    constexpr u64 Update = Base | 0x800;
+    constexpr u64 Dlc = Base + 0x1001;
+    auto files = MakeInstallTitle(Update, TitleType::Update, 0x10000, 'b', '2');
+    // The DLC's CNMT lists a data NCA the container doesn't hold.
+    files.push_back(MakeInstallTitle(Dlc, TitleType::AOC, 0, 'c', '3').front());
+
+    InstallCache nand;
+    const auto file = std::make_shared<VectorVfsFile>(MakePfs0WithFiles(files), "game.nsp");
+    CHECK(ContentManager::InstallContainer(nand.cache, file, &VfsRawCopy) ==
+          ContentManager::InstallResult::PartialFailure);
+    CHECK(nand.cache.HasEntry(Update, ContentRecordType::Program));
+}
+
+TEST_CASE("NAND install of a card image with only its base game reports the base install",
+          "[core][file_sys][nand_install]") {
+    constexpr u64 Base = 0x0100ABCD00010000ULL;
+    InstallCache nand;
+    const auto file = std::make_shared<VectorVfsFile>(
+        MakeCardWithSecure(
+            MakePfs0WithFiles(MakeInstallTitle(Base, TitleType::Application, 0, 'a', '1'))),
+        "game.xci");
+    CHECK(ContentManager::InstallContainer(nand.cache, file, &VfsRawCopy) ==
+          ContentManager::InstallResult::BaseInstallAttempted);
+    CHECK_FALSE(nand.cache.HasEntry(Base, ContentRecordType::Meta));
 }
 
 } // namespace
