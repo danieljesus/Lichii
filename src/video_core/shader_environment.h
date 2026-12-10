@@ -61,6 +61,9 @@ public:
 
     [[nodiscard]] bool IsNativeProgram() const override;
 
+    /// False when a native program's lowering named the bound buffer's bank (InitializeNativeCode).
+    [[nodiscard]] std::optional<bool> TextureBoundBufferIsRegister() const override;
+
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 index, u32 offset) override;
 
     [[nodiscard]] bool IsCbufIndirectStorageBufferPointer(u32 index, u32 offset,
@@ -460,10 +463,42 @@ void CheckGraphicsRecord(std::span<const u64> unique_hashes, size_t num_envs);
 void CheckComputeRecord(const FileEnvironment& env, u32 shared_memory_size,
                         const std::array<u32, 3>& workgroup_size);
 
-/// Throws Shader::RuntimeError when a compute program's texture or image descriptor reads its
+/// The refusal CheckComputeHandleBanks throws, with the bank it refused. A bound texture's bank is
+/// the launch's bound-buffer register, which the pipeline caches' lookup keys leave out, so a
+/// cached refusal of that bank is translated again when a dispatch sets a usable one
+/// (RetryableComputeHandleBank, RetryComputeHandleBankRefusal).
+class ComputeHandleBankError final : public Shader::RuntimeError {
+public:
+    explicit ComputeHandleBankError(u32 bank_)
+        : Shader::RuntimeError("Compute program reads a handle from constant buffer {}", bank_),
+          bank{bank_} {}
+
+    u32 bank;
+};
+
+/// Throws ComputeHandleBankError when a compute program's texture or image descriptor reads its
 /// handle from a constant buffer past the eight compute has (KeplerCompute::NumConstBuffers): the
 /// pipeline reads the handle from that bank of the launch's eight at dispatch time.
 void CheckComputeHandleBanks(const Shader::Info& info);
+
+/// The bound-buffer register value a CheckComputeHandleBanks refusal of `refused_bank` was made
+/// with, when another value can change it: the bank is the environment's bound buffer and that
+/// came from the launch's register. None when it came from a native program's lowering (which
+/// names the bank in the instruction) or the bank is another descriptor's (a bindless handle's,
+/// or a secondary handle's), which no register value changes.
+[[nodiscard]] std::optional<u32> RetryableComputeHandleBank(const Shader::Environment& env,
+                                                            u32 refused_bank);
+
+/// How many times a dispatch translates a refused compute program again. A retry with a usable
+/// register either is accepted or is refused for a bank the register doesn't name, which stops the
+/// retries, so the limit is only a safeguard.
+inline constexpr u32 MaxComputeHandleBankRetries = 4;
+
+/// Whether a compute program refused while the bound-buffer register was `refused_bound_buffer`
+/// (RetryableComputeHandleBank) is translated again for a dispatch that sets `bound_buffer`: only
+/// for another register that names one of compute's banks.
+[[nodiscard]] bool RetryComputeHandleBankRefusal(u32 refused_bound_buffer, u32 bound_buffer,
+                                                 u32 retries);
 
 /// Rewrites a cache file without these records (complete records LoadPipelines read from it when
 /// it was `loaded_size` bytes long), keeping every other byte, records appended since included. The

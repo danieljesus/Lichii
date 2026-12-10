@@ -104,8 +104,12 @@ public:
         return std::nullopt;
     }
     void Dump(u64, u64) override {}
+    bool IsNativeProgram() const override {
+        return native;
+    }
 
     std::optional<u32> highest_bank_read;
+    bool native{};
 
 private:
     std::vector<u64> code;
@@ -179,4 +183,49 @@ TEST_CASE("A compute bindless handle from bank 9 is refused though the mask miss
     // The constant buffer mask check the pipeline caches make before this one does not see it.
     CHECK((translated.info.constant_buffer_mask >> 8) == 0);
     CHECK(Refused(translated.info));
+}
+
+TEST_CASE("A refusal of the bound-buffer register's bank is retried for a usable register",
+          "[video_core][compute_handle_banks]") {
+    // The pipeline caches key a compute program without the bound-buffer register and cache the
+    // refusal under that key. The refusal names its bank; this one is the register's.
+    const std::vector<u64> program{TexDepthCompareBound(0x40), StoreR2, Exit};
+    const Translated refused{Translate(program, 9)};
+    REQUIRE(refused.refusal.empty());
+    std::optional<u32> bank;
+    try {
+        VideoCommon::CheckComputeHandleBanks(refused.info);
+    } catch (const VideoCommon::ComputeHandleBankError& error) {
+        bank = error.bank;
+    }
+    REQUIRE(bank == 9U);
+    const HandWrittenEnvironment env{program, 9};
+    CHECK(VideoCommon::RetryableComputeHandleBank(env, *bank) == 9U);
+    // The same program through bank 7 is kept, so a dispatch with 7 translates it again.
+    CHECK(!Refused(Translate(program, 7).info));
+    CHECK(VideoCommon::RetryComputeHandleBankRefusal(9, 7, 0));
+    // The same register, or one past compute's eight banks, would be refused again: no retry.
+    CHECK(!VideoCommon::RetryComputeHandleBankRefusal(9, 9, 0));
+    CHECK(!VideoCommon::RetryComputeHandleBankRefusal(9, 8, 0));
+    // The limit is a safeguard: a retry for a usable register is accepted or stops itself.
+    using VideoCommon::MaxComputeHandleBankRetries;
+    CHECK(VideoCommon::RetryComputeHandleBankRefusal(9, 7, MaxComputeHandleBankRetries - 1));
+    CHECK(!VideoCommon::RetryComputeHandleBankRefusal(9, 7, MaxComputeHandleBankRetries));
+}
+
+TEST_CASE("A refusal no register value changes is not retried",
+          "[video_core][compute_handle_banks]") {
+    // A bindless handle from bank 9: the register (0) is not the refused bank.
+    const Translated bindless{Translate({MovCbuf(9, 0x40), TxqBindless, StoreR2, Exit}, 0)};
+    REQUIRE(bindless.refusal.empty());
+    REQUIRE(Refused(bindless.info));
+    const HandWrittenEnvironment bindless_env{{MovCbuf(9, 0x40), TxqBindless, StoreR2, Exit}, 0};
+    CHECK(!VideoCommon::RetryableComputeHandleBank(bindless_env, 9).has_value());
+
+    // A native program: its bound buffer may come from its lowering, not the register, and a
+    // recorded environment doesn't say which.
+    const std::vector<u64> program{TexDepthCompareBound(0x40), StoreR2, Exit};
+    HandWrittenEnvironment native_env{program, 9};
+    native_env.native = true;
+    CHECK(!VideoCommon::RetryableComputeHandleBank(native_env, 9).has_value());
 }

@@ -1365,6 +1365,18 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
                 entry->rebuilds = MaxComputeRebuilds;
             }
         }
+    } else if (!entry->pipeline && entry->refused_bound_buffer &&
+               VideoCommon::RetryComputeHandleBankRefusal(*entry->refused_bound_buffer,
+                                                          kepler_compute->regs.tex_cb_index,
+                                                          entry->handle_bank_retries)) {
+        // Refused for the bank the bound-buffer register named, which the lookup key leaves out:
+        // the guest set a usable one, so translate again for it. The retry has its own count,
+        // apart from the rebuilds PublishComputeRebuild counts.
+        const u32 rebuilds = entry->rebuilds;
+        const u32 retries = entry->handle_bank_retries + 1;
+        replace(CreateComputePipeline(key, shader));
+        entry->rebuilds = rebuilds;
+        entry->handle_bank_retries = retries;
     } else if (!entry->null_pointer_slots.empty() && entry->rebuilds < MaxComputeRebuilds &&
                StaleNullPointerSlot(*entry)) {
         // The translation dropped accesses through a pointer that was null back then. Which slots
@@ -4137,6 +4149,12 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
              "layout; the program is translated when the game dispatches it",
              lookup.key.unique_hash, lookup.key.Hash());
     return {.failure = exception.what()};
+} catch (const VideoCommon::ComputeHandleBankError& exception) {
+    LOG_ERROR(Render_Vulkan,
+              "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",
+              lookup.key.unique_hash, lookup.key.Hash(), exception.what());
+    return {.failure = exception.what(),
+            .refused_bound_buffer = VideoCommon::RetryableComputeHandleBank(env, exception.bank)};
 } catch (const Shader::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",
               lookup.key.unique_hash, lookup.key.Hash(), exception.what());

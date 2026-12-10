@@ -203,6 +203,12 @@ using VideoCommon::ShaderPools;
 struct ComputePipelineCacheEntry {
     std::unique_ptr<ComputePipeline> pipeline;
     std::string failure;
+    /// The bound-buffer register a CheckComputeHandleBanks refusal of that register's bank was
+    /// translated with (RetryableComputeHandleBank): the lookup key leaves it out, so a dispatch
+    /// that sets a usable one translates again
+    std::optional<u32> refused_bound_buffer;
+    /// Those translations so far, apart from the rebuilds (MaxComputeRebuilds)
+    u32 handle_bank_retries{};
     /// Constant buffer slots that were null pointers at translation (see NullStoragePointerSlots)
     std::vector<std::pair<u32, u32>> null_pointer_slots;
     /// Constant buffer slots bound as storage buffer pointers (see MappedStoragePointerKeys)

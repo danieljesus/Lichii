@@ -255,6 +255,10 @@ u32 GenericEnvironment::TranslateProgramAddress(u32 address) const {
     return address;
 }
 
+std::optional<bool> GenericEnvironment::TextureBoundBufferIsRegister() const {
+    return !lowered_native || lowered_native->texture_bound == ~0U;
+}
+
 bool GenericEnvironment::IsNativeProgram() const {
     return native_source_size != 0 || Shader::Ampere::HasNativeAddressMap(code);
 }
@@ -1884,6 +1888,22 @@ void CheckGraphicsRecord(std::span<const u64> unique_hashes, size_t num_envs) {
     }
 }
 
+std::optional<u32> RetryableComputeHandleBank(const Shader::Environment& env, u32 refused_bank) {
+    // A native program's lowering replaces the register when the instruction names the bank, and a
+    // recorded native environment doesn't say where its bound buffer came from.
+    if (refused_bank != env.TextureBoundBuffer() ||
+        !env.TextureBoundBufferIsRegister().value_or(false)) {
+        return std::nullopt;
+    }
+    return refused_bank;
+}
+
+bool RetryComputeHandleBankRefusal(u32 refused_bound_buffer, u32 bound_buffer, u32 retries) {
+    return bound_buffer != refused_bound_buffer &&
+           bound_buffer < Tegra::Engines::KeplerCompute::NumConstBuffers &&
+           retries < MaxComputeHandleBankRetries;
+}
+
 void CheckComputeHandleBanks(const Shader::Info& info) {
     constexpr u32 banks{static_cast<u32>(Tegra::Engines::KeplerCompute::NumConstBuffers)};
     const auto check{[](const auto& descriptors) {
@@ -1899,8 +1919,7 @@ void CheckComputeHandleBanks(const Shader::Info& info) {
                 }
             }
             if (bank >= banks) {
-                throw Shader::RuntimeError("Compute program reads a handle from constant buffer {}",
-                                           bank);
+                throw ComputeHandleBankError(bank);
             }
         }
     }};
