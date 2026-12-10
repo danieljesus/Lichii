@@ -1458,9 +1458,16 @@ TEST_CASE("The Xenoblade GOB selector covers XC2, DE, X and XC3",
     CHECK(VideoCommon::UsesXenobladeLutLayout(0x0400FF500E34A001ULL));
     CHECK(VideoCommon::UsesXenobladeLutLayout(0x0400453019AA8001ULL));
     CHECK(VideoCommon::UsesXenobladeLutLayout(0x0100453019AA8000ULL));
-    CHECK(VideoCommon::UsesXenobladeLutLayout(0x0400F2C0115B6001ULL));
     CHECK(VideoCommon::UsesXenobladeLutLayout(0x040074F013262001ULL));
+    CHECK_FALSE(VideoCommon::UsesXenobladeLutLayout(0x0400F2C0115B6001ULL));
+    CHECK_FALSE(VideoCommon::UsesXenobladeLutLayout(0x04007EF00011E001ULL));
     CHECK_FALSE(VideoCommon::UsesXenobladeLutLayout(0x0400C3F00006E000ULL));
+    CHECK(VideoCommon::IsZeldaSwitch2Title(0x0400F2C0115B6001ULL));
+    CHECK(VideoCommon::IsZeldaSwitch2Title(0x04007EF00011E001ULL));
+    CHECK_FALSE(VideoCommon::IsZeldaSwitch2Title(0x0100F2C0115B6000ULL));
+    CHECK_FALSE(VideoCommon::IsZeldaSwitch2Title(0x01007EF00011E000ULL));
+    CHECK(VideoCommon::UsesHintedMaxwellGob(0x0400F2C0115B6001ULL));
+    CHECK(VideoCommon::UsesHintedMaxwellGob(0x04007EF00011E001ULL));
 }
 
 TEST_CASE("The collector writes its victims back after one GPU wait",
@@ -1634,6 +1641,138 @@ TEST_CASE("A hinted Xenoblade R8 cube array prefers the authoritative GPU image"
         REQUIRE(id);
         CHECK(Access::Info(*f.cache, id).maxwell_gob_layout);
         CHECK_FALSE(Access::Info(*f.cache, id).native_tiling);
+    }
+}
+
+TEST_CASE("A hinted Xenoblade colour cube array prefers the authoritative GPU image",
+          "[video_core][texture_cache][gob_layout]") {
+    using namespace Tegra::Texture;
+    Fixture f;
+    const u64 program_id = Settings::GetCurrentProgramID();
+    SCOPE_EXIT { Settings::SetCurrentProgramID(program_id); };
+    Settings::SetCurrentProgramID(0x0400E95004038001ULL);
+
+    TICEntry tic{};
+    tic.address_low = 0x100000;
+    tic.format.Assign(TextureFormat::A8B8G8R8);
+    tic.r_type.Assign(ComponentType::UNORM);
+    tic.g_type.Assign(ComponentType::UNORM);
+    tic.b_type.Assign(ComponentType::UNORM);
+    tic.a_type.Assign(ComponentType::UNORM);
+    tic.texture_type.Assign(TextureType::TextureCubeArray);
+    tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+    tic.width_minus_one.Assign(63);
+    tic.height_minus_1.Assign(63);
+
+    SECTION("A GPU-written native array is reused without readback") {
+        VideoCommon::ImageInfo native{tic};
+        native.native_tiling = true;
+        const auto id = Access::Insert(*f.cache, native, tic.Address(), 0x10000);
+        Access::WriteGpu(*f.cache, id, {});
+
+        tic.load_store_hint.Assign(1);
+        CHECK(Access::ImageForView(*f.cache, tic) == id);
+        CHECK(f.runtime.downloads == 0);
+    }
+
+    SECTION("Guest bytes are uploaded in Maxwell order") {
+        f.runtime.allow_cpu_uploads = true;
+        tic.load_store_hint.Assign(1);
+        const auto id = Access::ImageForView(*f.cache, tic);
+        REQUIRE(id);
+        CHECK(Access::Info(*f.cache, id).maxwell_gob_layout);
+        CHECK_FALSE(Access::Info(*f.cache, id).native_tiling);
+    }
+}
+
+TEST_CASE("Zelda NS2E retires native layout override after guest CPU writes",
+          "[video_core][texture_cache][gob_layout]") {
+    using namespace Tegra::Texture;
+    Fixture f;
+    const u64 program_id = Settings::GetCurrentProgramID();
+    SCOPE_EXIT { Settings::SetCurrentProgramID(program_id); };
+    Settings::SetCurrentProgramID(VideoCommon::TotkNs2eProgramId);
+
+    TICEntry tic{};
+    tic.address_low = 0x100000;
+    tic.format.Assign(TextureFormat::A8B8G8R8);
+    tic.r_type.Assign(ComponentType::UNORM);
+    tic.g_type.Assign(ComponentType::UNORM);
+    tic.b_type.Assign(ComponentType::UNORM);
+    tic.a_type.Assign(ComponentType::UNORM);
+    tic.texture_type.Assign(TextureType::Texture2D);
+    tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+    tic.width_minus_one.Assign(63);
+    tic.height_minus_1.Assign(63);
+
+    VideoCommon::ImageInfo native{tic};
+    native.native_tiling = true;
+    const size_t guest_size = VideoCommon::CalculateGuestSizeInBytes(native);
+    const DAddr cpu_addr = *f.memory->GpuToCpuAddress(tic.Address());
+    const auto id = Access::Insert(*f.cache, native, tic.Address(), cpu_addr);
+    Access::WriteGpu(*f.cache, id, {});
+
+    tic.load_store_hint.Assign(1);
+    REQUIRE_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+    REQUIRE(Access::ImageForView(*f.cache, tic) == id);
+
+    SECTION("Guest replacement clears native override while old image is still cached") {
+        f.runtime.allow_cpu_uploads = true;
+        f.cache->WriteMemory(cpu_addr, guest_size);
+
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        const auto hinted_id = Access::ImageForView(*f.cache, tic);
+        REQUIRE(hinted_id);
+        CHECK(hinted_id != id);
+        CHECK(Access::Info(*f.cache, hinted_id).maxwell_gob_layout);
+        CHECK_FALSE(Access::Info(*f.cache, hinted_id).native_tiling);
+    }
+
+    SECTION("Guest replacement clears native override for views, DMA, and deletion") {
+        f.runtime.allow_cpu_uploads = true;
+        f.cache->WriteMemory(cpu_addr, guest_size);
+
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        Access::Delete(*f.cache, id);
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        const auto hinted_id = Access::ImageForView(*f.cache, tic);
+        REQUIRE(hinted_id);
+        CHECK(Access::Info(*f.cache, hinted_id).maxwell_gob_layout);
+        CHECK_FALSE(Access::Info(*f.cache, hinted_id).native_tiling);
+    }
+
+    SECTION("Flushed GPU-written target keeps native order across deletion until overwritten") {
+        f.runtime.allow_cpu_uploads = true;
+        Access::Image(*f.cache, id).flags &= ~VideoCommon::ImageFlagBits::GpuModified;
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        Access::Delete(*f.cache, id);
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        const auto native_again = Access::ImageForView(*f.cache, tic);
+        REQUIRE(native_again);
+        CHECK_FALSE(Access::Info(*f.cache, native_again).maxwell_gob_layout);
+        CHECK(Access::Info(*f.cache, native_again).native_tiling);
+
+        f.cache->WriteMemory(cpu_addr, guest_size);
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+
+        // Software DMA writing native bytes restores native provenance after WriteMemory.
+        f.cache->MarkNativeOrderAt(tic.Address(), guest_size);
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+    }
+
+    SECTION("Partial CPU write to a sparse-tiles target keeps native order until fully replaced") {
+        Access::Image(*f.cache, id).flags |= VideoCommon::ImageFlagBits::SparseTiles;
+        f.cache->WriteMemory(cpu_addr, 64);
+
+        CHECK_FALSE(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        CHECK(Access::Image(*f.cache, id).gpu_written);
+
+        f.cache->WriteMemory(cpu_addr, guest_size);
+        CHECK(f.cache->UsesMaxwellGobLayoutAt(tic.Address(), guest_size));
+        CHECK_FALSE(Access::Image(*f.cache, id).gpu_written);
     }
 }
 

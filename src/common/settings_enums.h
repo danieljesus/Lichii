@@ -176,6 +176,7 @@ ENUM(SpeedMode, Standard, Turbo, Slow);
 // The values are stored in configs: a new type goes at the end. OpticalFlowClassic (4) is the
 // optical flow estimator from before the coarse-to-fine one.
 ENUM(FrameGenType, Lsfg, OpticalFlow, NvidiaDlssG, FlyHigh, OpticalFlowClassic);
+ENUM(UpdateChannel, Unset, Stable, Nightly);
 
 template <typename Type>
 inline std::string_view CanonicalizeEnum(Type id) {

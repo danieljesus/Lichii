@@ -161,6 +161,11 @@ add_executable(tests
     video_core/blit_dither.cpp
     video_core/maxwell_numeric.cpp
     video_core/maxwell_r2p.cpp
+    video_core/maxwell_atom_inc.cpp
+    video_core/maxwell_bitfield.cpp
+    video_core/lower_fp64_to_fp32.cpp
+    video_core/lower_fp16_to_fp32.cpp
+    video_core/maxwell_half_fmz.cpp
     video_core/constant_fold_immediates.cpp
     video_core/maxwell_permute_lod.cpp
     video_core/submission_policy.cpp
@@ -213,6 +218,7 @@ add_executable(tests
     video_core/split_fence_wait.cpp
     video_core/nx2_written_pages.cpp
     video_core/command_snapshot_suspensions.cpp
+    video_core/render_follower_sessions.cpp
     video_core/safe_command_reads.cpp
     video_core/pending_maps.cpp
     video_core/maxwell_fast_method.cpp
@@ -253,6 +259,8 @@ add_executable(tests
     video_core/vulkan_instance_extensions.cpp
     video_core/vk_staging_buffer_entries.cpp
     video_core/vk_staging_buffer_pool.cpp
+    video_core/vk_typeless_storage_view.cpp
+    video_core/vk_framebuffer_clear.cpp
     video_core/pipeline_layout_cache.cpp
     video_core/shader_precache.cpp
     video_core/shader_object_pool.cpp
@@ -274,6 +282,8 @@ add_executable(tests
     video_core/spirv_nan_safe_min_max.cpp
     video_core/spirv_scalar_constants.cpp
     video_core/spirv_emit_twice.cpp
+    video_core/spirv_image_query_levels.cpp
+    video_core/spirv_shared_memory_interface.cpp
     video_core/ssa_fixed_variables.cpp
     video_core/virtual_range_cache.cpp
     video_core/ocarina_upscale.cpp
@@ -357,6 +367,7 @@ add_executable(tests
     video_core/nx2_perf_draw_binds.cpp
     video_core/nx2_perf_texture_writes.cpp
     video_core/h264_packet.cpp
+    video_core/h264_bit_writer.cpp
     video_core/vp9_range_encoder.cpp
     video_core/nx2_gpu_mapping.cpp
     video_core/vertex_repack.cpp

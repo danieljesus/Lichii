@@ -68,6 +68,9 @@ jobs:
       - name: Test release retests against a local API fixture
         run: python3 -B tools/ci/test_release_retest.py
 
+      - name: Test the nightly check and publish scripts against a fake gh
+        run: python3 -B tools/ci/test_nightly.py
+
       - name: Install Linux dependencies
         run: |
           sudo apt-get update

@@ -61,6 +61,7 @@
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/nextendo.h"
+#include "common/nextendo_game_catalog.h"
 #include "common/settings_enums.h"
 #include "common/settings_input.h"
 #include "common/string_util.h"
@@ -1110,7 +1111,12 @@ void ConfigurePerGame::BuildSettings() {
               QStringLiteral("nextendo_sync_core_note")},
              tr("System")},
         });
-    if (Common::Nextendo::OnlinePlayActive()) {
+    // As at boot: without a catalogue a Switch 1 title stays locked until the download decides.
+    const auto nextendo_catalog = Common::Nextendo::LoadCachedGameCatalog();
+    if (Common::Nextendo::OnlinePlayActive() &&
+        ((!nextendo_catalog && (title_id >> 56) != 0x04) ||
+         Common::Nextendo::IsTitleSupported(
+             nextendo_catalog.value_or(Common::Nextendo::GameCatalog{}), title_id))) {
         const auto note = ConfigureNetwork::ClockOverrideNote();
         settings_page->AddAdvancedNote(system_category, QStringLiteral("nextendo_cpu_clock_note"),
                                        note);
