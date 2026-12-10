@@ -577,10 +577,13 @@ bool TextureMemoVerify() {
 
 // EDEN_NX2_DELTA_DESCRIPTORS_VERIFY=1: delta draws resolve their image descriptors as before and
 // compare them with the kept ones.
-const bool delta_descriptors_verify = [] {
-    const char* const value = std::getenv("EDEN_NX2_DELTA_DESCRIPTORS_VERIFY");
-    return value != nullptr && value[0] == '1';
-}();
+bool DeltaDescriptorsVerify() {
+    static const bool verify = [] {
+        const char* const value = std::getenv("EDEN_NX2_DELTA_DESCRIPTORS_VERIFY");
+        return value != nullptr && value[0] == '1';
+    }();
+    return verify;
+}
 
 // Delta draws on the drawing thread, logged every 10 s with EDEN_NX2_GPU_PROFILE or the verify
 // env.
@@ -595,7 +598,7 @@ struct DeltaDescriptorStats {
 void ReportDeltaDescriptors() {
     DeltaDescriptorStats& stats = delta_descriptor_stats;
     if (((stats.replayed + stats.pushed) & 1023) != 0 ||
-        (!VideoCommon::Nx2Profile::Enabled() && !delta_descriptors_verify)) {
+        (!VideoCommon::Nx2Profile::Enabled() && !DeltaDescriptorsVerify())) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
@@ -3136,7 +3139,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBin
     const bool kept_usable = kept_images_valid && kept_scale_epoch == texture_cache.ScaleEpoch() &&
                              texture_cache.GetRuntime().OcarinaFsrLodBias() == 0.0f;
     current_separate_set = delta_separate_set.lock();
-    const bool replay_images = kept_usable && !delta_descriptors_verify &&
+    const bool replay_images = kept_usable && !DeltaDescriptorsVerify() &&
                                (!separate_set_layout || current_separate_set);
     SeparateArrayRefs delta_separate_refs{.arrays = {}, .draw = NextSeparateDraw()};
     struct Kept {
@@ -3147,7 +3150,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBin
     };
     std::optional<Kept> verify_kept;
     if (!replay_images) {
-        if (kept_usable && delta_descriptors_verify) {
+        if (kept_usable && DeltaDescriptorsVerify()) {
             verify_kept.emplace(std::move(kept_image_entries), kept_image_ranges, kept_rescaling,
                                 current_separate_set);
         }

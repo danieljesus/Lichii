@@ -902,6 +902,36 @@ void ConfigureDialog::SetupGraphics(int graphics) {
     const QString main = tr("Graphics");
     const QString advanced = tr("Advanced");
     const QString extras = tr("Extras");
+    QStringList removed_settings{
+        QStringLiteral("game_dlss_network"),
+        QStringLiteral("nvidia_dlss"),
+        QStringLiteral("amd_fsr4"),
+        QStringLiteral("anti_aliasing"),
+        QStringLiteral("ocarina_fsr"),
+        QStringLiteral("oot_anti_aliasing"),
+        QStringLiteral("mkw_30fps"),
+        QStringLiteral("mkw_60fps"),
+        QStringLiteral("mkw_60fps_fallback"),
+        QStringLiteral("mkw_dynamic_fps"),
+        QStringLiteral("hyrule_dynamic_fps"),
+        QStringLiteral("hyrule_30fps"),
+        QStringLiteral("frame_gen_dump_flow"),
+        QStringLiteral("use_asynchronous_gpu_emulation"),
+        QStringLiteral("bg_button"),
+        QStringLiteral("use_disk_shader_cache"),
+        QStringLiteral("use_vulkan_driver_pipeline_cache"),
+        QStringLiteral("barrier_feedback_loops"),
+        QStringLiteral("vertex_input_dynamic_state"),
+        QStringLiteral("async_presentation"),
+        QStringLiteral("native_compute_write_mark"),
+        QStringLiteral("skip_unbuilt_mesh_draws"),
+        QStringLiteral("gpu_unswizzle_texture_size"),
+        QStringLiteral("gpu_unswizzle_stream_size"),
+        QStringLiteral("gpu_unswizzle_chunk_size"),
+        QStringLiteral("frame_pacing_mode")};
+#ifndef _WIN32
+    removed_settings.append(QStringLiteral("frame_gen_flyhigh_gpu_priority"));
+#endif
     settings_page->SetAdvancedSections(
         graphics,
         {
@@ -958,7 +988,11 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                  QStringLiteral(">frame_gen_flow_scale"),
                  QStringLiteral("frame_gen_queue_target|%1").arg(tr("Queue target")),
                  QStringLiteral("frame_gen_flyhigh_protect_hud|%1|%2")
-                     .arg(tr("Keep the HUD still"), tr("FlyHigh only"))},
+                     .arg(tr("Keep the HUD still"), tr("FlyHigh only")),
+                 QStringLiteral("frame_gen_flyhigh_precise_motion|%1|%2")
+                     .arg(tr("Precise motion"), tr("FlyHigh only. More GPU time per pair")),
+                 QStringLiteral("frame_gen_flyhigh_gpu_priority|%1|%2")
+                     .arg(tr("GPU priority"), tr("FlyHigh only. Windows only"))},
                 main},
             AdvancedSection{
                 tr("HDR"),
@@ -1056,32 +1090,7 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                  QStringLiteral("sample_shading_fraction|%1").arg(tr("Sample shading"))},
                 extras},
         },
-        {QStringLiteral("game_dlss_network"),
-         QStringLiteral("nvidia_dlss"),
-         QStringLiteral("amd_fsr4"),
-         QStringLiteral("anti_aliasing"),
-         QStringLiteral("ocarina_fsr"),
-         QStringLiteral("oot_anti_aliasing"),
-         QStringLiteral("mkw_30fps"),
-         QStringLiteral("mkw_60fps"),
-         QStringLiteral("mkw_60fps_fallback"),
-         QStringLiteral("mkw_dynamic_fps"),
-         QStringLiteral("hyrule_dynamic_fps"),
-         QStringLiteral("hyrule_30fps"),
-         QStringLiteral("frame_gen_dump_flow"),
-         QStringLiteral("use_asynchronous_gpu_emulation"),
-         QStringLiteral("bg_button"),
-         QStringLiteral("use_disk_shader_cache"),
-         QStringLiteral("use_vulkan_driver_pipeline_cache"),
-         QStringLiteral("barrier_feedback_loops"),
-         QStringLiteral("vertex_input_dynamic_state"),
-         QStringLiteral("async_presentation"),
-         QStringLiteral("native_compute_write_mark"),
-         QStringLiteral("skip_unbuilt_mesh_draws"),
-         QStringLiteral("gpu_unswizzle_texture_size"),
-         QStringLiteral("gpu_unswizzle_stream_size"),
-         QStringLiteral("gpu_unswizzle_chunk_size"),
-         QStringLiteral("frame_pacing_mode")});
+        removed_settings);
     settings_page->SetBuilder(graphics, [this, graphics] { BuildGraphics(graphics); });
     settings_page->AddPage(graphics, graphics_tab.get(), main);
     settings_page->AddPage(graphics, [this] { return graphics_advanced_tab.get(); }, advanced);
@@ -1776,6 +1785,7 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
     };
 #ifndef ENABLE_UPDATE_CHECKER
     removed.append(QStringLiteral("check_for_updates"));
+    removed.append(QStringLiteral("update_channel"));
 #endif
 #ifdef __APPLE__
     removed.append(QStringLiteral("system_title_bar"));
@@ -1804,8 +1814,6 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
                  QStringLiteral("hideInactiveMouse|%1|%2")
                      .arg(tr("Hide the mouse when idle"),
                           tr("Over the game window, after a few seconds")),
-                 QStringLiteral("check_for_updates|%1")
-                     .arg(tr("Check for updates when Lichii starts")),
                  QStringLiteral("system_title_bar|%1|%2")
                      .arg(tr("Use system title bar"),
                           tr("Your desktop draws the title bar. Restart Lichii to apply.")),
@@ -1813,6 +1821,18 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
                  QStringLiteral("gui_force_x11|%1|%2")
                      .arg(tr("Force X11"), tr("Linux, when Wayland misbehaves"))},
                 general_tab_name},
+#ifdef ENABLE_UPDATE_CHECKER
+            AdvancedSection{
+                tr("Updates"),
+                {},
+                0,
+                {QStringLiteral("check_for_updates|%1")
+                     .arg(tr("Check for updates when Lichii starts")),
+                 QStringLiteral("update_channel|%1|%2")
+                     .arg(tr("Update channel"),
+                          tr("Nightly: the newest nx2 build, checked every 4 hours. Untested."))},
+                general_tab_name},
+#endif
             AdvancedSection{tr("Game folders"),
                             tr("Lichii scans these for games"),
                             0,
@@ -1871,23 +1891,23 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
                                  .arg(tr("Ask where to save"), tr("Windows")),
                              QStringLiteral("screenshot_height|%1").arg(tr("Height"))},
                             ui_tab_name},
-            AdvancedSection{tr("Game list"),
-                            {},
-                            1,
-                            {QStringLiteral("row_1_text_combobox|%1").arg(tr("First line")),
-                             QStringLiteral("row_2_text_combobox|%1").arg(tr("Second line")),
-                             QStringLiteral("show_add_ons|%1").arg(tr("Add-ons column")),
-                             QStringLiteral("show_size|%1").arg(tr("Size column")),
-                             QStringLiteral("show_types|%1").arg(tr("Format column")),
-                             QStringLiteral("show_play_time|%1").arg(tr("Play time column")),
-                             QStringLiteral("steamgriddb_auto_art|%1|%2")
-                                 .arg(tr("Download artwork automatically"),
-                                      tr("Banners and missing icons from SteamGridDB")),
-                             QStringLiteral("steamgriddb_api_key|%1|%2")
-                                 .arg(tr("SteamGridDB API key"),
-                                      tr("Optional: not needed for artwork")),
-                             QStringLiteral("iidb_api_key")},
-                            ui_tab_name},
+            AdvancedSection{
+                tr("Game list"),
+                {},
+                1,
+                {QStringLiteral("row_1_text_combobox|%1").arg(tr("First line")),
+                 QStringLiteral("row_2_text_combobox|%1").arg(tr("Second line")),
+                 QStringLiteral("show_add_ons|%1").arg(tr("Add-ons column")),
+                 QStringLiteral("show_size|%1").arg(tr("Size column")),
+                 QStringLiteral("show_types|%1").arg(tr("Format column")),
+                 QStringLiteral("show_play_time|%1").arg(tr("Play time column")),
+                 QStringLiteral("steamgriddb_auto_art|%1|%2")
+                     .arg(tr("Download artwork automatically"),
+                          tr("Banners and missing icons from SteamGridDB")),
+                 QStringLiteral("steamgriddb_api_key|%1|%2")
+                     .arg(tr("SteamGridDB API key"), tr("Optional: not needed for artwork")),
+                 QStringLiteral("iidb_api_key")},
+                ui_tab_name},
 
             AdvancedSection{
                 tr("Lichii Web Service"),

@@ -2428,3 +2428,93 @@ TEST_CASE("NUP mounts sibling program/1/romfs when exefs_dir already points to p
     REQUIRE(tree->GetFile("dummy.bin") != nullptr);
     CHECK(Read(tree->GetFile("dummy.bin")) == "dummy");
 }
+
+TEST_CASE("Multi-program Switch 2 Edition NUP mounts distinct RomFS per program index",
+          "[nup][boot-inputs]") {
+    constexpr u64 Switch1Id = 0x010019A01E2F2000ULL;
+    constexpr u64 Program0Id = 0x040019A01E2F2000ULL;
+    constexpr u64 EditionId = 0x040019A01E2F2001ULL;
+
+    bool edition_first = true;
+    u64 program0_pkg_id = Program0Id;
+    SECTION("Switch 2 Edition base package first (0400...001, 0400...000)") {}
+    SECTION("Program 0 base package first (0400...000, 0400...001)") {
+        edition_first = false;
+    }
+    SECTION("Program 0 base package with Switch 1 ID first (0100...000, 0400...001)") {
+        edition_first = false;
+        program0_pkg_id = Switch1Id;
+    }
+
+    TempDir t;
+    const auto root = t.path / "MP4";
+    const auto write_exefs = [&](const fs::path& dir, u64 id, bool switch2, char build) {
+        std::string main(0x100, '\0');
+        main.replace(0, 4, "NSO0");
+        main[0x40] = build;
+        Put(dir / "main", main);
+        Put(dir / "main.npdm", BootNpdm(id, switch2));
+    };
+    write_exefs(root / "base/exefs", Switch1Id, false, '0');
+    Put(root / "base/romfs/StartupUI.pak", "base-rom");
+    write_exefs(root / "updates/65536/exefs", EditionId, true, '1');
+    Put(root / "updates/65536/romfs/Ounce.ndsr", "s2e-rom");
+
+    const auto archive = t.path / "MP4.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    // Convert the packed Base+Update pair into two Base packages (matching multi-program Switch 2
+    // Edition NUPs) in the requested package order.
+    const auto patched = PatchArchive(ReadAll(archive), [&](std::string& bytes, u64 toc) {
+        const auto pkg0 = toc + 0x30;
+        const auto pkg1 = pkg0 + 0x40;
+        SetLe(bytes, pkg0 + 0x00, program0_pkg_id, 8);
+        SetLe(bytes, pkg0 + 0x14, 0, 4);
+        bytes[pkg0 + 0x18] = 0; // PackageKind::Base
+        SetLe(bytes, pkg1 + 0x00, EditionId, 8);
+        SetLe(bytes, pkg1 + 0x14, 0, 4);
+        bytes[pkg1 + 0x18] = 0; // PackageKind::Base
+        if (edition_first) {
+            std::string first = bytes.substr(pkg0, 0x40);
+            std::string second = bytes.substr(pkg1, 0x40);
+            bytes.replace(pkg0, 0x40, second);
+            bytes.replace(pkg1, 0x40, first);
+        }
+    });
+
+    CHECK(Core::FindSwitch2Program(patched, 0, 0) == EditionId);
+
+    Loader::AppLoader_NUP loader{patched};
+    u64 program_id{};
+    REQUIRE(loader.ReadProgramId(program_id) == Loader::ResultStatus::Success);
+    CHECK(program_id == EditionId);
+
+    Core::System system{Service::Account::ProfileStorage::Scratch};
+    system.SetFilesystem(std::make_shared<FileSys::RealVfsFilesystem>());
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
+    std::array<u8, 0x20> build_id{};
+    REQUIRE(loader.ReadMainBuildId(system, build_id) == Loader::ResultStatus::Success);
+    CHECK(build_id.front() == '1');
+
+    FileSys::RomFSFactory factory{loader, system.GetContentProvider(),
+                                  system.GetFileSystemController()};
+    constexpr auto type = FileSys::ContentRecordType::Program;
+
+    const auto rom0 = factory.OpenPatchedRomFSWithProgramIndex(EditionId, 0, type);
+    REQUIRE(rom0 != nullptr);
+    const auto tree0 = FileSys::ExtractRomFS(rom0);
+    REQUIRE(tree0 != nullptr);
+    REQUIRE(tree0->GetFile("StartupUI.pak") != nullptr);
+    CHECK(Read(tree0->GetFile("StartupUI.pak")) == "base-rom");
+    CHECK(tree0->GetFile("Ounce.ndsr") == nullptr);
+
+    const auto rom1 = factory.OpenPatchedRomFSWithProgramIndex(EditionId, 1, type);
+    REQUIRE(rom1 != nullptr);
+    const auto tree1 = FileSys::ExtractRomFS(rom1);
+    REQUIRE(tree1 != nullptr);
+    REQUIRE(tree1->GetFile("Ounce.ndsr") != nullptr);
+    CHECK(Read(tree1->GetFile("Ounce.ndsr")) == "s2e-rom");
+    CHECK(tree1->GetFile("StartupUI.pak") == nullptr);
+
+    CHECK_FALSE(factory.OpenPatchedRomFSWithProgramIndex(EditionId, 2, type));
+}

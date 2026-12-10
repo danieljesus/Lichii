@@ -1,5 +1,8 @@
 name: release-binaries
 
+# nightly.yml finds nightly runs of nx2's head by this name; test runs that don't publish differ.
+run-name: ${{ inputs.nightly && format('release-binaries nightly{0} {1}', !inputs.publish_release && ' test' || '', github.sha) || '' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +20,10 @@ on:
         default: false
       pgo_train:
         description: Build only the PGO entries, instrumented for training a profile (test builds only, see docs/CI.md)
+        type: boolean
+        default: false
+      nightly:
+        description: Build for the nightly channel; with publish_release, replace the rolling nightly pre-release (nx2 only)
         type: boolean
         default: false
   push:
@@ -76,8 +83,9 @@ env:
 
 # A running build is never cancelled: it finishes and publishes. A push meanwhile queues one build;
 # a later push replaces it, so the newest commit builds as soon as the running one is done.
+# Nightly runs queue apart, so a queued nightly never replaces a queued stable build.
 concurrency:
-  group: release-binaries-${{ github.ref }}
+  group: release-binaries-${{ github.ref }}${{ inputs.nightly && '-nightly' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -112,8 +120,14 @@ jobs:
           echo "pgo_train builds are instrumented for profile training; run them with publish_release=false"
           exit 1
 
+      - name: Refuse to publish a nightly from another branch
+        if: inputs.nightly && inputs.publish_release && github.ref != 'refs/heads/nx2'
+        run: |
+          echo "Only nx2 publishes the nightly pre-release; run other branches with publish_release=false"
+          exit 1
+
       - name: Prepare release tag
-        if: github.event_name == 'push' || inputs.publish_release
+        if: (github.event_name == 'push' || inputs.publish_release) && !inputs.nightly
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,7 +153,9 @@ jobs:
       contents: read
       actions: write
     env:
-      LICHII_USE_PENDING_RELEASE_NOTES: ${{ inputs.publish_release && inputs.include_whats_new && 'ON' || 'OFF' }}
+      LICHII_USE_PENDING_RELEASE_NOTES: ${{ inputs.publish_release && inputs.include_whats_new && !inputs.nightly && 'ON' || 'OFF' }}
+      # Baked into the binaries: the update checker compares release tags against it.
+      LICHII_BUILD_TAG: ${{ inputs.nightly && 'nightly' || format('build-{0}', github.run_number) }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 3000M
       CCACHE_COMPILERCHECK: content
@@ -424,7 +440,7 @@ jobs:
             -DVulkanHeaders_FORCE_BUNDLED=ON
             -DVulkanUtilityLibraries_FORCE_BUNDLED=ON
             -DENABLE_UPDATE_CHECKER=ON
-            -DLICHII_BUILD_TAG=build-${{ github.run_number }}
+            "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG"
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES"
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }}
             -DUSE_DISCORD_PRESENCE=OFF
@@ -524,7 +540,7 @@ jobs:
             -DENABLE_QT_TRANSLATION=ON \
             -DLICHII_USE_BUNDLED_SDL3=ON \
             -DENABLE_UPDATE_CHECKER=ON \
-            -DLICHII_BUILD_TAG=build-${{ github.run_number }} \
+            "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES" \
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
@@ -558,7 +574,7 @@ jobs:
             -DVulkanHeaders_FORCE_BUNDLED=ON \
             -DVulkanUtilityLibraries_FORCE_BUNDLED=ON \
             -DENABLE_UPDATE_CHECKER=ON \
-            -DLICHII_BUILD_TAG=build-${{ github.run_number }} \
+            "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES" \
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
@@ -744,7 +760,7 @@ jobs:
           export EXTRA_QT_MODULES=waylandcompositor
           export EXTRA_PLATFORM_PLUGINS='libqwayland-egl.so;libqwayland-generic.so'
           # Embedded in the AppImage metadata; matches the release tag (build-N) plus the commit.
-          export LDAI_VERSION="build-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+          export LDAI_VERSION="${LICHII_BUILD_TAG}-${GITHUB_SHA::7}"
           export LDAI_OUTPUT="lichii-${GITHUB_SHA}-${{ matrix.platform }}.AppImage"
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="$arch"
@@ -934,7 +950,8 @@ jobs:
 
   # Publishes every binary as a GitHub pre-release once every platform built: on pushes to
   # nx2-experimental, and on manual runs unless "Publish the binaries as a GitHub release" is
-  # unticked.
+  # unticked. A nightly run replaces the files and notes of the rolling "nightly" pre-release
+  # instead, and never makes a build-N tag or release.
   release:
     name: Publish release
     needs: build
@@ -943,6 +960,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out the nightly publish script
+        if: inputs.nightly
+        uses: actions/checkout@v5
+        with:
+          path: ci-src
+          sparse-checkout: tools/ci
+          persist-credentials: false
+
       - name: Download binaries
         uses: actions/download-artifact@v7
         with:
@@ -978,14 +1003,23 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ inputs.nightly && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/build-${GITHUB_RUN_NUMBER}" --jq '.object.sha')
-          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
-            echo "Release tag build-${GITHUB_RUN_NUMBER} points to $tag_sha instead of $GITHUB_SHA"
-            exit 1
+          if [ "$NIGHTLY" = true ]; then
+            tag=nightly
+            intro="Nightly build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}, built $(date -u '+%Y-%m-%d %H:%M UTC').
+
+          **Untested.** A nightly can break games or settings. It is replaced whenever \`${GITHUB_REF_NAME}\` changes (checked every 4 hours); the numbered build-N releases are the stable channel. In Lichii, **Settings › General › General › Updates › Update channel** picks Stable or Nightly."
+          else
+            tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/build-${GITHUB_RUN_NUMBER}" --jq '.object.sha')
+            if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+              echo "Release tag build-${GITHUB_RUN_NUMBER} points to $tag_sha instead of $GITHUB_SHA"
+              exit 1
+            fi
+            tag="build-${GITHUB_RUN_NUMBER}"
+            intro="Automatic build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}."
           fi
-          tag="build-${GITHUB_RUN_NUMBER}"
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
 
           link() { [[ -e "dist/$2" ]] && echo "[$1](${base}/$2)" || true; }
@@ -1017,7 +1051,7 @@ jobs:
           fi
 
           cat > notes.md <<EOF
-          Automatic build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}.
+          ${intro}
 
           ## Linux
 
@@ -1045,6 +1079,11 @@ jobs:
           ${pgo_note}
           EOF
 
+          if [ "$NIGHTLY" = true ]; then
+            ci-src/tools/ci/publish-nightly.sh "$GITHUB_SHA" \
+              "Lichii nightly $(date -u +%Y-%m-%d) (${GITHUB_SHA::7})" notes.md dist/*
+            exit 0
+          fi
           gh release create "${tag}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
@@ -1056,6 +1095,7 @@ jobs:
       # compares release tags against it. A release whose tag or title names another run would be
       # skipped or offered wrongly, so fail the run instead of leaving it published.
       - name: Verify the release tag matches the run number
+        if: ${{ !inputs.nightly }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
