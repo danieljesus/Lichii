@@ -112,17 +112,20 @@ using VideoCommon::GuessMissing;
 using VideoCommon::GraphicsEnvironment;
 
 constexpr u32 CACHE_VERSION = VideoCommon::VulkanPipelineCacheVersion;
-const size_t VULKAN_CACHE_FLUSH_PIPELINES = []() -> size_t {
-    if (const char* env = std::getenv("EDEN_NX2_VULKAN_CACHE_FLUSH")) {
-        const std::string_view text{env};
-        size_t value = 0;
-        const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-        if (ec == std::errc{} && end == text.data() + text.size() && value > 0) {
-            return value;
+size_t VulkanCacheFlushPipelines() {
+    static const size_t pipelines = []() -> size_t {
+        if (const char* env = std::getenv("EDEN_NX2_VULKAN_CACHE_FLUSH")) {
+            const std::string_view text{env};
+            size_t value = 0;
+            const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (ec == std::errc{} && end == text.data() + text.size() && value > 0) {
+                return value;
+            }
         }
-    }
-    return 128;
-}();
+        return 128;
+    }();
+    return pipelines;
+}
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr auto& VULKAN_CACHE_MAGIC_NUMBER = VideoCommon::VulkanDriverPipelineCacheMagic;
 
@@ -2540,7 +2543,7 @@ void PipelineCache::QueueVulkanPipelineCacheFlush() {
         !device.CanReadPipelineCacheDuringBuilds()) {
         return;
     }
-    if (++pipelines_since_flush < VULKAN_CACHE_FLUSH_PIPELINES) {
+    if (++pipelines_since_flush < VulkanCacheFlushPipelines()) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();

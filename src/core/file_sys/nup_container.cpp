@@ -1018,7 +1018,28 @@ std::optional<NupContainer::ProgramSelection> NupContainer::SelectProgram() {
     if (status != Loader::ResultStatus::Success) {
         return std::nullopt;
     }
-    const auto base = FindBasePackage();
+    std::optional<std::size_t> base = FindBasePackage();
+    if (base) {
+        const auto base_exefs_probe = GetExeFSDir(*base);
+        const bool base_is_switch2 =
+            base_exefs_probe && IsDirectoryExeFS(base_exefs_probe) &&
+            ProgramMetadata::ReadSwitch2ProgramId(base_exefs_probe).has_value();
+        if (!base_is_switch2) {
+            if (const auto expected_id = GetEditionProgramId(packages[*base].title_id)) {
+                for (std::size_t i = 0; i < packages.size(); ++i) {
+                    if (i == *base || packages[i].kind != PackageKind::Base) {
+                        continue;
+                    }
+                    auto exefs = GetExeFSDir(i);
+                    if (exefs && IsDirectoryExeFS(exefs) &&
+                        ProgramMetadata::ReadSwitch2ProgramId(exefs) == expected_id) {
+                        base = i;
+                        break;
+                    }
+                }
+            }
+        }
+    }
     const auto update = FindBestUpdatePackage();
     auto base_exefs = base ? GetExeFSDir(*base) : nullptr;
     auto update_exefs = update ? GetExeFSDir(*update) : nullptr;
