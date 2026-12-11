@@ -688,6 +688,7 @@ add_test(NAME shader_jobs_tests COMMAND shader_jobs_tests)
 # -DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread, then build and run
 # shader_translation_tests.
 add_executable(shader_translation_tests
+    video_core/constant_buffer_binding_bound.cpp
     video_core/sparse_gather_operands.cpp
     video_core/stage_translation.cpp
     video_core/undeclared_resource_access.cpp
