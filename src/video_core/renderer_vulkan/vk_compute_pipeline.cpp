@@ -523,10 +523,10 @@ ComputePipeline::ConfigureResult ComputePipeline::Configure(
     const auto& qmd{kepler_compute.launch_description};
     const auto& cbufs{qmd.const_buffer_config};
     const bool via_header_index{qmd.linked_tsc != 0};
-    const auto cbuf_address{[&](u32 cbuf) -> GPUVAddr {
+    const auto cbuf_address{[&](u32 cbuf) -> VideoCommon::CbufBinding {
         return cbuf < cbufs.size() && ((qmd.const_buffer_enable_mask >> cbuf) & 1) != 0
-                   ? cbufs[cbuf].Address()
-                   : GPUVAddr{};
+                   ? VideoCommon::CbufBinding{cbufs[cbuf].Address(), cbufs[cbuf].size.Value()}
+                   : VideoCommon::CbufBinding{};
     }};
     const auto read_handle{[&](const auto& desc, u32 index) {
         if (desc.handle_program != ~0U) {
@@ -816,10 +816,10 @@ void ComputePipeline::ConfigureBack(Tegra::Engines::KeplerCompute& kepler_comput
         }
         return gpu_memory.Read<u64>(addr);
     }};
-    const auto cbuf_address{[&](u32 cbuf) -> GPUVAddr {
+    const auto cbuf_address{[&](u32 cbuf) -> VideoCommon::CbufBinding {
         return cbuf < cbufs.size() && ((qmd.const_buffer_enable_mask >> cbuf) & 1) != 0
-                   ? cbufs[cbuf].Address()
-                   : GPUVAddr{};
+                   ? VideoCommon::CbufBinding{cbufs[cbuf].Address(), cbufs[cbuf].size.Value()}
+                   : VideoCommon::CbufBinding{};
     }};
     const u64 storage_alignment = device.GetStorageBufferAlignment();
     const GPUVAddr storage_align_mask = ~(GPUVAddr{(std::max)(storage_alignment, u64{1})} - 1);
@@ -828,11 +828,12 @@ void ComputePipeline::ConfigureBack(Tegra::Engines::KeplerCompute& kepler_comput
             return 0;
         }
         const auto& desc = info.storage_buffers_descriptors[binding];
-        const GPUVAddr cbuf = cbuf_address(desc.cbuf_index);
-        if (cbuf == 0) {
+        const GPUVAddr descriptor_addr = VideoCommon::ResolveCbufWordAddress(
+            cbuf_address, desc.cbuf_index, desc.cbuf_offset, sizeof(u64));
+        if (descriptor_addr == 0) {
             return 0;
         }
-        GPUVAddr base = read_u64(cbuf + desc.cbuf_offset);
+        GPUVAddr base = read_u64(descriptor_addr);
         if (base != 0 && desc.indirect_offset != ~0U) {
             base = read_u64(base + desc.indirect_offset);
         }
