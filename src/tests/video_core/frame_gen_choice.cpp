@@ -53,3 +53,11 @@ TEST_CASE("DLSS Frame Generation runs only for a game with inputs, else optical 
     REQUIRE(ActiveFrameGenType(FrameGenType::OpticalFlow, DlssgBlock::None) ==
             FrameGenType::OpticalFlow);
 }
+
+TEST_CASE("The classic optical flow type runs as chosen", "[video_core]") {
+    for (const DlssgBlock block : {DlssgBlock::None, DlssgBlock::NoStreamline, DlssgBlock::DlssOff,
+                                   DlssgBlock::NoGameInputs, DlssgBlock::NotLoaded}) {
+        REQUIRE(ActiveFrameGenType(FrameGenType::OpticalFlowClassic, block) ==
+                FrameGenType::OpticalFlowClassic);
+    }
+}

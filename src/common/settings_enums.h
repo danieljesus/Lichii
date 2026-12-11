@@ -173,7 +173,9 @@ ENUM(MeshShaderMode, Automatic, Native, Compute);
 ENUM(GpuLogLevel, Off, Errors, Standard, Verbose, All)
 ENUM(GameListMode, TreeView, GridView, CarouselView);
 ENUM(SpeedMode, Standard, Turbo, Slow);
-ENUM(FrameGenType, Lsfg, OpticalFlow, NvidiaDlssG, FlyHigh);
+// The values are stored in configs: a new type goes at the end. OpticalFlowClassic (4) is the
+// optical flow estimator from before the coarse-to-fine one.
+ENUM(FrameGenType, Lsfg, OpticalFlow, NvidiaDlssG, FlyHigh, OpticalFlowClassic);
 ENUM(UpdateChannel, Unset, Stable, Nightly);
 
 template <typename Type>

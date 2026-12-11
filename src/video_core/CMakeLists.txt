@@ -108,6 +108,7 @@ add_library(video_core STATIC
     macro_turing.h
     fence_manager.h
     frame_gen_choice.h
+    optical_flow_rules.h
     front_qmd.h
     gpu.cpp
     gpu.h
@@ -452,6 +453,9 @@ if (ENABLE_LSFG)
         renderer_vulkan/present/frame_gen.h
         renderer_vulkan/present/optical_flow_frame_gen.cpp
         renderer_vulkan/present/optical_flow_frame_gen.h
+        renderer_vulkan/present/optical_flow_frame_gen_classic.cpp
+        renderer_vulkan/present/optical_flow_frame_gen_classic.h
+        renderer_vulkan/present/optical_flow_estimator.h
         renderer_vulkan/present/frame_gen_pacer.cpp
         renderer_vulkan/present/frame_gen_pacer.h
         renderer_vulkan/present/lsfg_alpha.cpp
