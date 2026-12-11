@@ -519,7 +519,8 @@ void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program)
     }
     // The software functions need inputs the info pass declares from the instructions it visits:
     // those of the blocks the program reaches. A block after a call that never returns can stay
-    // in the program unreached; the emitter refuses it for its other dead code.
+    // in the program unreached; the emitter refuses the program at the block taken out before it
+    // ("Block removed from the program").
     std::array<bool, 2> needed{};
     for (const auto* block : program.post_order_blocks) {
         for (const auto& inst : block->Instructions()) {
