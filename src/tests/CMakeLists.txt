@@ -514,6 +514,9 @@ foreach(QUERY_SCAN_SHADER IN ITEMS queries_prefix_scan_sum queries_prefix_scan_s
     target_sources(tests PRIVATE ${QUERY_SCAN_HEADER})
 endforeach()
 target_include_directories(tests PRIVATE ${QUERY_SCAN_SHADER_DIR})
+# The host shaders' SPIR-V headers, which tests that check a shader's module include.
+target_include_directories(tests PRIVATE ${PROJECT_BINARY_DIR}/src/video_core/host_shaders/include)
+add_dependencies(tests host_shaders)
 
 if ((HAS_NCE AND LINUX) OR HAS_HYPERVISOR)
     enable_language(ASM)
