@@ -131,6 +131,7 @@ add_library(video_core STATIC
     guest_memory.h
     host_vsync.cpp
     host_vsync.h
+    inline_write_pieces.h
     invalidation_accumulator.h
     memory_manager.cpp
     memory_manager.h
