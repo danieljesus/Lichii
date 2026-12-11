@@ -561,6 +561,24 @@ struct Values {
                                                           false,
                                                           &frame_gen};
 
+    SwitchableSetting<bool> frame_gen_flyhigh_precise_motion{linkage,
+                                                             false,
+                                                             "frame_gen_flyhigh_precise_motion",
+                                                             Category::Renderer,
+                                                             Specialization::Default,
+                                                             true,
+                                                             false,
+                                                             &frame_gen};
+
+    SwitchableSetting<bool> frame_gen_flyhigh_gpu_priority{linkage,
+                                                           false,
+                                                           "frame_gen_flyhigh_gpu_priority",
+                                                           Category::Renderer,
+                                                           Specialization::Default,
+                                                           true,
+                                                           false,
+                                                           &frame_gen};
+
     SwitchableSetting<bool> frame_gen_dump_flow{linkage, false, "frame_gen_dump_flow",
                                                 Category::Renderer};
 

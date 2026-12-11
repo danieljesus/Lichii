@@ -622,9 +622,16 @@ struct System::Impl {
 
         // Expose program id to dump sites and other global readers.
         Settings::SetCurrentProgramID(params.program_id);
-        const auto cached_catalog = Common::Nextendo::LoadCachedGameCatalog();
-        Common::Nextendo::SetGameOnlineSupported(Common::Nextendo::IsTitleSupported(
-            cached_catalog.value_or(Common::Nextendo::GameCatalog{}), params.program_id));
+        // Without a catalogue only a Switch 2 title is known: a Switch 1 title stays locked until
+        // the frontend's download decides.
+        if (const auto cached_catalog = Common::Nextendo::LoadCachedGameCatalog();
+            cached_catalog || (params.program_id >> 56) == 0x04) {
+            Common::Nextendo::SetGameOnlineSupported(Common::Nextendo::IsTitleSupported(
+                cached_catalog.value_or(Common::Nextendo::GameCatalog{}), params.program_id));
+        }
+#if defined(ARCHITECTURE_x86_64)
+        core_timing.RefreshInlineCntpct();
+#endif
 
         // Track launch time for frontend launches
         LaunchTimestampCache::SaveLaunchTimestamp(params.program_id);
