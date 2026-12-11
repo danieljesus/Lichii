@@ -1880,6 +1880,49 @@ struct Nx2NativeObjects {
         return image != nullptr && !(image->decoder && image->decoder_mutex);
     }
 
+    // Whether binding memory `id` at `address`+`size` (parent, parent_offset) would move it while
+    // one of its decoder images is mapped by 426. The release of those maps (the last 427, 112 or
+    // 912) is taken from the memory's address then, so a new address would release the wrong
+    // range: the mapping at the old address would stay, and one at the new address could go. A
+    // new size, parent or parent offset at the same address counts as a move too: the parent and
+    // its offset give the mapped image's GPU address (composite and WriteImage read it there), and
+    // the size bounds what WriteImage writes (Holds). A rebind to the same range moves nothing.
+    // The 427 of the primary map also finds it by the memory's address. Any of 426's state
+    // counts, as in DestroyNativeMemory: `gpu_maps`, the primary map (`mapped_here`,
+    // `primary_mapped`), an alias map, or the backing 426 took (`owns_backing`, which stays
+    // while an alias outlives the primary), so a count that wrapped to 0 still counts as mapped.
+    // Call with `mutex` held.
+    bool RebindMovesMappedImages(u32 id, u64 address, u64 size, u32 parent,
+                                 u64 parent_offset) const {
+        const auto memory = memories.find(id);
+        if (memory == memories.end() || !memory->second.bound) {
+            return false;
+        }
+        const Memory& bound = memory->second;
+        if (bound.address == address && bound.bound_size == size && bound.parent == parent &&
+            bound.parent_offset == parent_offset) {
+            return false;
+        }
+        return std::ranges::any_of(images, [id](const auto& entry) {
+            const Image& image = entry.second;
+            return image.memory == id &&
+                   (image.gpu_maps != 0 || image.mapped_here || image.primary_mapped ||
+                    image.owns_backing || !image.alias_gpu_vas.empty());
+        });
+    }
+
+    // The mutexes of the decoder images memory `id` backs, in image id order. Call with `mutex`
+    // held.
+    std::vector<std::shared_ptr<std::mutex>> DecoderMutexesOf(u32 id) const {
+        std::vector<std::shared_ptr<std::mutex>> found;
+        for (const auto& [image_id, image] : images) {
+            if (image.memory == id && image.decoder_mutex) {
+                found.push_back(image.decoder_mutex);
+            }
+        }
+        return found;
+    }
+
     std::shared_ptr<std::mutex> DecoderMutex(u32 id) {
         std::scoped_lock lk{mutex};
         const auto image = images.find(id);
@@ -2053,12 +2096,22 @@ inline constexpr u64 Nx2MaxDecoderPoolSize = u64{2} << 30;
 // keeps one command from taking the id space.
 inline constexpr u32 Nx2MaxNativeImages = 65536;
 
-// `count` images of `size` bytes, or none if the product does not fit in 64 bits (435, 1291).
+// `count` images of `size` bytes, or none if the product does not fit in 64 bits.
 inline std::optional<u64> Nx2ImagesSize(u64 size, u32 count) {
     if (size != 0 && count > ~u64{0} / size) {
         return std::nullopt;
     }
     return size * count;
+}
+
+// The size of a native image pool of `count` images of `size` bytes (435, 1291), or none when the
+// command that makes the pool (429, 1211) would refuse that many images or the size does not fit
+// in 64 bits: the guest learns it before it allocates the memory.
+inline std::optional<u64> Nx2NativeImagesSize(u64 size, u32 count) {
+    if (count > Nx2MaxNativeImages) {
+        return std::nullopt;
+    }
+    return Nx2ImagesSize(size, count);
 }
 
 // The pool's layout if its preference and count are within the limits above.
@@ -5023,9 +5076,10 @@ private:
     void CalculateNativeImageSize(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
         const auto total =
-            Nx2ImagesSize(Nx2CalculateImageLayout(w + 2).size, std::max<u32>(w[18], 1));
+            Nx2NativeImagesSize(Nx2CalculateImageLayout(w + 2).size, std::max<u32>(w[18], 1));
         if (!total) {
-            LOG_WARNING(Service, "nx2:gsv 435 refused: count={} overflows the size", w[18]);
+            LOG_WARNING(Service, "nx2:gsv 435 refused: count={} is too many or overflows the size",
+                        w[18]);
             TipcReplyResult(ctx, Kernel::ResultInvalidSize);
             return;
         }
@@ -5061,25 +5115,29 @@ private:
         // The decode thread writes a frame into a decoder image holding only that image's mutex,
         // after it read the image's memory address under m_objects->mutex. Hold the mutexes of
         // the images this memory backs before it goes, taken before m_objects->mutex as
-        // WriteImage, 426/428 and 912 take them: a write in flight finishes first, and a later
-        // one finds the memory gone and skips its frame.
+        // WriteImage, 426/428, 427 and 912 take them: a write in flight finishes first, and a later
+        // one finds the memory gone and skips its frame. A 426 in flight finishes its GPU mapping
+        // before the mapping is taken here, so the unmap below cannot run ahead of it. An image
+        // made on this memory (911) between collecting the mutexes and taking m_objects->mutex
+        // would be missed, so the set is checked again under it, as in BindMemory.
         std::vector<std::shared_ptr<std::mutex>> image_mutexes;
         {
             std::scoped_lock lk{m_objects->mutex};
-            for (const auto& [image_id, image] : m_objects->images) {
-                if (image.memory == id && image.decoder_mutex) {
-                    image_mutexes.push_back(image.decoder_mutex);
-                }
-            }
+            image_mutexes = m_objects->DecoderMutexesOf(id);
         }
         std::vector<std::unique_lock<std::mutex>> image_locks;
-        image_locks.reserve(image_mutexes.size());
-        for (const auto& image_mutex : image_mutexes) {
-            image_locks.emplace_back(*image_mutex);
-        }
         std::vector<DecoderMappingDrop> drops;
-        {
+        for (;;) {
+            image_locks.clear();
+            image_locks.reserve(image_mutexes.size());
+            for (const auto& image_mutex : image_mutexes) {
+                image_locks.emplace_back(*image_mutex);
+            }
             std::scoped_lock lk{m_objects->mutex};
+            if (auto now = m_objects->DecoderMutexesOf(id); now != image_mutexes) {
+                image_mutexes = std::move(now);
+                continue;
+            }
             for (auto& [image_id, image] : m_objects->images) {
                 if (image.memory == id &&
                     (image.mapped_here || image.owns_backing || !image.alias_gpu_vas.empty())) {
@@ -5087,6 +5145,7 @@ private:
                 }
             }
             m_objects->memories.erase(id);
+            break;
         }
         // A write that comes now finds the memory gone. Unmapping can wait for the GPU thread,
         // and the decode threads need not wait for it.
@@ -5102,8 +5161,9 @@ private:
     // memory.
     void BindNativeMemory(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
-        if (!BindMemory(w[2], Pair(w, 3), Pair(w, 5), "114")) {
-            TipcReplyResult(ctx, Kernel::ResultInvalidHandle);
+        if (const Result result = BindMemory(w[2], Pair(w, 3), Pair(w, 5), "114");
+            result != ResultSuccess) {
+            TipcReplyResult(ctx, result);
             return;
         }
         TipcReplyWords(ctx, {});
@@ -5114,21 +5174,62 @@ private:
     void BindNativeGpuMemory(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
         LOG_DEBUG(Service, "nx2:gsv 423 parent={} offset={:#x}", w[7], Pair(w, 8));
-        if (!BindMemory(w[2], Pair(w, 3), Pair(w, 5), "423", w[7], Pair(w, 8))) {
-            TipcReplyResult(ctx, Kernel::ResultInvalidHandle);
+        if (const Result result = BindMemory(w[2], Pair(w, 3), Pair(w, 5), "423", w[7], Pair(w, 8));
+            result != ResultSuccess) {
+            TipcReplyResult(ctx, result);
             return;
         }
         TipcReplyWords(ctx, {});
     }
 
-    // Binds a memory 111 created; an id 111 never returned is refused, not created.
-    bool BindMemory(u32 id, u64 address, u64 size, const char* command, u32 parent = 0,
-                    u64 parent_offset = 0) {
-        std::scoped_lock lk{m_objects->mutex};
+    // Binds a memory 111 created; an id 111 never returned is refused, not created. So is a
+    // rebind that moves a memory whose decoder images are mapped (RebindMovesMappedImages); a
+    // rebind to the same range is accepted.
+    Result BindMemory(u32 id, u64 address, u64 size, const char* command, u32 parent = 0,
+                      u64 parent_offset = 0) {
+        // The decode thread writes a frame holding only its image's mutex, at the address it read
+        // under m_objects->mutex. Hold the mutexes of the images this memory backs, taken before
+        // m_objects->mutex as in DestroyNativeMemory, so no frame write straddles the rebind. An
+        // image made on (or taken off) this memory between collecting them and taking
+        // m_objects->mutex would be missed, so the set is checked again under it, and collected
+        // again if it changed.
+        std::vector<std::shared_ptr<std::mutex>> image_mutexes;
+        {
+            std::scoped_lock lk{m_objects->mutex};
+            image_mutexes = m_objects->DecoderMutexesOf(id);
+        }
+        for (;;) {
+            std::vector<std::unique_lock<std::mutex>> image_locks;
+            image_locks.reserve(image_mutexes.size());
+            for (const auto& image_mutex : image_mutexes) {
+                image_locks.emplace_back(*image_mutex);
+            }
+            std::scoped_lock lk{m_objects->mutex};
+            if (auto now = m_objects->DecoderMutexesOf(id); now != image_mutexes) {
+                image_mutexes = std::move(now);
+                continue;
+            }
+            return BindMemoryLocked(id, address, size, command, parent, parent_offset);
+        }
+    }
+
+    // BindMemory's checks and update, with the images' mutexes and m_objects->mutex held.
+    Result BindMemoryLocked(u32 id, u64 address, u64 size, const char* command, u32 parent,
+                            u64 parent_offset) {
         const auto found = m_objects->memories.find(id);
         if (found == m_objects->memories.end()) {
             LOG_WARNING(Service, "nx2:gsv {} refused: no native memory {}", command, id);
-            return false;
+            return Kernel::ResultInvalidHandle;
+        }
+        if (m_objects->RebindMovesMappedImages(id, address, size, parent, parent_offset)) {
+            const auto& bound = found->second;
+            LOG_WARNING(Service,
+                        "nx2:gsv {} refused: native memory {} has mapped decoder images and would "
+                        "move from {:#x}+{:#x} (parent {}, offset {:#x}) to {:#x}+{:#x} (parent "
+                        "{}, offset {:#x})",
+                        command, id, bound.address, bound.bound_size, bound.parent,
+                        bound.parent_offset, address, size, parent, parent_offset);
+            return Kernel::ResultInvalidState;
         }
         auto& memory = found->second;
         memory.address = address;
@@ -5141,7 +5242,7 @@ private:
         }
         LOG_INFO(Service, "nx2:gsv {} bind native memory {} at {:#x}+{:#x}", command, id, address,
                  size);
-        return true;
+        return ResultSuccess;
     }
 
     // 429(preference[16], u32 count, u32 memory id): result, u32 native image id.
@@ -5180,9 +5281,10 @@ private:
     void CalculateChatImagePoolSize(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
         const auto layout = Nx2CalculateImageLayout(w + 2);
-        const auto total = Nx2ImagesSize(layout.size, std::max<u32>(w[18], 1));
+        const auto total = Nx2NativeImagesSize(layout.size, std::max<u32>(w[18], 1));
         if (!total) {
-            LOG_WARNING(Service, "nx2:gsv {} refused: {}x{} count={} overflows the size",
+            LOG_WARNING(Service,
+                        "nx2:gsv {} refused: {}x{} count={} is too many or overflows the size",
                         ctx.GetCommand(), layout.width, layout.height, w[18]);
             TipcReplyResult(ctx, Kernel::ResultInvalidSize);
             return;

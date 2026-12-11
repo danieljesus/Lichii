@@ -178,3 +178,15 @@ TEST_CASE("An image pool's size is refused when it does not fit in 64 bits", "[n
     CHECK(Nx2ImagesSize((u64{1} << 33) - 1, 0x80000000) ==
           ((u64{1} << 33) - 1) * 0x80000000ULL);
 }
+
+TEST_CASE("A native image pool's size is refused for a count its creation refuses", "[nx2_gsv]") {
+    // 435 and 1291 size the pool 429 and 1211 make, and those refuse more than
+    // Nx2MaxNativeImages images: the sizing says so before the guest allocates the memory.
+    using Service::Nx2MaxNativeImages;
+    using Service::Nx2NativeImagesSize;
+    CHECK(Nx2NativeImagesSize(64, Nx2MaxNativeImages) == u64{64} * Nx2MaxNativeImages);
+    CHECK(Nx2NativeImagesSize(64, Nx2MaxNativeImages + 1) == std::nullopt);
+    CHECK(Nx2NativeImagesSize(0x1000, 3) == 0x3000U);
+    // The size limit still applies within the count limit.
+    CHECK(Nx2NativeImagesSize(~u64{0}, 2) == std::nullopt);
+}
