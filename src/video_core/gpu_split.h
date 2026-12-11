@@ -888,6 +888,9 @@ public:
     /// GPURender reading guest memory for an unlent draw (image uploads): bytes the back wrote
     /// after it posted the draw are counted (texture reads ahead, must be 0; Fritchii c389ff6cb).
     void CheckRenderRead(DAddr device_addr, u64 size);
+    [[nodiscard]] u64 RenderReadsAhead() const {
+        return unlend.reads_ahead.load(std::memory_order_relaxed);
+    }
     /// GPURender playing an unlent draw: its flush of guest memory leaves out the back's half
     /// (the buffer cache, the CPU write gather; Fritchii ba647008e).
     void NoteSkippedBackFlush() {
