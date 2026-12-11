@@ -90,8 +90,8 @@ public:
     /// Recursively merges overlay into a copy of base; overlay paths win.
     static VirtualDir MergeShadowDirs(const VirtualDir& base, const VirtualDir& overlay);
 
-    /// How many bytes the spilled members of a container of `container_size` bytes may take on
-    /// disk in all: SpillBudgetRatio times the container plus SpillBudgetFloor. A member's table
+    /// How many bytes the spilled members of one container of `container_size` bytes may take on
+    /// disk in all (each container has its own, even over the same file): SpillBudgetRatio times the container plus SpillBudgetFloor. A member's table
     /// entry gives its decoded size, which a crafted container can make far larger than its
     /// stored bytes (a zstd frame decodes up to 32768 times its size, and members may share one
     /// extent), so without a budget one container could fill the disk.
@@ -105,10 +105,20 @@ public:
         return scaled + SpillBudgetFloor;
     }
 
+    /// What a spilled member leaves free on the spill directory's disk: one that would leave less
+    /// fails to read.
+    static constexpr u64 SpillFreeSpaceMargin = u64{1} << 30;
+
+    /// The bytes free to the process at a directory, or nothing when it cannot be told (then
+    /// only the budget applies). std::filesystem::space by default.
+    using FreeSpaceProvider = std::optional<u64> (*)(const std::filesystem::path& dir);
+    /// Tests only: replaces the provider for every container; null restores the default.
+    static void SetFreeSpaceProviderForTest(FreeSpaceProvider provider);
+
     /// Zstd members larger than half of `memory_cache_cap` are decompressed to a temporary file
     /// in `spill_dir` (the cache directory by default) instead of being held in memory. Each takes
     /// its decoded size from the container's spill budget when it starts, and one that would go
-    /// past it fails to read.
+    /// past it, or leave less than SpillFreeSpaceMargin free on the disk, fails to read.
     explicit NupContainer(VirtualFile file_, std::size_t memory_cache_cap = DefaultCacheCap,
                           std::filesystem::path spill_dir_ = {});
     ~NupContainer();

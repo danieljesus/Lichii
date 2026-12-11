@@ -248,6 +248,20 @@ constexpr std::size_t DecoderCharge = 256 * 1024;
 /// 128 MiB; another one restarts from its first frame when read past its prefix again.
 constexpr std::size_t MaxSpillDecoders = 4;
 
+std::atomic<NupContainer::FreeSpaceProvider> free_space_provider{nullptr};
+
+std::optional<u64> FreeSpaceAt(const std::filesystem::path& dir) {
+    if (const auto provider = free_space_provider.load(std::memory_order_acquire)) {
+        return provider(dir);
+    }
+    std::error_code ec;
+    const std::filesystem::space_info info = std::filesystem::space(dir, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    return static_cast<u64>(info.available);
+}
+
 bool HasSwitch2ResourceTable(const VirtualDir& dir) {
     return std::ranges::any_of(dir->GetFiles(), [](const VirtualFile& file) {
         return file->GetName().find(".Nin_Ounce") != std::string::npos;
@@ -318,8 +332,14 @@ struct NupDecompressCache {
     }
 
     /// Takes a spilled member's decoded size from the budget; false, taking nothing, if it would
-    /// go past it. A member takes it once: it keeps its spill file as long as the container.
-    bool ReserveSpill(u64 size) {
+    /// go past it or leave less than SpillFreeSpaceMargin free (`available`, when known) on the
+    /// disk. A member takes it once: it keeps its spill file as long as the container. Other
+    /// members' files still growing are not counted against the free space.
+    bool ReserveSpill(u64 size, std::optional<u64> available) {
+        if (available && (*available < NupContainer::SpillFreeSpaceMargin ||
+                          size > *available - NupContainer::SpillFreeSpaceMargin)) {
+            return false;
+        }
         std::scoped_lock lock{mutex};
         if (size > spill_budget - spill_reserved) {
             return false;
@@ -522,12 +542,13 @@ private:
                     return fail("extent out of range");
                 }
                 if (spilled) {
-                    if (!cache->ReserveSpill(uncompressed_size)) {
-                        return fail("its size is past what the container may spill");
-                    }
-                    std::random_device random;
                     std::error_code ec;
                     std::filesystem::create_directories(cache->spill_dir, ec);
+                    if (!cache->ReserveSpill(uncompressed_size, FreeSpaceAt(cache->spill_dir))) {
+                        return fail("its size is past what the container may spill, or the "
+                                    "disk's free space");
+                    }
+                    std::random_device random;
                     // The owner's process ID lets a later run remove files a crashed run left.
                     member.path = cache->spill_dir / fmt::format("{}-{:08x}{:08x}-{}.tmp",
                                                                  CurrentProcessId(), random(),
@@ -655,6 +676,10 @@ private:
 };
 
 } // namespace
+
+void NupContainer::SetFreeSpaceProviderForTest(FreeSpaceProvider provider) {
+    free_space_provider.store(provider, std::memory_order_release);
+}
 
 void NupContainer::RemoveLeftoverSpills(const std::filesystem::path& dir) {
     RemoveSpillsOfEndedRuns(dir);

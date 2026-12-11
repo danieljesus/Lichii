@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -221,15 +222,43 @@ TEST_CASE("NUP spill budget scales with the container and saturates",
     STATIC_REQUIRE(NupContainer::SpillBudget(~u64{0} / 16) == ~u64{0});
 }
 
+namespace {
+// Whether the spill files' bytes on disk can be counted here (SpillBytes).
 #if defined(_WIN32) || defined(__linux__)
+constexpr bool CountsSpillBytes = true;
+std::size_t SpillBytesOrZero(const fs::path& dir) {
+    return SpillBytes(dir);
+}
+#else
+constexpr bool CountsSpillBytes = false;
+std::size_t SpillBytesOrZero(const fs::path&) {
+    return 0;
+}
+#endif
+
+/// Reports `Free` bytes free on every disk while it lives.
+template <u64 Free>
+struct ReportedFreeSpace {
+    ReportedFreeSpace() {
+        NupContainer::SetFreeSpaceProviderForTest(
+            [](const fs::path&) -> std::optional<u64> { return Free; });
+    }
+    ~ReportedFreeSpace() {
+        NupContainer::SetFreeSpaceProviderForTest(nullptr);
+    }
+};
+} // namespace
+
 TEST_CASE("A spilled NUP member past the container's spill budget fails to read",
           "[nup][nup-read][nup-spill]") {
     constexpr u64 GiB = u64{1} << 30;
-    // A container of some 100 KiB whose member decodes to 3 GiB, past its budget of 2 GiB and
-    // some 1.5 MiB.
+    // A container of some 223 KiB whose member decodes to 3 GiB, past its budget of 2 GiB and
+    // some 3.5 MiB.
     const std::vector<Member> members{{LargeFrame(3 * GiB), 3 * GiB, 1, "Huge.bin"}};
     const auto bytes = BuildNup(members);
     REQUIRE(3 * GiB > NupContainer::SpillBudget(bytes.size()));
+    // Plenty of free space: only the budget refuses it.
+    const ReportedFreeSpace<u64{1} << 50> reported;
     TempDir t;
     NupContainer nup{Backing(bytes), 64 << 10, t.path};
     REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
@@ -239,7 +268,9 @@ TEST_CASE("A spilled NUP member past the container's spill budget fails to read"
     for (int attempt = 0; attempt < 2; ++attempt) {
         CHECK(file->Read(buffer.data(), buffer.size(), 0) == 0);
     }
-    CHECK(SpillBytes(t.path) == 0);
+    if constexpr (CountsSpillBytes) {
+        CHECK(SpillBytesOrZero(t.path) == 0);
+    }
 }
 
 TEST_CASE("Spilled NUP members share the container's spill budget",
@@ -250,6 +281,7 @@ TEST_CASE("Spilled NUP members share the container's spill budget",
     const auto bytes = BuildNup(members);
     REQUIRE(Size <= NupContainer::SpillBudget(bytes.size()));
     REQUIRE(2 * Size > NupContainer::SpillBudget(bytes.size()));
+    const ReportedFreeSpace<u64{1} << 50> reported;
     TempDir t;
     NupContainer nup{Backing(bytes), 64 << 10, t.path};
     REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
@@ -257,15 +289,44 @@ TEST_CASE("Spilled NUP members share the container's spill budget",
     // The first fits the budget and reads; the second would take the container past it.
     REQUIRE(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
     CHECK(std::all_of(buffer.begin(), buffer.end(), [](u8 byte) { return byte == 0x5A; }));
-    const std::size_t spilled = SpillBytes(t.path);
+    const std::size_t spilled = SpillBytesOrZero(t.path);
     CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == 0);
-    // Only the first member's decoded prefix is on disk.
-    CHECK(SpillBytes(t.path) == spilled);
-    CHECK(spilled < (std::size_t{64} << 20));
+    if constexpr (CountsSpillBytes) {
+        // Only the first member's decoded prefix is on disk.
+        CHECK(SpillBytesOrZero(t.path) == spilled);
+        CHECK(spilled < (std::size_t{64} << 20));
+    }
     // Reading the first member again still works.
     CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 4096) == buffer.size());
 }
-#endif
+
+TEST_CASE("A spilled NUP member that would leave the disk too full fails to read",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    constexpr u64 Size = u64{3} << 29; // 1.5 GiB, within the budget
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(Size <= NupContainer::SpillBudget(bytes.size()));
+    TempDir t;
+    std::vector<u8> buffer(4096);
+    {
+        // 2 GiB free: the member would leave less than the 1 GiB margin.
+        const ReportedFreeSpace<2 * GiB> reported;
+        NupContainer nup{Backing(bytes), 64 << 10, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == 0);
+        if constexpr (CountsSpillBytes) {
+            CHECK(SpillBytesOrZero(t.path) == 0);
+        }
+    }
+    {
+        // With the margin left over, it reads.
+        const ReportedFreeSpace<Size + NupContainer::SpillFreeSpaceMargin> reported;
+        NupContainer nup{Backing(bytes), 64 << 10, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    }
+}
 
 TEST_CASE("NUP zstd random reads match the source in memory and spilled", "[nup][nup-read]") {
     const std::vector<std::size_t> sizes{1, 100, 64 * 1024, 300 * 1024, 3 * 1024 * 1024};
