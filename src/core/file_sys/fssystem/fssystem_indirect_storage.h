@@ -27,8 +27,8 @@ struct IndirectOperateOptions {
     /// A base entry that fails the range check while the base is missing is skipped (left
     /// unwritten, reported once) instead of ending the operation.
     bool skip_missing_original{};
-    /// How many bytes of one operation skipped base spans may cover while the base is missing
-    /// (a span read together counts with the patch fragments inside it). A skip that would go
+    /// How many bytes of one operation skipped base entries may cover while the base is missing
+    /// (only base entries count; the patch fragments among them are read). A skip that would go
     /// past it covers only what is left, and the operation stops there, with *reached set there.
     s64 missing_original_allowance{(std::numeric_limits<s64>::max)()};
     /// Set while the continuous reading of base entries is being operated on, cleared after.
