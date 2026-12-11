@@ -1458,9 +1458,10 @@ bool FileEnvironment::AnswersHoldFor(Shader::Environment& live, const char** why
     }
     // A native compute program's local addresses are rotated by the high allocation
     // (load_store_local_shared WordOffset), so the record must have been made with the same one.
-    // A record without it cannot tell.
-    if (stage == Shader::Stage::Compute && live.IsNativeProgram() &&
-        (!local_memory_high_size || live.LocalMemoryHighSize() != *local_memory_high_size)) {
+    // A record without it (made before it was kept) was translated with no local instruction:
+    // one would have asked for it (LocalMemoryHighSize throws), so it holds for any.
+    if (stage == Shader::Stage::Compute && live.IsNativeProgram() && local_memory_high_size &&
+        live.LocalMemoryHighSize() != *local_memory_high_size) {
         return fail("local memory layout");
     }
     // Only a vertex program asks (PositionPass).

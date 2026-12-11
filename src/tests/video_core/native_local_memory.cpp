@@ -630,3 +630,75 @@ TEST_CASE("A rebuild with local accesses leaves the layout-free key for its own 
         CHECK(cache.retired == std::vector<int>{1, 4});
     }
 }
+
+namespace {
+/// A native compute record of `instruction` dispatched with `low` and `high` local allocations.
+std::string LocalProgramRecord(u32 low, u32 high, u64 instruction) {
+    LocalEnvironment env{low, high};
+    env.SetProgram(instruction);
+    std::ostringstream out{std::ios::binary};
+    env.Serialize(out, 783);
+    return out.str();
+}
+} // namespace
+
+TEST_CASE("A precompiled local store dropped at size 0 still keys its pipeline by the layout",
+          "[video_core][native_local_memory]") {
+    const Vulkan::ComputePipelineCacheKey key{.unique_hash = 2, .shared_memory_size = 0,
+                                              .workgroup_size{1, 1, 1}};
+    auto recorded = Read(LocalProgramRecord(0, 0, ImmediateLocalStore(20)));
+
+    // Prepared at size 0, the store is dropped: the kept infos show no local memory use.
+    VideoCommon::ShaderPools pools;
+    Shader::Maxwell::Flow::CFG cfg{recorded, pools.flow_block, recorded.StartAddress()};
+    const auto program =
+        Shader::Maxwell::TranslateProgram(pools.inst, pools.block, recorded, cfg, {});
+    REQUIRE_FALSE(program.info.uses_local_memory);
+
+    // The program still has a local store, so its pipeline serves only its own layout: a
+    // dispatch with room for the store translates it instead of reusing the one that dropped it.
+    REQUIRE(Vulkan::DependsOnLocalMemoryLayout(recorded));
+    const auto stored = Vulkan::TranslatedComputeKey(Vulkan::RecordLookupKey(key, recorded),
+                                                     Vulkan::DependsOnLocalMemoryLayout(recorded));
+    std::unordered_map<Vulkan::ComputePipelineLookupKey, int> cache{{stored, 1}};
+    CHECK(Vulkan::FindComputePipeline(cache, {key, 0, 0}) != cache.end());
+    CHECK(Vulkan::FindComputePipeline(cache, {key, 0x30, 0}) == cache.end());
+
+    // A program without local instructions serves every layout, as its translation's does.
+    auto plain = Read(LocalProgramRecord(0, 0, MaxwellExit));
+    CHECK_FALSE(Vulkan::DependsOnLocalMemoryLayout(plain));
+}
+
+TEST_CASE("A precompiled native compute record holds for its own high local allocation",
+          "[video_core][native_local_memory]") {
+    auto recorded = Read(LocalProgramRecord(0x20, 0x10, ImmediateLocalStore(20)));
+    const char* why = "";
+    LocalEnvironment same{0x20, 0x10};
+    same.SetProgram(ImmediateLocalStore(20));
+    const bool holds = recorded.AnswersHoldFor(same, &why);
+    INFO("why: " << why);
+    CHECK(holds);
+    // The same local memory in all, split otherwise: the store's address is rotated by the high
+    // allocation, so the record's translation does not hold.
+    LocalEnvironment other{0x10, 0x20};
+    other.SetProgram(ImmediateLocalStore(20));
+    CHECK_FALSE(recorded.AnswersHoldFor(other, &why));
+    CHECK(std::string_view{why} == "local memory layout");
+}
+
+TEST_CASE("A precompiled native compute record without a high allocation holds for any",
+          "[video_core][native_local_memory]") {
+    // Recorded before the high allocation was kept. Its kept translation had no local
+    // instruction (one would have asked for the allocation and failed), so the layout does not
+    // matter to it.
+    auto recorded = Read(WithoutHighKey(LocalProgramRecord(0x30, 0, MaxwellExit)));
+    REQUIRE_FALSE(recorded.RecordedLocalMemoryHighSize());
+    const char* why = "";
+    for (const u32 high : {0U, 0x10U, 0x30U}) {
+        LocalEnvironment live{0x30 - high, high};
+        live.SetProgram(MaxwellExit);
+        const bool holds = recorded.AnswersHoldFor(live, &why);
+        INFO("high " << high << " why: " << why);
+        CHECK(holds);
+    }
+}

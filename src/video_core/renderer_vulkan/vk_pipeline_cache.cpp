@@ -720,6 +720,12 @@ ComputePipelineLookupKey RecordLookupKey(const ComputePipelineCacheKey& key,
     return {key, env.LocalMemorySize(), env.RecordedLocalMemoryHighSize().value_or(0U)};
 }
 
+bool DependsOnLocalMemoryLayout(Shader::Environment& env) {
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> blocks;
+    const Shader::Maxwell::Flow::CFG cfg{env, blocks, env.StartAddress()};
+    return cfg.HasLocalMemoryAccesses();
+}
+
 size_t GraphicsPipelineCacheKey::Hash() const noexcept {
     const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(this), Size());
     return static_cast<size_t>(hash);
@@ -3876,11 +3882,20 @@ ComputePipelineCacheEntry PipelineCache::CreatePrecompiledComputePipeline(
             precompiled_from_spirv.fetch_add(1, std::memory_order_relaxed);
             return module;
         };
-        // As a translation's: a program that may touch local memory was emitted for this
-        // dispatch's layout (AnswersHoldFor checked both allocations), so it is kept and its
-        // driver binary stored under that layout, not under every layout of the key.
-        const bool depends_on_local_memory_layout =
-            recorded.LocalMemorySize() != 0 || info.uses_local_memory;
+        // As a translation's: a program with local instructions was emitted for this dispatch's
+        // layout (AnswersHoldFor checked it), so it is kept and its driver binary stored under
+        // that layout, not under every layout of the key. Taken from the program, as translation
+        // takes it: the kept infos miss local accesses translation dropped (an immediate store
+        // past a smaller allocation), which another layout would keep.
+        bool depends_on_local_memory_layout = false;
+        try {
+            depends_on_local_memory_layout = DependsOnLocalMemoryLayout(recorded);
+        } catch (const std::exception&) {
+            if (!first_reason) {
+                first_reason = "control flow unreadable";
+            }
+            continue;
+        }
         const u64 binary_key =
             TranslatedComputeKey(lookup, depends_on_local_memory_layout).DriverBinaryKey();
         ComputePipelineCacheEntry entry{

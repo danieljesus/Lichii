@@ -191,12 +191,6 @@ public:
         texture_pixel_formats.emplace(handle, format);
     }
 
-    /// A native compute dispatch's local allocations: `size` in all, `high` of it at the top.
-    void SetLocalMemory(u32 size, u32 high) {
-        local_memory_size = size;
-        local_memory_high_size = high;
-    }
-
     u32 ReadCbufValue(u32, u32) override {
         return 0;
     }
@@ -232,11 +226,6 @@ public:
     std::map<u64, u32> cbuf;
     std::map<u32, Shader::TextureType> types;
     std::map<u32, Shader::TexturePixelFormat> formats;
-
-    void SetLocalMemory(u32 size, u32 high) {
-        local_memory_size = size;
-        local_memory_high_size = high;
-    }
 
     u32 ReadCbufValue(u32 index, u32 offset) override {
         const auto it = cbuf.find((u64{index} << 32) | offset);
@@ -1421,32 +1410,4 @@ TEST_CASE("Precompiled records keep header-offset classifications for the draw t
     live.types[0xbe000] = Shader::TextureType::Color2D;
     CHECK_FALSE(precompiled->AnswersHoldFor(live, &why));
     CHECK(std::string_view{why} == "texture type");
-}
-
-TEST_CASE("A precompiled native compute record holds only for its high local allocation",
-          "[shader_cache_v2]") {
-    const auto program = LowerTestProgram(std::array{EXIT}, false, 0);
-    NativeTestEnvironment source{Shader::Stage::Compute, program.lowered_code, 2};
-    source.SetLocalMemory(0x30, 0x10);
-    std::ostringstream serialized(std::ios::binary);
-    source.Serialize(serialized, ReadProperties);
-    const std::string bytes = serialized.str();
-    VideoCommon::FileEnvironment precompiled;
-    std::istringstream file(bytes, std::ios::binary);
-    precompiled.Deserialize(file, std::streampos{static_cast<std::streamoff>(bytes.size())},
-                            VideoCommon::FileEnvironment::RecordSource::Precompiled);
-
-    LiveTestEnvironment live{Shader::Stage::Compute, program.lowered_code, 2};
-    live.cbuf.emplace((u64{1} << 32) | 16, 0x1357);
-    REQUIRE(live.IsNativeProgram());
-    const char* why = "";
-    live.SetLocalMemory(0x30, 0x10);
-    const bool holds = precompiled.AnswersHoldFor(live, &why);
-    INFO("why: " << why);
-    CHECK(holds);
-    // The same local memory in all, split otherwise: the program's local addresses are rotated
-    // by the high allocation, so the record's translation does not hold.
-    live.SetLocalMemory(0x30, 0x20);
-    CHECK_FALSE(precompiled.AnswersHoldFor(live, &why));
-    CHECK(std::string_view{why} == "local memory layout");
 }

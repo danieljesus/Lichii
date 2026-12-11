@@ -121,6 +121,11 @@ static_assert(std::is_trivially_copyable_v<ComputePipelineLookupKey>);
 [[nodiscard]] ComputePipelineLookupKey RecordLookupKey(const ComputePipelineCacheKey& key,
                                                        const VideoCommon::FileEnvironment& env);
 
+/// Whether a compute program's pipeline depends on the dispatch's local memory layout, as its
+/// translation decides (Flow::CFG::HasLocalMemoryAccesses): it has local instructions, also ones
+/// translation then drops, such as an immediate store past a smaller allocation.
+[[nodiscard]] bool DependsOnLocalMemoryLayout(Shader::Environment& env);
+
 } // namespace Vulkan
 
 namespace std {
