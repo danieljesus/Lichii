@@ -1558,6 +1558,19 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
                 }
             }
         }
+        // A transcoded or recompressed image is made without sRGB (MakeImageCreateInfo asks
+        // SurfaceFormat for no sRGB, which only the transcode paths read), its views with it.
+        // Where the view class has no linear twin of the sRGB format (ASTC 8x6 recompressed to
+        // BC3, the default without native ASTC; ETC2 or BC1-3 decoded to RGBA8), the list held
+        // the sRGB host format alone: no VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, and the image's own
+        // sRGB view broke VUID-VkImageViewCreateInfo-image-12397 (formerly 01762). The image's
+        // format goes in too. Native formats keep sRGB in the image format and add nothing.
+        const VkFormat image_vk_format =
+            MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, image_format).format;
+        if (std::ranges::find(view_formats[index_a], image_vk_format) ==
+            view_formats[index_a].end()) {
+            view_formats[index_a].push_back(image_vk_format);
+        }
     }
 
     if (Settings::values.gpu_unswizzle_enabled.GetValue()) {
