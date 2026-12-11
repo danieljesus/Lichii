@@ -1788,17 +1788,19 @@ TEST_CASE("An indirect storage without its base counts up to 64 MiB of it in one
 TEST_CASE("An indirect storage without its base stops at 64 MiB in base entries read together",
           "[core][file_sys]") {
     // Two 40 MiB base entries contiguous in the base around a short patch fragment: they are read
-    // together, as the refusal over a small base shows (the continuous path's size check). Over a
-    // missing base the span is more than the allowance, so the walk takes the entries one at a
-    // time: the first base entry is skipped, the fragment is read, and the read stops 24 MiB into
-    // the second, at 64 MiB of skipped base.
+    // together, as one read of the whole span from a base that claims it shows. Over a missing
+    // base the walk takes the entries one at a time: the first base entry is skipped, the fragment
+    // is read, and the read stops 24 MiB into the second, at 64 MiB of skipped base.
     constexpr s64 side = s64{40} << 20;
     constexpr s64 end = side + 0x800 + side;
     const IndirectLayout::Entries entries{{0, 0, 0}, {side, 0, 1}, {side + 0x800, side + 0x800, 0}};
     const auto patch = Pattern(0x800, 2);
     {
-        IndirectLayout layout{MakeFile(Pattern(0x1000, 1)), MakeFile(patch), entries, end};
-        CHECK(layout.storage->Refusal(0, end) == ResultInvalidIndirectStorageSize);
+        const auto base = std::make_shared<LargestReadFile>(MakeClaimedFill(0x1000, 1));
+        IndirectLayout layout{base, MakeFile(patch), entries, end};
+        std::vector<u8> whole(static_cast<size_t>(end));
+        layout.storage->Read(whole.data(), whole.size(), 0);
+        CHECK(base->largest == static_cast<size_t>(end));
     }
     IndirectLayout layout{MakeFile({}), MakeFile(patch), entries, end};
     Tests::InitializeTestLog();
@@ -1818,6 +1820,48 @@ TEST_CASE("An indirect storage without its base stops at 64 MiB in base entries 
         }
     }
     CHECK(reports == 1);
+}
+
+TEST_CASE("An indirect storage without its base counts only base bytes against the 64 MiB",
+          "[core][file_sys]") {
+    // Base entries read together around a short patch fragment (60 MiB of base), a patch entry
+    // too long to read across, then a base entry of 4 MiB less 0x400: 0x400 short of 64 MiB of
+    // missing base in all. The fragment's bytes are patch data, read, not skipped base, so the
+    // read is counted in full.
+    constexpr s64 side = s64{30} << 20;
+    constexpr s64 patch_at = side + 0x800 + side;
+    constexpr s64 tail_at = patch_at + 0x4000;
+    constexpr s64 end = tail_at + (s64{4} << 20) - 0x400;
+    const IndirectLayout::Entries entries{{0, 0, 0},
+                                          {side, 0, 1},
+                                          {side + 0x800, side + 0x800, 0},
+                                          {patch_at, 0x800, 1},
+                                          {tail_at, s64{100} << 20, 0}};
+    const auto patch = Pattern(0x4800, 2);
+    IndirectLayout layout{MakeFile({}), MakeFile(patch), entries, end};
+    std::vector<u8> buffer(static_cast<size_t>(end), 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    CHECK(std::equal(patch.begin(), patch.begin() + 0x800, buffer.begin() + side));
+    CHECK(std::equal(patch.begin() + 0x800, patch.end(), buffer.begin() + patch_at));
+}
+
+TEST_CASE("An indirect storage reads base entries read together up to the one its base cannot "
+          "hold",
+          "[core][file_sys]") {
+    // Base entries contiguous in the base around a short patch fragment, over a base that holds
+    // the first but ends inside the second: the read takes them one at a time and stops where
+    // the second starts, after the first and the fragment.
+    const IndirectLayout::Entries entries{
+        {0x0000, 0x0000, 0}, {0x3000, 0x0000, 1}, {0x3800, 0x3800, 0}};
+    const auto base = Pattern(0x6000, 1);
+    const auto patch = Pattern(0x800, 2);
+    IndirectLayout layout{MakeFile(base), MakeFile(patch), entries};
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0x3800);
+    CHECK(std::equal(base.begin(), base.begin() + 0x3000, buffer.begin()));
+    CHECK(std::equal(patch.begin(), patch.end(), buffer.begin() + 0x3000));
+    CHECK(std::all_of(buffer.begin() + 0x3800, buffer.end(), [](u8 b) { return b == 0xEE; }));
+    CHECK(layout.storage->Refusal(0, IndirectLayout::End) == ResultIndirectStorageCorrupted);
 }
 
 PlaintextNca MakeIntegrityNca() {

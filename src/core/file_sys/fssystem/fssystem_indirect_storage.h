@@ -258,55 +258,40 @@ Result IndirectStorage::OperatePerEntry(s64 offset, s64 size, F func, OperateOpt
                 const auto cur_size = static_cast<s64>(cr_info.GetReadSize());
 
                 // If we should, verify the range.
-                bool skip = false;
                 bool entry_by_entry = false;
                 if constexpr (RangeCheck) {
                     // Get the current data storage's size.
                     s64 cur_data_storage_size = m_data_storage[0]->GetSize();
 
-                    const bool in_range =
-                        0 <= cur_entry_phys_offset &&
-                        cur_entry_phys_offset <= cur_data_storage_size &&
-                        cur_entry_phys_offset + data_offset + cur_size <= cur_data_storage_size;
-                    // A negative offset is refused as any bad entry is, base or not.
-                    if (!in_range && 0 <= cur_entry_phys_offset && options.skip_missing_original &&
-                        m_original_missing) {
-                        if (cur_size <= options.missing_original_allowance - skipped_original) {
-                            this->ReportMissingOriginal(cur_offset, cur_size);
-                            skipped_original += cur_size;
-                            skip = true;
-                        } else {
-                            // More than the allowance left: the walk below takes these entries
-                            // one at a time, skipping the base ones until the allowance ends and
-                            // still reading the patch fragments among them.
-                            entry_by_entry = true;
-                        }
-                    } else {
-                        R_UNLESS(0 <= cur_entry_phys_offset &&
-                                     cur_entry_phys_offset <= cur_data_storage_size,
-                                 ResultInvalidIndirectEntryOffset);
-                        R_UNLESS(cur_entry_phys_offset + data_offset + cur_size <=
-                                     cur_data_storage_size,
-                                 ResultInvalidIndirectStorageSize);
-                    }
+                    // A negative offset is refused as any bad entry is, base or not; so is a span
+                    // that starts past the end of a base that is present, where its first entry
+                    // is refused anyway.
+                    R_UNLESS(0 <= cur_entry_phys_offset &&
+                                 (m_original_missing ||
+                                  cur_entry_phys_offset <= cur_data_storage_size),
+                             ResultInvalidIndirectEntryOffset);
+                    // A span that runs past the end of the base is taken one entry at a time by
+                    // the walk below: over a missing base it skips the base entries, counting only
+                    // their bytes against the allowance, and reads the patch fragments among
+                    // them; over a base that is present it reads up to the entry that does not
+                    // fit and stops there.
+                    entry_by_entry =
+                        cur_entry_phys_offset + data_offset + cur_size > cur_data_storage_size;
                 }
 
                 if (entry_by_entry) {
                     cr_info.SetReadSize(0);
                 } else {
                     // Operate.
-                    if (!skip) {
-                        if (options.in_continuous_reading != nullptr) {
-                            *options.in_continuous_reading = true;
-                        }
-                        const Result result =
-                            func(m_data_storage[0], cur_entry_phys_offset + data_offset, cur_offset,
-                                 cur_size);
-                        if (options.in_continuous_reading != nullptr) {
-                            *options.in_continuous_reading = false;
-                        }
-                        R_TRY(result);
+                    if (options.in_continuous_reading != nullptr) {
+                        *options.in_continuous_reading = true;
                     }
+                    const Result result = func(m_data_storage[0], cur_entry_phys_offset + data_offset,
+                                               cur_offset, cur_size);
+                    if (options.in_continuous_reading != nullptr) {
+                        *options.in_continuous_reading = false;
+                    }
+                    R_TRY(result);
 
                     // Mark as done.
                     cr_info.Done();
