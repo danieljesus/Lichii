@@ -1446,7 +1446,11 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     }
     case IR::Opcode::ShiftLeftLogical32: {
         const IR::Value shift{inst->Arg(1)};
-        if (!shift.IsImmediate()) {
+        // A shift by 32 or more is undefined in the IR. The SHL translation emits one only on the
+        // arm of a select that discards it, and constant propagation removes that arm for an
+        // immediate count (FoldSelect), so no handle is computed through one; this keeps the
+        // shift below 32 all the same. The search can still find the word behind it.
+        if (!shift.IsImmediate() || shift.U32() >= 32) {
             return std::nullopt;
         }
         std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block)};
@@ -1479,7 +1483,13 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
         }
         std::optional lhs{TrackCached(op1, env, host_info, block)};
         if (lhs) {
-            lhs->shift_left = static_cast<u32>(std::countr_zero(op2.U32()));
+            // A zero mask has no lowest set bit: the shift came out as 32, which shifted the word
+            // by its width when the handle was read. x86 and ARM hosts executed that as a shift by
+            // 0, which binds the word itself; keep that. The mask is often a constant buffer word
+            // read at translation, where zero can be transient (a buffer not yet filled), so a
+            // zero here is not taken to mean the handle is zero.
+            const u32 mask{op2.U32()};
+            lhs->shift_left = mask == 0 ? 0U : static_cast<u32>(std::countr_zero(mask));
         }
         return lhs;
         break;

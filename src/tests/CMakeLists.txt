@@ -702,6 +702,7 @@ target_sources(shader_translation_tests PRIVATE video_core/isberd_unhandled_fiel
 add_test(NAME shader_translation_tests COMMAND shader_translation_tests)
 target_sources(shader_translation_tests PRIVATE video_core/shared_memory_outside_compute.cpp)
 
+target_sources(shader_translation_tests PRIVATE video_core/texture_handle_shift_bound.cpp)
 if (NOT ANDROID)
     target_sources(tests PRIVATE audio_core/sdl_sink_audio_ref.cpp
                                  input_common/joycon_subcommand_response.cpp
