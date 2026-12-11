@@ -692,6 +692,7 @@ add_executable(shader_translation_tests
     ../video_core/shader_jobs.cpp
     video_core/storage_atomic_exchange64.cpp
     ../video_core/shader_stage_translation.cpp)
+target_sources(shader_translation_tests PRIVATE video_core/unreachable_software_hmma.cpp)
 target_link_libraries(shader_translation_tests PRIVATE common shader_recompiler
     Catch2::Catch2WithMain Threads::Threads)
 target_sources(shader_translation_tests PRIVATE video_core/shader_call_recursion.cpp)

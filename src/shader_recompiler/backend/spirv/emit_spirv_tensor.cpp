@@ -338,7 +338,7 @@ bool UsesCooperativeHmma(const Profile& profile, const IR::Program& program) {
     if (!profile.support_cooperative_hmma || !SupportsCooperativeHmma(program)) {
         return false;
     }
-    for (const auto* block : program.blocks) {
+    for (const auto* block : program.post_order_blocks) {
         for (const auto& inst : block->Instructions()) {
             if (inst.GetOpcode() == IR::Opcode::TensorMulAdd) {
                 const u32 depth = inst.Flags<u32>();
@@ -362,7 +362,7 @@ std::optional<u32> ReserveCooperativeHmmaScratch(const Profile& profile, IR::Pro
         return std::nullopt;
     }
     bool has_hmma{};
-    for (const auto* block : program.blocks) {
+    for (const auto* block : program.post_order_blocks) {
         for (const auto& inst : block->Instructions()) {
             has_hmma |= inst.GetOpcode() == IR::Opcode::TensorMulAdd;
         }
@@ -517,8 +517,11 @@ void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program)
         ctx.cooperative_hmma =
             DefineCooperativeHmmaTypes(ctx, ctx.U32[1], 8, ctx.profile.supported_spirv);
     }
+    // The software functions need inputs the info pass declares from the instructions it visits:
+    // those of the blocks the program reaches. A block after a call that never returns can stay
+    // in the program unreached; the emitter refuses it for its other dead code.
     std::array<bool, 2> needed{};
-    for (const auto* block : program.blocks) {
+    for (const auto* block : program.post_order_blocks) {
         for (const auto& inst : block->Instructions()) {
             if (inst.GetOpcode() != IR::Opcode::TensorMulAdd || inst.Flags<u32>() == 0) continue;
             const u32 depth = inst.Flags<u32>();
@@ -759,7 +762,12 @@ Id EmitTensorMulAdd(EmitContext& ctx, IR::Inst* inst, Id a, Id b, Id c) {
         return EmitCooperativeHmma(ctx, *ctx.cooperative_hmma, ctx.U32[1], ctx.U32[2], a, b, c,
                                    depth);
     }
-    return ctx.OpFunctionCall(ctx.U32[2], ctx.software_matrix_functions[depth == 16], a, b, c);
+    const Id function{ctx.software_matrix_functions[depth == 16]};
+    if (function.value == 0) {
+        // DefineSoftwareMatrixFunctions defines one for every reached HMMA.
+        throw LogicError("HMMA without a software matrix function");
+    }
+    return ctx.OpFunctionCall(ctx.U32[2], function, a, b, c);
 }
 
 void PatchCooperativeHmma(std::vector<u32>& code, const CooperativeHmmaTypes& types) {
