@@ -4265,8 +4265,8 @@ bool TextureCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
 template <class P>
 bool TextureCache<P>::UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size) {
     VideoCommon::GpuSplit::RenderOwned("TextureCache::UsesMaxwellGobLayoutAt");
-    const u64 program_id = Settings::GetCurrentProgramID();
-    if (!gpu_memory->UsesNativeTiling() || !UsesHintedMaxwellGob(program_id)) {
+    const u64 current_program_id = Settings::GetCurrentProgramID();
+    if (!gpu_memory->UsesNativeTiling() || !UsesHintedMaxwellGob(current_program_id)) {
         return false;
     }
     bool maxwell = false;
@@ -4297,7 +4297,7 @@ bool TextureCache<P>::UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size) {
     if (mapped && !maxwell && !native) {
         // Titles whose hinted textures all take the Maxwell order write uncovered memory in the
         // order its first hinted upload will read.
-        return UsesAllFormatHintedMaxwellGob(program_id);
+        return UsesAllFormatHintedMaxwellGob(current_program_id);
     }
     return maxwell;
 }
@@ -5247,10 +5247,10 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config, bool& r
     const u64 layer_offset = u64{config.BaseLayer()} * info.layer_stride;
     const GPUVAddr image_gpu_addr = config.Address() - layer_offset;
     ImageId image_id{};
-    const u64 program_id = Settings::GetCurrentProgramID();
-    const bool any_format = UsesAllFormatHintedMaxwellGob(program_id);
-    bool xenoblade_gob =
-        native && UsesHintedMaxwellGob(program_id) && IsMaxwellGobUpload(info, config, any_format);
+    const u64 current_program_id = Settings::GetCurrentProgramID();
+    const bool any_format = UsesAllFormatHintedMaxwellGob(current_program_id);
+    bool xenoblade_gob = native && UsesHintedMaxwellGob(current_program_id) &&
+                         IsMaxwellGobUpload(info, config, any_format);
     if (xenoblade_gob && any_format) {
         // TotK and BotW NS2E sample their render targets (shadow cascades, lighting buffers)
         // through hinted headers too, often in another format than they were drawn in. Memory a
@@ -7670,11 +7670,11 @@ void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
     }
     image.storage_written_levels = 0;
     SetModificationTick(slot_images, image, ++modification_tick);
-    const u64 program_id = Settings::GetCurrentProgramID();
-    if (image.overlapping_images.empty() || !UsesHintedMaxwellGob(program_id)) {
+    const u64 current_program_id = Settings::GetCurrentProgramID();
+    if (image.overlapping_images.empty() || !UsesHintedMaxwellGob(current_program_id)) {
         return;
     }
-    const bool all_format_gob = UsesAllFormatHintedMaxwellGob(program_id);
+    const bool all_format_gob = UsesAllFormatHintedMaxwellGob(current_program_id);
     for (ImageId other_id : image.overlapping_images) {
         ImageBase& other = slot_images[other_id];
         if (image.info.native_tiling == other.info.native_tiling) {
