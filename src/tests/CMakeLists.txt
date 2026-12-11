@@ -735,6 +735,8 @@ if (NOT ANDROID)
     add_test(NAME profile_import_tests COMMAND profile_import_tests)
 endif()
 
+target_sources(shader_translation_tests PRIVATE video_core/isberd_register_index.cpp)
+
 # needed for vma
 if (NOT MSVC)
     target_compile_options(tests PRIVATE

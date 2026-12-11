@@ -102,11 +102,19 @@ void TranslatorVisitor::ISBERD(u64 insn) {
             index = ir.IAdd(index, skewBytes(ir, SZ::U32));
         }
 
+        // The patch and primitive modes name a patch or an attribute by the immediate index; an
+        // index from a register (or skewed by the lane) has no such name, and nothing says what the
+        // read means then: it is refused, as ALD refuses an indirect patch read.
+        const Mode mode{isberd.mode.Value()};
+        if ((mode == Mode::Patch || mode == Mode::Prim) && !index.IsImmediate()) {
+            throw NotImplementedException("ISBERD {} read with a register or skewed index",
+                                          mode == Mode::Patch ? "patch" : "primitive");
+        }
         IR::F32 float_index{};
         switch (isberd.mode.Value()) {
-        case Mode::Patch: float_index = ir.GetPatch(index.Patch());
+        case Mode::Patch: float_index = ir.GetPatch(IR::Patch{index.U32()});
             break;
-        case Mode::Prim:  float_index = ir.GetAttribute(index.Attribute());
+        case Mode::Prim:  float_index = ir.GetAttribute(IR::Attribute{index.U32()});
             break;
         case Mode::Attr:  float_index = ir.GetAttributeIndexed(index);
             break;
