@@ -721,6 +721,8 @@ private:
     HotkeyRegistry hotkey_registry;
 
     QTranslator translator;
+    // Qt's own texts (standard buttons, the macOS application menu), in the same language.
+    QTranslator qt_translator;
 
     // Install progress dialog
     QProgressDialog* install_progress = nullptr;

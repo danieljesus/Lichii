@@ -251,6 +251,7 @@ add_executable(lichii
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/qt_base_translation.h
     util/settings_archive.cpp
     util/settings_archive.h
     util/sequence_dialog/sequence_dialog.cpp
@@ -447,14 +448,58 @@ if (ENABLE_QT_TRANSLATION)
 
     # Add the QRC file to package in all QM files
     qt_add_resources(LANGUAGES ${LANGUAGES_QRC})
+
+    # Qt's own texts (standard buttons, the macOS application menu, Qt's dialogs) come from Qt's
+    # qtbase_<language>.qm. The packages don't ship Qt's translations (windeployqt runs with
+    # --no-translations, macdeployqt doesn't copy them), so embed the ones for the languages above,
+    # from the Qt this builds with, under their own prefix so the language list doesn't see them.
+    # Only the languages shipped above, so it doesn't grow with the rest of Qt's, and never English,
+    # which needs none. A Qt without its translations embeds none, and Qt's texts stay in English.
+    set(QT_LANGUAGES_QRC ${CMAKE_CURRENT_BINARY_DIR}/qt_languages.qrc)
+    file(WRITE ${QT_LANGUAGES_QRC} "<RCC><qresource prefix=\"qt_languages\">\n")
+    # Not Arabic: qtbase_ar.qm translates QT_LAYOUT_DIRECTION to RTL, so installing it would turn
+    # the whole UI right-to-left. Lichii runs left-to-right in Arabic today and its custom-painted
+    # parts are untested mirrored; a right-to-left UI is a change of its own.
+    set(QT_LANGUAGES_SKIPPED ar)
+    set(QT_LANGUAGES_EMBEDDED)
+    foreach (TS ${LANGUAGES_TS})
+        get_filename_component(LANGUAGE ${TS} NAME_WE)
+        string(REGEX REPLACE "_.*" "" LANGUAGE_BASE ${LANGUAGE})
+        if (LANGUAGE_BASE IN_LIST QT_LANGUAGES_SKIPPED)
+            continue()
+        endif()
+        foreach (CANDIDATE ${LANGUAGE} ${LANGUAGE_BASE})
+            set(QT_QM "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS}/qtbase_${CANDIDATE}.qm")
+            if (EXISTS "${QT_QM}")
+                if (NOT CANDIDATE IN_LIST QT_LANGUAGES_EMBEDDED)
+                    list(APPEND QT_LANGUAGES_EMBEDDED ${CANDIDATE})
+                    # Copied next to the .qrc and listed by a name of our own: Qt's path can hold
+                    # characters that the .qrc's XML (&, <) or the dependency list
+                    # qt_add_resources reads back from it (;) would misread.
+                    configure_file("${QT_QM}" "${CMAKE_CURRENT_BINARY_DIR}/qt_languages/qtbase_${CANDIDATE}.qm" COPYONLY)
+                    file(APPEND ${QT_LANGUAGES_QRC} "<file alias=\"qtbase_${CANDIDATE}.qm\">qt_languages/qtbase_${CANDIDATE}.qm</file>\n")
+                endif()
+                break()
+            endif()
+        endforeach()
+    endforeach()
+    file(APPEND ${QT_LANGUAGES_QRC} "</qresource></RCC>")
+    if (QT_LANGUAGES_EMBEDDED)
+        message(STATUS "Qt's own translations embedded: ${QT_LANGUAGES_EMBEDDED}")
+    else()
+        message(STATUS "Qt's own translations embedded: none (no qtbase_*.qm in ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS})")
+    endif()
+    qt_add_resources(QT_LANGUAGES ${QT_LANGUAGES_QRC})
 else()
     set(LANGUAGES)
+    set(QT_LANGUAGES)
 endif()
 
 target_sources(lichii
     PRIVATE
         ${ICONS}
         ${LANGUAGES}
+        ${QT_LANGUAGES}
         ${THEMES})
 
 # TODO(crueter): Move Assets.car/icon/icns handling to its own Module.
