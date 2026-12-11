@@ -7,7 +7,9 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 
 #include "common/assert.h"
@@ -2290,7 +2292,19 @@ PatchManager::Metadata PatchManager::ParseControlNCA(const NCA& nca) const {
         return {};
     }
 
-    return ParseControlRomFS(PatchRomFS(&nca, base_romfs, ContentRecordType::Control));
+    auto metadata = ParseControlRomFS(PatchRomFS(&nca, base_romfs, ContentRecordType::Control));
+    if (metadata.first != nullptr && metadata.second == nullptr) {
+        // Once per title: the game list reads a title's control data more than once.
+        static std::mutex logged_mutex;
+        static std::set<u64> logged;
+        std::scoped_lock lock{logged_mutex};
+        if (logged.insert(title_id).second) {
+            LOG_WARNING(Loader,
+                        "Control data for title_id={:016X} has a NACP but no icon_<language>.dat",
+                        title_id);
+        }
+    }
+    return metadata;
 }
 
 PatchManager::Metadata PatchManager::ParseControlRomFS(const VirtualFile& romfs) {

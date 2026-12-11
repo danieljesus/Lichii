@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <mutex>
+#include <set>
 
 #include "common/logging.h"
 #include "common/settings.h"
@@ -232,6 +234,18 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_)
         if (icon_file == nullptr && !meta.localized_icons.empty()) {
             icon_file = std::make_shared<FileSys::VectorVfsFile>(
                 meta.localized_icons.front().second, "icon.dat");
+        }
+    }
+    if (icon_file == nullptr) {
+        // Once per title: the game list opens a container more than once.
+        static std::mutex logged_mutex;
+        static std::set<u64> logged;
+        std::scoped_lock lock{logged_mutex};
+        if (logged.insert(base_title_id).second) {
+            LOG_WARNING(Loader,
+                        "NUP container for {:016X} carries no icon in its metadata (package {}{})",
+                        base_title_id, program_index,
+                        base_index && *base_index != program_index ? " and its base" : "");
         }
     }
 }
