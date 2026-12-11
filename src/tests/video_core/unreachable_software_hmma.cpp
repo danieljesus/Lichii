@@ -5,7 +5,7 @@
 // software matrix functions, and the subgroup input they read, are decided from the reached code,
 // as the info pass decides its inputs: the unreached HMMA no longer makes the SPIR-V backend build
 // a function around an input it never declared, which stopped the process; the emitter refuses
-// the unreached block for its other dead code. The programs are written by hand from the
+// the program at the block taken out of it. The programs are written by hand from the
 // instruction encodings.
 
 #include <array>
@@ -146,13 +146,14 @@ TEST_CASE("An HMMA after a call that never returns no longer stops the emission"
     // The called function only exits, so nothing after the call is reached. The block right
     // after it has no predecessor and leaves the program; the HMMA's block after the branch keeps
     // that block as its predecessor and stays, unreached. Defining the software functions no
-    // longer stops the process there; the emitter then refuses the unreached code (a Shader
-    // exception, which skips the pipeline).
+    // longer stops the process there; the emitter then refuses the removed block, which has no
+    // label, before it reaches it (a Shader exception, which skips the pipeline). Emitting it
+    // would label it with id 0, which Sirit asserts against in builds with assertions.
     const Emitted emitted = Emit({Sched, CallFunction, BranchIfP0, MatrixMulAdd, //
                                   Sched, Exit, Exit, Exit,                       //
                                   Sched, Exit});
     CHECK_FALSE(emitted.uses_subgroup_invocation_id);
-    CHECK(emitted.refusal.find("Unreachable instruction") != std::string::npos);
+    CHECK(emitted.refusal.find("Block removed from the program") != std::string::npos);
 }
 
 TEST_CASE("A reached HMMA still calls the software matrix function",
