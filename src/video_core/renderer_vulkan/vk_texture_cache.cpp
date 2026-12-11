@@ -5375,8 +5375,12 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
     // made in the image's own format (ImageViewFormat), and reads the image's texels as such.
     // Not a render target's: its render pass and pipelines take their formats from the guest's,
     // which its view must match.
-    if (const VkFormat image_view_format = ImageViewFormat(storage_image, format_info.format);
-        !info.IsRenderTarget() && image_view_format != format_info.format) {
+    const VkFormat image_view_format = ImageViewFormat(storage_image, format_info.format);
+    const bool in_image_format = !info.IsRenderTarget() && image_view_format != format_info.format;
+    // A view made in the image's format samples as the image's format: integer or not, and with
+    // the usage that format's image allows.
+    integer_view = IsPixelFormatInteger(in_image_format ? image.info.format : format);
+    if (in_image_format) {
         static std::array<std::atomic_bool,
                           VideoCore::Surface::MaxPixelFormat * VideoCore::Surface::MaxPixelFormat>
             logged{};
@@ -5421,7 +5425,12 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
     has_identity_swizzle = swizzle[0] == SwizzleSource::R && swizzle[1] == SwizzleSource::G &&
                            swizzle[2] == SwizzleSource::B && swizzle[3] == SwizzleSource::A;
     InitSamplerVariantMask();
-    const VkImageUsageFlags requested_view_usage = ImageUsageFlags(format_info, format);
+    const VkImageUsageFlags requested_view_usage =
+        in_image_format
+            ? ImageUsageFlags(MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, false,
+                                                         image.info.format),
+                              image.info.format)
+            : ImageUsageFlags(format_info, format);
     const VkImageUsageFlags image_usage = image.UsageFlags();
     view_vk_format = format_info.format;
     view_clamped_usage = requested_view_usage & image_usage;
@@ -5550,11 +5559,13 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageInfo&
                      const VideoCommon::ImageViewInfo& view_info, GPUVAddr gpu_addr_)
     : VideoCommon::ImageViewBase{info, view_info, gpu_addr_},
       buffer_size{static_cast<u32>(VideoCommon::CalculateGuestSizeInBytes(info))} {
+    integer_view = IsPixelFormatInteger(format);
     InitSamplerVariantMask();
 }
 
 ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::NullImageViewParams& params)
     : VideoCommon::ImageViewBase{params}, device{&runtime.device} {
+    integer_view = IsPixelFormatInteger(format);
     InitSamplerVariantMask();
     if (device->HasNullDescriptor()) {
         return;
@@ -6026,7 +6037,7 @@ Sampler::Sampler(TextureCacheRuntime& runtime, const Tegra::Texture::TSCEntry& t
 void ImageView::InitSamplerVariantMask() noexcept {
     sampler_variant_mask = static_cast<u8>(
         (!SupportsAnisotropy() ? 0x01u : 0u) |
-        (IsPixelFormatInteger(format) ? 0x02u : 0u) |
+        (integer_view ? 0x02u : 0u) |
         (!supports_minmax_filter ? 0x04u : 0u) |
         (requires_border_color_format ? 0x08u : 0u) |
         (IsPixelFormatSRGB(format) ? 0x10u : 0u) |
@@ -6036,7 +6047,7 @@ void ImageView::InitSamplerVariantMask() noexcept {
 Sampler::VariantKey Sampler::MakeKey(const ImageView& image_view, bool is_depth) const noexcept {
     VariantKey key{};
     key.reduce_anisotropy = has_added_anisotropy && !image_view.SupportsAnisotropy();
-    key.force_nearest = has_linear_filtering && IsPixelFormatInteger(image_view.format);
+    key.force_nearest = has_linear_filtering && image_view.IsIntegerView();
     key.drop_reduction = has_minmax_reduction && !image_view.SupportsMinmaxFilter();
     key.drop_custom_border = has_custom_border_colors && image_view.RequiresBorderColorFormat();
     key.srgb_border = has_srgb_border_color && IsPixelFormatSRGB(image_view.format);

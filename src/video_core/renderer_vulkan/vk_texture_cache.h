@@ -982,6 +982,13 @@ public:
         return supports_minmax_filter;
     }
 
+    /// Whether the view's host format is an integer one, which samples only with nearest
+    /// filtering: the guest format's, or the image's where the view was made in the image's
+    /// format (ImageViewFormat).
+    [[nodiscard]] bool IsIntegerView() const noexcept {
+        return integer_view;
+    }
+
     [[nodiscard]] const VkComponentMapping& Swizzle() const noexcept {
         return swizzle_mapping;
     }
@@ -1067,6 +1074,7 @@ private:
     bool supports_depth_comparison = false;
     bool requires_border_color_format = false;
     bool supports_minmax_filter = false;
+    bool integer_view = false;
     bool has_identity_swizzle = true;
     /// Bitmask of properties that can require a non-default Sampler variant:
     /// 0: !SupportsAnisotropy, 1: IsPixelFormatInteger, 2: !SupportsMinmaxFilter,
