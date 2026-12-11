@@ -751,6 +751,10 @@ bool IsUndefined(IR::Opcode opcode) {
 thread_local std::unordered_map<const IR::Inst*, u32> g_handle_slots;
 thread_local u32 g_handle_slot_count{};
 thread_local int g_handle_depth{};
+// Set when the build went past MaxHandleDepth. Not every path consults the budget (a value
+// already built is loaded from its slot, and a load whose address does not build may become the
+// index word), so the caller drops a build that went too deep even when it returned a program.
+thread_local bool g_handle_too_deep{};
 
 // A handle read from a table at an index each invocation reads for itself (a light index from a
 // per-pixel light list, say) has no single value for a draw. With g_handle_index_allowed, the
@@ -768,11 +772,25 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
                      const IR::Block* block);
 std::optional<IR::Value> SpilledWord(const IR::Inst& load);
 
+// How deep BuildHandleProgram calls may nest. The build recurses once per operation on the way to
+// a handle's sources, so a long chain of dependent operations nests as deep as the budget allows
+// (4096), several stack frames a level, and overflowed the stack of a thread with less than a few
+// MiB. Games' handles nest a few dozen levels at most. A pass whose build goes deeper, failed
+// branches included, is given up whole (g_handle_too_deep); the handle takes the earlier search
+// unless MakeInst's index-allowed pass builds it within the bound.
+constexpr int MaxHandleDepth = 256;
+
 bool BuildHandleProgram(const IR::Value& value, std::vector<u32>& code, int& budget,
                         const IR::Block* block) {
     using Op = HandleOp;
     if (value.IsImmediate()) {
         return BuildHandleNode(value, code, budget, block);
+    }
+    if (g_handle_depth >= MaxHandleDepth) {
+        g_handle_failure = value.InstRecursive()->GetOpcode();
+        g_handle_too_deep = true;
+        budget = -1;
+        return false;
     }
     const bool outermost = g_handle_depth++ == 0;
     if (outermost) {
@@ -1572,7 +1590,10 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
             std::vector<u32> code;
             int budget = 4096;
             g_handle_failure = IR::Opcode::Void;
-            bool built{g_handle_programs && BuildHandleProgram(inst.Arg(0), code, budget, block)};
+            g_handle_too_deep = false;
+            bool built{g_handle_programs && BuildHandleProgram(inst.Arg(0), code, budget, block) &&
+                       !g_handle_too_deep};
+            bool too_deep{g_handle_too_deep};
             IR::Value index{};
             // Only sampled textures: an array of storage images would have every element taken
             // as written.
@@ -1585,7 +1606,9 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                 budget = 4096;
                 g_handle_index = IR::Value{};
                 g_handle_index_allowed = true;
-                built = BuildHandleProgram(inst.Arg(0), code, budget, block);
+                g_handle_too_deep = false;
+                built = BuildHandleProgram(inst.Arg(0), code, budget, block) && !g_handle_too_deep;
+                too_deep = too_deep || g_handle_too_deep;
                 g_handle_index_allowed = false;
                 index = built ? g_handle_index : IR::Value{};
                 g_handle_index = IR::Value{};
@@ -1603,8 +1626,9 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                         return found;
                     }, [&](IR::Value operand) { return ResolveConditionalPhi(operand, block); })};
                 if (!legacy) {
-                    throw NotImplementedException("Failed to track bindless texture constant buffer (stopped at {}, budget {})",
-                                                  g_handle_failure, budget);
+                    throw NotImplementedException("Failed to track bindless texture constant buffer (stopped at {}, budget {}{})",
+                                                  g_handle_failure, budget,
+                                                  too_deep ? ", nested too deep" : "");
                 }
                 // The word the search found may be the pointer a load reads the handle through
                 // (a light table's address): that binds no texture.
