@@ -1285,6 +1285,541 @@ TEST_CASE("AES-XTS and AES-CTR storages leave zeros, not the raw bytes, of a rea
     }
 }
 
+// A patch's indirect storage over [0, 0x8000): [0, 0x3000) from the base at 0x1000,
+// [0x3000, 0x5000) from the patch data at 0, [0x5000, 0x8000) from the base at 0x4000.
+// An indirect storage that also says why OperatePerEntry refuses a range.
+class ProbedIndirectStorage final : public IndirectStorage {
+public:
+    Result Refusal(s64 offset, s64 size) {
+        return OperatePerEntry<true, true>(
+            offset, size, [](VirtualFile, s64, s64, s64) -> Result { R_SUCCEED(); });
+    }
+};
+
+struct IndirectLayout {
+    static constexpr s64 End = 0x8000;
+    std::shared_ptr<ProbedIndirectStorage> storage = std::make_shared<ProbedIndirectStorage>();
+
+    using Entries = std::vector<std::array<s64, 3>>; // virtual offset, physical offset, storage
+
+    IndirectLayout(VirtualFile base, VirtualFile patch)
+        : IndirectLayout{std::move(base), std::move(patch),
+                         Entries{{0x0000, 0x1000, 0}, {0x3000, 0x0000, 1}, {0x5000, 0x4000, 0}}} {}
+
+    IndirectLayout(VirtualFile base, VirtualFile patch, const Entries& entries, s64 end = End) {
+        // One node of entry sets holding one set, which holds the entries.
+        const BucketTree::NodeHeader node{0, 1, end};
+        std::vector<u8> node_storage(IndirectStorage::NodeSize);
+        Put(node_storage, 0, node);
+        Put(node_storage, sizeof(node), s64{0});
+        const BucketTree::NodeHeader set{0, static_cast<s32>(entries.size()), end};
+        std::vector<u8> entry_storage(IndirectStorage::NodeSize);
+        Put(entry_storage, 0, set);
+        for (size_t i = 0; i < entries.size(); ++i) {
+            IndirectStorage::Entry entry{};
+            entry.SetVirtualOffset(entries[i][0]);
+            entry.SetPhysicalOffset(entries[i][1]);
+            entry.storage_index = static_cast<s32>(entries[i][2]);
+            Put(entry_storage, sizeof(set) + i * sizeof(entry), entry);
+        }
+        REQUIRE(storage->Initialize(MakeFile(node_storage), MakeFile(entry_storage),
+                                    static_cast<s32>(entries.size())) == ResultSuccess);
+        storage->SetStorage(0, std::move(base));
+        storage->SetStorage(1, std::move(patch));
+    }
+};
+
+std::vector<u8> Pattern(size_t size, u8 seed) {
+    std::vector<u8> bytes(size);
+    for (size_t i = 0; i < size; ++i) {
+        bytes[i] = static_cast<u8>(i * 31 + seed + (i >> 8));
+    }
+    return bytes;
+}
+
+// What the layout reads at `offset` from `base` and `patch`.
+std::vector<u8> IndirectExpected(const std::vector<u8>& base, const std::vector<u8>& patch) {
+    std::vector<u8> out(IndirectLayout::End);
+    std::copy_n(base.begin() + 0x1000, 0x3000, out.begin());
+    std::copy_n(patch.begin(), 0x2000, out.begin() + 0x3000);
+    std::copy_n(base.begin() + 0x4000, 0x3000, out.begin() + 0x5000);
+    return out;
+}
+
+TEST_CASE("An indirect storage reads a valid patch as before, across entries and at any offset",
+          "[core][file_sys]") {
+    const auto base = Pattern(0x10000, 1);
+    const auto patch = Pattern(0x2000, 2);
+    IndirectLayout layout{MakeFile(base), MakeFile(patch)};
+    const auto expected = IndirectExpected(base, patch);
+    for (const auto& [offset, size] : std::array<std::pair<size_t, size_t>, 6>{{
+             {0, 0x8000},
+             {1, 0x7FFF},
+             {0x2FF1, 0x20},
+             {0x2FFF, 0x2002},
+             {0x4FFD, 0x1003},
+             {0x7FF0, 0x10},
+         }}) {
+        INFO("offset " << offset << ", size " << size);
+        std::vector<u8> buffer(size, 0xEE);
+        REQUIRE(layout.storage->Read(buffer.data(), size, offset) == size);
+        CHECK(std::equal(buffer.begin(), buffer.end(), expected.begin() + offset));
+    }
+    CHECK(ReadDeliveredBytes(*layout.storage, IndirectLayout::End) == expected);
+}
+
+TEST_CASE("An indirect storage stops where the patch data it reads runs out", "[core][file_sys]") {
+    // The patch data claims 1 GiB and holds 0x1000 of the 0x2000 its entry reads.
+    const auto base = Pattern(0x10000, 1);
+    IndirectLayout layout{MakeFile(base), MakeClaimedFill(0x1000, 'p')};
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    REQUIRE(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0x4000);
+    CHECK(std::equal(buffer.begin(), buffer.begin() + 0x3000, base.begin() + 0x1000));
+    CHECK(std::all_of(buffer.begin() + 0x3000, buffer.begin() + 0x4000,
+                      [](u8 b) { return b == 'p'; }));
+    // Nothing past where the bytes ran out is written.
+    CHECK(std::all_of(buffer.begin() + 0x4000, buffer.end(), [](u8 b) { return b == 0xEE; }));
+    CHECK(ReadDeliveredBytes(*layout.storage, IndirectLayout::End).size() == 0x4000);
+}
+
+TEST_CASE("An indirect storage over AES-CTR-EX patch data stops where that data runs out",
+          "[core][file_sys]") {
+    // The patch data is an AES-CTR-EX storage (one entry, not encrypted) whose data storage
+    // holds 0x1000 bytes: it reads nothing of a read it cannot complete, so the indirect read
+    // ends where the patch entry starts.
+    constexpr s64 end = 0x100000;
+    const BucketTree::NodeHeader node{0, 1, end};
+    std::vector<u8> node_storage(AesCtrCounterExtendedStorage::NodeSize);
+    Put(node_storage, 0, node);
+    Put(node_storage, sizeof(node), s64{0});
+    std::vector<u8> entry_storage(AesCtrCounterExtendedStorage::NodeSize);
+    Put(entry_storage, 0, node);
+    AesCtrCounterExtendedStorage::Entry entry{};
+    entry.encryption_value = AesCtrCounterExtendedStorage::Entry::Encryption::NotEncrypted;
+    Put(entry_storage, sizeof(node), entry);
+    std::unique_ptr<AesCtrCounterExtendedStorage::IDecryptor> decryptor;
+    REQUIRE(AesCtrCounterExtendedStorage::CreateSoftwareDecryptor(&decryptor) == ResultSuccess);
+    const std::array<u8, AesCtrCounterExtendedStorage::KeySize> key{};
+    auto ctr_ex = std::make_shared<AesCtrCounterExtendedStorage>();
+    REQUIRE(ctr_ex->Initialize(key.data(), key.size(), 0, 0, MakeClaimedFill(0x1000, 'd'),
+                               MakeFile(node_storage), MakeFile(entry_storage), 1,
+                               std::move(decryptor)) == ResultSuccess);
+    const auto base = Pattern(0x10000, 1);
+    IndirectLayout layout{MakeFile(base), ctr_ex};
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    REQUIRE(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0x3000);
+    CHECK(std::equal(buffer.begin(), buffer.begin() + 0x3000, base.begin() + 0x1000));
+    // Past the count the buffer holds whatever the AES-CTR-EX layer left there: its data storage's
+    // raw bytes, or zeros where the layer clears a read it can't complete, as it now does. The
+    // count is what a caller goes by.
+}
+
+TEST_CASE("An indirect storage without its base reads as before and reports it once",
+          "[core][file_sys]") {
+    // The base is missing (an empty storage): the patch's own data reads. A read that reaches the
+    // base still returns the size asked for, as it always did: its base entries are skipped (left
+    // unwritten) instead of ending the read, and the missing base is reported once.
+    const auto patch = Pattern(0x2000, 2);
+    IndirectLayout layout{MakeFile({}), MakeFile(patch)};
+    Tests::InitializeTestLog();
+    Common::Log::SetRingCapacity(256);
+    SCOPE_EXIT {
+        Common::Log::SetRingCapacity(0);
+    };
+    std::vector<u8> buffer(0x5000, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), 0x2000, 0x3000) == 0x2000);
+    CHECK(std::equal(buffer.begin(), buffer.begin() + 0x2000, patch.begin()));
+    CHECK(layout.storage->Read(buffer.data(), 0x5000, 0x3000) == 0x5000);
+    CHECK(layout.storage->Read(buffer.data(), 0x1000, 0) == 0x1000);
+    // Across the base entries and the patch entry between them: the patch's bytes are read.
+    std::fill(buffer.begin(), buffer.end(), u8{0xEE});
+    CHECK(layout.storage->Read(buffer.data(), 0x5000, 0x1000) == 0x5000);
+    CHECK(std::equal(buffer.begin() + 0x2000, buffer.begin() + 0x4000, patch.begin()));
+    size_t reports = 0;
+    for (const auto& line : Common::Log::ReadRing(0)) {
+        if (line.text.find("base storage that is not present") != std::string::npos) {
+            ++reports;
+        }
+    }
+    CHECK(reports == 1);
+}
+
+TEST_CASE("An indirect storage reads base entries across a short patch fragment in one read",
+          "[core][file_sys]") {
+    // [0x3000, 0x3800) from the patch is shorter than a fragment, so the base entries around it,
+    // contiguous in the base, are read together in one continuous read.
+    const IndirectLayout::Entries entries{
+        {0x0000, 0x1000, 0}, {0x3000, 0x0000, 1}, {0x3800, 0x4800, 0}};
+    const auto base = Pattern(0x10000, 1);
+    const auto patch = Pattern(0x800, 2);
+    std::vector<u8> expected(IndirectLayout::End);
+    std::copy_n(base.begin() + 0x1000, 0x3000, expected.begin());
+    std::copy_n(patch.begin(), 0x800, expected.begin() + 0x3000);
+    std::copy_n(base.begin() + 0x4800, 0x4800, expected.begin() + 0x3800);
+    {
+        IndirectLayout layout{MakeFile(base), MakeFile(patch), entries};
+        std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+        REQUIRE(layout.storage->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+        CHECK(buffer == expected);
+    }
+    {
+        // The fragment's data holds 0x400 of its 0x800: the read stops there.
+        IndirectLayout layout{MakeFile(base), MakeClaimedFill(0x400, 'p'), entries};
+        std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+        REQUIRE(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0x3400);
+        CHECK(std::equal(buffer.begin(), buffer.begin() + 0x3000, expected.begin()));
+    }
+}
+
+TEST_CASE("An indirect storage reads a valid AES-CTR-EX patch layer at unaligned offsets",
+          "[core][file_sys]") {
+    // The patch data is an AES-CTR-EX storage (one entry, not encrypted) over all its data, behind
+    // the 16-byte alignment wrapper the NCA driver puts over it.
+    constexpr s64 end = 0x2000;
+    const BucketTree::NodeHeader node{0, 1, end};
+    std::vector<u8> node_storage(AesCtrCounterExtendedStorage::NodeSize);
+    Put(node_storage, 0, node);
+    Put(node_storage, sizeof(node), s64{0});
+    std::vector<u8> entry_storage(AesCtrCounterExtendedStorage::NodeSize);
+    Put(entry_storage, 0, node);
+    AesCtrCounterExtendedStorage::Entry entry{};
+    entry.encryption_value = AesCtrCounterExtendedStorage::Entry::Encryption::NotEncrypted;
+    Put(entry_storage, sizeof(node), entry);
+    std::unique_ptr<AesCtrCounterExtendedStorage::IDecryptor> decryptor;
+    REQUIRE(AesCtrCounterExtendedStorage::CreateSoftwareDecryptor(&decryptor) == ResultSuccess);
+    const std::array<u8, AesCtrCounterExtendedStorage::KeySize> key{};
+    const auto patch = Pattern(0x2000, 2);
+    auto ctr_ex = std::make_shared<AesCtrCounterExtendedStorage>();
+    REQUIRE(ctr_ex->Initialize(key.data(), key.size(), 0, 0, MakeFile(patch),
+                               MakeFile(node_storage), MakeFile(entry_storage), 1,
+                               std::move(decryptor)) == ResultSuccess);
+    const auto base = Pattern(0x10000, 1);
+    IndirectLayout layout{MakeFile(base),
+                          std::make_shared<AlignmentMatchingStorage<0x10, 1>>(ctr_ex)};
+    const auto expected = IndirectExpected(base, patch);
+    for (const auto& [offset, size] : std::array<std::pair<size_t, size_t>, 4>{{
+             {0x3001, 0x1FFE},
+             {0x2FF3, 0x21},
+             {0x4FF7, 0x13},
+             {0, 0x8000},
+         }}) {
+        INFO("offset " << offset << ", size " << size);
+        std::vector<u8> buffer(size, 0xEE);
+        REQUIRE(layout.storage->Read(buffer.data(), size, offset) == size);
+        CHECK(std::equal(buffer.begin(), buffer.end(), expected.begin() + offset));
+    }
+}
+
+TEST_CASE("An indirect storage whose base is too small stops at the refused base entry",
+          "[core][file_sys]") {
+    // A base present but smaller than a base entry needs (an update over the wrong base version):
+    // the range check refuses the entry, and the read ends where it starts. The patch's own data
+    // still reads.
+    const auto patch = Pattern(0x2000, 2);
+    IndirectLayout layout{MakeFile(Pattern(0x2000, 1)), MakeFile(patch)};
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0);
+    CHECK(layout.storage->Read(buffer.data(), 0x2000, 0x3000) == 0x2000);
+    CHECK(std::equal(buffer.begin(), buffer.begin() + 0x2000, patch.begin()));
+    // From the patch entry into the refused base entry after it.
+    CHECK(layout.storage->Read(buffer.data(), 0x3000, 0x3000) == 0x2000);
+}
+
+TEST_CASE("An indirect storage stops where an entry is refused", "[core][file_sys]") {
+    // Each refusal OperatePerEntry can give for an entry ends the read where that entry starts;
+    // the entries before it read in full.
+    const auto base = Pattern(0x10000, 1);
+    const auto patch = Pattern(0x2000, 2);
+    const auto expected = IndirectExpected(base, patch);
+    const auto check = [&](IndirectLayout& layout, size_t stop, Result refusal) {
+        CHECK(layout.storage->Refusal(0, IndirectLayout::End) == refusal);
+        std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+        CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == stop);
+        CHECK(std::equal(buffer.begin(), buffer.begin() + stop, expected.begin()));
+        CHECK(std::all_of(buffer.begin() + stop, buffer.end(), [](u8 b) { return b == 0xEE; }));
+    };
+    SECTION("a patch entry past the end of the patch data (ResultIndirectStorageCorrupted)") {
+        IndirectLayout layout{MakeFile(base), MakeFile(Pattern(0x1000, 2))};
+        check(layout, 0x3000, ResultIndirectStorageCorrupted);
+    }
+    SECTION("a storage index that does not exist (ResultInvalidIndirectEntryStorageIndex)") {
+        IndirectLayout layout{
+            MakeFile(base), MakeFile(patch),
+            IndirectLayout::Entries{{0x0000, 0x1000, 0}, {0x3000, 0x0000, 2}, {0x5000, 0x4000, 0}}};
+        check(layout, 0x3000, ResultInvalidIndirectEntryStorageIndex);
+    }
+    SECTION("base entries read together that start past the end of the base "
+            "(ResultInvalidIndirectEntryOffset)") {
+        // A short patch fragment between two base entries contiguous in the base: they are read
+        // in one continuous read, whose range check refuses them.
+        IndirectLayout layout{
+            MakeFile(Pattern(0x800, 1)), MakeFile(patch),
+            IndirectLayout::Entries{{0x0000, 0x1000, 0}, {0x3000, 0x0000, 1}, {0x3800, 0x4800, 0}}};
+        check(layout, 0, ResultInvalidIndirectEntryOffset);
+    }
+    SECTION("a first entry whose offset is outside the table") {
+        IndirectLayout layout{MakeFile(base), MakeFile(patch),
+                              IndirectLayout::Entries{
+                                  {-0x1000, 0x1000, 0}, {0x3000, 0x0000, 1}, {0x5000, 0x4000, 0}}};
+        check(layout, 0, ResultInvalidIndirectEntryOffset);
+    }
+}
+
+// Records the largest single read asked of the file it wraps.
+class LargestReadFile final : public OffsetVfsFile {
+public:
+    explicit LargestReadFile(VirtualFile wrapped) : OffsetVfsFile(wrapped, wrapped->GetSize()) {}
+
+    std::size_t Read(u8* data, std::size_t length, std::size_t at) const override {
+        largest = (std::max)(largest, length);
+        furthest = (std::max)(furthest, at + length);
+        return OffsetVfsFile::Read(data, length, at);
+    }
+
+    mutable std::size_t largest{};
+    mutable std::size_t furthest{};
+};
+
+TEST_CASE("A RomFS over an indirect storage whose tables claim more than it holds is refused "
+          "without reading the claim",
+          "[core][file_sys]") {
+    // The section claims 1 TiB. Its first 0x1000 bytes are patch data holding a RomFS header whose
+    // directory and file tables (256 MiB each) start in an entry that is refused. Before, every
+    // refused read counted as complete, so the tables were read in doubling steps up to their
+    // full size; now the first step stops at the refused entry and the RomFS is refused.
+    constexpr s64 end = s64{1} << 40;
+    constexpr u64 table_size = 0x10000000;
+    std::vector<u8> patch(0x2000);
+    const std::array<u64, 10> header{0x50,   0x1000, 0,      0x1000,     table_size,
+                                     0x1000, 0,      0x1000, table_size, 0x200};
+    for (size_t i = 0; i < header.size(); ++i) {
+        Put(patch, i * sizeof(u64), header[i]);
+    }
+    const auto romfs = [&](VirtualFile base, VirtualFile patch_data,
+                           const IndirectLayout::Entries& entries) {
+        IndirectLayout layout{std::move(base), std::move(patch_data), entries, end};
+        REQUIRE(layout.storage->GetSize() == static_cast<size_t>(end));
+        auto file = std::make_shared<LargestReadFile>(layout.storage);
+        CHECK(ExtractRomFS(file) == nullptr);
+        CHECK(file->largest <= 0x10000);
+    };
+    SECTION("a patch entry past the end of the patch data") {
+        romfs(MakeFile(Pattern(0x1000, 1)), MakeFile(patch),
+              IndirectLayout::Entries{{0, 0, 1}, {0x1000, 0x1000, 1}});
+    }
+    SECTION("a storage index that does not exist") {
+        romfs(MakeFile(Pattern(0x1000, 1)), MakeFile(patch),
+              IndirectLayout::Entries{{0, 0, 1}, {0x1000, 0x1000, 2}});
+    }
+    SECTION("a base entry past the end of the base") {
+        romfs(MakeFile(Pattern(0x1000, 1)), MakeFile(patch),
+              IndirectLayout::Entries{{0, 0, 1}, {0x1000, 0x100000, 0}});
+    }
+}
+
+TEST_CASE("A RomFS over an indirect storage without its base, whose tables claim gigabytes, is "
+          "refused after 64 MiB",
+          "[core][file_sys]") {
+    // As above, over a missing base and with 4 GiB tables: the base entry holding the tables is
+    // skipped, so up to 64 MiB of each read counts as read. Reading a table in doubling steps then
+    // stops at the step after 64 MiB: no read asks for more than 128 MiB, and a table's buffer
+    // never grows past 256 MiB.
+    constexpr s64 end = s64{1} << 40;
+    constexpr u64 table_offset = 0x1000;
+    constexpr u64 table_size = u64{4} << 30;
+    std::vector<u8> patch(0x1000);
+    const std::array<u64, 10> header{0x50,       table_offset, 0, table_offset,
+                                     table_size, table_offset, 0, table_offset,
+                                     table_size, 0x200};
+    for (size_t i = 0; i < header.size(); ++i) {
+        Put(patch, i * sizeof(u64), header[i]);
+    }
+    IndirectLayout layout{MakeFile({}), MakeFile(patch),
+                          IndirectLayout::Entries{{0, 0, 1}, {0x1000, 0, 0}}, end};
+    auto file = std::make_shared<LargestReadFile>(layout.storage);
+    CHECK(ExtractRomFS(file) == nullptr);
+    CHECK(file->largest <= (size_t{128} << 20));
+    CHECK(file->furthest - table_offset <= (size_t{256} << 20));
+}
+
+TEST_CASE("An indirect storage ends a short continuous read of base entries at its start",
+          "[core][file_sys]") {
+    // Base entries around a short patch fragment are read in one continuous read, and the fragment
+    // over it afterwards. When that read comes back short, the bytes it did deliver may include
+    // base bytes where the fragment belongs, so none of them count.
+    const auto patch = Pattern(0x800, 2);
+    IndirectLayout layout{
+        MakeClaimedFill(0x1000 + 0x3600, 'b'), MakeFile(patch),
+        IndirectLayout::Entries{{0x0000, 0x1000, 0}, {0x3000, 0x0000, 1}, {0x3800, 0x4800, 0}}};
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0);
+    // A reader that ignores the count (a guest's IStorage::Read) still gets what it got before:
+    // the base's bytes up to where they ran out, and the fragment's over them, not the base's.
+    CHECK(std::all_of(buffer.begin(), buffer.begin() + 0x3000, [](u8 b) { return b == 'b'; }));
+    CHECK(std::equal(patch.begin(), patch.end(), buffer.begin() + 0x3000));
+    CHECK(std::all_of(buffer.begin() + 0x3800, buffer.end(), [](u8 b) { return b == 0xEE; }));
+}
+
+TEST_CASE("An indirect storage stops at the end of a short continuous read's span",
+          "[core][file_sys]") {
+    // As above, with a patch entry longer than a fragment after the base entries: the continuous
+    // read ends where it starts. Its fragment is written, that entry is not.
+    const auto patch = Pattern(0x2800, 2);
+    const IndirectLayout::Entries entries{
+        {0x0000, 0x1000, 0}, {0x3000, 0x0000, 1}, {0x3800, 0x4800, 0}, {0x6000, 0x0800, 1}};
+    {
+        const auto base = Pattern(0x10000, 1);
+        IndirectLayout layout{MakeFile(base), MakeFile(patch), entries};
+        std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+        REQUIRE(layout.storage->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+        CHECK(std::equal(patch.begin() + 0x800, patch.end(), buffer.begin() + 0x6000));
+    }
+    IndirectLayout layout{MakeClaimedFill(0x1000 + 0x3600, 'b'), MakeFile(patch), entries};
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0);
+    CHECK(std::all_of(buffer.begin(), buffer.begin() + 0x3000, [](u8 b) { return b == 'b'; }));
+    CHECK(std::equal(patch.begin(), patch.begin() + 0x800, buffer.begin() + 0x3000));
+    CHECK(std::all_of(buffer.begin() + 0x3800, buffer.end(), [](u8 b) { return b == 0xEE; }));
+}
+
+TEST_CASE("An indirect storage writes every fragment of a short continuous read's span",
+          "[core][file_sys]") {
+    // Two fragments inside one continuous read whose base runs out: the first fragment's data
+    // runs out too, the second is whole. Both are written over the span as before, and the count
+    // ends where the span starts.
+    const auto patch = Pattern(0x600, 2);
+    const IndirectLayout::Entries entries{{0x0000, 0x1000, 0}, {0x3000, 0x0400, 1},
+                                          {0x3800, 0x4800, 0}, {0x5000, 0x0000, 1},
+                                          {0x5400, 0x6400, 0}};
+    // The patch data claims 1 GiB, so the first fragment passes the range check and reads short.
+    IndirectLayout layout{MakeClaimedFill(0x1000 + 0x3600, 'b'),
+                          std::make_shared<OffsetVfsFile>(MakeFile(patch), size_t{1} << 30, 0),
+                          entries};
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0);
+    CHECK(std::all_of(buffer.begin(), buffer.begin() + 0x3000, [](u8 b) { return b == 'b'; }));
+    // The first fragment's 0x200 bytes that are there, then the base's up to where it ran out.
+    CHECK(std::equal(patch.begin() + 0x400, patch.end(), buffer.begin() + 0x3000));
+    CHECK(std::all_of(buffer.begin() + 0x3200, buffer.begin() + 0x3600,
+                      [](u8 b) { return b == 'b'; }));
+    // The whole second fragment.
+    CHECK(std::equal(patch.begin(), patch.begin() + 0x400, buffer.begin() + 0x5000));
+}
+
+TEST_CASE("An indirect storage without its base refuses a base entry at a negative offset",
+          "[core][file_sys]") {
+    // A negative physical offset is a bad entry, not a base range that is missing: the read ends
+    // where that entry starts, as for any refused entry.
+    const auto patch = Pattern(0x1000, 2);
+    SECTION("read on its own") {
+        IndirectLayout layout{MakeFile({}), MakeFile(patch),
+                              IndirectLayout::Entries{{0x0000, 0x0000, 1}, {0x1000, -0x1000, 0}}};
+        std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+        CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0x1000);
+        CHECK(std::equal(patch.begin(), patch.end(), buffer.begin()));
+    }
+    SECTION("read together with another base entry around a short fragment") {
+        IndirectLayout layout{
+            MakeFile({}), MakeFile(patch),
+            IndirectLayout::Entries{{0x0000, -0x1000, 0}, {0x3000, 0x0000, 1}, {0x3800, 0x2800, 0}}};
+        std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+        CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == 0);
+    }
+}
+
+TEST_CASE("An indirect storage without its base skips base entries read together",
+          "[core][file_sys]") {
+    // Base entries around a short patch fragment, over a missing base: the continuous read of the
+    // base entries is skipped, the fragment is read, the count is in full, and the missing base is
+    // reported once.
+    const auto patch = Pattern(0x800, 2);
+    IndirectLayout layout{
+        MakeFile({}), MakeFile(patch),
+        IndirectLayout::Entries{{0x0000, 0x1000, 0}, {0x3000, 0x0000, 1}, {0x3800, 0x4800, 0}}};
+    Tests::InitializeTestLog();
+    Common::Log::SetRingCapacity(256);
+    SCOPE_EXIT {
+        Common::Log::SetRingCapacity(0);
+    };
+    std::vector<u8> buffer(IndirectLayout::End, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    CHECK(std::equal(patch.begin(), patch.end(), buffer.begin() + 0x3000));
+    CHECK(std::all_of(buffer.begin(), buffer.begin() + 0x3000, [](u8 b) { return b == 0xEE; }));
+    CHECK(std::all_of(buffer.begin() + 0x3800, buffer.end(), [](u8 b) { return b == 0xEE; }));
+    size_t reports = 0;
+    for (const auto& line : Common::Log::ReadRing(0)) {
+        if (line.text.find("base storage that is not present") != std::string::npos) {
+            ++reports;
+        }
+    }
+    CHECK(reports == 1);
+}
+
+TEST_CASE("An indirect storage without its base counts up to 64 MiB of it in one read",
+          "[core][file_sys]") {
+    // A section claiming 1 TiB, its first 0x1000 bytes patch data and the rest base entries over a
+    // missing base. A read of up to 64 MiB of the base is what it was: counted in full, left
+    // unwritten, reported once. A longer read stops at 64 MiB.
+    constexpr s64 end = s64{1} << 40;
+    constexpr size_t allowance = size_t{64} << 20;
+    IndirectLayout layout{MakeFile({}), MakeFile(Pattern(0x1000, 2)),
+                          IndirectLayout::Entries{{0, 0, 1}, {0x1000, 0, 0}}, end};
+    Tests::InitializeTestLog();
+    Common::Log::SetRingCapacity(256);
+    SCOPE_EXIT {
+        Common::Log::SetRingCapacity(0);
+    };
+    std::vector<u8> buffer(allowance + 0x1000, 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), 0x10000, 0x1000) == 0x10000);
+    CHECK(layout.storage->Read(buffer.data(), allowance, 0x1000) == allowance);
+    CHECK(std::all_of(buffer.begin(), buffer.end(), [](u8 b) { return b == 0xEE; }));
+    size_t reports = 0;
+    for (const auto& line : Common::Log::ReadRing(0)) {
+        if (line.text.find("base storage that is not present") != std::string::npos) {
+            ++reports;
+        }
+    }
+    CHECK(reports == 1);
+    CHECK(layout.storage->Read(buffer.data(), allowance + 0x1000, 0x1000) == allowance);
+    // From the patch data into the base: the patch's bytes, then the allowance.
+    CHECK(layout.storage->Read(buffer.data(), allowance + 0x1000, 0) == allowance + 0x1000);
+}
+
+TEST_CASE("An indirect storage without its base stops at 64 MiB in base entries read together",
+          "[core][file_sys]") {
+    // Two 40 MiB base entries contiguous in the base around a short patch fragment: they are read
+    // together, as the refusal over a small base shows (the continuous path's size check). Over a
+    // missing base the span is more than the allowance, so the walk takes the entries one at a
+    // time: the first base entry is skipped, the fragment is read, and the read stops 24 MiB into
+    // the second, at 64 MiB of skipped base.
+    constexpr s64 side = s64{40} << 20;
+    constexpr s64 end = side + 0x800 + side;
+    const IndirectLayout::Entries entries{{0, 0, 0}, {side, 0, 1}, {side + 0x800, side + 0x800, 0}};
+    const auto patch = Pattern(0x800, 2);
+    {
+        IndirectLayout layout{MakeFile(Pattern(0x1000, 1)), MakeFile(patch), entries, end};
+        CHECK(layout.storage->Refusal(0, end) == ResultInvalidIndirectStorageSize);
+    }
+    IndirectLayout layout{MakeFile({}), MakeFile(patch), entries, end};
+    Tests::InitializeTestLog();
+    Common::Log::SetRingCapacity(256);
+    SCOPE_EXIT {
+        Common::Log::SetRingCapacity(0);
+    };
+    std::vector<u8> buffer(static_cast<size_t>(end), 0xEE);
+    CHECK(layout.storage->Read(buffer.data(), buffer.size(), 0) == (size_t{64} << 20) + 0x800);
+    CHECK(std::equal(patch.begin(), patch.end(), buffer.begin() + side));
+    CHECK(std::all_of(buffer.begin(), buffer.begin() + side, [](u8 b) { return b == 0xEE; }));
+    CHECK(std::all_of(buffer.begin() + side + 0x800, buffer.end(), [](u8 b) { return b == 0xEE; }));
+    size_t reports = 0;
+    for (const auto& line : Common::Log::ReadRing(0)) {
+        if (line.text.find("base storage that is not present") != std::string::npos) {
+            ++reports;
+        }
+    }
+    CHECK(reports == 1);
+}
+
 PlaintextNca MakeIntegrityNca() {
     PlaintextNca nca;
     nca.fs.hash_type = NcaFsHeader::HashType::HierarchicalIntegrityHash;

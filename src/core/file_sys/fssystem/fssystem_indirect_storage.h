@@ -5,9 +5,10 @@
 
 #pragma once
 
-#include <type_traits>
 #include <array>
 #include <cstddef>
+#include <limits>
+#include <type_traits>
 #include "core/file_sys/errors.h"
 #include "core/file_sys/fssystem/fs_i_storage.h"
 #include "core/file_sys/fssystem/fssystem_bucket_tree.h"
@@ -16,6 +17,23 @@
 #include "core/file_sys/vfs/vfs_offset.h"
 
 namespace FileSys {
+
+/// Options of IndirectStorage::OperatePerEntry. At namespace scope: a nested struct with default
+/// member initializers cannot be a default argument of a member of the enclosing class (Clang).
+struct IndirectOperateOptions {
+    /// Set to the offset up to which every entry has been operated on: where a refusal stopped
+    /// the operation, or the end.
+    s64* reached{};
+    /// A base entry that fails the range check while the base is missing is skipped (left
+    /// unwritten, reported once) instead of ending the operation.
+    bool skip_missing_original{};
+    /// How many bytes of one operation skipped base spans may cover while the base is missing
+    /// (a span read together counts with the patch fragments inside it). A skip that would go
+    /// past it covers only what is left, and the operation stops there, with *reached set there.
+    s64 missing_original_allowance{(std::numeric_limits<s64>::max)()};
+    /// Set while the continuous reading of base entries is being operated on, cleared after.
+    bool* in_continuous_reading{};
+};
 
 class IndirectStorage : public IReadOnlyStorage {
     LICHII_NON_COPYABLE(IndirectStorage);
@@ -133,8 +151,10 @@ protected:
         return m_data_storage[index];
     }
 
+    using OperateOptions = IndirectOperateOptions;
+
     template <bool ContinuousCheck, bool RangeCheck, typename F>
-    Result OperatePerEntry(s64 offset, s64 size, F func);
+    Result OperatePerEntry(s64 offset, s64 size, F func, OperateOptions options = {});
     // Launching another game makes the original storage inaccessable.
     // This is a helper for multi-nca games.
     void ReportMissingOriginal(s64 offset, s64 size);
@@ -167,7 +187,11 @@ private:
 };
 
 template <bool ContinuousCheck, bool RangeCheck, typename F>
-Result IndirectStorage::OperatePerEntry(s64 offset, s64 size, F func) {
+Result IndirectStorage::OperatePerEntry(s64 offset, s64 size, F func, OperateOptions options) {
+    if (options.reached != nullptr) {
+        *options.reached = offset;
+    }
+
     // Validate preconditions.
     ASSERT(offset >= 0);
     ASSERT(size >= 0);
@@ -193,11 +217,16 @@ Result IndirectStorage::OperatePerEntry(s64 offset, s64 size, F func) {
     }
 
     // Prepare to operate in chunks.
+    s64 skipped_original = 0;
     auto cur_offset = offset;
     const auto end_offset = offset + static_cast<s64>(size);
     BucketTree::ContinuousReadingInfo cr_info;
 
     while (cur_offset < end_offset) {
+        if (options.reached != nullptr) {
+            *options.reached = cur_offset;
+        }
+
         // Get the current entry.
         const auto cur_entry = *visitor.Get<Entry>();
 
@@ -229,24 +258,59 @@ Result IndirectStorage::OperatePerEntry(s64 offset, s64 size, F func) {
                 const auto cur_size = static_cast<s64>(cr_info.GetReadSize());
 
                 // If we should, verify the range.
+                bool skip = false;
+                bool entry_by_entry = false;
                 if constexpr (RangeCheck) {
                     // Get the current data storage's size.
                     s64 cur_data_storage_size = m_data_storage[0]->GetSize();
 
-                    R_UNLESS(0 <= cur_entry_phys_offset &&
-                                 cur_entry_phys_offset <= cur_data_storage_size,
-                             ResultInvalidIndirectEntryOffset);
-                    R_UNLESS(cur_entry_phys_offset + data_offset + cur_size <=
-                                 cur_data_storage_size,
-                             ResultInvalidIndirectStorageSize);
+                    const bool in_range =
+                        0 <= cur_entry_phys_offset &&
+                        cur_entry_phys_offset <= cur_data_storage_size &&
+                        cur_entry_phys_offset + data_offset + cur_size <= cur_data_storage_size;
+                    // A negative offset is refused as any bad entry is, base or not.
+                    if (!in_range && 0 <= cur_entry_phys_offset && options.skip_missing_original &&
+                        m_original_missing) {
+                        if (cur_size <= options.missing_original_allowance - skipped_original) {
+                            this->ReportMissingOriginal(cur_offset, cur_size);
+                            skipped_original += cur_size;
+                            skip = true;
+                        } else {
+                            // More than the allowance left: the walk below takes these entries
+                            // one at a time, skipping the base ones until the allowance ends and
+                            // still reading the patch fragments among them.
+                            entry_by_entry = true;
+                        }
+                    } else {
+                        R_UNLESS(0 <= cur_entry_phys_offset &&
+                                     cur_entry_phys_offset <= cur_data_storage_size,
+                                 ResultInvalidIndirectEntryOffset);
+                        R_UNLESS(cur_entry_phys_offset + data_offset + cur_size <=
+                                     cur_data_storage_size,
+                                 ResultInvalidIndirectStorageSize);
+                    }
                 }
 
-                // Operate.
-                R_TRY(func(m_data_storage[0], cur_entry_phys_offset + data_offset, cur_offset,
-                           cur_size));
+                if (entry_by_entry) {
+                    cr_info.SetReadSize(0);
+                } else {
+                    // Operate.
+                    if (!skip) {
+                        if (options.in_continuous_reading != nullptr) {
+                            *options.in_continuous_reading = true;
+                        }
+                        const Result result =
+                            func(m_data_storage[0], cur_entry_phys_offset + data_offset, cur_offset,
+                                 cur_size);
+                        if (options.in_continuous_reading != nullptr) {
+                            *options.in_continuous_reading = false;
+                        }
+                        R_TRY(result);
+                    }
 
-                // Mark as done.
-                cr_info.Done();
+                    // Mark as done.
+                    cr_info.Done();
+                }
             }
         }
 
@@ -286,25 +350,50 @@ Result IndirectStorage::OperatePerEntry(s64 offset, s64 size, F func) {
                 this->ReportMissingOriginal(cur_offset, cur_size);
             }
 
+            bool skip = false;
             if constexpr (RangeCheck) {
                 // Get the current data storage's size.
                 s64 cur_data_storage_size = m_data_storage[cur_entry.storage_index]->GetSize();
 
                 // Ensure that we remain within range.
-                R_UNLESS(0 <= cur_entry_phys_offset &&
-                             cur_entry_phys_offset <= cur_data_storage_size,
-                         ResultIndirectStorageCorrupted);
-                R_UNLESS(cur_entry_phys_offset + data_offset + cur_size <= cur_data_storage_size,
-                         ResultIndirectStorageCorrupted);
+                const bool in_range =
+                    0 <= cur_entry_phys_offset && cur_entry_phys_offset <= cur_data_storage_size &&
+                    cur_entry_phys_offset + data_offset + cur_size <= cur_data_storage_size;
+                // A negative offset is refused as any bad entry is, base or not.
+                if (!in_range && 0 <= cur_entry_phys_offset && options.skip_missing_original &&
+                    cur_entry.storage_index == 0 && m_original_missing) {
+                    // Reported above. Past the allowance, stop where it ends.
+                    const s64 allowed = options.missing_original_allowance - skipped_original;
+                    if (cur_size > allowed) {
+                        if (options.reached != nullptr) {
+                            *options.reached = cur_offset + allowed;
+                        }
+                        R_THROW(ResultOutOfRange);
+                    }
+                    skipped_original += cur_size;
+                    skip = true;
+                } else {
+                    R_UNLESS(0 <= cur_entry_phys_offset &&
+                                 cur_entry_phys_offset <= cur_data_storage_size,
+                             ResultIndirectStorageCorrupted);
+                    R_UNLESS(cur_entry_phys_offset + data_offset + cur_size <=
+                                 cur_data_storage_size,
+                             ResultIndirectStorageCorrupted);
+                }
             }
 
-            R_TRY(func(m_data_storage[cur_entry.storage_index], cur_entry_phys_offset + data_offset,
-                       cur_offset, cur_size));
+            if (!skip) {
+                R_TRY(func(m_data_storage[cur_entry.storage_index],
+                           cur_entry_phys_offset + data_offset, cur_offset, cur_size));
+            }
         }
 
         cur_offset += cur_size;
     }
 
+    if (options.reached != nullptr) {
+        *options.reached = end_offset;
+    }
     R_SUCCEED();
 }
 
