@@ -546,14 +546,65 @@ static inline bool IsTexturePixelFormatIntegerCached(Environment& env,
 
 
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
+thread_local u64 g_track_calls{}; // TrackCalls(): for tests
+
+// One search for a handle: from an outermost TrackCached call, through the TrackCached calls the
+// Or32, shift-by-immediate and And32 cases make for their operands.
+struct TrackSearch {
+    std::vector<const IR::Inst*> resolving; // the keys being tracked, outermost first
+    std::vector<const IR::Inst*> cached;    // the keys this search added to the cache
+    bool cut{};                             // the search came back to a key it was resolving
+};
+thread_local TrackSearch* g_track_search{};
+
 static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
-    if (const IR::Inst* key = v.TryInstRecursive()) {
-        if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
-        auto found = Track(v, env, host_info, block);
-        if (found) env.track_cache.emplace(key, *found);
+    const IR::Inst* const key{v.TryInstRecursive()};
+    if (!key) {
+        return Track(v, env, host_info, block);
+    }
+    if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
+    // A value carried around a loop through one of those operations (shifted or masked each time
+    // round) brings the search back to a key it is still resolving. A result is cached only once
+    // found, so the search would recurse until the stack ran out; answering the re-entry with
+    // nothing would leave a guess (the loop's entry word with one application of the operation).
+    // A re-entry cuts the whole search instead: nothing more is tracked, nothing it found is kept,
+    // and the outermost call answers that it cannot track, as for any other value computed in a
+    // way it can't follow. A search that never comes back to a key is not changed.
+    if (g_track_search) {
+        TrackSearch& search{*g_track_search};
+        if (search.cut || std::ranges::find(search.resolving, key) != search.resolving.end()) {
+            search.cut = true;
+            return std::nullopt;
+        }
+        search.resolving.push_back(key);
+        const std::optional found{Track(v, env, host_info, block)};
+        search.resolving.pop_back();
+        if (search.cut) {
+            return std::nullopt;
+        }
+        if (found) {
+            env.track_cache.emplace(key, *found);
+            search.cached.push_back(key);
+        }
         return found;
     }
-    return Track(v, env, host_info, block);
+    TrackSearch search;
+    search.resolving.push_back(key);
+    g_track_search = &search;
+    struct EndSearch {
+        ~EndSearch() {
+            g_track_search = nullptr;
+        }
+    } const end_search;
+    const std::optional found{Track(v, env, host_info, block)};
+    if (search.cut) {
+        for (const IR::Inst* const inner : search.cached) {
+            env.track_cache.erase(inner);
+        }
+        return std::nullopt;
+    }
+    if (found) env.track_cache.emplace(key, *found);
+    return found;
 }
 
 std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
@@ -635,6 +686,7 @@ bool ReadsCbufAtDynamicOffset(const IR::Value& value) {
 }
 
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
+    ++g_track_calls;
     // A value loaded from memory is not a constant buffer word, whatever its address is built
     // from: the search does not look into a load's operands (a handle read from a storage
     // buffer would otherwise be taken from the buffer's address in the constant buffer).
@@ -647,6 +699,10 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
     queue.push(start.InstRecursive());
     visited.insert(start.InstRecursive());
     while (!queue.empty()) {
+        // A cut search's answer is discarded (TrackCached): don't walk on for it.
+        if (g_track_search && g_track_search->cut) {
+            return std::nullopt;
+        }
         const IR::Inst* const inst{queue.front()};
         queue.pop();
         if (const std::optional result = TryGetConstBuffer(inst, env, host_info, block)) {
@@ -1836,6 +1892,10 @@ TextureType ResolvedTextureType(Environment& env, const TextureInst& texture_ins
     }
 }
 } // Anonymous namespace
+
+u64 TrackCalls() {
+    return g_track_calls;
+}
 
 void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo& host_info) {
     // reset per-pass caches

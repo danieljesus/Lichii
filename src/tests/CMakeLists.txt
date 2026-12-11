@@ -741,3 +741,4 @@ if (NOT MSVC)
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 endif()
+target_sources(shader_translation_tests PRIVATE video_core/texture_track_loop.cpp)
