@@ -367,8 +367,8 @@ private:
                         if (will_use_pooled_buffer) {
                             // Read the compressed data into the pooled buffer.
                             auto* const buffer = pooled_buffer.data();
-                            m_data_storage->Read(reinterpret_cast<u8*>(buffer), cur_read_size,
-                                                 required_access_physical_offset);
+                            R_TRY(this->ReadDataStorage(buffer, cur_read_size,
+                                                        required_access_physical_offset));
 
                             // Decompress the data.
                             size_t buffer_offset;
@@ -467,10 +467,8 @@ private:
                                     ASSERT(dst_size == cur_read_size);
 
                                     // Perform the read.
-                                    m_data_storage->Read(reinterpret_cast<u8*>(dst), cur_read_size,
-                                                         required_access_physical_offset);
-
-                                    R_SUCCEED();
+                                    R_RETURN(this->ReadDataStorage(
+                                        dst, cur_read_size, required_access_physical_offset));
                                 }));
                         }
 
@@ -490,10 +488,8 @@ private:
                         ASSERT(dst_size == total_required_size);
 
                         // Perform the read.
-                        m_data_storage->Read(reinterpret_cast<u8*>(dst), total_required_size,
-                                             required_access_physical_offset);
-
-                        R_SUCCEED();
+                        R_RETURN(this->ReadDataStorage(dst, total_required_size,
+                                                       required_access_physical_offset));
                     }));
                 }
 
@@ -641,6 +637,19 @@ private:
         }
 
     private:
+        // Reads `size` bytes of the data storage at `offset`: all of them, or the read fails. An
+        // uncompressed entry is checked against the data storage only where it starts
+        // (OperatePerEntry), so an entry table can map one past the storage's end. The storage
+        // then delivers fewer bytes than asked, and a read that went on would leave the rest of
+        // its destination unwritten and still be counted in full. Refused as a storage read out
+        // of its range is (IStorage::CheckAccessRange).
+        Result ReadDataStorage(void* buffer, size_t size, s64 offset) {
+            R_UNLESS(m_data_storage->Read(static_cast<u8*>(buffer), size,
+                                          static_cast<size_t>(offset)) == size,
+                     ResultOutOfRange);
+            R_SUCCEED();
+        }
+
         DecompressorFunction GetDecompressor(CompressionType type) const {
             // Check that we can get a decompressor for the type.
             if (CompressionTypeUtility::IsUnknownType(type)) {
@@ -935,8 +944,15 @@ public:
     }
 
     virtual size_t Read(u8* buffer, size_t size, size_t offset) const override {
-        if (R_SUCCEEDED(m_cache_manager.Read(m_core, offset, buffer, size))) {
-            return size;
+        // The cache manager reads up to the end of the storage and succeeds, so a read past the
+        // end counts only what was left; everything it counts it has written.
+        const size_t storage_size = this->GetSize();
+        if (offset >= storage_size) {
+            return 0;
+        }
+        const size_t read_size = (std::min)(size, storage_size - offset);
+        if (R_SUCCEEDED(m_cache_manager.Read(m_core, offset, buffer, read_size))) {
+            return read_size;
         } else {
             return 0;
         }
