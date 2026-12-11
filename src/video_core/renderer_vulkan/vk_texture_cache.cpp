@@ -6777,6 +6777,98 @@ VideoCommon::RecycledFill TextureCacheRuntime::DefineRecycledContents(Image& ima
     return RecycledFill::Zeroed;
 }
 
+VideoCommon::RecycledFill TextureCacheRuntime::DefineRecycledContents(Image& image,
+                                                                      bool may_allocate) {
+    using VideoCommon::RecycledFill;
+    const PixelFormat host_format = image.HostFormat();
+    if (host_format == PixelFormat::Invalid) {
+        TransitionImageLayout(image);
+        return RecycledFill::Left;
+    }
+    // One already initialized has contents of its own.
+    if (image.IsInitialized()) {
+        return RecycledFill::HadContents;
+    }
+    if (VideoCore::Surface::DefaultBlockWidth(host_format) == 1) {
+        // Cleared to zero on the GPU, every level and layer, with nothing to allocate.
+        const VkImageSubresourceRange range{
+            .aspectMask = image.AspectMask(),
+            .baseMipLevel = 0,
+            .levelCount = VK_REMAINING_MIP_LEVELS,
+            .baseArrayLayer = 0,
+            .layerCount = VK_REMAINING_ARRAY_LAYERS,
+        };
+        const auto barrier = [&](VkAccessFlags src, VkAccessFlags dst, VkImageLayout from,
+                                 VkImageLayout to) {
+            return VkImageMemoryBarrier{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = src,
+                .dstAccessMask = dst,
+                .oldLayout = from,
+                .newLayout = to,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image.Handle(),
+                .subresourceRange = range,
+            };
+        };
+        const bool depth_stencil =
+            (range.aspectMask & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
+        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.Record(
+            [to_clear = barrier(VK_ACCESS_NONE, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
+             to_general = barrier(VK_ACCESS_TRANSFER_WRITE_BIT,
+                                  VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL),
+             handle = image.Handle(), range, depth_stencil](vk::CommandBuffer cmdbuf) {
+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, to_clear);
+                if (depth_stencil) {
+                    static constexpr VkClearDepthStencilValue zero{.depth = 0.0f, .stencil = 0};
+                    cmdbuf.ClearDepthStencilImage(handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                                  zero, range);
+                } else {
+                    static constexpr VkClearColorValue zero{.uint32 = {0, 0, 0, 0}};
+                    cmdbuf.ClearColorImage(handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, zero,
+                                           range);
+                }
+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                       vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, to_general);
+            });
+        // Only once the clear is recorded: if recording throws, the image is left unmarked, so a
+        // later definition still gives it its zeros and its layout.
+        void(image.ExchangeInitialization());
+        return RecycledFill::Zeroed;
+    }
+    // Zero blocks are black or transparent in BC1 to BC7, but an all-zero ASTC block is a reserved
+    // mode that decodes to the error colour. The zeros' copies are in the guest's level layout,
+    // which a host image that keeps fewer levels (a host level offset, CompactLayers) does not
+    // have. In those cases, and where zeros would need staging this path has not got (host memory
+    // ran short): only its layout.
+    if (!may_allocate || VideoCore::Surface::IsPixelFormatASTC(host_format) ||
+        image.host_level_offset != 0 ||
+        True(image.flags & VideoCommon::ImageFlagBits::CompactLayers)) {
+        TransitionImageLayout(image);
+        return RecycledFill::Left;
+    }
+    // Block-compressed (a vkCmdClearColorImage cannot write it): zero BCn blocks uploaded in the
+    // host format's layout, as QueueAsyncDecode does, which read as black or transparent.
+    // UploadMemory marks it initialized, moving it from UNDEFINED since it was not.
+    VideoCommon::ImageInfo host_info = image.info;
+    host_info.format = host_format;
+    const auto copies = VideoCommon::FullDownloadCopies(host_info);
+    size_t size = 0;
+    for (const VideoCommon::BufferImageCopy& copy : copies) {
+        size = (std::max)(size, static_cast<size_t>(copy.buffer_offset + copy.buffer_size));
+    }
+    auto staging = UploadStagingBuffer(size);
+    std::memset(staging.mapped_span.data(), 0, size);
+    image.UploadMemory(staging, copies);
+    return RecycledFill::Zeroed;
+}
+
 void TextureCacheRuntime::TransitionImageLayout(Image& image) {
     if (!image.IsInitialized()) {
         VkImageMemoryBarrier barrier{

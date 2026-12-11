@@ -304,6 +304,9 @@ private:
     u64 level_max_missing_frames{};
     /// Number of buffers waiting to be played
     std::atomic<u32> queued_buffers{};
+    /// Times anything played the stream, its backend or a stand-in: what a renderer waiting for
+    /// queue space checks for.
+    std::atomic<u64> output_requests{};
     /// Largest number of frames the host device has asked for in one callback (sysmix streams)
     std::atomic<u64> largest_request_frames{};
     /// The ring size for audio out buffers (usually 4, rarely 2 or 8)

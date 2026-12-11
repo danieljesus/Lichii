@@ -3,6 +3,7 @@
 
 #include "lichii/nup_dialogs.h"
 
+#include <QCoreApplication>
 #include <QBuffer>
 #include <QButtonGroup>
 #include <QCheckBox>

@@ -7,6 +7,7 @@
 #include <QColor>
 #include <QImage>
 #include <QPixmap>
+#include <QPointer>
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QWidget>
@@ -21,6 +22,7 @@ enum class LoadCallbackStage;
 }
 class QAbstractButton;
 class QAction;
+class QMessageBox;
 
 class LoadingScreen : public QWidget {
     Q_OBJECT
@@ -46,6 +48,8 @@ private:
     QRect ContentRect() const;
     void LayoutButtons();
     void UpdateBackdrop();
+    /// Precompiled shader preparation: asks how to go on before skipping it (three choices).
+    void ConfirmSkipPreparation();
 
     VideoCore::LoadCallbackStage stage;
     std::size_t current = 0;
@@ -64,6 +68,7 @@ private:
     bool switch2 = false;
     bool precompile_requested = false;
     QAbstractButton* skip_button = nullptr;
+    QPointer<QMessageBox> skip_confirm;
     QAbstractButton* cancel_button = nullptr;
     QAction* cancel_action = nullptr;
     QTimer repaint;

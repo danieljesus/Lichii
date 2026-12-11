@@ -2422,7 +2422,7 @@ VirtualFile MakeText(std::string_view text) {
     return MakeFile(std::vector<u8>(text.begin(), text.end()));
 }
 
-// Applies an IPSwitch text patch to `size` bytes of `fill`.
+// Applies an IPSwitch text patch to `size` zero bytes.
 std::vector<u8> ApplyIPSwitch(const IPSwitchCompiler& compiler, size_t size, u8 fill = 0) {
     return compiler.Apply(MakeFile(std::vector<u8>(size, fill)))->ReadAllBytes();
 }

@@ -1123,9 +1123,12 @@ void GameList::AddGamePopup(Spotlight::Menu& context_menu, u64 program_id, const
     if (has_shader_warm) {
         delete_shader_warm = shaders->addAction(tr("Delete Shader Precache"));
     }
+    QAction* build_from_play =
+        shaders->addAction(tr("Build Precompiled Shaders from My Play..."));
     shaders->addSeparator();
     QAction* remove_gl_shader_cache = shaders->addAction(tr("Remove OpenGL Pipeline Cache"));
     QAction* remove_vk_shader_cache = shaders->addAction(tr("Remove Vulkan Pipeline Cache"));
+    QAction* remove_shader_preparation = shaders->addAction(tr("Remove Shader Preparation"));
     QAction* remove_shader_cache = shaders->addAction(tr("Remove All Pipeline Caches"));
     QAction* ryujinx = add(*more, tr("Link to Ryujinx"), u"link");
     QMenu* play_time_menu = group(*more, tr("Play time"), u"clock");
@@ -1169,10 +1172,12 @@ void GameList::AddGamePopup(Spotlight::Menu& context_menu, u64 program_id, const
     open_mod_location->setVisible(program_id != 0);
     open_transferable_shader_cache->setVisible(program_id != 0);
     prepare_shaders->setVisible(program_id != 0);
+    build_from_play->setVisible(program_id != 0);
     remove_update->setVisible(program_id != 0);
     remove_dlc->setVisible(program_id != 0);
     remove_gl_shader_cache->setVisible(program_id != 0);
     remove_vk_shader_cache->setVisible(program_id != 0);
+    remove_shader_preparation->setVisible(program_id != 0);
     remove_shader_cache->setVisible(program_id != 0);
     remove_all_content->setVisible(program_id != 0);
 
@@ -1199,6 +1204,9 @@ void GameList::AddGamePopup(Spotlight::Menu& context_menu, u64 program_id, const
         connect(delete_shader_warm, &QAction::triggered, this,
                 [this, program_id]() { emit DeleteShaderWarmRequested(program_id); });
     }
+    connect(build_from_play, &QAction::triggered, this, [this, program_id, path]() {
+        emit BuildPrecompiledFromPlayRequested(program_id, path);
+    });
     connect(remove_all_content, &QAction::triggered, this, [this, program_id]() {
         emit RemoveInstalledEntryRequested(program_id, QtCommon::Game::InstalledEntryType::Game);
     });
@@ -1218,6 +1226,10 @@ void GameList::AddGamePopup(Spotlight::Menu& context_menu, u64 program_id, const
     connect(remove_vk_shader_cache, &QAction::triggered, this, [this, program_id, path]() {
         emit RemoveFileRequested(program_id, QtCommon::Game::GameListRemoveTarget::VkShaderCache,
                                  path);
+    });
+    connect(remove_shader_preparation, &QAction::triggered, this, [this, program_id, path]() {
+        emit RemoveFileRequested(program_id,
+                                 QtCommon::Game::GameListRemoveTarget::ShaderPreparation, path);
     });
     connect(remove_shader_cache, &QAction::triggered, this, [this, program_id, path]() {
         emit RemoveFileRequested(program_id, QtCommon::Game::GameListRemoveTarget::AllShaderCache,

@@ -188,19 +188,19 @@ struct TestRuntime {
                 : 0;
         ++copies;
     }
+    void CopyImageMSAA(auto&, auto&, auto) {
+        FAIL("Unexpected multisampled image copy");
+    }
     // The other branches of TextureCache::CopyImage (images of different format types), which
     // these tests never take.
-    template <class I>
-    bool ShouldReinterpret(I&, I&) {
+    bool ShouldReinterpret(auto&, auto&) {
         return false;
     }
-    template <class I>
-    void ReinterpretImage(I&, I&, std::span<const VideoCommon::ImageCopy>) {
-        FAIL("Unexpected reinterpreting copy");
+    void ReinterpretImage(auto&, auto&, auto) {
+        FAIL("Unexpected image reinterpretation");
     }
-    template <class F, class V>
-    void ConvertImage(F*, V&, V&) {
-        FAIL("Unexpected converting copy");
+    void ConvertImage(auto*, auto&, auto&) {
+        FAIL("Unexpected image conversion");
     }
     std::vector<u8> staging;
     u32 copies{};
@@ -388,9 +388,9 @@ struct TestImageAlloc {
 
 struct TestFramebuffer {
     TestFramebuffer() = default;
-    TestFramebuffer(TestRuntime&, auto, auto, auto) {
-        FAIL("Unexpected framebuffer");
-    }
+    // As the cache builds one for a converting copy (never taken by these tests).
+    template <class... Args>
+    explicit TestFramebuffer(Args&&...) {}
 };
 struct TestBufferType {};
 
@@ -1736,6 +1736,141 @@ TEST_CASE("An alias that is not scaled for another reason is handled as before",
     CHECK(Access::Image(*f.cache, image_id).IsRescaled());
     CHECK(Access::Image(*f.cache, image_id).scale_downs == 0);
     CHECK(f.runtime.copies == 1);
+}
+
+TEST_CASE("A pooled image whose first use defines none of it is given zeros, any other only its "
+          "layout",
+          "[video_core][texture_cache][image_pool]") {
+    Fixture f;
+    Cache& cache = *f.cache;
+    TestRuntime& runtime = f.runtime;
+    const auto id = Access::Insert(cache, MakeInfo(), 0x100000, 0x10000);
+
+    // Not from the pool: only the layout, as before.
+    Access::LeaveWithoutContents(cache, id, false, true);
+    CHECK(runtime.transitions == 1);
+    CHECK(runtime.defined_calls == 0);
+
+    // From the pool: the runtime gives it zeros (and may allocate staging for them if asked).
+    Access::LeaveWithoutContents(cache, id, true, true);
+    CHECK(runtime.defined_calls == 1);
+    CHECK(runtime.defined_may_allocate);
+    CHECK(runtime.transitions == 1);
+    CHECK(Access::RecycledDefined(cache) == 1);
+
+    // Where the runtime cannot (a compressed image with no memory for zeros), it is counted as
+    // left; the runtime gives it its layout itself.
+    runtime.defines = false;
+    Access::LeaveWithoutContents(cache, id, true, false);
+    CHECK(runtime.defined_calls == 2);
+    CHECK_FALSE(runtime.defined_may_allocate);
+    CHECK(Access::RecycledLeft(cache) == 1);
+    CHECK(Access::RecycledDefined(cache) == 1);
+}
+
+namespace {
+// A pooled image refreshed for the first time through one of the exits that define none of it:
+// the runtime is asked for zeros exactly once, and the image is no longer marked as pooled.
+void CheckPooledExit(Fixture& f, VideoCommon::ImageId id, Access::RecycledCase<Cache> what,
+                     bool may_allocate) {
+    auto& image = Access::Image(*f.cache, id);
+    CHECK_FALSE(image.recycled);
+    CHECK(f.runtime.defined_calls == 1);
+    CHECK(f.runtime.defined_may_allocate == may_allocate);
+    CHECK(Access::RecycledDefinedIn(*f.cache, what) == 1);
+}
+} // namespace
+
+TEST_CASE("A pooled image's first refresh gives it zeros where nothing is uploaded",
+          "[video_core][texture_cache][image_pool]") {
+    Fixture f;
+    Cache& cache = *f.cache;
+    const auto id = Access::Insert(cache, MakeInfo(), 0x100000, 0x10000);
+    auto& image = Access::Image(cache, id);
+
+    SECTION("The stale-page skip") {
+        // Relies on no page of this range being marked as written by a buffer (process-wide
+        // state): Nx2MayBeGpuWritten would then upload instead of skipping.
+        Tegra::g_nx2_ampere.store(true);
+        SCOPE_EXIT {
+            Tegra::g_nx2_ampere.store(false);
+        };
+        Access::MarkStale(cache, image.cpu_addr, image.guest_size_bytes);
+        image.recycled = true;
+        Access::RefreshContents(cache, id);
+        CheckPooledExit(f, id, Access::RecycledCase<Cache>::StaleSkip, true);
+    }
+    SECTION("The host-memory backoff for a large image") {
+        Access::BackOffUploads(cache);
+        image.guest_size_bytes = 64ULL << 20;
+        image.recycled = true;
+        Access::RefreshContents(cache, id);
+        CheckPooledExit(f, id, Access::RecycledCase<Cache>::MemoryBackoff, false);
+    }
+    SECTION("A layered upload that cannot allocate") {
+        // Its staging fails, before any guest memory is read.
+        f.runtime.immediate_staging = true;
+        f.runtime.staging_throws = true;
+        image.flags |= VideoCommon::ImageFlagBits::CompactLayers;
+        image.recycled = true;
+        Access::RefreshContents(cache, id);
+        CheckPooledExit(f, id, Access::RecycledCase<Cache>::LayersNoMemory, false);
+    }
+    SECTION("An upload that cannot allocate") {
+        f.runtime.immediate_staging = true;
+        g_upload_throws = true;
+        SCOPE_EXIT {
+            g_upload_throws = false;
+        };
+        image.recycled = true;
+        Access::RefreshContents(cache, id);
+        CheckPooledExit(f, id, Access::RecycledCase<Cache>::UploadNoMemory, false);
+    }
+    SECTION("A refresh that is not its first leaves it to the upload") {
+        image.recycled = false;
+        Access::BackOffUploads(cache);
+        image.guest_size_bytes = 64ULL << 20;
+        Access::RefreshContents(cache, id);
+        CHECK(f.runtime.defined_calls == 0);
+        CHECK(f.runtime.transitions == 1);
+    }
+}
+
+TEST_CASE("A pooled image whose zeros failed to record keeps its mark if the throw is caught",
+          "[video_core][texture_cache][image_pool]") {
+    Fixture f;
+    Cache& cache = *f.cache;
+    const auto id = Access::Insert(cache, MakeInfo(), 0x100000, 0x10000);
+    auto& image = Access::Image(cache, id);
+    f.runtime.define_throws = true;
+
+    SECTION("The host-memory backoff") {
+        Access::BackOffUploads(cache);
+        image.guest_size_bytes = 64ULL << 20;
+        image.recycled = true;
+        CHECK_THROWS_AS(Access::RefreshContents(cache, id), std::bad_alloc);
+    }
+    SECTION("The recovery from an upload that cannot allocate") {
+        f.runtime.immediate_staging = true;
+        g_upload_throws = true;
+        SCOPE_EXIT {
+            g_upload_throws = false;
+        };
+        image.recycled = true;
+        CHECK_THROWS_AS(Access::RefreshContents(cache, id), std::bad_alloc);
+    }
+    CHECK(image.recycled);
+    CHECK(f.runtime.defined_calls == 1);
+    CHECK(f.runtime.transitions == 0);
+    // Both paths leave the image modified, so were the exception caught, the next refresh that
+    // leaves it without contents would ask for zeros again and consume the mark.
+    REQUIRE(True(image.flags & VideoCommon::ImageFlagBits::CpuModified));
+    f.runtime.define_throws = false;
+    Access::BackOffUploads(cache);
+    image.guest_size_bytes = 64ULL << 20;
+    Access::RefreshContents(cache, id);
+    CHECK(f.runtime.defined_calls == 2);
+    CHECK_FALSE(image.recycled);
 }
 
 TEST_CASE("A refusal of an image without aliases refuses it alone and leaves no walk flag",

@@ -9,7 +9,9 @@
 #include <QAction>
 #include <QLinearGradient>
 #include <QLocale>
+#include <QMessageBox>
 #include <QPainter>
+#include <QPushButton>
 
 #include "common/settings.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -18,6 +20,7 @@
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/widgets.h"
+#include "qt_common/config/shared_translation.h"
 #include "qt_common/util/game.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
@@ -129,11 +132,15 @@ LoadingScreen::LoadingScreen(QWidget* parent) : QWidget(parent), stage(LoadCallb
     });
 
     auto* skip = new LoadingButton(tr("Start anyway"), QStringLiteral("play-fill"), true, this);
-    skip->setToolTip(tr("Start anyway: starts the game now. Shaders not precached yet are "
-                        "precached on a later launch."));
     skip->hide();
     skip_button = skip;
+    // Shown while shaders are precached or precompiled shaders are prepared: starts the game
+    // without waiting for the rest. Its tooltip is set per stage (OnLoadProgress).
     connect(skip_button, &QAbstractButton::clicked, this, [this] {
+        if (stage == LoadCallbackStage::Precompiled) {
+            ConfirmSkipPreparation();
+            return;
+        }
         VideoCommon::ShaderWarm::RequestSkipWarm();
         skip_button->setEnabled(false);
     });
@@ -227,8 +234,19 @@ void LoadingScreen::OnLoadProgress(LoadCallbackStage next, std::size_t value, st
     if (stage_changed) {
         stage = next;
         slow_shader_start = {};
-        skip_button->setVisible(stage == LoadCallbackStage::Warm);
+        skip_button->setVisible(stage == LoadCallbackStage::Warm ||
+                                stage == LoadCallbackStage::Precompiled);
         skip_button->setEnabled(true);
+        skip_button->setToolTip(
+            stage == LoadCallbackStage::Precompiled
+                ? tr("Start the game now. What is already prepared is kept, and the rest can be "
+                     "prepared in the background while you play.")
+                : tr("Start anyway: starts the game now. Shaders not precached yet are "
+                     "precached on a later launch."));
+        // Preparation can finish while its confirmation is still open.
+        if (skip_confirm) {
+            skip_confirm->close();
+        }
         LayoutButtons();
     }
     current = std::min(value, target);
@@ -380,10 +398,14 @@ void LoadingScreen::paintEvent(QPaintEvent*) {
     draw_line(QRectF{0, 30, qreal(available), 48}, title, DisplayFont(40), Color::Text());
 
     const bool warm = stage == LoadCallbackStage::Warm;
+    const bool preparing = stage == LoadCallbackStage::Precompiled;
     const int active = stage == LoadCallbackStage::Prepare    ? 0
                        : stage == LoadCallbackStage::Complete ? 2
                                                               : 1;
-    const std::array steps{tr("Loading…"), warm ? tr("Precaching shaders") : tr("Loading Shaders"),
+    const std::array steps{tr("Loading…"),
+                           warm        ? tr("Precaching shaders")
+                           : preparing ? tr("Preparing shaders")
+                                       : tr("Loading Shaders"),
                            tr("Launching…")};
     for (int i = 0; i < static_cast<int>(steps.size()); ++i) {
         const qreal y = 90 + 32 * i;
@@ -430,14 +452,54 @@ void LoadingScreen::paintEvent(QPaintEvent*) {
         draw_line(QRectF{56, 212, track - 56, 17}, estimate, Font(13), Secondary(), Qt::AlignRight);
     }
 
-    const QString note = !warm ? tr("First launch after a driver update takes longer")
+    const QString note = preparing ? ConfigurationShared::PrecompiledPrepareRerunCauses()
+                         : !warm   ? tr("First launch after a driver update takes longer")
                          : precompile_requested
                              ? tr("Precompile All Shaders is on for this game · right-click it "
                                   "in the library to turn off")
                              : tr("Precache Shaders is on in Graphics settings");
-    painter.drawPixmap(QPointF{0, 311}, IconPixmap(warm ? u"cpu" : u"info", 16, Color::TextSoft(),
+    painter.drawPixmap(QPointF{0, 311}, IconPixmap(warm || preparing ? u"cpu" : u"info", 16,
+                                                   Color::TextSoft(),
                                                    devicePixelRatioF()));
     painter.setFont(Font(12));
     painter.setPen(Secondary());
     painter.drawText(QRect{24, 311, available - 24, 40}, Qt::TextWordWrap, note);
+}
+
+void LoadingScreen::ConfirmSkipPreparation() {
+    if (skip_confirm) {
+        return;
+    }
+    using VideoCommon::ShaderWarm::PrepareSkip;
+    // On the main window: the loading screen's style sheet would otherwise apply to the dialog.
+    auto* const box = new QMessageBox(
+        QMessageBox::Warning, tr("Skip Shader Preparation?"),
+        tr("The game can start right away. Until all shaders are prepared, expect more "
+           "shader compilation stutter, because shaders that aren't ready are compiled as the "
+           "game first uses them.\n\nCompile in background: the rest is prepared on a few "
+           "shader threads while you play, which can take a long while.\nSkip: nothing more is "
+           "prepared until the next launch.\n\nEither way, what is already prepared is kept, "
+           "and a later launch continues where this one stops. %1")
+            .arg(ConfigurationShared::PrecompiledPrepareRerunCauses()),
+        QMessageBox::NoButton, window());
+    QPushButton* const background =
+        box->addButton(tr("Compile in background"), QMessageBox::AcceptRole);
+    QPushButton* const session = box->addButton(tr("Skip"), QMessageBox::DestructiveRole);
+    QPushButton* const cancel = box->addButton(QMessageBox::Cancel);
+    box->setDefaultButton(cancel);
+    box->setEscapeButton(cancel);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    connect(box, &QMessageBox::buttonClicked, this,
+            [this, background, session](QAbstractButton* button) {
+                if (stage != LoadCallbackStage::Precompiled) {
+                    return;
+                }
+                if (button == background || button == session) {
+                    VideoCommon::ShaderWarm::RequestSkipPreparation(
+                        button == background ? PrepareSkip::Background : PrepareSkip::Session);
+                    skip_button->setEnabled(false);
+                }
+            });
+    skip_confirm = box;
+    box->open();
 }

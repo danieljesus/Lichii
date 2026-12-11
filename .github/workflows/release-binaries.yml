@@ -53,7 +53,8 @@ permissions:
 
 # Clang major the Linux PGO build uses, from apt.llvm.org. A profile is written by a current clang
 # and an older reader refuses it, so this has to stay at or above whatever produced
-# eglantine.profdata (LLVM 23); bump it when a refreshed profile needs a newer LLVM.
+# eglantine.profdata and lichii-linux.profdata (LLVM 23); bump it when a refreshed profile needs
+# a newer LLVM.
 env:
   PGO_LLVM_VERSION: "23"
   # Both PGO summaries warn when the build gives more missing-profile warnings than
@@ -68,18 +69,21 @@ env:
   PGO_MISSING_MAX: "3000"
   PGO_MISMATCH_MAX: "100"
   # The GCC whose C++ standard library headers the Linux PGO build compiles against, and the clang
-  # build that trained the profile. A profile hashes each function's control flow with the std::
-  # code inlined into it, so training and the job must use the same headers. The runner image
-  # carries several GCCs and clang picks the newest by itself, so the job pins one with
-  # --gcc-install-dir. eglantine.profdata was trained against libstdc++ 14 or later (it holds
-  # std::vector::_M_realloc_append, which GCC 13's headers lack), so GCC 14: the newest GCC on
-  # the image, which clang picked by itself before the pin. The job installs it so that an image
-  # without it cannot stop the release. The clang build is checked against PGO_CLANG_BUILD
-  # and only warned about, since apt.llvm.org keeps the newest snapshot of each major and an
-  # exact pin would fail the install once it moves. Empty: the build that trained
-  # eglantine.profdata is not known, so it is printed and not compared (docs/CI.md).
-  PGO_GCC_MAJOR: "14"
-  PGO_CLANG_BUILD: ""
+  # build that trained lichii-linux.profdata. A profile hashes each function's control flow with
+  # the std:: code inlined into it, so training and the job must use the same headers: Ubuntu
+  # 24.04's default GCC 13 here, while the runner image also carries a newer GCC that clang
+  # would pick by itself (a fork's release build lost the profile of 308 functions that way). The
+  # clang build is checked against PGO_CLANG_BUILD and only warned about: apt.llvm.org keeps the
+  # newest snapshot of each major, so an exact pin would fail the install once it moves
+  # (docs/CI.md).
+  PGO_GCC_MAJOR: "13"
+  # Windows builds compile through a directory junction at this fixed path to the checkout. A
+  # Windows profile keys file-local functions by their source file's full path, and an anonymous
+  # namespace's MSVC-ABI name carries a hash of it that -static-func-strip-dirname-prefix does not
+  # reach, so the profile matches only a build under the path it was trained under: train under
+  # the same junction (docs/CI.md, Windows PGO profile).
+  WINDOWS_SOURCE: 'C:\lx-src'
+  PGO_CLANG_BUILD: "23.1.6~++20261116013850+5b10d2d74929-1~exp1~20261116133903.98"
 
 # A running build is never cancelled: it finishes and publishes. A push meanwhile queues one build;
 # a later push replaces it, so the newest commit builds as soon as the running one is done.
@@ -166,15 +170,15 @@ jobs:
       matrix:
         platform: ${{ fromJSON(inputs.pgo_train && '["linux-x86_64-pgo","windows-x86_64-pgo"]' || '["linux-x86_64","linux-x86_64-pgo","windows-x86_64","windows-x86_64-pgo","linux-aarch64","macos-arm64"]') }}
         include:
-          # Linux x86-64 PGO builds the same programs with clang against eglantine.profdata (see
-          # docs/CI.md). Eden's profile (Eden-CI/PGO) comes from Switch 1 games: with it Mario
+          # Linux x86-64 PGO builds the same programs with clang against lichii-linux.profdata,
+          # eglantine.profdata merged with Ocarina of Time gameplay on x86-64 (see docs/CI.md). Eden's profile (Eden-CI/PGO) comes from Switch 1 games: with it Mario
           # Kart World ran at about half the speed of the normal build, with eglantine.profdata at
           # about the same speed. Both Windows builds are clang-cl with ThinLTO; windows-x86_64-pgo
           # adds lichii-windows.profdata, an MSVC-ABI profile trained on Ocarina of Time (see
           # docs/CI.md). MSVC still builds for development.
           - platform: linux-x86_64-pgo
             pgo: true
-            profile: eglantine.profdata
+            profile: lichii-linux.profdata
           - platform: windows-x86_64-pgo
             pgo: true
             profile: lichii-windows.profdata
@@ -343,12 +347,12 @@ jobs:
           if [ -n "${PGO_CLANG_BUILD:-}" ] && [ "$installed" != "$PGO_CLANG_BUILD" ]; then
             echo "::warning::clang-$PGO_LLVM_VERSION is $installed, not the $PGO_CLANG_BUILD that trained ${{ matrix.profile }}; a different build can change function hashes (see the mismatch summary and docs/CI.md)"
           fi
-          # The standard library headers the profile needs (PGO_GCC_MAJOR) must exist: said here,
+          # The standard library headers the profile was trained against must exist: said here,
           # before the configure step, whose --gcc-install-dir would only fail on the missing
           # directory.
           gcc_dir="/usr/lib/gcc/$(gcc -dumpmachine)/$PGO_GCC_MAJOR"
           if [ ! -d "$gcc_dir" ] || [ ! -d "/usr/include/c++/$PGO_GCC_MAJOR" ]; then
-            echo "::error::GCC $PGO_GCC_MAJOR's libstdc++ headers are missing on this runner ($gcc_dir, /usr/include/c++/$PGO_GCC_MAJOR): the PGO build would compile against another standard library than PGO_GCC_MAJOR names for the profile (docs/CI.md)"
+            echo "::error::GCC $PGO_GCC_MAJOR's libstdc++ headers are missing on this runner ($gcc_dir, /usr/include/c++/$PGO_GCC_MAJOR): the PGO build would compile against another standard library than the profile was trained with (docs/CI.md)"
             exit 1
           fi
 
@@ -385,6 +389,36 @@ jobs:
           profile='${{ matrix.profile }}'
           if [ -z "$profile" ]; then echo "::error::PGO matrix entry without a profile"; exit 1; fi
           test -s "$profile"
+
+      # The junction is the checkout under WINDOWS_SOURCE's path: configure and build go through it,
+      # so every path the compiler sees (and the profile keys) is under that path whatever the
+      # runner's workspace is. Files are the same through either path, so later steps that only read
+      # build/release (packaging, uploads) keep the workspace's. Nothing is ever deleted here: an
+      # existing junction to this checkout is reused, and anything else at the path stops the job.
+      - name: Link the checkout at a fixed path
+        if: startsWith(matrix.platform, 'windows')
+        shell: pwsh
+        run: |
+          $link = $env:WINDOWS_SOURCE
+          $target = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\')
+          if (Test-Path -LiteralPath $link) {
+            $item = Get-Item -LiteralPath $link -Force
+            $points = @($item.Target) | Select-Object -First 1
+            if ($item.LinkType -ne 'Junction' -or -not $points -or
+                [System.IO.Path]::GetFullPath($points).TrimEnd('\') -ne $target) {
+              Write-Output "::error::$link exists and is not a junction to $target ($($item.LinkType) -> $points); not touching it"
+              exit 1
+            }
+            Write-Output "$link is already a junction to $target"
+          } else {
+            # A directory junction needs no administrator rights or Developer Mode.
+            cmd /c mklink /J "$link" "$target"
+            if ($LASTEXITCODE -ne 0) {
+              Write-Output "::error::Could not create the junction $link -> $target"
+              exit 1
+            }
+          }
+          Get-Item -LiteralPath $link -Force | Format-List FullName, LinkType, Target
 
       - name: Set up MSVC
         if: startsWith(matrix.platform, 'windows')
@@ -548,6 +582,7 @@ jobs:
             -DVulkanUtilityLibraries_FORCE_BUNDLED=ON
             -DENABLE_UPDATE_CHECKER=ON
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG"
+            -DLICHII_UPDATE_REPO=${{ github.repository }}
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES"
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }}
             -DUSE_DISCORD_PRESENCE=OFF
@@ -596,7 +631,7 @@ jobs:
               -x c++ -E /dev/null -o /dev/null 2>&1 | grep -E 'clang version|Selected GCC' || true)
             printf '%s\n' "$selected"
             if ! printf '%s\n' "$selected" | grep -qxF "Selected GCC installation: $gcc_dir"; then
-              echo "::error::clang did not select $gcc_dir, the GCC that PGO_GCC_MAJOR names for the profile (docs/CI.md)"
+              echo "::error::clang did not select $gcc_dir, the GCC the profile was trained against (docs/CI.md)"
               exit 1
             fi
           else
@@ -614,6 +649,7 @@ jobs:
       # The warning flags are Linux's, so the summary counts the same things (docs/CI.md).
       - name: Configure Windows
         if: startsWith(matrix.platform, 'windows')
+        working-directory: ${{ env.WINDOWS_SOURCE }}
         shell: bash
         env:
           # Prevent Git Bash / MSYS2 from rewriting clang-cl/lld flags like /Z7 or -fprofile-use=D:/...
@@ -665,6 +701,7 @@ jobs:
             -DLICHII_USE_BUNDLED_SDL3=ON \
             -DENABLE_UPDATE_CHECKER=ON \
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
+            -DLICHII_UPDATE_REPO=${{ github.repository }} \
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES" \
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
@@ -707,6 +744,7 @@ jobs:
             -DVulkanUtilityLibraries_FORCE_BUNDLED=ON \
             -DENABLE_UPDATE_CHECKER=ON \
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
+            -DLICHII_UPDATE_REPO=${{ github.repository }} \
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES" \
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
@@ -737,10 +775,16 @@ jobs:
       # The install script pins clang-cl by checksum, so it identifies the compiler without hashing
       # the binary on every call. Entries this build didn't use are evicted, so the saved cache
       # stays the size of one build.
+      # Windows builds through the junction too: CMake refuses a build directory reached by another
+      # path than the one it was configured under.
       - name: Build
         shell: bash
+        working-directory: ${{ startsWith(matrix.platform, 'windows') && env.WINDOWS_SOURCE || github.workspace }}
         env:
           CCACHE_COMPILERCHECK: ${{ startsWith(matrix.platform, 'windows') && format('string:{0}', hashFiles('tools/windows/install-llvm.ps1')) || 'content' }}
+          # The PGO summary's source root: the junction's path on Windows, which pwd -P could
+          # resolve to the workspace's.
+          PGO_SOURCE_ROOT: ${{ startsWith(matrix.platform, 'windows') && env.WINDOWS_SOURCE || '' }}
         run: |
           ccache --zero-stats
           start=$(date +%s)
@@ -749,9 +793,16 @@ jobs:
           if [[ '${{ matrix.pgo }}' == 'true' && '${{ inputs.pgo_train }}' != 'true' ]]; then
             if cmake --build build/release --target $targets --parallel 2>&1 |
                 tee --output-error=warn "$RUNNER_TEMP/pgo-build.log"; then
-              # The summary only reports: the binaries are built by now, so nothing in it may fail
-              # the step. It runs in a subshell whose failure is a warning.
+              # The summary only reports: the binaries are built by now, so nothing in it may fail the
+              # step. It runs in a subshell whose failure is a warning.
               (
+                # A function whose code changed since training loses its profile data and is compiled
+                # as without a profile. The summary splits those in this repository's src/ that the
+                # training reached (a nonzero discarded count) from the rest, and the job warns with
+                # their names: nothing fails, but none ships unprofiled unseen. ThinLTO can name the
+                # object under build/release/src/ instead of the source, so both count as src/. One is
+                # known and counted apart: lichii-cmd's main, whose name the profile trained on the
+                # lichii executable's main also has.
                 # Counted as functions: one that lost its data in several translation units warns
                 # once per unit. The name follows "(hash mismatch) ". A C++ symbol with external
                 # linkage names one function wherever it is compiled; any other name (a C
@@ -778,11 +829,28 @@ jobs:
                     gsub(/\\/, "/", path)
                     return path ":" name
                   }
+                  BEGIN {
+                    nroot = norm(ENVIRON["PGO_ROOT"]) "/"
+                    hot_list = ENVIRON["PGO_HOT_LIST"]
+                    lost_file = ENVIRON["PGO_LOST"]
+                  }
                   /function control flow change detected \(hash mismatch\).* up to [0-9]+ count discarded/ {
                     key = mismatch_key($0)
                     if (!(key in all)) { all[key] = 1; total++ }
-                    if ($0 ~ / up to [1-9][0-9]* count discarded/ && !(key in counted)) {
-                      counted[key] = 1; nonzero++
+                    if ($0 !~ / up to [1-9][0-9]* count discarded/ || (key in counted)) next
+                    counted[key] = 1
+                    nonzero++
+                    line = norm($0)
+                    at = index(line, nroot)
+                    rest = at ? substr(line, at + length(nroot)) : ""
+                    if (rest ~ /^(build\/release\/)?src\//) {
+                      name = match($0, /\(hash mismatch\) [^ ]+/) ? substr($0, RSTART + 16, RLENGTH - 16) : ""
+                      if (name == "main" && rest ~ /^(build\/release\/)?src\/lichii_cmd\//) {
+                        known++
+                      } else {
+                        ours++
+                        if (name != "") print name > hot_list
+                      }
                     }
                   }
                   /no profile data available for function/ { missing++ }
@@ -1280,7 +1348,7 @@ jobs:
           }
           pgo_note=""
           if [[ -n "$has_pgo" ]]; then
-            pgo_note="The PGO builds are the same programs compiled with profile-guided optimization. Linux uses clang with Eglantine's profile; Windows uses clang-cl and ThinLTO with a profile trained in Lichii on Ocarina of Time, so other games gain less. Prefer them when your CPU supports it."
+            pgo_note="The PGO builds are the same programs compiled with profile-guided optimization. Linux x86_64 uses clang with Eglantine's profile merged with one trained in Lichii on Ocarina of Time; Windows uses clang-cl and ThinLTO with a profile trained in Lichii on Ocarina of Time, so other games gain less. Prefer them when your CPU supports it."
           fi
 
           cat > notes.md <<EOF

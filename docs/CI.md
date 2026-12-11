@@ -115,9 +115,9 @@ All Windows clang-cl jobs build without precompiled headers (`-DCMAKE_DISABLE_PR
 
 ## Linux PGO profile
 
-`linux-x86_64-pgo` is the `linux-x86_64` build compiled by clang (`PGO_LLVM_VERSION`) with `-fprofile-use=eglantine.profdata`. That profile was trained on Eglantine's tree, so on this one it covers only the functions that still match. It was trained against libstdc++ 14 or later (it holds `std::vector::_M_realloc_append`, which GCC 13's headers lack).
+`linux-x86_64-pgo` is the `linux-x86_64` build compiled by clang (`PGO_LLVM_VERSION`) with `-fprofile-use=lichii-linux.profdata`. That profile is `eglantine.profdata`, weight 1, merged with an indexed profile of two sessions of about five minutes of Ocarina of Time gameplay on x86_64 Linux (a Steam Deck), weight 12, so the Switch 2 paths Ocarina reaches get most of the weight and Eglantine's records keep some where they still match. Eglantine's were trained against libstdc++ 14 or later (they include `std::vector::_M_realloc_append`, which GCC 13's headers lack), so with the job pinned to GCC 13 those whose inlined library code differs no longer match and add nothing. `eglantine.profdata` is no longer read by any build; it stays in the repository as the input for retraining.
 
-A profile names a file-local function (static, or in an anonymous namespace) by the path of its source file. The job passes `-mllvm -static-func-strip-dirname-prefix=N`, with N computed in the source root as
+A profile names a file-local function (static, or in an anonymous namespace) by the path of its source file. The job and the training build therefore both pass `-mllvm -static-func-strip-dirname-prefix=N`, with N computed in the source root as
 
 ```sh
 strip_n=$(( $(printf '%s' "$PWD" | tr -cd / | wc -c) + 1 ))
@@ -139,7 +139,13 @@ Training and the job must agree on three things, or functions lose their profile
 
 **Measure the binary the job builds.** A measurement that backs a profile, or a change to how the job builds, is taken on a binary built with the job's own steps, on the job's runner image or in a container shown to hold the same toolchain: the same clang build, the same standard library headers, and the same source paths the profile keys use. The same flags on another machine are not enough. The fork's build above was measured on a build that used GCC 13's libstdc++, while the runner's clang used GCC 14's, and the measurement could not show the 308 functions the published package lost. Compare the job's PGO summary (hash mismatches and missing-profile warnings) with the measured build's: a difference means the measurement was not of the job's binary.
 
-A profile ages with the tree. Once one trained here is committed, retrain when the summary's count of functions that lost data with counts passes `PGO_MISMATCH_MAX`, or names code that matters: that count, not the number of commits, is the signal.
+To retrain:
+
+1. Configure a Release build as the `linux-x86_64-pgo` job does (build directory `build/release`), with clang `PGO_LLVM_VERSION` and `-fprofile-generate=<dir> -fprofile-update=atomic -mllvm -static-func-strip-dirname-prefix=$strip_n --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13` in `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS` in place of `-fprofile-use`, `strip_n` computed as above in the checkout's root, and build `lichii`.
+2. Run it, play the scenes the profile should cover, and exit normally (counters are written at exit).
+3. Merge with the same LLVM. `eglantine.profdata` names its local functions with its author's checkout path, so strip that first: `llvm-profdata merge -text -o eglantine.txt eglantine.profdata`, `sed -E 's#^/home/[^/]+/Eglantine/##' eglantine.txt > eglantine-rel.txt`, `llvm-profdata merge -o eglantine-rel.profdata eglantine-rel.txt`. Then `llvm-profdata merge -o ocarina.profdata <dir>/*.profraw` and `llvm-profdata merge -o lichii-linux.profdata -weighted-input=1,eglantine-rel.profdata -weighted-input=12,ocarina.profdata`, and replace the file in the repository root. `llvm-profdata show --all-functions lichii-linux.profdata | grep -c '^  /'` should print 0.
+
+A profile ages with the tree: applied to a tree 20 upstream commits newer than the one it was trained on, the previous profile lost its data for 12 functions training had reached, among them the shader compiler's SSA rewrite pass and the Vulkan fence manager's release thread. Retrain when the summary's count of functions that lost data with counts passes `PGO_MISMATCH_MAX`, or names code that matters; that count, not the number of commits, is the signal.
 
 ## Windows PGO profile
 

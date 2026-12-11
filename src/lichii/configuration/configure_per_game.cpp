@@ -1011,6 +1011,7 @@ void ConfigurePerGame::BuildSettings() {
          0,
          {row("precache_shaders", tr("Precache shaders before a game starts")),
           row("build_all_cached_shaders", tr("Build all cached shaders first")),
+          row("precompiled_prepare", tr("Prepare precompiled shaders")),
           row("native_async_draws", tr("Switch 2 draws with unbuilt shaders")),
           row(">native_pipeline_wait_ms", tr("Wait per frame")),
           row(">skip_unbuilt_mesh_draws", tr("Skip Switch 2 mesh draws with unbuilt shaders"))},

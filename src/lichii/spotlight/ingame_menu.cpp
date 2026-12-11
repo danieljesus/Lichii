@@ -231,7 +231,9 @@ public:
         : HoverButton(parent), action(action_), icon_name(std::move(icon)) {
         setText(label);
         setAccessibleName(label);
-        setFixedSize(62, 81);
+        // As wide as its label where that is longer than the icon's tile ("Pantalla completa").
+        const int label_width = QFontMetrics(Font(12, 600)).horizontalAdvance(label) + 8;
+        setFixedSize(std::max(62, label_width), 81);
     }
 
     void SetIcon(QString icon) {
@@ -243,12 +245,14 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF tile{9, 0, 44, 44};
+        const qreal inset = (width() - 62) / 2.0;
+        const QRectF tile{inset + 9, 0, 44, 44};
         painter.setPen(hasFocus() ? QPen(Color::Accent()) : Qt::NoPen);
         painter.setBrush(Fill());
         painter.drawRoundedRect(hasFocus() ? tile.adjusted(0.5, 0.5, -0.5, -0.5) : tile, 15, 15);
         const QColor ink = isEnabled() ? Color::Text() : Color::TextFaint();
-        painter.drawPixmap(QPointF{21, 12}, IconPixmap(icon_name, 20, ink, devicePixelRatioF()));
+        painter.drawPixmap(QPointF{inset + 21, 12},
+                           IconPixmap(icon_name, 20, ink, devicePixelRatioF()));
         painter.setFont(Font(12, 600));
         painter.setPen(ink);
         painter.drawText(QRect{0, 47, width(), 16}, Qt::AlignCenter,

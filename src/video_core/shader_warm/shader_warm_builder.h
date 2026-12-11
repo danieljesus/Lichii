@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -71,6 +72,22 @@ struct WarmStamp {
 /// and changes only with a build that may emit other SPIR-V, unlike the revision.
 [[nodiscard]] u64 EmissionStamp();
 
+/// The verdicts of the checks run on the device that decide how guest programs are lowered, each
+/// only where it ran: the self-tests of the HMMA on 16x8x16 cooperative matrices
+/// (TestCooperativeHmma) and on 8x8x8 ones (TestCooperativeHmmaTiles, #2779). Either decides
+/// between cooperative matrices and the software HMMA, and either can fail on one boot and pass on
+/// the next (a dispatch that times out after 10 s), so the same build and driver version emit
+/// other SPIR-V when one of them changes.
+struct ProfileVerdicts {
+    std::optional<bool> cooperative_hmma_test_passed;
+    std::optional<bool> hmma_tiles_test_passed;
+};
+
+/// A hash of `verdicts` for the stamps of what was built with them (the precache marker's variant,
+/// the precompiled preparation's stamp). Empty where no check ran, as on every device but an Apple
+/// GPU with 8x8x8 cooperative matrices, so that a stamp made there is the same as without them.
+[[nodiscard]] std::optional<u64> ProfileVerdictsHash(const ProfileVerdicts& verdicts);
+
 /// The stamp of `warm_file` as it is now, empty when it cannot be read.
 std::optional<WarmStamp> CurrentWarmStamp(const std::filesystem::path& warm_file, u64 entries,
                                           u32 driver, u32 device_id, u32 cache_version,
@@ -133,6 +150,28 @@ bool TakeWarmBeforeStart();
 /// game starts. Taken (and cleared) by the renderer.
 void RequestSkipWarm();
 bool TakeSkipWarm();
+
+/// What the Skip button of the precompiled pipelines' preparation on the loading screen chose.
+enum class PrepareSkip : u8 {
+    None,       ///< Not pressed
+    Background, ///< The game starts; the rest is prepared while it runs
+    Session,    ///< The game starts; nothing more is prepared until the next launch
+};
+
+/// Skip button of the precompiled pipelines' preparation on the loading screen: it stops after
+/// its current builds, the game starts and a later launch continues. Taken (and cleared) by the
+/// renderer.
+void RequestSkipPreparation(PrepareSkip choice);
+PrepareSkip TakeSkipPreparation();
+
+/// Progress of the precompiled pipelines' preparation while the game runs, for the status bar:
+/// records done (prepared, failed or skipped) of `total`. Total 0: none is running.
+struct PreparationProgress {
+    u64 done{};
+    u64 total{};
+};
+void SetPreparationProgress(u64 done, u64 total);
+PreparationProgress GetPreparationProgress();
 
 /// Removes the title's precache file, its marker, count, progress and request, the list of
 /// precached graphics pipelines older builds kept and a leftover temporary file (rebuild or

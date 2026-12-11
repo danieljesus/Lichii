@@ -497,13 +497,13 @@ public:
 
     /// Update bound render targets and upload memory if necessary
     /// @param is_clear True when the render targets are being used for clears
-    /// `clear_layers`: the layers a clear writes from clear_surface.layer on (0 writes none).
     /// @param bounding_scissors How many of the guest scissors bound a draw (1, or those the host
     ///                          binds when a shader picks the viewport). Where the runtime cuts
     ///                          attachment-less passes (CutsAttachmentlessRenderArea) such a draw
     ///                          gets a framebuffer cut to them (AttachmentlessRenderArea,
     ///                          NextAttachmentlessSize); 0, for a clear or anything that is not a
     ///                          bounded draw, needs the full surface clip.
+    /// @param clear_layers The layers a clear writes from clear_surface.layer on (0 writes none).
     void UpdateRenderTargets(bool is_clear, u32 clear_layers = 1, u32 bounding_scissors = 0);
 
     /// Find a framebuffer with the currently bound render targets

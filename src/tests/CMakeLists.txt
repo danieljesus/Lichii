@@ -91,6 +91,7 @@ add_executable(tests
     audio_core/nx2_input_service.cpp
     audio_core/audio_in.cpp
     audio_core/sysmix_sink.cpp
+    audio_core/renderer_stalled_stream.cpp
     audio_core/stream_standby.cpp
     audio_core/renderer_stalled_stream.cpp
     audio_core/sysmix_test_context.h
@@ -138,6 +139,7 @@ add_executable(tests
     video_core/fast_fusion_byte_store.cpp
     video_core/typeless_read_format.cpp
     video_core/vk_byte_addressed_shadow.cpp
+    video_core/canonical_native_key.cpp
     video_core/global_memory_coherence.cpp
     video_core/demote_reorder.cpp
     video_core/storage_buffer_pointer_tracking.cpp
@@ -274,6 +276,8 @@ add_executable(tests
     video_core/ampere_tennis_tessellation.cpp
     video_core/ampere_stage_buffer_output.cpp
     video_core/pipeline_cache_files.cpp
+    video_core/cbuf_handle_words.cpp
+    video_core/cbuf_handle_word_throw.cpp
     video_core/shader_cache_v2.cpp
     video_core/evicted_pointer_slots.cpp
     video_core/shader_cache_v2_programs.cpp
@@ -288,6 +292,8 @@ add_executable(tests
     video_core/vk_framebuffer_clear.cpp
     video_core/pipeline_layout_cache.cpp
     video_core/shader_precache.cpp
+    video_core/precompiled_store.cpp
+    video_core/nx2_precompile_build.cpp
     video_core/shader_object_pool.cpp
     video_core/storage_binding_capacity.cpp
     video_core/native_indirect_reset.cpp
@@ -300,6 +306,7 @@ add_executable(tests
     video_core/nx2_video_av1.cpp
     video_core/nx2_video_render.cpp
     video_core/ampere_matrix.cpp
+    video_core/info_serialize.cpp
     video_core/spirv_software_matrix.cpp
     video_core/spirv_program_name.cpp
     video_core/spirv_builtin_capabilities.cpp

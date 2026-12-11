@@ -77,6 +77,7 @@ option(ENABLE_QT_TRANSLATION "Enable translations for the Qt frontend" OFF)
 option(ENABLE_UPDATE_CHECKER "Enable update checker (for Qt and Android)" OFF)
 set(LICHII_BUILD_TAG "" CACHE STRING "Published build-N release tag, or nightly for the nightly channel; empty for local builds")
 set(LICHII_BUILD_PLATFORM "" CACHE STRING "Release asset platform and variant, such as linux-x86_64-pgo")
+set(LICHII_UPDATE_REPO "zortos293/Lichii" CACHE STRING "GitHub repository (owner/name) whose build-N releases the update checker offers")
 cmake_dependent_option(LICHII_USE_QT_MULTIMEDIA "Use QtMultimedia for Camera"  OFF "NOT LICHII_USE_BUNDLED_QT" OFF)
 cmake_dependent_option(LICHII_USE_QT_WEB_ENGINE "Use QtWebEngine for web applet implementation" OFF "NOT LICHII_USE_BUNDLED_QT" OFF)
 set(LICHII_QT_MIRROR "" CACHE STRING "What mirror to use for downloading the bundled Qt libraries")
@@ -93,6 +94,10 @@ if (LICHII_FUZZERS)
     add_compile_options(
         $<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=address,undefined,fuzzer-no-link>
         $<$<COMPILE_LANGUAGE:C,CXX>:-fno-sanitize-recover=undefined>
+        # memcpy and memset with a null pointer and a size of 0 would stop every run under
+        # -fno-sanitize-recover, though they touch no memory; a null pointer with a real size
+        # still faults, and ASan reports that.
+        $<$<COMPILE_LANGUAGE:C,CXX>:-fno-sanitize=nonnull-attribute>
         $<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>)
     add_link_options(-fsanitize=address,undefined)
 endif()
@@ -772,6 +777,7 @@ add_subdirectory(src)
 
 if (ENABLE_DEBUG_TOOLS)
     add_subdirectory(tools/shader-sweep)
+    add_subdirectory(tools/nx2-precompile)
     add_subdirectory(tools/maxwell-disas)
     add_subdirectory(tools/maxwell-spirv)
     add_subdirectory(tools/maxwell-ir)

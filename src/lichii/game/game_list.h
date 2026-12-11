@@ -137,6 +137,7 @@ signals:
     void OpenTransferableShaderCacheRequested(u64 program_id);
     void PrepareShaderWarmRequested(u64 program_id, const std::string& game_path);
     void DeleteShaderWarmRequested(u64 program_id);
+    void BuildPrecompiledFromPlayRequested(u64 program_id, const std::string& game_path);
     void PrecompileShadersRequested(u64 program_id, const std::string& game_path, bool on);
     void InstallContentRequested(u64 program_id);
     void RemoveInstalledEntryRequested(u64 program_id, QtCommon::Game::InstalledEntryType type);

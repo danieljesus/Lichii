@@ -12,6 +12,7 @@
 #include <span>
 #include <tuple>
 #include <utility>
+#include <QCoreApplication>
 #include <QAbstractSlider>
 #include <QCheckBox>
 #include <QComboBox>
@@ -807,6 +808,9 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                      .arg(tr("Precache shaders before a game starts")),
                  QStringLiteral("build_all_cached_shaders|%1|%2")
                      .arg(tr("Build all cached shaders first"), tr("Longer start, fewer hitches")),
+                 QStringLiteral("precompiled_prepare|%1|%2")
+                     .arg(tr("Prepare precompiled shaders"),
+                          tr("Only for games with precompiled shaders")),
                  QStringLiteral("native_async_draws|%1")
                      .arg(tr("Switch 2 draws with unbuilt shaders")),
                  QStringLiteral(">native_pipeline_wait_ms|%1").arg(tr("Wait per frame"))},

@@ -15,6 +15,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include <fmt/format.h>
 
@@ -308,6 +309,9 @@ void WriteHeader(std::ofstream& out) {
 
 std::atomic<bool> warm_before_start{false};
 std::atomic<bool> skip_warm{false};
+std::atomic<PrepareSkip> skip_preparation{PrepareSkip::None};
+std::atomic<u64> preparation_done{0};
+std::atomic<u64> preparation_total{0};
 
 /// Records `entries` for the finished precache file at `warm_file` (see WarmCountPath).
 void WriteWarmCount(const fs::path& warm_file, u64 entries) {
@@ -352,6 +356,19 @@ u64 ReadWarmCount(const fs::path& warm_file) {
 
 u64 EmissionStamp() {
     return GeneratedEmissionStamp;
+}
+
+std::optional<u64> ProfileVerdictsHash(const ProfileVerdicts& verdicts) {
+    if (!verdicts.cooperative_hmma_test_passed && !verdicts.hmma_tiles_test_passed) {
+        return std::nullopt;
+    }
+    // A check that did not run is 0, one that failed 1 and one that passed 2.
+    const auto code = [](std::optional<bool> verdict) -> u64 {
+        return verdict ? (*verdict ? 2 : 1) : 0;
+    };
+    const std::array<u64, 2> codes{code(verdicts.cooperative_hmma_test_passed),
+                                   code(verdicts.hmma_tiles_test_passed)};
+    return Common::CityHash64(reinterpret_cast<const char*>(codes.data()), sizeof(codes));
 }
 
 std::optional<WarmStamp> CurrentWarmStamp(const fs::path& warm_file, u64 entries, u32 driver,
@@ -506,6 +523,24 @@ void RequestSkipWarm() {
 
 bool TakeSkipWarm() {
     return skip_warm.exchange(false, std::memory_order_relaxed);
+}
+
+void RequestSkipPreparation(PrepareSkip choice) {
+    skip_preparation.store(choice, std::memory_order_relaxed);
+}
+
+PrepareSkip TakeSkipPreparation() {
+    return skip_preparation.exchange(PrepareSkip::None, std::memory_order_relaxed);
+}
+
+void SetPreparationProgress(u64 done, u64 total) {
+    preparation_done.store(done, std::memory_order_relaxed);
+    preparation_total.store(total, std::memory_order_relaxed);
+}
+
+PreparationProgress GetPreparationProgress() {
+    return {.done = preparation_done.load(std::memory_order_relaxed),
+            .total = preparation_total.load(std::memory_order_relaxed)};
 }
 
 bool DeleteWarmFiles(u64 title_id, std::string* error) {

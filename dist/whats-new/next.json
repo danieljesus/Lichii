@@ -1,35 +1,45 @@
 {
-  "summary": "Metroid Prime 4, Zelda, and Xenoblade Switch 2 Edition fixes, faster Vulkan rendering, settings export/import, and Nextendo removal.",
+  "summary": "Lichii in Spanish, the new design from Lichii nx2, precompiled shaders from your play, and MoltenVK with cooperative matrices.",
   "changes": [
     {
-      "icon": "gamepad",
-      "title": "Metroid Prime 4: Beyond – Switch 2 Edition",
-      "body": "Boots past startup and plays videos cleanly. Fixes corrupted textures, missing lighting, Morph Ball visual artifacts, and shader translation issues."
-    },
-    {
-      "icon": "gamepad",
-      "title": "Zelda Switch 2 Editions and Ocarina of Time",
-      "body": "Fixes corrupted textures and rendering issues in Breath of the Wild and Tears of the Kingdom Switch 2 Editions, with smoother 60 FPS pacing in Tears of the Kingdom. Ocarina of Time fixes volumetric fog corruption and Water Temple stalls while improving Hyrule Field performance."
-    },
-    {
-      "icon": "gamepad",
-      "title": "Xenoblade Chronicles 3 and Switch 2 upgrades",
-      "body": "Xenoblade Chronicles 3 Switch 2 Edition now boots from upgrade packages with corrected textures. Switch 2 Edition upgrade packages mount more reliably across supported titles."
-    },
-    {
-      "icon": "cpu",
-      "title": "Faster Vulkan rendering and upscaling",
-      "body": "The dedicated Vulkan render thread is enabled by default and per-draw overhead is lower across the GPU pipeline. Fixes Vulkan resolution scaling and dynamic resolution issues, and updates FlyHigh upscaling to v0.15.3."
+      "icon": "globe",
+      "title": "Lichii in Spanish",
+      "body": "Menus, settings, dialogs and the in-game menu are translated into Spanish. Choose the language in Settings › General › Launcher language, where each language is now listed by its own name. Games keep using the language set in System › Language."
     },
     {
       "icon": "apps",
-      "title": "Settings backup, update channels, and UI fixes",
-      "body": "Export and import all settings through a single file, and choose between Stable and Nightly update channels with in-place Linux tar.gz updates. Fixes Linux fullscreen behavior, hides non-bootable update and DLC files from the library, and resolves several stability bugs."
+      "title": "The new design",
+      "body": "This build follows Lichii nx2 up to early December, including its new launcher design: a new game library, settings pages with search and an Advanced view, and a new in-game menu."
     },
     {
-      "icon": "globe",
-      "title": "Nextendo Network disabled",
-      "body": "Nextendo Network integration and UI have been disabled now that the service has shut down. Custom Host Redirect and LAN or room multiplayer remain available."
+      "icon": "clock",
+      "title": "Precompiled shaders from your play",
+      "body": "In the game list, Precompile All Shaders builds a game's precompiled shaders from what you have played. Prepare precompiled shaders in Settings chooses when they are made ready: while you play, in the background, with the progress shown; before the game starts, on the loading screen, where Start anyway lets you keep playing while the rest finishes; or never. Work already done is kept between launches."
+    },
+    {
+      "icon": "clock",
+      "title": "A slower first session, once",
+      "body": "After updating, the first session prepares every precompiled shader again, and the graphics driver compiles them anew, so it hitches more and can run slower until that finishes. It happens once: the next start has nothing left to prepare."
+    },
+    {
+      "icon": "layers",
+      "title": "MoltenVK from Lichii nx2 on macOS",
+      "body": "The Mac build uses the MoltenVK that Lichii nx2 ships, which exposes cooperative matrices, instead of this branch's own. Compute pipelines that use them get the full subgroups they need."
+    },
+    {
+      "icon": "cpu",
+      "title": "From Lichii nx2",
+      "body": "Fixes for video decoding that stays within the surfaces the game describes, syncpoint waits that are released when abandoned, uploads that are no longer dropped for clears that don't write them, NCA tables larger than their file refused instead of read, the GPU thread getting its own core on four-core Linux machines with SMT, the right rounding in a CPU instruction fallback, and other fixes. Several of these came from this branch."
+    },
+    {
+      "icon": "download",
+      "title": "Optimization profiles",
+      "body": "The Linux and Windows PGO builds use profiles trained again on this build's code, so they fit the new design."
+    },
+    {
+      "icon": "sparkles",
+      "title": "About this build",
+      "body": "This is a build of the zelda branch of danieljesus/Lichii, not an official Lichii release. Reopen these notes anytime from Help, even offline."
     }
   ]
 }

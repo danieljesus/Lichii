@@ -4,6 +4,7 @@
 #include <array>
 #include <tuple>
 
+#include <QCoreApplication>
 #include <QActionGroup>
 #include <QCoreApplication>
 #include <QHBoxLayout>

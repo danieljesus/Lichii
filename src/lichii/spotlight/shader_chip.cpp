@@ -147,20 +147,44 @@ QSize ShaderChip::sizeHint() const {
 }
 
 void ShaderChip::SetProgress(int building, int remaining) {
-    if (remaining <= 0) {
-        popup->hide();
-        hide();
+    building_count = building;
+    remaining_count = remaining;
+    Refresh();
+}
+
+void ShaderChip::SetPreparation(const QString& label, const QString& tooltip) {
+    preparation_label = label;
+    preparation_tooltip = tooltip;
+    Refresh();
+}
+
+void ShaderChip::Refresh() {
+    const auto set_label = [this](const QString& label) {
+        if (label != text()) {
+            setText(label);
+            updateGeometry();
+        }
+    };
+    if (remaining_count > 0) {
+        set_label(tr("Shaders %1").arg(building_count));
+        const QString count = building_count == 1 ? tr("Building: 1 shader")
+                                                  : tr("Building: %1 shaders").arg(building_count);
+        summary->setText(remaining_count == building_count
+                             ? count
+                             : tr("%1, %2 left").arg(count).arg(remaining_count));
+        setToolTip({});
+        show();
         return;
     }
-    const QString label = tr("Shaders %1").arg(building);
-    if (label != text()) {
-        setText(label);
-        updateGeometry();
+    if (!preparation_label.isEmpty()) {
+        set_label(preparation_label);
+        summary->setText(preparation_label);
+        setToolTip(preparation_tooltip);
+        show();
+        return;
     }
-    const QString count =
-        building == 1 ? tr("Building: 1 shader") : tr("Building: %1 shaders").arg(building);
-    summary->setText(remaining == building ? count : tr("%1, %2 left").arg(count).arg(remaining));
-    show();
+    popup->hide();
+    hide();
 }
 
 void ShaderChip::SetPrecompile(bool enabled, bool checked) {

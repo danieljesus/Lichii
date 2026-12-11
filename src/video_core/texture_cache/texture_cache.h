@@ -4629,6 +4629,7 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             image.info.resources.levels == 1 && image.info.resources.layers == 1 &&
             MapSizeBytes(image) >= gpu_unswizzle_maxsize &&
             False(image.flags & ImageFlagBits::GpuModified)) {
+            // Not covered for a pooled image: it shows its old contents until its slices land.
             QueueAsyncUnswizzle(image, image_id);
             return;
         }

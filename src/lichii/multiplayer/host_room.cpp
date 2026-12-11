@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2017 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <future>
 #include <QColor>
 #include <QList>
@@ -65,6 +66,11 @@ HostRoomWindow::HostRoomWindow(QWidget* parent, QStandardItemModel* list,
     ui->username->setValidator(validation.GetNickname());
     ui->port->setValidator(validation.GetPort());
     ui->port->setPlaceholderText(QString::number(Network::DefaultRoomPort));
+    // Wide enough for the translated placeholder with the theme's padding, whatever the font.
+    ui->password->ensurePolished();
+    ui->password->setMinimumWidth(std::max(
+        ui->password->minimumWidth(),
+        ui->password->fontMetrics().horizontalAdvance(ui->password->placeholderText()) + 40));
 
     // Create a proxy to the game list to display the list of preferred games
     game_list = new QStandardItemModel;
@@ -100,6 +106,10 @@ HostRoomWindow::HostRoomWindow(QWidget* parent, QStandardItemModel* list,
     }
     ui->room_description->setText(
         QString::fromStdString(UISettings::values.multiplayer_room_description.GetValue()));
+
+    // host_room.ui's 607 px can be narrower than the translated contents: open at least at the
+    // size the layout needs.
+    resize(size().expandedTo(minimumSizeHint()));
 }
 
 HostRoomWindow::~HostRoomWindow() = default;

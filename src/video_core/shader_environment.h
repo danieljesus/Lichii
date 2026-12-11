@@ -63,6 +63,8 @@ public:
 
     /// False when a native program's lowering named the bound buffer's bank (InitializeNativeCode).
     [[nodiscard]] std::optional<bool> TextureBoundBufferIsRegister() const override;
+    /// Reads the word as ReadCbufValue does, noting it as a texture handle word.
+    [[nodiscard]] u32 ReadCbufHandleWord(u32 cbuf_index, u32 cbuf_offset) final;
 
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 index, u32 offset) override;
 
@@ -142,6 +144,9 @@ protected:
     Tegra::Texture::TICEntry ReadTextureInfo(GPUVAddr tic_addr, u32 tic_limit,
                                              bool via_header_index, u32 raw);
 
+    /// Records a constant buffer word ReadCbufValue read, and how it was read.
+    void RecordCbufValue(u32 index, u32 offset, u32 value);
+
     Tegra::MemoryManager* gpu_memory{};
     GPUVAddr program_base{};
 
@@ -149,6 +154,8 @@ protected:
     ::Common::unordered_map<u32, Shader::TextureType> texture_types;
     ::Common::unordered_map<u32, Shader::TexturePixelFormat> texture_pixel_formats;
     ::Common::unordered_map<u64, u32> cbuf_values;
+    /// How each word of cbuf_values was read: CbufReadValue, CbufReadHandle or both
+    ::Common::unordered_map<u64, u8> cbuf_reads;
     ::Common::unordered_map<u64, u8> storage_pointer_types; ///< IsCbufStorageBufferPointer answers
     ::Common::unordered_map<u64, Shader::ReplaceConstant> cbuf_replacements;
 
@@ -170,6 +177,13 @@ protected:
     bool has_unbound_instructions = false;
     bool has_hle_engine_state = false;
     bool texture_pool_flushed = false;
+
+private:
+    static constexpr u8 CbufReadValue = 1;
+    static constexpr u8 CbufReadHandle = 2;
+    /// The words recorded as read only as texture handles
+    [[nodiscard]] std::vector<u64> HandleOnlyWords() const;
+    bool reading_handle_word = false;
 };
 
 class GraphicsEnvironment final : public GenericEnvironment {
@@ -272,8 +286,22 @@ public:
     FileEnvironment& operator=(const FileEnvironment&) = delete;
     FileEnvironment(const FileEnvironment&) = delete;
 
+    /// Where a record comes from.
+    enum class RecordSource {
+        /// The pipeline cache recorded it while the game played: a texture classification the
+        /// header byte-offset rule makes stale is dropped, so the game records the pipeline again
+        /// when it draws it.
+        Played,
+        /// A precompiled file holds it: its classifications are the build's or the recording's
+        /// guesses either way. The preparation translates it as it is, and a draw uses what it
+        /// prepared only once AnswersHoldFor finds each classification holds for the game's state,
+        /// which a dropped one would never be checked against.
+        Precompiled,
+    };
+
     /// Reads an environment that must end before `end`, the end of the file
-    void Deserialize(std::istream& file, std::streampos end);
+    void Deserialize(std::istream& file, std::streampos end,
+                     RecordSource source = RecordSource::Played);
 
     [[nodiscard]] size_t MemorySize() const;
 
@@ -343,6 +371,31 @@ public:
                 (!recorded_read_properties || *recorded_read_properties == read_properties));
     }
 
+    /// Whether translating this recorded environment gives what translating `live`, the same
+    /// program as the game draws it now, would (the same code is assumed: the pipeline keys
+    /// match). Translation is decided by the answers to its questions, so each recorded question
+    /// is asked of `live`: a constant buffer value must be the same, unless it was only used as a
+    /// texture handle, as the record marks it (then the texture it names now must have the same
+    /// type and the same pixel format traits as the recorded one) or as a storage buffer pointer
+    /// word (then its classification must be the same); texture questions, storage pointer
+    /// classifications and the other recorded answers must be the same. Sets `why` to the first
+    /// answer that differs. `format_traits` limits the pixel format traits compared to those the
+    /// program's translation used (PixelFormatTraits bits; see PipelineCache's precompiled
+    /// pipelines). `info` is the program's kept translation, when there is one: a translation with
+    /// no handle descriptor on the recorded texture bound buffer (but a handle program's) had no
+    /// bound texture instruction, so that value then counts only through the driver constant
+    /// folding it selects.
+    [[nodiscard]] bool AnswersHoldFor(Shader::Environment& live, const char** why = nullptr,
+                                      u32 format_traits = ~0U,
+                                      const Shader::Info* info = nullptr);
+
+    /// Pixel format traits translation uses: integer formats (sampled textures).
+    static constexpr u32 FormatTraitInteger = 1;
+    /// R16_FLOAT and the byte-addressed 32-bit color formats (byte-addressed image stores).
+    static constexpr u32 FormatTraitByteAddressed = 2 | 4;
+    /// Snorm formats (buffer texel fetches on hosts without snorm render buffers).
+    static constexpr u32 FormatTraitSnorm = 8;
+
 private:
     std::vector<u64> code;
     ::Common::unordered_map<u32, Shader::TextureType> texture_types;
@@ -350,6 +403,8 @@ private:
     ::Common::unordered_map<u64, u32> cbuf_values;
     ::Common::unordered_map<u64, u8> storage_pointer_types;
     ::Common::unordered_map<u64, Shader::ReplaceConstant> cbuf_replacements;
+    /// The constant buffer words the record marks as read only as texture handles
+    ::Common::unordered_map<u64, u8> cbuf_handle_words;
     std::array<u32, 3> workgroup_size{};
     u32 local_memory_size{};
     std::optional<u32> local_memory_high_size;
@@ -509,5 +564,16 @@ inline constexpr u32 MaxComputeHandleBankRetries = 4;
 /// changed since, it returns false and leaves the file as it was.
 bool RemovePipelines(std::stop_token stop, const std::filesystem::path& filename, u32 cache_version,
                      u64 loaded_size, std::vector<PipelineRecord> records);
+
+/// A graphics pipeline's kept translation for each of its environments, in their order. The
+/// environments are the key's programs in slot order, empty slots skipped (ShaderCache::
+/// GetGraphicsEnvironments; slot 0 is vertex A), and `slot_infos` are by slot from vertex B to
+/// fragment, as the precompiled store keeps them; a task or mesh program sits in a vertex or
+/// tessellation slot. A vertex A program has none.
+std::array<const Shader::Info*, Tegra::Engines::Maxwell3D::Regs::MaxShaderProgram>
+KeptInfosByEnvironment(
+    std::span<const u64, Tegra::Engines::Maxwell3D::Regs::MaxShaderProgram> unique_hashes,
+    std::span<const Shader::Info* const, Tegra::Engines::Maxwell3D::Regs::MaxShaderStage>
+        slot_infos);
 
 } // namespace VideoCommon

@@ -13,6 +13,8 @@
 #include <QStyledItemDelegate>
 #include <QTabBar>
 #include <QEvent>
+#include <QFont>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -376,6 +378,12 @@ ArtworkDialog::ArtworkDialog(QWidget* parent, const QString& game_title, const Q
     use = buttons->addButton(tr("Use Artwork"), QDialogButtonBox::AcceptRole);
     use->setObjectName(u"iidbUse"_s);
     use->setProperty("kind", u"primary"_s);
+    // Room for the whole label, also in bold as the default button and with the theme's 16 px
+    // padding a side: on macOS the box left the translated label clipped at both ends.
+    use->ensurePolished();
+    QFont use_font = use->font();
+    use_font.setBold(true);
+    use->setMinimumWidth(QFontMetrics(use_font).horizontalAdvance(use->text()) + 2 * 16 + 16);
     for (auto* button : {search_button, key_button, more, preview_button, use,
                          buttons->button(QDialogButtonBox::Cancel)}) {
         button->setAutoDefault(false);

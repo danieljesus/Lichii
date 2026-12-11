@@ -5,6 +5,7 @@
 
 #include <optional>
 
+#include <QCoreApplication>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDesktopServices>

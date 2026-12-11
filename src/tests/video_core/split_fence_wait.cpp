@@ -21,6 +21,7 @@
 #include "core/core.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/fence_manager.h"
+#include "video_core/fire_emblem_upscale.h"
 #include "video_core/gpu.h"
 #include "video_core/renderer_null/null_rasterizer.h"
 
@@ -202,8 +203,14 @@ TEST_CASE("A forced fence wait under Immediate fences waits for the fences befor
     Cache texture, buffer, query;
     Submission submission;
     const auto previous = Settings::values.gpu_fence_behavior.GetValue();
-    SCOPE_EXIT { Settings::values.gpu_fence_behavior.SetValue(previous); };
+    const u64 previous_program = Settings::GetCurrentProgramID();
+    SCOPE_EXIT {
+        Settings::values.gpu_fence_behavior.SetValue(previous);
+        Settings::SetCurrentProgramID(previous_program);
+    };
     Settings::values.gpu_fence_behavior.SetValue(Settings::GpuFenceBehavior::Immediate);
+    // The title the forced wait's delay is kept for.
+    Settings::SetCurrentProgramID(VideoCommon::FireEmblemUpscale::ProgramId);
 
     // The host GPU "runs behind": the fencing thread's first wait holds until the gate opens.
     std::mutex gate_mutex;
@@ -239,6 +246,52 @@ TEST_CASE("A forced fence wait under Immediate fences waits for the fences befor
         REQUIRE(waiter.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
         REQUIRE_FALSE(first_wait.load());
         REQUIRE_FALSE(submission.timed_out.load());
+    }
+}
+
+TEST_CASE("A forced fence wait under Immediate fences in another title does not wait",
+          "[video_core][split_fence_wait]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Tegra::GPU gpu{system, false, false};
+    Null::RasterizerNull rasterizer{gpu};
+    Cache texture, buffer, query;
+    Submission submission;
+    const auto previous = Settings::values.gpu_fence_behavior.GetValue();
+    const u64 previous_program = Settings::GetCurrentProgramID();
+    SCOPE_EXIT {
+        Settings::values.gpu_fence_behavior.SetValue(previous);
+        Settings::SetCurrentProgramID(previous_program);
+    };
+    Settings::values.gpu_fence_behavior.SetValue(Settings::GpuFenceBehavior::Immediate);
+    Settings::SetCurrentProgramID(0);
+
+    std::mutex gate_mutex;
+    std::condition_variable gate_cv;
+    bool gate_open = false;
+    const auto open_gate = [&] {
+        {
+            std::scoped_lock lock{gate_mutex};
+            gate_open = true;
+        }
+        gate_cv.notify_all();
+    };
+    {
+        FenceManager manager{rasterizer, gpu, texture, buffer, query, submission};
+        std::future<void> waiter;
+        // After the manager and the waiter: the gate opens before either is destroyed, also when
+        // a REQUIRE below throws (a waiting forced wait then returns, so the run does not hang).
+        SCOPE_EXIT { open_gate(); };
+        manager.on_wait = [&] {
+            std::unique_lock lock{gate_mutex};
+            gate_cv.wait(lock, [&] { return gate_open; });
+        };
+        manager.SignalFence([] {});
+        // As before #2818: the callback runs inside SignalFence, so the wait returns while the
+        // earlier fence's GPU work is still held.
+        waiter = std::async(std::launch::async, [&] { manager.WaitPendingFences(true); });
+        REQUIRE(waiter.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+        REQUIRE(manager.submissions == 1);
     }
 }
 
