@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <chrono>
+#include <thread>
+#include <vector>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -15,6 +19,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/am/applet_manager.h"
 #include "tests/common/host_memory_test_access.h"
+#include "tests/core/kernel_start_commits.h"
 #include "tests/core/system_test_context.h"
 
 namespace Kernel {
@@ -91,6 +96,35 @@ TEST_CASE("System rejects missing guest memory before kernel initialization and 
     CHECK(allocations.FallbackAttempts() == 4);
 }
 
+TEST_CASE("System reports a refused kernel memory commit and boots once commits succeed",
+          "[host_memory_failure][host_memory_commit]") {
+    ScopedSystemTestContext context;
+    const bool previous_switch2 = Settings::CurrentProgramIsSwitch2();
+    const auto previous_frequency = Common::g_wall_clock.GetGuestCNTFRQ();
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramIsSwitch2(previous_switch2);
+        Common::g_wall_clock.SetGuestCNTFRQ(previous_frequency);
+    };
+    Core::System system;
+    REQUIRE(system.Initialize());
+    auto& buffer = system.DeviceMemory().buffer;
+
+    MemoryFailureWindow window;
+    Service::AM::FrontendAppletParameters params{};
+    params.launch_type = Service::AM::LaunchType::ApplicationInitiated;
+
+    // The kernel's own regions can't be committed: Load reports it before anything else starts.
+    Common::HostMemoryTestAccess::FailCommits(buffer, true);
+    CHECK(system.Load(window, "", params) == Core::SystemResultStatus::ErrorMemoryAllocation);
+    CHECK_FALSE(system.IsPoweredOn());
+
+    // With commits allowed again the kernel initializes on the same guest memory. The empty path
+    // has no loader: Load reports that only once the kernel is up, and shuts it down again.
+    Common::HostMemoryTestAccess::FailCommits(buffer, false);
+    CHECK(system.Load(window, "", params) == Core::SystemResultStatus::ErrorGetLoader);
+    CHECK_FALSE(system.IsPoweredOn());
+}
+
 TEST_CASE("Kernel allocation failure aborts boot and permits a retry", "[host_memory_failure]") {
     const size_t successful_allocations = GENERATE(0, 1, 2, 3, 4);
     CAPTURE(successful_allocations);
@@ -126,4 +160,65 @@ TEST_CASE("Kernel allocation failure aborts boot and permits a retry", "[host_me
     CHECK(kernel.GetIrsSharedMem().IsInitialized());
     CHECK(kernel.GetTimeSharedMem().IsInitialized());
     CHECK(kernel.GetHidBusSharedMem().IsInitialized());
+}
+
+TEST_CASE("System reports a commit refused at any position of the kernel's start and boots after",
+          "[host_memory_failure][host_memory_commit]") {
+    ScopedSystemTestContext context;
+    const bool previous_switch2 = Settings::CurrentProgramIsSwitch2();
+    const auto previous_frequency = Common::g_wall_clock.GetGuestCNTFRQ();
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramIsSwitch2(previous_switch2);
+        Common::g_wall_clock.SetGuestCNTFRQ(previous_frequency);
+    };
+    // Multicore, the host timing thread runs while the kernel starts and is abandoned, as in the
+    // emulator. The context restores the setting.
+    bool multicore = false;
+    SECTION("Single core") {}
+    SECTION("Multicore") {
+        multicore = true;
+    }
+    Settings::values.use_multi_core.SetValue(multicore);
+    Core::System system;
+    REQUIRE(system.Initialize());
+    auto& buffer = system.DeviceMemory().buffer;
+    if (multicore) {
+        // The thread starts asynchronously.
+        for (int wait = 0; wait < 100 && !system.CoreTiming().HasStarted(); ++wait) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        }
+        REQUIRE(system.CoreTiming().HasStarted());
+    }
+
+    MemoryFailureWindow window;
+    Service::AM::FrontendAppletParameters params{};
+    params.launch_type = Service::AM::LaunchType::ApplicationInitiated;
+
+    // The commits a Load makes before it finds no loader for the empty path.
+    constexpr size_t Unlimited = size_t{1} << 40;
+    Common::HostMemoryTestAccess::FailCommitsAfter(buffer, Unlimited);
+    REQUIRE(system.Load(window, "", params) == Core::SystemResultStatus::ErrorGetLoader);
+    const size_t commits = Unlimited - Common::HostMemoryTestAccess::CommitsLeft(buffer);
+    Common::HostMemoryTestAccess::FailCommits(buffer, false);
+    // At least one kernel region and the page buffer slab heap, before the four shared memories'
+    // eight commits.
+    REQUIRE(commits >= 10);
+
+    // Each refused alone: a start that fails is reported as ErrorMemoryAllocation, with nothing
+    // powered on, and the next Load starts the kernel and shuts it down again in full
+    // (ShutdownMainProcess, after the missing loader).
+    std::vector<bool> starts;
+    for (size_t succeeded = 0; succeeded < commits; ++succeeded) {
+        CAPTURE(succeeded);
+        Common::HostMemoryTestAccess::FailOneCommitAfter(buffer, succeeded);
+        const Core::SystemResultStatus result = system.Load(window, "", params);
+        Common::HostMemoryTestAccess::FailCommits(buffer, false);
+        CHECK((result == Core::SystemResultStatus::ErrorMemoryAllocation ||
+               result == Core::SystemResultStatus::ErrorGetLoader));
+        starts.push_back(result == Core::SystemResultStatus::ErrorGetLoader);
+        CHECK_FALSE(system.IsPoweredOn());
+        CHECK(system.Load(window, "", params) == Core::SystemResultStatus::ErrorGetLoader);
+        CHECK_FALSE(system.IsPoweredOn());
+    }
+    CHECK(starts == Tests::ExpectedKernelStarts(commits, true));
 }

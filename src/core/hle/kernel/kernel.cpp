@@ -102,6 +102,22 @@ struct KernelCore::Impl {
         // Derive the initial memory layout from the emulated board
         Init::InitializeSlabResourceCounts(kernel);
         DeriveInitialMemoryLayout();
+        if (!CommitKernelMemory()) {
+            // The slab heaps below write straight into these regions. There is no retry: a boot
+            // that started on memory the host would not commit would only fail later and worse,
+            // so undo what was set up and let the caller report the failure. Only the timer, the
+            // object list container, the scheduler context and the layout exist yet, so this is
+            // undone here rather than by AbortInitialization, which needs the cores and
+            // schedulers made below. The timer and the object list container are finalized as
+            // Shutdown does; the timer first, since its callback takes the scheduler lock.
+            hardware_timer->Finalize();
+            hardware_timer.reset();
+            global_object_list_container->Finalize();
+            global_object_list_container.reset();
+            global_scheduler_context.reset();
+            memory_layout.reset();
+            R_THROW(ResultOutOfMemory);
+        }
         Init::InitializeSlabHeaps(system, *memory_layout);
 
         // Initialize kernel memory and resources.
@@ -800,6 +816,35 @@ struct KernelCore::Impl {
         // Cache all linear regions in their own trees for faster access, later.
         memory_layout->InitializeLinearMemoryRegionTrees(aligned_linear_phys_start,
                                                          linear_region_start);
+    }
+
+    /// The guest memory section only reserves its pages on Windows. The kernel writes its own
+    /// regions (code, slab heaps, page table heap, pool management) without allocating them from a
+    /// pool: commit everything outside the user pools now. The pools commit as they hand pages out.
+    /// Returns false if any region could not be committed; the kernel must not start on it.
+    bool CommitKernelMemory() {
+        auto& buffer = system.DeviceMemory().buffer;
+        size_t committed = 0;
+        for (const auto& region : memory_layout->GetPhysicalMemoryRegionTree()) {
+            if (!region.IsDerivedFrom(KMemoryRegionType_Dram) ||
+                region.IsDerivedFrom(KMemoryRegionType_DramUserPool)) {
+                continue;
+            }
+            const u64 begin = region.GetAddress() - Core::DramMemoryMap::Base;
+            const u64 end = (std::min<u64>)(begin + region.GetSize(), buffer.BackingSize());
+            if (begin >= end) {
+                continue;
+            }
+            if (!buffer.CommitBacking(begin, end - begin)) {
+                LOG_CRITICAL(Kernel, "Failed to commit kernel memory region {:#x}+{:#x}",
+                             region.GetAddress(), region.GetSize());
+                return false;
+            }
+            committed += end - begin;
+        }
+        LOG_INFO(Kernel, "Committed {} MiB of kernel memory outside the user pools",
+                 committed >> 20);
+        return true;
     }
 
     void InitializeMemoryLayout() {
