@@ -18,9 +18,21 @@
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/loader/loader.h"
 
+struct ZSTD_DCtx_s;
+
 namespace FileSys {
 
 struct NupDecompressCache;
+
+/// The largest zstd window a NUP member's frame may ask for: 128 MiB. It is zstd's own default for
+/// streaming decoders, which spilled members always used, and as much as any zstd compression
+/// level writes (the NUP writer sets only the level). A frame asking for more is refused, rather
+/// than given a decoder window of up to 2 GiB.
+constexpr int NupZstdWindowLogMax = 27;
+
+/// A zstd decoder for NUP members, which refuses a frame whose window is over
+/// NupZstdWindowLogMax. Null when it cannot be made; free it with ZSTD_freeDCtx.
+[[nodiscard]] ZSTD_DCtx_s* CreateNupZstdDecoder();
 
 /**
  * NUP (NX Package) container: stores loose ExeFS/RomFS trees for a base program,

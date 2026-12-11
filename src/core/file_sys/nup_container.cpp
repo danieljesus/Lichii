@@ -534,7 +534,7 @@ private:
             }
             // A spilled member whose decoder was freed starts over; output already in its
             // temporary file is decoded again but not rewritten.
-            member.dctx.reset(ZSTD_createDCtx());
+            member.dctx.reset(CreateNupZstdDecoder());
             if (!member.dctx) {
                 return fail("cannot create a decoder");
             }
@@ -545,7 +545,6 @@ private:
             } else {
                 // Decoding straight into the member skips zstd's window buffer and its copy.
                 ZSTD_DCtx_setParameter(member.dctx.get(), ZSTD_d_stableOutBuffer, 1);
-                ZSTD_DCtx_setParameter(member.dctx.get(), ZSTD_d_windowLogMax, ZSTD_WINDOWLOG_MAX);
             }
         }
 
@@ -1173,6 +1172,16 @@ VirtualFile NupContainer::OpenFileAs(std::size_t file_index, const std::string& 
                                         name, cache, file_index);
 }
 
+ZSTD_DCtx* CreateNupZstdDecoder() {
+    ZSTD_DCtx* const dctx = ZSTD_createDCtx();
+    if (dctx != nullptr &&
+        ZSTD_isError(ZSTD_DCtx_setParameter(dctx, ZSTD_d_windowLogMax, NupZstdWindowLogMax))) {
+        ZSTD_freeDCtx(dctx);
+        return nullptr;
+    }
+    return dctx;
+}
+
 struct NupContainer::ZstdProbeScratch {
     std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{nullptr, &ZSTD_freeDCtx};
     std::vector<u8> buffer;
@@ -1203,11 +1212,10 @@ std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index,
         return std::nullopt;
     }
     if (!scratch.dctx) {
-        scratch.dctx.reset(ZSTD_createDCtx());
+        scratch.dctx.reset(CreateNupZstdDecoder());
         if (!scratch.dctx) {
             return std::nullopt;
         }
-        ZSTD_DCtx_setParameter(scratch.dctx.get(), ZSTD_d_windowLogMax, ZSTD_WINDOWLOG_MAX);
     } else {
         ZSTD_DCtx_reset(scratch.dctx.get(), ZSTD_reset_session_only);
     }
