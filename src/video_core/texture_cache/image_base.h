@@ -71,6 +71,9 @@ enum class ImageFlagBits : u32 {
     /// has nowhere else to put it): its layers are uploaded as they are written like the sparse
     /// ones, where a full upload of it is over a gigabyte.
     StreamedLayers = 1 << 27,
+    /// Temporary: reached by RefuseScaleGroup's walk, cleared before it returns. Separate from
+    /// CheckingRescalable, which a caller's ImageCanRescale walk may still hold.
+    RefusingScale = 1 << 28,
 };
 DECLARE_ENUM_FLAG_OPERATORS(ImageFlagBits)
 
@@ -142,6 +145,10 @@ struct ImageBase {
     std::vector<std::pair<u64, u64>> dirty_ranges;
     u64 scale_tick = 0;
     bool has_scaled = false;
+    /// Its scaled copy could not be allocated (or is over the dense image limit): it is never
+    /// scaled again.
+    /// Kept apart from info.rescaleable, which a resolving blit sets again.
+    bool scale_refused = false;
 
     /// The channel and GPU address space whose page table RegisterImage put the image in.
     size_t channel = 0;

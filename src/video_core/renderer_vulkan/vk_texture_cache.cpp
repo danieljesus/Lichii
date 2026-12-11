@@ -516,7 +516,8 @@ constexpr u64 MaxFreeTranscodeBytes = u64{64} << 20;
 }
 
 [[nodiscard]] VkImageCreateInfo MakeImageCreateInfo(const Device& device, const ImageInfo& info,
-                                                    std::optional<VkFormat> format_override = {}) {
+                                                    std::optional<VkFormat> format_override = {},
+                                                    bool report_host_mips = true) {
     auto format_info =
         MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format);
     if (format_override) {
@@ -534,7 +535,7 @@ constexpr u64 MaxFreeTranscodeBytes = u64{64} << 20;
     const auto [samples_x, samples_y] = VideoCommon::SamplesLog2(info.num_samples);
     const bool allow_storage =
         info.num_samples == 1 || device.IsStorageImageMultisampleSupported();
-    if (HostMipCount(info) < static_cast<u32>(info.resources.levels)) {
+    if (report_host_mips && HostMipCount(info) < static_cast<u32>(info.resources.levels)) {
         static std::atomic<u32> reported{};
         if (reported.fetch_add(1, std::memory_order_relaxed) < 8) {
             LOG_WARNING(Render_Vulkan,
@@ -656,25 +657,16 @@ using ImagePool = VideoCommon::ImagePool<vk::Image, ImagePoolKey>;
     return pool;
 }
 
-[[nodiscard]] vk::Image MakeImage(const Device& device, const MemoryAllocator& allocator,
-                                  const ImageInfo& info, std::span<const VkFormat> view_formats,
-                                  std::optional<VkFormat> format_override = {},
-                                  bool unbacked = false, bool aliased = false,
-                                  bool may_fail = false, ImagePoolKey* pool_key = nullptr,
-                                  bool* taken = nullptr, bool may_take = true) {
-    if (taken != nullptr) {
-        // Each make says whether its own image came from the pool.
-        *taken = false;
-    }
-    if (pool_key != nullptr) {
-        // The caller may make several images in turn: a key left from an earlier one must not
-        // describe this one.
-        *pool_key = {};
-    }
-    if (info.type == ImageType::Buffer) {
-        return vk::Image{};
-    }
-    VkImageCreateInfo image_ci = MakeImageCreateInfo(device, info, format_override);
+/// Builds an image's create info as MakeImage does (the view format list, the usage and flags
+/// several view formats need, the compression control) and calls `use` with it while its chain
+/// is alive.
+template <typename Use>
+decltype(auto) WithImageCreateInfo(const Device& device, const ImageInfo& info,
+                                   std::span<const VkFormat> view_formats,
+                                   std::optional<VkFormat> format_override, bool report_host_mips,
+                                   Use&& use) {
+    VkImageCreateInfo image_ci =
+        MakeImageCreateInfo(device, info, format_override, report_host_mips);
     const VkImageFormatListCreateInfo image_format_list = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
         .pNext = nullptr,
@@ -711,46 +703,77 @@ using ImagePool = VideoCommon::ImagePool<vk::Image, ImagePoolKey>;
             VideoCore::Surface::SurfaceType::ColorTexture) {
         image_ci.pNext = &compression_control;
     }
-    if (unbacked) {
-        if (vk::Image image = allocator.CreateUnbackedImage(image_ci, aliased)) {
-            return image;
-        }
+    return use(image_ci);
+}
+
+[[nodiscard]] vk::Image MakeImage(const Device& device, const MemoryAllocator& allocator,
+                                  const ImageInfo& info, std::span<const VkFormat> view_formats,
+                                  std::optional<VkFormat> format_override = {},
+                                  bool unbacked = false, bool aliased = false,
+                                  bool may_fail = false, ImagePoolKey* pool_key = nullptr,
+                                  bool* taken = nullptr, bool may_take = true) {
+    if (taken != nullptr) {
+        // Each make says whether its own image came from the pool.
+        *taken = false;
     }
-    const bool poolable = pool_key != nullptr && ImagePoolEnabled() && !format_override &&
-                          info.format != PixelFormat::Invalid &&
-                          (info.format != PixelFormat::S8_UINT || image_ci.format == VK_FORMAT_S8_UINT) &&
-                          VideoCore::Surface::DefaultBlockWidth(info.format) == 1 &&
-                          VideoCore::Surface::DefaultBlockHeight(info.format) == 1;
-    ImagePool* const pool = poolable ? GetImagePool() : nullptr;
-    if (pool != nullptr) {
-        u64 formats = view_formats.size();
-        for (const VkFormat format : view_formats) {
-            formats = formats * 1000003ULL ^ static_cast<u64>(format);
-        }
-        *pool_key = ImagePoolKey{
-            .valid = true,
-            .compression_disabled = image_ci.pNext == &compression_control,
-            .flags = image_ci.flags,
-            .type = image_ci.imageType,
-            .format = image_ci.format,
-            .width = image_ci.extent.width,
-            .height = image_ci.extent.height,
-            .depth = image_ci.extent.depth,
-            .levels = image_ci.mipLevels,
-            .layers = image_ci.arrayLayers,
-            .samples = image_ci.samples,
-            .tiling = image_ci.tiling,
-            .usage = image_ci.usage,
-            .view_formats = formats,
-        };
-        if (vk::Image image = may_take ? pool->Take(*pool_key) : vk::Image{}) {
-            if (taken != nullptr) {
-                *taken = true;
+    if (pool_key != nullptr) {
+        // The caller may make several images in turn: a key left from an earlier one must not
+        // describe this one.
+        *pool_key = {};
+    }
+    if (info.type == ImageType::Buffer) {
+        return vk::Image{};
+    }
+    return WithImageCreateInfo(
+        device, info, view_formats, format_override, true, [&](const VkImageCreateInfo& image_ci) {
+            if (unbacked) {
+                if (vk::Image image = allocator.CreateUnbackedImage(image_ci, aliased)) {
+                    return image;
+                }
             }
-            return image;
-        }
-    }
-    return may_fail ? allocator.TryCreateImage(image_ci) : allocator.CreateImage(image_ci);
+            const bool poolable =
+                pool_key != nullptr && ImagePoolEnabled() && !format_override &&
+                info.format != PixelFormat::Invalid &&
+                (info.format != PixelFormat::S8_UINT || image_ci.format == VK_FORMAT_S8_UINT) &&
+                VideoCore::Surface::DefaultBlockWidth(info.format) == 1 &&
+                VideoCore::Surface::DefaultBlockHeight(info.format) == 1;
+            ImagePool* const pool = poolable ? GetImagePool() : nullptr;
+            if (pool != nullptr) {
+                u64 formats = view_formats.size();
+                for (const VkFormat format : view_formats) {
+                    formats = formats * 1000003ULL ^ static_cast<u64>(format);
+                }
+                // WithImageCreateInfo puts the compression control first in the chain when it
+                // disables compression.
+                const bool compression_disabled =
+                    image_ci.pNext != nullptr &&
+                    static_cast<const VkBaseInStructure*>(image_ci.pNext)->sType ==
+                        VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT;
+                *pool_key = ImagePoolKey{
+                    .valid = true,
+                    .compression_disabled = compression_disabled,
+                    .flags = image_ci.flags,
+                    .type = image_ci.imageType,
+                    .format = image_ci.format,
+                    .width = image_ci.extent.width,
+                    .height = image_ci.extent.height,
+                    .depth = image_ci.extent.depth,
+                    .levels = image_ci.mipLevels,
+                    .layers = image_ci.arrayLayers,
+                    .samples = image_ci.samples,
+                    .tiling = image_ci.tiling,
+                    .usage = image_ci.usage,
+                    .view_formats = formats,
+                };
+                if (vk::Image image = may_take ? pool->Take(*pool_key) : vk::Image{}) {
+                    if (taken != nullptr) {
+                        *taken = true;
+                    }
+                    return image;
+                }
+            }
+            return may_fail ? allocator.TryCreateImage(image_ci) : allocator.CreateImage(image_ci);
+        });
 }
 
 [[nodiscard]] vk::ImageView MakeStorageView(const vk::Device& device, u32 level, VkImage image,
@@ -3301,6 +3324,21 @@ u64 TextureCacheRuntime::GetDeviceMemorySlack() const {
     return device.GetDeviceMemorySlack();
 }
 
+bool TextureCacheRuntime::CanBackScaledImage(const VideoCommon::ImageInfo& info) {
+    // Mirrors Image::MakeScaledImage's scaled copy (its size and create info), and must stay in
+    // step with it: it asks this before making one, and a copy this says yes to is one its
+    // allocation accepts on every device, memory permitting.
+    auto scaled_info = info;
+    scaled_info.size.width = resolution.ScaleUp(info.size.width);
+    if (info.type == ImageType::e2D) {
+        scaled_info.size.height = resolution.ScaleUp(info.size.height);
+    }
+    // The same create info Image::MakeScaledImage makes the copy with, without its log.
+    return WithImageCreateInfo(
+        device, scaled_info, ViewFormats(info.format), {}, false,
+        [this](const VkImageCreateInfo& ci) { return !memory_allocator.TooLargeToBack(ci); });
+}
+
 u32 TextureCacheRuntime::GetMaxScaledExtent() const noexcept {
     return (std::min)({device.GetMaxImageDimension2D(), device.GetMaxFramebufferWidth(),
                        device.GetMaxFramebufferHeight()});
@@ -5142,6 +5180,44 @@ bool Image::IsRescaled() const noexcept {
     return True(flags & ImageFlagBits::Rescaled);
 }
 
+bool Image::MakeScaledImage() {
+    // The scaled copy is an option, not the image: without it the image stays at its own size, and
+    // is not asked to scale again. The dense image limit refuses it here as ImageCanRescale's guard
+    // does (CanBackScaledImage), whichever path asks for it: JoinImages and SynchronizeAliases
+    // scale an image up without that image's own check, and on a unified-memory device without
+    // sparse residency the allocator would admit a copy over the limit from the heap's spare
+    // memory (AdmitLargeImage), which a scaled copy is not given. Under the limit it may still
+    // fail for want of memory.
+    if (!runtime->CanBackScaledImage(info)) {
+        scale_refused = true;
+        return false;
+    }
+    const auto& resolution = runtime->resolution;
+    auto scaled_info = info;
+    scaled_info.size.width = resolution.ScaleUp(info.size.width);
+    if (info.type == ImageType::e2D) {
+        scaled_info.size.height = resolution.ScaleUp(info.size.height);
+    }
+    const auto view_formats = runtime->ViewFormats(info.format);
+    if (runtime->TransientImageReuseEnabled()) {
+        // A recycled image of the same shape, if the pool holds one (it is given back there when
+        // this image goes away).
+        scaled_reuse_key = MakeTransientImageReuseKey(runtime->device, scaled_info, view_formats);
+        if (scaled_reuse_key.IsValid()) {
+            scaled_image = runtime->AcquireTransientImage(scaled_reuse_key);
+        }
+    }
+    if (!scaled_image) {
+        scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
+                                 view_formats, {}, false, false, true);
+    }
+    if (!scaled_image) {
+        scale_refused = true;
+        return false;
+    }
+    return true;
+}
+
 bool Image::ScaleUp(bool ignore) {
     const auto& resolution = runtime->resolution;
     if (!resolution.active || True(flags & ImageFlagBits::CompactLayers)) {
@@ -5161,28 +5237,15 @@ bool Image::ScaleUp(bool ignore) {
         return false;
     }
 
-    flags |= ImageFlagBits::Rescaled;
-    has_scaled = true;
     if (!scaled_image) {
-        const bool is_2d = info.type == ImageType::e2D;
-        const u32 scaled_width = resolution.ScaleUp(info.size.width);
-        const u32 scaled_height = is_2d ? resolution.ScaleUp(info.size.height) : info.size.height;
-        auto scaled_info = info;
-        scaled_info.size.width = scaled_width;
-        scaled_info.size.height = scaled_height;
-        const auto view_formats = runtime->ViewFormats(info.format);
-        if (runtime->TransientImageReuseEnabled()) {
-            scaled_reuse_key = MakeTransientImageReuseKey(runtime->device, scaled_info, view_formats);
-            if (scaled_reuse_key.IsValid()) {
-                scaled_image = runtime->AcquireTransientImage(scaled_reuse_key);
-            }
-        }
-        if (!scaled_image) {
-            scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
-                                     view_formats);
+        if (!MakeScaledImage()) {
+            // The texture cache refuses the image's alias group, then logs it.
+            return false;
         }
         ignore = false;
     }
+    flags |= ImageFlagBits::Rescaled;
+    has_scaled = true;
     current_image = &Image::scaled_image;
     if (ignore) {
         return true;

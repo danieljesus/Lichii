@@ -49,6 +49,16 @@ TEST_CASE("Dense image limit requires both a large image and a large allocation"
                                    Rgba8Bytes(Vulkan::MaxBackedImageTexels + 1)));
 }
 
+TEST_CASE("Ocarina of Time's sun shadow map scales while the allocator can back it",
+          "[video_core][unbacked_fallback][rescale_fallback]") {
+    // 12288x12288 D16: the scaled copy ImageCanRescale asks about. 2x is past the dense image
+    // limit, so it is not scaled; 1.5x and 1.25x are under it.
+    const auto d16 = [](u64 texels) { return texels * 2; };
+    REQUIRE(Vulkan::IsTooLargeToBack(Texels(24576, 24576), d16(Texels(24576, 24576))));
+    REQUIRE_FALSE(Vulkan::IsTooLargeToBack(Texels(18432, 18432), d16(Texels(18432, 18432))));
+    REQUIRE_FALSE(Vulkan::IsTooLargeToBack(Texels(15360, 15360), d16(Texels(15360, 15360))));
+}
+
 TEST_CASE("The BC6H atlas fits at mip 3 with every array layer retained",
           "[video_core][vulkan][unbacked_fallback]") {
     const u64 full = Vulkan::Bc6hMipTailBytes(8192, 8192, 12, 68, 0);

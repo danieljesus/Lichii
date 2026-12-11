@@ -163,6 +163,12 @@ public:
     /// framebuffer limits (16384 on AMD).
     u32 GetMaxScaledExtent() const noexcept;
 
+    /// Whether `info`'s scaled copy at the current resolution is within the dense image limit (not
+    /// MemoryAllocator::TooLargeToBack). A scaled copy past it is never made (Image::ScaleUp asks
+    /// this too), though the allocator would admit an image that large on a unified-memory device
+    /// without sparse residency. Within it, the allocation may still fail for want of memory.
+    [[nodiscard]] bool CanBackScaledImage(const VideoCommon::ImageInfo& info);
+
     /// Images that did not fit the device memory budget so far (see MemoryAllocator).
     u32 MemoryPressureEvents() const noexcept {
         return memory_allocator.MemoryPressureEvents();
@@ -772,6 +778,10 @@ private:
     [[nodiscard]] VkFormat PackedDepthStencilHostFormat() const;
 
     bool BlitScaleHelper(bool scale_up);
+
+    /// Makes the scaled copy, or refuses it (scale_refused) when it is over the dense image limit
+    /// or cannot be allocated.
+    bool MakeScaledImage();
 
     bool NeedsScaleHelper() const;
 
