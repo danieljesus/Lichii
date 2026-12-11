@@ -207,3 +207,15 @@ TEST_CASE("Runtime pipeline report formatting cannot lose the pipeline on alloca
     REQUIRE(build(std::pmr::new_delete_resource()) == 42);
     REQUIRE(log == "pipeline=000000000000002a");
 }
+
+TEST_CASE("A precompiled store is mostly not for the device when most records are",
+          "[video_core][vk_cache_data]") {
+    // A PC store with extended dynamic state, read on MoltenVK: only its compute records fit.
+    CHECK(Vulkan::MostRecordsNotForDevice(120048, 124129));
+    // A store made on this device.
+    CHECK_FALSE(Vulkan::MostRecordsNotForDevice(0, 6841));
+    CHECK_FALSE(Vulkan::MostRecordsNotForDevice(0, 0));
+    // Half is not most.
+    CHECK_FALSE(Vulkan::MostRecordsNotForDevice(50, 100));
+    CHECK(Vulkan::MostRecordsNotForDevice(51, 100));
+}

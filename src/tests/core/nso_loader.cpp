@@ -249,6 +249,8 @@ TEST_CASE("NSO argument block holds its header and the arguments", "[core][loade
     CHECK(std::string(reinterpret_cast<const char*>(block.data()) + sizeof(header), 15) ==
           "homebrew --flag");
     CHECK(block[sizeof(header) + 15] == 0);
+}
+
 namespace {
 
 // The bytes of an NSO with three stored segments, whose stored sizes the test may change after.

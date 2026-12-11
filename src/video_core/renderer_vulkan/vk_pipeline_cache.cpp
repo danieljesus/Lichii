@@ -3491,9 +3491,10 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
                      ShaderPools pools;
                      if (record.compute) {
                          std::array<std::vector<u32>, Maxwell::MaxShaderStage> spirv;
-                         auto entry{CreateComputePipeline(pools, record.compute_key, envs.front(),
-                                                          nullptr, false, nullptr, &spirv[0],
-                                                          without_cache)};
+                         auto entry{CreateComputePipeline(
+                             pools, RecordLookupKey(record.compute_key, envs.front()),
+                             envs.front(), nullptr, false, nullptr, false, &spirv[0],
+                             without_cache)};
                          if (entry.pipeline) {
                              build = [index, &prep, spirv = std::move(spirv),
                                       pipeline = std::move(entry.pipeline)] {
