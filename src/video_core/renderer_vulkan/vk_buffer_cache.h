@@ -234,11 +234,19 @@ public:
 
     void TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept;
 
+    /// Computes the mask of bindings that require vertex repacking without mutating state.
+    [[nodiscard]] u32 ComputeVertexRepackMask(const Tegra::Engines::Maxwell3D::Regs& regs,
+                                              bool dynamic_input) const;
+
     /// Returns the mask of bindings whose repacked state changed.
     u32 SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::Regs& regs, bool dynamic_input);
 
     [[nodiscard]] bool HasVertexRepackPass() const noexcept {
         return vertex_repack_pass != nullptr;
+    }
+
+    [[nodiscard]] u32 VertexRepackBindingsMask() const noexcept {
+        return vertex_repack_mask;
     }
 
     bool IsVertexRepacked(u32 binding) const {
