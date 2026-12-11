@@ -4080,12 +4080,16 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
     if (compact) {
         runtime->TransitionImageLayout(*this);
     }
-    const bool was_initialized = std::exchange(initialized, true);
-
+    // Marked initialized only once the copy is recorded, as TransitionImageLayout does: the
+    // capture of vk_copies can allocate and Record can fail to, and an image marked before would
+    // keep that mark with its layout still undefined, so that the recovery's transition and any
+    // later copy would take it for GENERAL.
+    const bool was_initialized = initialized;
     scheduler->Record([src_buffer, vk_image, vk_aspect_mask, was_initialized,
                        vk_copies](vk::CommandBuffer cmdbuf) {
         CopyBufferToImage(cmdbuf, src_buffer, vk_image, vk_aspect_mask, was_initialized, vk_copies);
     });
+    initialized = true;
 
     if (is_rescaled) {
         ScaleUp();
@@ -4742,7 +4746,8 @@ bool Image::BindZeroBlock() {
 void Image::ClearTiles() {
     scheduler->RequestOutsideRenderPassOperationContext();
     const VkImage vk_image = *original_image;
-    const bool was_initialized = std::exchange(initialized, true);
+    // Marked initialized only once the clear is recorded (see UploadMemory).
+    const bool was_initialized = initialized;
     scheduler->Record([vk_image, was_initialized](vk::CommandBuffer cmdbuf) {
         static constexpr VkImageSubresourceRange range{
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -4786,6 +4791,7 @@ void Image::ClearTiles() {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
                                to_general);
     });
+    initialized = true;
 }
 
 bool Image::BackTilesWhole() {
@@ -6696,7 +6702,7 @@ VideoCommon::RecycledFill TextureCacheRuntime::DefineRecycledContents(Image& ima
 }
 
 void TextureCacheRuntime::TransitionImageLayout(Image& image) {
-    if (!image.ExchangeInitialization()) {
+    if (!image.IsInitialized()) {
         VkImageMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -6720,6 +6726,9 @@ void TextureCacheRuntime::TransitionImageLayout(Image& image) {
             cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
                                    vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, barrier);
         });
+        // Only once the barrier is recorded: Record can fail to allocate, and the image would
+        // stay marked initialized with its layout still undefined.
+        void(image.ExchangeInitialization());
     }
 }
 
