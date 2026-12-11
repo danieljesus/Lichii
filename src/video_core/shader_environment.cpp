@@ -255,6 +255,10 @@ u32 GenericEnvironment::TranslateProgramAddress(u32 address) const {
     return address;
 }
 
+std::optional<bool> GenericEnvironment::TextureBoundBufferIsRegister() const {
+    return !lowered_native || lowered_native->texture_bound == ~0U;
+}
+
 bool GenericEnvironment::IsNativeProgram() const {
     return native_source_size != 0 || Shader::Ampere::HasNativeAddressMap(code);
 }
@@ -1890,6 +1894,47 @@ void CheckGraphicsRecord(std::span<const u64> unique_hashes, size_t num_envs) {
     if (static_cast<size_t>(shaders) != num_envs) {
         throw std::ios_base::failure("Pipeline cache key and shader environments disagree");
     }
+}
+
+std::optional<u32> RetryableComputeHandleBank(const Shader::Environment& env, u32 refused_bank) {
+    // A native program's lowering replaces the register when the instruction names the bank, and a
+    // recorded native environment doesn't say where its bound buffer came from.
+    if (refused_bank != env.TextureBoundBuffer() ||
+        !env.TextureBoundBufferIsRegister().value_or(false)) {
+        return std::nullopt;
+    }
+    return refused_bank;
+}
+
+bool RetryComputeHandleBankRefusal(u32 refused_bound_buffer, u32 bound_buffer, u32 retries) {
+    return bound_buffer != refused_bound_buffer &&
+           bound_buffer < Tegra::Engines::KeplerCompute::NumConstBuffers &&
+           retries < MaxComputeHandleBankRetries;
+}
+
+void CheckComputeHandleBanks(const Shader::Info& info) {
+    constexpr u32 banks{static_cast<u32>(Tegra::Engines::KeplerCompute::NumConstBuffers)};
+    const auto check{[](const auto& descriptors) {
+        for (const auto& desc : descriptors) {
+            // A handle program reads its words through the bounded constant buffer addresses.
+            if (desc.handle_program != ~0U) {
+                continue;
+            }
+            u32 bank{desc.cbuf_index};
+            if constexpr (requires { desc.has_secondary; }) {
+                if (desc.has_secondary) {
+                    bank = (std::max)(bank, desc.secondary_cbuf_index);
+                }
+            }
+            if (bank >= banks) {
+                throw ComputeHandleBankError(bank);
+            }
+        }
+    }};
+    check(info.texture_buffer_descriptors);
+    check(info.image_buffer_descriptors);
+    check(info.texture_descriptors);
+    check(info.image_descriptors);
 }
 
 void CheckComputeRecord(const FileEnvironment& env, u32 shared_memory_size,
