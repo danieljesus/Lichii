@@ -79,6 +79,10 @@ public:
     bool BufferToImage(const Tegra::DMA::ImageCopy& copy_info, const Tegra::DMA::BufferOperand& src,
                        const Tegra::DMA::ImageOperand& dst) override;
 
+    bool UsesMaxwellGobLayout(GPUVAddr address, size_t size) override;
+
+    void MarkNativeLayout(GPUVAddr address, size_t size) override;
+
 private:
     template <bool IS_IMAGE_UPLOAD>
     bool DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
@@ -817,6 +821,7 @@ private:
     u64 unlend_clear_candidates{};
     u64 unlent_frame_ticks{};
     float depth_bias_slope_scale = 1.0f;
+    std::array<u32, 2> unclipped_rt_extent{};
     VertexInputState recorded_vertex_input;
     bool vertex_input_recorded{};
 
