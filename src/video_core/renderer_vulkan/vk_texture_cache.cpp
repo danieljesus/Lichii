@@ -1518,19 +1518,28 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
     }
     for (size_t index_a = 0; index_a < VideoCore::Surface::MaxPixelFormat; index_a++) {
         const auto image_format = static_cast<PixelFormat>(index_a);
+        // The format MakeImageCreateInfo makes an image of this guest format in. A view format the
+        // host substituted with one of another size can't be listed (ListableViewFormat).
+        const VkFormat created_format =
+            MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, image_format).format;
+        const auto list = [&](VkFormat format) {
+            if (ListableViewFormat(created_format, format)) {
+                view_formats[index_a].push_back(format);
+            }
+        };
         if (IsPixelFormatASTC(image_format) && !device.IsOptimalAstcSupported() &&
             Settings::GetAstcRecompression() == Settings::AstcRecompression::Uncompressed) {
-            view_formats[index_a].push_back(VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+            list(VK_FORMAT_A8B8G8R8_UNORM_PACK32);
         }
         for (size_t index_b = 0; index_b < VideoCore::Surface::MaxPixelFormat; index_b++) {
             const auto view_format = static_cast<PixelFormat>(index_b);
             if (VideoCore::Surface::IsViewCompatible(image_format, view_format, false, true)) {
                 const auto view_info =
                     MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, true, view_format);
-                view_formats[index_a].push_back(view_info.format);
+                list(view_info.format);
                 if (!device.IsFormatlessImageLoadSupported()) {
                     if (const auto read_format = TypelessReadViewFormat(view_info.format)) {
-                        view_formats[index_a].push_back(*read_format);
+                        list(*read_format);
                     }
                 }
             }
@@ -5360,6 +5369,29 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
         format_info.format = VideoCore::Surface::IsPixelFormatSRGB(format)
                                  ? VK_FORMAT_BC1_RGBA_SRGB_BLOCK
                                  : VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+    }
+    // A view's host format can have another texel size than the image's where the host
+    // substituted one of them (B10G11R11 as RGBA16F): such a view is one Vulkan forbids, so it is
+    // made in the image's own format (ImageViewFormat), and reads the image's texels as such.
+    // Not a render target's: its render pass and pipelines take their formats from the guest's,
+    // which its view must match.
+    if (const VkFormat image_view_format = ImageViewFormat(storage_image, format_info.format);
+        !info.IsRenderTarget() && image_view_format != format_info.format) {
+        static std::array<std::atomic_bool,
+                          VideoCore::Surface::MaxPixelFormat * VideoCore::Surface::MaxPixelFormat>
+            logged{};
+        const size_t view_index{(std::min)(static_cast<size_t>(format),
+                                           VideoCore::Surface::MaxPixelFormat - 1)};
+        const size_t image_index{(std::min)(static_cast<size_t>(image.info.format),
+                                            VideoCore::Surface::MaxPixelFormat - 1)};
+        if (!logged[view_index * VideoCore::Surface::MaxPixelFormat + image_index].exchange(true)) {
+            LOG_WARNING(Render_Vulkan,
+                        "A {} view of a {} image created as VkFormat {} would be VkFormat {}, of "
+                        "another texel size; making it in the image's format",
+                        format, image.info.format, static_cast<u32>(storage_image.created_format),
+                        static_cast<u32>(format_info.format));
+        }
+        format_info.format = image_view_format;
     }
     // What a typeless storage access views this image in: the view's own format, with the
     // image's ASTC overrides, where the image can be viewed in it (TypelessStorageFormat).

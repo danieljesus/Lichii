@@ -123,6 +123,17 @@ namespace Vulkan {
     }
 }
 
+/// Whether `view_format` may be in the view format list of an image created as `created_format`:
+/// unless the two have different texel sizes (where both are known). A guest format's view class
+/// holds formats of one size, but the host can substitute a format of another size for some
+/// (B10G11R11 becomes RGBA16F where the device lacks a feature SurfaceFormat asks of it), and a
+/// listed format must be one the image can be viewed in.
+[[nodiscard]] constexpr bool ListableViewFormat(VkFormat created_format, VkFormat view_format) {
+    const u32 created_bytes = HostTexelBytes(created_format);
+    const u32 view_bytes = HostTexelBytes(view_format);
+    return created_bytes == 0 || view_bytes == 0 || created_bytes == view_bytes;
+}
+
 /// What ImageView::StorageView knows of the image behind a view.
 struct StorageViewImage {
     /// The format the image was created with (its host format, after any ASTC override), or
@@ -186,6 +197,19 @@ struct StorageViewImage {
         return image.created_format;
     }
     return view_format;
+}
+
+/// The format the views of `image` are made in, for a view whose host format is `view_format`:
+/// that format, unless it has another texel size than the image's created format (both known, on
+/// a colour image), which Vulkan forbids for any view of the image; then the created format. The
+/// view then reads the image's texels in the image's own format, not as the guest view would.
+[[nodiscard]] constexpr VkFormat ImageViewFormat(const StorageViewImage& image,
+                                                 VkFormat view_format) {
+    if (!image.has_color || image.texel_bytes == 0) {
+        return view_format;
+    }
+    const u32 view_bytes = HostTexelBytes(view_format);
+    return view_bytes == 0 || view_bytes == image.texel_bytes ? view_format : image.created_format;
 }
 
 /// Whether a typeless read may view `image` in `read_format`, the host format of the format the
