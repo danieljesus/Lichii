@@ -577,10 +577,13 @@ bool TextureMemoVerify() {
 
 // EDEN_NX2_DELTA_DESCRIPTORS_VERIFY=1: delta draws resolve their image descriptors as before and
 // compare them with the kept ones.
-const bool delta_descriptors_verify = [] {
-    const char* const value = std::getenv("EDEN_NX2_DELTA_DESCRIPTORS_VERIFY");
-    return value != nullptr && value[0] == '1';
-}();
+bool DeltaDescriptorsVerify() {
+    static const bool verify = [] {
+        const char* const value = std::getenv("EDEN_NX2_DELTA_DESCRIPTORS_VERIFY");
+        return value != nullptr && value[0] == '1';
+    }();
+    return verify;
+}
 
 // Delta draws on the drawing thread, logged every 10 s with EDEN_NX2_GPU_PROFILE or the verify
 // env.
@@ -595,7 +598,7 @@ struct DeltaDescriptorStats {
 void ReportDeltaDescriptors() {
     DeltaDescriptorStats& stats = delta_descriptor_stats;
     if (((stats.replayed + stats.pushed) & 1023) != 0 ||
-        (!VideoCommon::Nx2Profile::Enabled() && !delta_descriptors_verify)) {
+        (!VideoCommon::Nx2Profile::Enabled() && !DeltaDescriptorsVerify())) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
@@ -1546,17 +1549,19 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             }
             const Shader::Info& info{stage_infos[stage]};
             const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-            const auto cbuf_address{[&cbufs](u32 cbuf) -> GPUVAddr {
-                return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
-                                                                  : GPUVAddr{};
+            const auto cbuf_address{[&cbufs](u32 cbuf) -> VideoCommon::CbufBinding {
+                return cbuf < cbufs.size() && cbufs[cbuf].enabled
+                           ? VideoCommon::CbufBinding{cbufs[cbuf].address, cbufs[cbuf].size}
+                           : VideoCommon::CbufBinding{};
             }};
             const auto storage_base{[&](u32 binding) -> GPUVAddr {
                 if (binding >= info.storage_buffers_descriptors.size()) {
                     return 0;
                 }
                 const auto& desc = info.storage_buffers_descriptors[binding];
-                const GPUVAddr cbuf = cbuf_address(desc.cbuf_index);
-                if (cbuf == 0) {
+                const GPUVAddr descriptor_addr = VideoCommon::ResolveCbufWordAddress(
+                    cbuf_address, desc.cbuf_index, desc.cbuf_offset, sizeof(u64));
+                if (descriptor_addr == 0) {
                     return 0;
                 }
                 if (const GPUVAddr bound =
@@ -1564,7 +1569,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                     bound != 0) [[likely]] {
                     return bound;
                 }
-                GPUVAddr base = read_u64(cbuf + desc.cbuf_offset);
+                GPUVAddr base = read_u64(descriptor_addr);
                 if (base != 0 && desc.indirect_offset != ~0U) {
                     base = read_u64(base + desc.indirect_offset);
                 }
@@ -1816,20 +1821,22 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
             }
             const Shader::Info& info{stage_infos[stage]};
             const auto& cbufs{view.state.shader_stages[stage].const_buffers};
-            const auto cbuf_address{[&cbufs](u32 cbuf) -> GPUVAddr {
-                return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
-                                                                  : GPUVAddr{};
+            const auto cbuf_address{[&cbufs](u32 cbuf) -> VideoCommon::CbufBinding {
+                return cbuf < cbufs.size() && cbufs[cbuf].enabled
+                           ? VideoCommon::CbufBinding{cbufs[cbuf].address, cbufs[cbuf].size}
+                           : VideoCommon::CbufBinding{};
             }};
             const auto storage_base{[&](u32 binding) -> GPUVAddr {
                 if (binding >= info.storage_buffers_descriptors.size()) {
                     return 0;
                 }
                 const auto& desc = info.storage_buffers_descriptors[binding];
-                const GPUVAddr cbuf = cbuf_address(desc.cbuf_index);
-                if (cbuf == 0) {
+                const GPUVAddr descriptor_addr = VideoCommon::ResolveCbufWordAddress(
+                    cbuf_address, desc.cbuf_index, desc.cbuf_offset, sizeof(u64));
+                if (descriptor_addr == 0) {
                     return 0;
                 }
-                const GPUVAddr base = read_u64(cbuf + desc.cbuf_offset);
+                const GPUVAddr base = read_u64(descriptor_addr);
                 return base & storage_align_mask;
             }};
             const auto read_raw{[&](const auto& desc, u32 index) -> u32 {
@@ -2318,8 +2325,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
             }
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-        const auto cbuf_address{[&cbufs](u32 cbuf) -> GPUVAddr {
-            return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address : GPUVAddr{};
+        const auto cbuf_address{[&cbufs](u32 cbuf) -> VideoCommon::CbufBinding {
+            return cbuf < cbufs.size() && cbufs[cbuf].enabled
+                       ? VideoCommon::CbufBinding{cbufs[cbuf].address, cbufs[cbuf].size}
+                       : VideoCommon::CbufBinding{};
         }};
         // Records each handle computed at draw time (ComputedHandlesChanged evaluates them again):
         // one entry per descriptor, and its elements' values in order.
@@ -3077,9 +3086,10 @@ bool GraphicsPipeline::ComputedHandlesChanged() const {
         bool changed{};
         VideoCommon::EvaluateTextureHandles(
             info, program, *gpu_memory,
-            [&](u32 cbuf) -> GPUVAddr {
-                return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
-                                                                  : GPUVAddr{};
+            [&](u32 cbuf) -> VideoCommon::CbufBinding {
+                return cbuf < cbufs.size() && cbufs[cbuf].enabled
+                           ? VideoCommon::CbufBinding{cbufs[cbuf].address, cbufs[cbuf].size}
+                           : VideoCommon::CbufBinding{};
             },
             device.GetStorageBufferAlignment(), handle.count, [&](u32 element, u32 value) {
                 changed |= value != delta_computed_values[handle.first_value + element];
@@ -3136,7 +3146,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBin
     const bool kept_usable = kept_images_valid && kept_scale_epoch == texture_cache.ScaleEpoch() &&
                              texture_cache.GetRuntime().OcarinaFsrLodBias() == 0.0f;
     current_separate_set = delta_separate_set.lock();
-    const bool replay_images = kept_usable && !delta_descriptors_verify &&
+    const bool replay_images = kept_usable && !DeltaDescriptorsVerify() &&
                                (!separate_set_layout || current_separate_set);
     SeparateArrayRefs delta_separate_refs{.arrays = {}, .draw = NextSeparateDraw()};
     struct Kept {
@@ -3147,7 +3157,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBin
     };
     std::optional<Kept> verify_kept;
     if (!replay_images) {
-        if (kept_usable && delta_descriptors_verify) {
+        if (kept_usable && DeltaDescriptorsVerify()) {
             verify_kept.emplace(std::move(kept_image_entries), kept_image_ranges, kept_rescaling,
                                 current_separate_set);
         }

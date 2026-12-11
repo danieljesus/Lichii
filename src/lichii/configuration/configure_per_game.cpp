@@ -61,6 +61,7 @@
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/nextendo.h"
+#include "common/nextendo_game_catalog.h"
 #include "common/settings_enums.h"
 #include "common/settings_input.h"
 #include "common/string_util.h"
@@ -902,6 +903,9 @@ void ConfigurePerGame::BuildSettings() {
     if (!is_switch_2) {
         graphics_removed.append(QStringLiteral("nx2_frame_rate_limit"));
     }
+#ifndef _WIN32
+    graphics_removed.append(QStringLiteral("frame_gen_flyhigh_gpu_priority"));
+#endif
     struct TitleSection {
         u64 program_id;
         QString name;
@@ -965,7 +969,10 @@ void ConfigurePerGame::BuildSettings() {
           row(">frame_gen_flow_scale_auto", tr("Auto flow scale")),
           row(">frame_gen_flow_scale", tr("Flow scale")),
           row(">frame_gen_queue_target", tr("Queue target")),
-          row(">frame_gen_flyhigh_protect_hud", tr("Keep the HUD still"), tr("FlyHigh only"))},
+          row(">frame_gen_flyhigh_protect_hud", tr("Keep the HUD still"), tr("FlyHigh only")),
+          row(">frame_gen_flyhigh_precise_motion", tr("Precise motion"), tr("FlyHigh only")),
+          row(">frame_gen_flyhigh_gpu_priority", tr("GPU priority"),
+              tr("FlyHigh only. Windows only"))},
          graphics_chip},
         {tr("HDR"),
          {},
@@ -1110,7 +1117,12 @@ void ConfigurePerGame::BuildSettings() {
               QStringLiteral("nextendo_sync_core_note")},
              tr("System")},
         });
-    if (Common::Nextendo::OnlinePlayActive()) {
+    // As at boot: without a catalogue a Switch 1 title stays locked until the download decides.
+    const auto nextendo_catalog = Common::Nextendo::LoadCachedGameCatalog();
+    if (Common::Nextendo::OnlinePlayActive() &&
+        ((!nextendo_catalog && (title_id >> 56) != 0x04) ||
+         Common::Nextendo::IsTitleSupported(
+             nextendo_catalog.value_or(Common::Nextendo::GameCatalog{}), title_id))) {
         const auto note = ConfigureNetwork::ClockOverrideNote();
         settings_page->AddAdvancedNote(system_category, QStringLiteral("nextendo_cpu_clock_note"),
                                        note);

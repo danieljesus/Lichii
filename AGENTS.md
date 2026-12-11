@@ -33,7 +33,8 @@ Users report game bugs with Lichii logs (`eden_log.txt`, `eden_log.txt.old`). Ea
 | 0100606026F12000 | Final Fantasy Resonance |
 | 0100B8A026F14000 | Final Fantasy Resonance (1.0.1) |
 | 0100EA80032EA000 | New Super Mario Bros. U Deluxe (Switch 1) |
-| 010019A01E2F2000 | Metroid Prime 4: Beyond - Nintendo Switch 2 Edition |
+| 010019A01E2F2000 | Metroid Prime 4: Beyond (Switch 1) |
+| 040019A01E2F2001 | Metroid Prime 4: Beyond - Nintendo Switch 2 Edition |
 | 0100152000022000 | Mario Kart 8 Deluxe (Switch 1) |
 | 040032B023CA4000 | Orbitals |
 | 0400921025B32000 | Sonic Frontiers (Switch 2 Edition) |
