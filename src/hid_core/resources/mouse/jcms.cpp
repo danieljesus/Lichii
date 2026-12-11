@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 
+#include "common/atomic_ref.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -35,7 +36,7 @@ public:
         if (!word) {
             return false;
         }
-        std::atomic_ref{*word}.store(value, std::memory_order_release);
+        Common::AtomicRef<u64>{*word}.store(value, std::memory_order_release);
         return true;
     }
 

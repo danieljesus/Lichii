@@ -28,6 +28,7 @@ add_library(
     assert.cpp
     assert.h
     atomic_ops.h
+    atomic_ref.h
     bit_field.h
     bit_util.h
     bounded_threadsafe_queue.h
