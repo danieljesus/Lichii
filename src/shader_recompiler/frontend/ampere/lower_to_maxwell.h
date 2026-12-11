@@ -1924,18 +1924,28 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 (opcode == 0x984 && !uniform_base && insn.Bits(32, 8)) || (opcode == 0x988 && !uniform_base) ||
                 base_register == ~0U)
                 return fail(index, "native shared memory addressing mode");
+            const bool store = opcode != 0x984;
+            u32 data = store ? insn.Bits(32, 8) : static_cast<u32>(dest);
+            // Maxwell's STS takes wider data only from an even register, which RZ is not: store
+            // zeros wider than one register from zeroed scratch registers (R248-R249 for 64 bits,
+            // R248-R251 for 128), and build the address in R246 instead of R250.
+            u32 address_temp = 250;
+            if (store && data == 255 && width > 4) {
+                data = 248;
+                for (u32 i = 0; i < (1U << (width - 4)); ++i) mov_imm(data + i, 0);
+                address_temp = 246;
+            }
             u32 address = insn.Bits(24, 8);
             if (stride && address != 255) {
-                emit(0x3848000000000000ULL | predicate | 250 |
+                emit(0x3848000000000000ULL | predicate | address_temp |
                     (u64{address} << 8) | (u64{stride + 1} << 20));
-                address = 250;
+                address = address_temp;
             }
             if (base_register != 255) {
-                emit(0x5c10000000000000ULL | predicate | 250 | (u64{address} << 8) | (u64{base_register} << 20));
-                address = 250;
+                emit(0x5c10000000000000ULL | predicate | address_temp | (u64{address} << 8) |
+                     (u64{base_register} << 20));
+                address = address_temp;
             }
-            const bool store = opcode != 0x984;
-            const u32 data = store ? insn.Bits(32, 8) : static_cast<u32>(dest);
             emit((store ? 0xef58000000000000ULL : 0xef48000000000000ULL) |
                 predicate | data | (u64{address} << 8) | (u64{insn.Bits(40, 24)} << 20) |
                 (u64{width} << 48));
@@ -2270,11 +2280,15 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 (data != 255 && ((size == 5 && (data & 1)) || (size == 6 && (data & 3)) ||
                                  data + (size < 4 ? 1U : 1U << (size - 4)) > 246)))
                 return fail(index, "native global store size");
+            // Zeros wider than one register are stored from zeroed scratch registers (aligned to
+            // the access: R248-R251 for 128 bits, R250-R251 for 64), so an address built from a
+            // uniform and a register goes to R246-R247 instead of R250-R251, which would overwrite
+            // them with the address.
+            u32 address_temp = 250;
             if (data == 255 && size > 4) {
-                // Zeros wider than one register: store from zeroed scratch registers (aligned to the
-                // access: R248-R251 for 128 bits, R250-R251 for 64).
                 data = size == 6 ? 248 : 250;
                 for (u32 i = 0; i < (1U << (size - 4)); ++i) mov_imm(data + i, 0);
+                address_temp = 246;
             }
             u32 address = insn.Bits(24, 8);
             bool extended = insn.Bits(72, 1) != 0;
@@ -2293,11 +2307,12 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 else {
                     if (insn.Bits(90, 1) && ((address & 1) || address >= 254))
                         return fail(index, "native global store register address pair");
-                    emit(0x5c10000000000000ULL | predicate | 250 | (u64{uniform_address} << 8) |
-                        (u64{address} << 20) | (u64{1} << 47));
-                    emit(0x5c10000000000000ULL | predicate | 251 | (u64{uniform_address + 1} << 8) |
+                    emit(0x5c10000000000000ULL | predicate | address_temp |
+                        (u64{uniform_address} << 8) | (u64{address} << 20) | (u64{1} << 47));
+                    emit(0x5c10000000000000ULL | predicate | (address_temp + 1) |
+                        (u64{uniform_address + 1} << 8) |
                         (u64{insn.Bits(90, 1) ? address + 1 : 255} << 20) | (u64{1} << 43));
-                    address = 250;
+                    address = address_temp;
                 }
             } else if ((insn.words[2] & ~0xe00U) != 0x0010a100) {
                 return fail(index, "native global store register addressing mode");
