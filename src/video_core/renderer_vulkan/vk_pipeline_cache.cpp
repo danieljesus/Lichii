@@ -3787,8 +3787,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreatePrecompiledGraphicsPipeli
 }
 
 ComputePipelineCacheEntry PipelineCache::CreatePrecompiledComputePipeline(
-    const ComputePipelineCacheKey& key, ComputeEnvironment& env,
-    const PrecompiledRecord** matched) {
+    const ComputePipelineCacheKey& key, const ComputePipelineLookupKey& lookup,
+    ComputeEnvironment& env, const PrecompiledRecord** matched) {
     if (precompiled_compute_records.empty() || !PrecompiledFastPath()) {
         return {};
     }
@@ -3876,9 +3876,16 @@ ComputePipelineCacheEntry PipelineCache::CreatePrecompiledComputePipeline(
             precompiled_from_spirv.fetch_add(1, std::memory_order_relaxed);
             return module;
         };
+        // As a translation's: a program that may touch local memory was emitted for this
+        // dispatch's layout (AnswersHoldFor checked both allocations), so it is kept and its
+        // driver binary stored under that layout, not under every layout of the key.
+        const bool depends_on_local_memory_layout =
+            recorded.LocalMemorySize() != 0 || info.uses_local_memory;
+        const u64 binary_key =
+            TranslatedComputeKey(lookup, depends_on_local_memory_layout).DriverBinaryKey();
         ComputePipelineCacheEntry entry{
             .pipeline = std::make_unique<ComputePipeline>(
-                device, scheduler, vulkan_pipeline_cache, pipeline_binaries.get(), key.Hash(),
+                device, scheduler, vulkan_pipeline_cache, pipeline_binaries.get(), binary_key,
                 descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, BuildQueue(true),
                 nullptr, &shader_notify, info, vk::ShaderModule{}, key.unique_hash,
                 std::vector<u8>{}, std::move(emit_module)),
@@ -3886,7 +3893,8 @@ ComputePipelineCacheEntry PipelineCache::CreatePrecompiledComputePipeline(
             .null_pointer_slots = env.IsNativeProgram() ? env.NullStoragePointerSlots()
                                                         : std::vector<std::pair<u32, u32>>{},
             .mapped_pointers =
-                env.IsNativeProgram() ? env.MappedStoragePointerKeys() : std::vector<u64>{}};
+                env.IsNativeProgram() ? env.MappedStoragePointerKeys() : std::vector<u64>{},
+            .depends_on_local_memory_layout = depends_on_local_memory_layout};
         entry.pipeline->MarkPrecompiled();
         if (matched) {
             *matched = &record;
@@ -5576,7 +5584,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(const ComputePipe
     {
         const auto precompiled_begin = std::chrono::steady_clock::now();
         const PrecompiledRecord* matched = nullptr;
-        entry = CreatePrecompiledComputePipeline(key, env, &matched);
+        entry = CreatePrecompiledComputePipeline(key, lookup, env, &matched);
         if (entry.pipeline && PrecompiledAudit()) {
             Shader::Environment* const env_ptr = &env;
             AuditPrecompiled(std::span(&env_ptr, 1), true, key.Hash(), matched, key.unique_hash);

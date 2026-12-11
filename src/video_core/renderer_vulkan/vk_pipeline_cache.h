@@ -402,8 +402,8 @@ private:
     /// pipeline when the key is not precompiled or its answers differ. A key may have several
     /// records (storage pointer states): the first whose answers hold is used (set to `matched`).
     ComputePipelineCacheEntry CreatePrecompiledComputePipeline(
-        const ComputePipelineCacheKey& key, VideoCommon::ComputeEnvironment& env,
-        const PrecompiledRecord** matched = nullptr);
+        const ComputePipelineCacheKey& key, const ComputePipelineLookupKey& lookup,
+        VideoCommon::ComputeEnvironment& env, const PrecompiledRecord** matched = nullptr);
 
     /// Returns true when the file was written and replaced the previous one. `whole`, if given,
     /// says whether what was written holds all of the cache: false after a build overtook the

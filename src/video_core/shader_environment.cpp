@@ -1456,6 +1456,13 @@ bool FileEnvironment::AnswersHoldFor(Shader::Environment& live, const char** why
         live.LocalMemorySize() != local_memory_size) {
         return fail("program");
     }
+    // A native compute program's local addresses are rotated by the high allocation
+    // (load_store_local_shared WordOffset), so the record must have been made with the same one.
+    // A record without it cannot tell.
+    if (stage == Shader::Stage::Compute && live.IsNativeProgram() &&
+        (!local_memory_high_size || live.LocalMemoryHighSize() != *local_memory_high_size)) {
+        return fail("local memory layout");
+    }
     // Only a vertex program asks (PositionPass).
     if (stage == Shader::Stage::VertexB &&
         live.ReadViewportTransformState() != viewport_transform_state) {
