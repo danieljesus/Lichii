@@ -309,9 +309,23 @@ struct NupDecompressCache {
     std::size_t bytes{};
     std::size_t cap{};
     std::filesystem::path spill_dir;
+    /// NupContainer::SpillBudget of the container, and how much of it spilled members took.
+    u64 spill_budget{};
+    u64 spill_reserved{};
 
     bool Spills(u64 size) const {
         return size > cap / 2;
+    }
+
+    /// Takes a spilled member's decoded size from the budget; false, taking nothing, if it would
+    /// go past it. A member takes it once: it keeps its spill file as long as the container.
+    bool ReserveSpill(u64 size) {
+        std::scoped_lock lock{mutex};
+        if (size > spill_budget - spill_reserved) {
+            return false;
+        }
+        spill_reserved += size;
+        return true;
     }
 
     std::shared_ptr<NupMember> Get(std::size_t file_index, u64 size) {
@@ -508,6 +522,9 @@ private:
                     return fail("extent out of range");
                 }
                 if (spilled) {
+                    if (!cache->ReserveSpill(uncompressed_size)) {
+                        return fail("its size is past what the container may spill");
+                    }
                     std::random_device random;
                     std::error_code ec;
                     std::filesystem::create_directories(cache->spill_dir, ec);
@@ -660,6 +677,7 @@ NupContainer::NupContainer(VirtualFile file_, std::size_t memory_cache_cap,
                            std::filesystem::path spill_dir_)
     : file(std::move(file_)), cache(std::make_shared<NupDecompressCache>()) {
     cache->cap = memory_cache_cap;
+    cache->spill_budget = SpillBudget(file != nullptr ? file->GetSize() : 0);
     cache->spill_dir = spill_dir_.empty()
                            ? Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "nup"
                            : std::move(spill_dir_);

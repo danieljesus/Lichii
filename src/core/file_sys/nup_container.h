@@ -90,8 +90,25 @@ public:
     /// Recursively merges overlay into a copy of base; overlay paths win.
     static VirtualDir MergeShadowDirs(const VirtualDir& base, const VirtualDir& overlay);
 
+    /// How many bytes the spilled members of a container of `container_size` bytes may take on
+    /// disk in all: SpillBudgetRatio times the container plus SpillBudgetFloor. A member's table
+    /// entry gives its decoded size, which a crafted container can make far larger than its
+    /// stored bytes (a zstd frame decodes up to 32768 times its size, and members may share one
+    /// extent), so without a budget one container could fill the disk.
+    static constexpr u64 SpillBudgetRatio = 16;
+    static constexpr u64 SpillBudgetFloor = u64{2} << 30;
+    [[nodiscard]] static constexpr u64 SpillBudget(u64 container_size) {
+        constexpr u64 max = ~u64{0};
+        const u64 scaled = container_size > (max - SpillBudgetFloor) / SpillBudgetRatio
+                               ? max - SpillBudgetFloor
+                               : container_size * SpillBudgetRatio;
+        return scaled + SpillBudgetFloor;
+    }
+
     /// Zstd members larger than half of `memory_cache_cap` are decompressed to a temporary file
-    /// in `spill_dir` (the cache directory by default) instead of being held in memory.
+    /// in `spill_dir` (the cache directory by default) instead of being held in memory. Each takes
+    /// its decoded size from the container's spill budget when it starts, and one that would go
+    /// past it fails to read.
     explicit NupContainer(VirtualFile file_, std::size_t memory_cache_cap = DefaultCacheCap,
                           std::filesystem::path spill_dir_ = {});
     ~NupContainer();

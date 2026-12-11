@@ -180,7 +180,92 @@ std::size_t SpillBytes(const fs::path& dir) {
 }
 #endif
 
+// A zstd frame of `size` bytes (under 4 GiB) that is small whatever its size: a raw block of
+// up to 127 KiB, so that the reader's first input chunk decodes only some MiB, then RLE blocks
+// of zeros, 4 bytes for each 128 KiB.
+std::vector<u8> LargeFrame(u64 size) {
+    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD,
+                          0x80,             // a 4-byte content size, a window descriptor
+                          (17 - 10) << 3};  // a 128 KiB window
+    for (int i = 0; i < 4; ++i) {
+        frame.push_back(static_cast<u8>(size >> (8 * i)));
+    }
+    u64 left = size;
+    bool raw = true;
+    while (left != 0) {
+        const u64 block = std::min<u64>(left, raw ? 127 * 1024 : 128 * 1024);
+        left -= block;
+        const u32 header =
+            static_cast<u32>(block << 3) | (raw ? 0 : 1 << 1) | (left == 0 ? 1 : 0);
+        frame.push_back(static_cast<u8>(header));
+        frame.push_back(static_cast<u8>(header >> 8));
+        frame.push_back(static_cast<u8>(header >> 16));
+        if (raw) {
+            frame.insert(frame.end(), static_cast<std::size_t>(block), u8{0x5A});
+        } else {
+            frame.push_back(0);
+        }
+        raw = false;
+    }
+    return frame;
+}
+
 } // namespace
+
+TEST_CASE("NUP spill budget scales with the container and saturates",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    STATIC_REQUIRE(NupContainer::SpillBudget(0) == 2 * GiB);
+    STATIC_REQUIRE(NupContainer::SpillBudget(GiB) == 18 * GiB);
+    STATIC_REQUIRE(NupContainer::SpillBudget(~u64{0}) == ~u64{0});
+    STATIC_REQUIRE(NupContainer::SpillBudget(~u64{0} / 16) == ~u64{0});
+}
+
+#if defined(_WIN32) || defined(__linux__)
+TEST_CASE("A spilled NUP member past the container's spill budget fails to read",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    // A container of some 100 KiB whose member decodes to 3 GiB, past its budget of 2 GiB and
+    // some 1.5 MiB.
+    const std::vector<Member> members{{LargeFrame(3 * GiB), 3 * GiB, 1, "Huge.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(3 * GiB > NupContainer::SpillBudget(bytes.size()));
+    TempDir t;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    const auto file = nup.OpenFile(0);
+    std::vector<u8> buffer(4096);
+    // Refused before anything is decoded: no spill file is written, every time.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        CHECK(file->Read(buffer.data(), buffer.size(), 0) == 0);
+    }
+    CHECK(SpillBytes(t.path) == 0);
+}
+
+TEST_CASE("Spilled NUP members share the container's spill budget",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 Size = u64{3} << 29; // 1.5 GiB
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"},
+                                      {LargeFrame(Size), Size, 1, "B.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(Size <= NupContainer::SpillBudget(bytes.size()));
+    REQUIRE(2 * Size > NupContainer::SpillBudget(bytes.size()));
+    TempDir t;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    std::vector<u8> buffer(4096);
+    // The first fits the budget and reads; the second would take the container past it.
+    REQUIRE(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    CHECK(std::all_of(buffer.begin(), buffer.end(), [](u8 byte) { return byte == 0x5A; }));
+    const std::size_t spilled = SpillBytes(t.path);
+    CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == 0);
+    // Only the first member's decoded prefix is on disk.
+    CHECK(SpillBytes(t.path) == spilled);
+    CHECK(spilled < (std::size_t{64} << 20));
+    // Reading the first member again still works.
+    CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 4096) == buffer.size());
+}
+#endif
 
 TEST_CASE("NUP zstd random reads match the source in memory and spilled", "[nup][nup-read]") {
     const std::vector<std::size_t> sizes{1, 100, 64 * 1024, 300 * 1024, 3 * 1024 * 1024};
