@@ -26,8 +26,11 @@ struct NupDecompressCache;
 
 /// The largest zstd window a NUP member's frame may ask for: 128 MiB. It is zstd's own default for
 /// streaming decoders, which spilled members always used, and as much as any zstd compression
-/// level writes (the NUP writer sets only the level). A frame asking for more is refused, rather
-/// than given a decoder window of up to 2 GiB.
+/// level writes (the NUP writer sets only the level). Where zstd would reserve the window (the
+/// header probe, spilled members), a frame asking for more is refused rather than given up to
+/// 2 GiB. The in-memory decoder writes into the member's own buffer and reserves no window, so
+/// there the cap only keeps every NUP decoder alike: zstd still decodes a whole frame that fits
+/// in one pass without checking it.
 constexpr int NupZstdWindowLogMax = 27;
 
 /// A zstd decoder for NUP members, which refuses a frame whose window is over

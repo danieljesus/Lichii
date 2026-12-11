@@ -185,37 +185,38 @@ std::size_t SpillBytes(const fs::path& dir) {
 }
 #endif
 
-// A zstd frame of one raw block holding `content`, whose header declares a window of
-// 2^window_log bytes and no content size.
-std::vector<u8> RawFrame(std::span<const u8> content, int window_log) {
-    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD, 0x00, static_cast<u8>((window_log - 10) << 3)};
-    const u32 block = static_cast<u32>(content.size() << 3) | 1; // the last block, raw
-    frame.push_back(static_cast<u8>(block));
-    frame.push_back(static_cast<u8>(block >> 8));
-    frame.push_back(static_cast<u8>(block >> 16));
-    frame.insert(frame.end(), content.begin(), content.end());
+// A zstd frame whose header declares a window of 2^window_log bytes and the content size, as
+// the NUP format requires, and holds `size` bytes of `fill` in RLE blocks: a few bytes of frame
+// for any content size.
+std::vector<u8> RleFrame(u8 fill, std::size_t size, int window_log) {
+    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD,
+                          0x80, // a 4-byte content size, a window descriptor
+                          static_cast<u8>((window_log - 10) << 3)};
+    for (int i = 0; i < 4; ++i) {
+        frame.push_back(static_cast<u8>(size >> (8 * i)));
+    }
+    std::size_t left = size;
+    do {
+        const std::size_t block = std::min<std::size_t>(left, 128 * 1024);
+        left -= block;
+        const u32 header = static_cast<u32>(block << 3) | (1 << 1) | (left == 0 ? 1 : 0);
+        frame.push_back(static_cast<u8>(header));
+        frame.push_back(static_cast<u8>(header >> 8));
+        frame.push_back(static_cast<u8>(header >> 16));
+        frame.push_back(fill);
+    } while (left != 0);
     return frame;
-}
-
-// What a .zs member holds: itself a zstd frame, so it starts with the magic. Large enough to be
-// spilled under a 64 KiB cache, and within one raw block.
-std::vector<u8> ZsContent() {
-    std::vector<u8> content(96 * 1024, 0x5A);
-    const std::array<u8, 4> magic{0x28, 0xB5, 0x2F, 0xFD};
-    std::copy(magic.begin(), magic.end(), content.begin());
-    return content;
 }
 
 } // namespace
 
 TEST_CASE("A zstd frame asking for a window over the NUP cap is refused without its window",
           "[nup][nup-read]") {
-    const auto content = ZsContent();
-    const auto decode = [&](int window_log, std::size_t& decoder_bytes) {
+    const auto decode = [](int window_log, std::size_t& decoder_bytes) {
         const std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder{
             FileSys::CreateNupZstdDecoder(), &ZSTD_freeDCtx};
         REQUIRE(decoder != nullptr);
-        const auto frame = RawFrame(content, window_log);
+        const auto frame = RleFrame(0x5A, 64 * 1024, window_log);
         // As the header probe decodes: the first bytes only, into a small buffer.
         std::array<u8, 4> head{};
         ZSTD_inBuffer in{frame.data(), frame.size(), 0};
@@ -232,7 +233,7 @@ TEST_CASE("A zstd frame asking for a window over the NUP cap is refused without 
     // At the cap, the frame decodes.
     REQUIRE_FALSE(ZSTD_isError(decode(FileSys::NupZstdWindowLogMax, decoder_bytes)));
     // Past it, the frame is refused before a window is reserved: a 1 GiB window would otherwise
-    // be allocated for a frame of a few hundred bytes.
+    // be allocated for a frame of a few bytes.
     for (const int window_log : {FileSys::NupZstdWindowLogMax + 1, 30}) {
         const std::size_t result = decode(window_log, decoder_bytes);
         REQUIRE(ZSTD_isError(result));
@@ -241,36 +242,48 @@ TEST_CASE("A zstd frame asking for a window over the NUP cap is refused without 
     }
 }
 
-TEST_CASE("NUP members whose frame asks for a window over the cap read as unreadable",
+TEST_CASE("The NUP header probe does not decode a frame asking for a window over the cap",
           "[nup][nup-read]") {
-    const auto content = ZsContent();
+    // A .zs member without the zstd magic is damaged, and a probe that decoded it would serve
+    // a sound sibling in its place. Its frame asks for a window past the cap, so the probe
+    // cannot read it: it is served as stored.
+    constexpr std::size_t HugeSize = 192 * 1024;
+    const std::vector<u8> huge(HugeSize, 0x5A);
+    auto stand_in = Content(64 * 1024, 11);
+    const std::array<u8, 4> magic{0x28, 0xB5, 0x2F, 0xFD};
+    std::copy(magic.begin(), magic.end(), stand_in.begin());
     const auto normal = Content(64 * 1024, 7);
     const auto named = [](Member member, std::string name) {
         member.name = std::move(name);
         return member;
     };
     const std::vector<Member> members{
-        named({RawFrame(content, 30), content.size(), 1}, "Huge_A_01_Nrm.bntx.zs"),
-        named({RawFrame(content, FileSys::NupZstdWindowLogMax), content.size(), 1},
-              "Plain_A_01_Nrm.bntx.zs"),
+        named({RleFrame(0x5A, HugeSize, 30), HugeSize, 1}, "Huge_A_01_Nrm.bntx.zs"),
+        named(ZstdMember(stand_in), "Huge_B_01_Nrm.bntx.zs"),
         named(ZstdMember(normal), "Model.bfres"),
     };
     TempDir t;
-    // In memory and spilled.
-    for (const std::size_t cap : {std::size_t{64} << 20, std::size_t{64} << 10}) {
-        NupContainer nup{Backing(BuildNup(members)), cap, t.path};
-        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
-        const auto dir = nup.GetRomFSDir(0);
-        REQUIRE(dir != nullptr);
-        // The header probe cannot read the refused member, so it is served as stored, and
-        // reading it fails cleanly every time.
-        const auto huge = dir->GetFile("Huge_A_01_Nrm.bntx.zs");
-        REQUIRE(huge != nullptr);
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            CHECK(huge->ReadAllBytes().empty());
+    for (const bool spilled : {false, true}) {
+        DYNAMIC_SECTION((spilled ? "spilled" : "in memory")) {
+            NupContainer nup{Backing(BuildNup(members)),
+                             spilled ? std::size_t{64} << 10 : std::size_t{64} << 20, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            const auto dir = nup.GetRomFSDir(0);
+            REQUIRE(dir != nullptr);
+            const auto bytes = dir->GetFile("Huge_A_01_Nrm.bntx.zs")->ReadAllBytes();
+            CHECK(bytes != stand_in);
+            if (spilled) {
+                // Decoded into a buffer smaller than its content, the frame is refused, so
+                // reading it fails cleanly.
+                CHECK(bytes.empty());
+            } else {
+                // In memory it is decoded straight into the member's buffer, which needs no
+                // window: zstd decodes a whole frame that fits in one pass, without the cap.
+                CHECK(bytes == huge);
+            }
+            CHECK(dir->GetFile("Huge_B_01_Nrm.bntx.zs")->ReadAllBytes() == stand_in);
+            CHECK(dir->GetFile("Model.bfres")->ReadAllBytes() == normal);
         }
-        CHECK(dir->GetFile("Plain_A_01_Nrm.bntx.zs")->ReadAllBytes() == content);
-        CHECK(dir->GetFile("Model.bfres")->ReadAllBytes() == normal);
     }
 }
 
