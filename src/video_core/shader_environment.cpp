@@ -1014,7 +1014,11 @@ GraphicsEnvironment::GraphicsEnvironment(Tegra::Engines::Maxwell3D& maxwell3d_,
 }
 
 u32 GraphicsEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
-    const auto& cbuf{maxwell3d->state.shader_stages[stage_index].const_buffers[cbuf_index]};
+    const auto& cbufs{maxwell3d->state.shader_stages[stage_index].const_buffers};
+    if (cbuf_index >= cbufs.size()) {
+        throw Shader::RuntimeError("Graphics program reads constant buffer {}", cbuf_index);
+    }
+    const auto& cbuf{cbufs[cbuf_index]};
     // Root tables 1-7 (banks 25-31) are read from an unbound bank 17 at byte 256 and up, which only
     // the buffer cache streams: a pointer or handle there can't be resolved, so reject the program.
     if (cbuf_index == 17 && !cbuf.enabled && cbuf_offset >= 256) {

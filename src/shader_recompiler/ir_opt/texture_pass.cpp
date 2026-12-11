@@ -1654,8 +1654,14 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
             };
         }
     } else {
+        // The bound buffer is the bank a guest register names, and a stage has 18 constant
+        // buffers: its handles and the descriptor read at draw time index the 18 with it.
+        const u32 bound_buffer{env.TextureBoundBuffer()};
+        if (bound_buffer >= Info::MAX_CBUFS) {
+            throw NotImplementedException("Out of bounds texture bound buffer {}", bound_buffer);
+        }
         addr = ConstBufferAddr{
-            .index = env.TextureBoundBuffer(),
+            .index = bound_buffer,
             .offset = inst.Arg(0).U32(),
             .shift_left = 0,
             .secondary_index = 0,
