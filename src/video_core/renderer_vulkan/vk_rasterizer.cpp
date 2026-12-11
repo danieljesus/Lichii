@@ -27,6 +27,7 @@
 #include <fmt/format.h>
 
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
+#include "video_core/renderer_vulkan/vertex_repack.h"
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -2343,16 +2344,25 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
         auto& flags = maxwell3d->dirty.flags;
         if (flags[Dirty::VertexInput] || flags[VideoCommon::Dirty::VertexBuffers] ||
             dyn_vi != last_repack_dynamic_input || maxwell3d != last_repack_engine) {
+            const u32 next_mask =
+                buffer_cache_runtime.ComputeVertexRepackMask(maxwell3d->regs, dyn_vi);
+            const auto plan = PlanUnlentVertexRepackUpdate(
+                buffer_cache_runtime.VertexRepackBindingsMask(), next_mask);
+            if (plan.lend) {
+                return lend(Reason::Repack);
+            }
             last_repack_dynamic_input = dyn_vi;
             last_repack_engine = maxwell3d;
-            const u32 repack_dirty =
-                buffer_cache_runtime.SetVertexRepackLayout(maxwell3d->regs, dyn_vi);
-            if (repack_dirty) {
-                flags[VideoCommon::Dirty::VertexBuffers] = true;
-                flags[Dirty::VertexInput] = true;
-                for (u32 binding = 0; binding < 32; ++binding) {
-                    if (repack_dirty & (1U << binding)) {
-                        flags[VideoCommon::Dirty::VertexBuffer0 + binding] = true;
+            if (plan.clear_mask) {
+                const u32 repack_dirty =
+                    buffer_cache_runtime.SetVertexRepackLayout(maxwell3d->regs, dyn_vi);
+                if (repack_dirty) {
+                    flags[VideoCommon::Dirty::VertexBuffers] = true;
+                    flags[Dirty::VertexInput] = true;
+                    for (u32 binding = 0; binding < 32; ++binding) {
+                        if (repack_dirty & (1U << binding)) {
+                            flags[VideoCommon::Dirty::VertexBuffer0 + binding] = true;
+                        }
                     }
                 }
             }
@@ -3532,8 +3542,8 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
                               !can_defer_clear && regs.zpass_pixel_count_enable);
     UpdateViewportsState(regs);
 
-    // The guest's RT slot is not the framebuffer's attachment index: a slot with no view is left
-    // out of the attachments, so clearing the guest index would hit another slot's target.
+    // The framebuffer packs its views, but the subpass lists colour attachments by guest slot, with
+    // unused slots in between: in-pass clears name the guest slot.
     const std::optional<u32> color_attachment = framebuffer->ColorAttachment(regs.clear_surface.RT);
     if (use_color && color_attachment && framebuffer->HasAspectColorBit(regs.clear_surface.RT)) {
         const auto format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(
@@ -3558,11 +3568,11 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
                 // per slot of the render pass key.
                 scheduler.DeferColorClear(framebuffer, regs.clear_surface.RT, clear_value);
             } else {
-                scheduler.Record([attachment_index = *color_attachment, clear_value,
+                scheduler.Record([color_slot = u32(regs.clear_surface.RT), clear_value,
                                   clear_rect](vk::CommandBuffer cmdbuf) {
                     const VkClearAttachment attachment{
                         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                        .colorAttachment = attachment_index,
+                        .colorAttachment = color_slot,
                         .clearValue = clear_value,
                     };
                     cmdbuf.ClearAttachments(attachment, clear_rect);
@@ -3574,7 +3584,8 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
                 Offset2D{.x = clear_rect.rect.offset.x, .y = clear_rect.rect.offset.y},
                 Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
                          .y = clear_rect.rect.offset.y + s32(clear_rect.rect.extent.height)}};
-            blit_image.ClearColor(framebuffer, color_mask, regs.clear_color, dst_region);
+            blit_image.ClearColor(framebuffer, regs.clear_surface.RT, color_mask, regs.clear_color,
+                                  dst_region);
         }
         const auto& rt = regs.rt[regs.clear_surface.RT];
         const bool zero_bits =
@@ -7064,6 +7075,18 @@ bool AccelerateDMA::BufferToImage(const Tegra::DMA::ImageCopy& copy_info,
     return DmaBufferImageCopy<true>(copy_info, buffer_operand, image_operand);
 }
 
+bool AccelerateDMA::UsesMaxwellGobLayout(GPUVAddr address, size_t size) {
+    RENDER_LEND_RESULT(UsesMaxwellGobLayout(address, size))
+    std::scoped_lock lock{texture_cache.mutex};
+    return texture_cache.UsesMaxwellGobLayoutAt(address, size);
+}
+
+void AccelerateDMA::MarkNativeLayout(GPUVAddr address, size_t size) {
+    RENDER_LEND(MarkNativeLayout(address, size))
+    std::scoped_lock lock{texture_cache.mutex};
+    texture_cache.MarkNativeOrderAt(address, size);
+}
+
 template <typename F>
 void RasterizerVulkan::RecordDynamic(F&& command, std::source_location location) {
     if (dynamic_commands != nullptr) {
@@ -7220,17 +7243,29 @@ void RasterizerVulkan::HandleTransformFeedback() {
 }
 
 void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!state_tracker.TouchViewports()) {
+    const bool uses_rt_fallback = !regs.viewport_scale_offset_enabled &&
+                                  (regs.surface_clip.width == 0 || regs.surface_clip.height == 0);
+    const std::array<u32, 2> rt_extent{regs.rt[0].width, regs.rt[0].height};
+    const bool fallback_changed = uses_rt_fallback && rt_extent != unclipped_rt_extent;
+    if (!state_tracker.TouchViewports() && !fallback_changed) {
         return;
     }
+    unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};
 
     DrawEngine().dirty.flags[Dirty::Scissors] = true;
 
+    const bool is_rescaling{texture_cache.IsRescaling()};
+    const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
     if (!regs.viewport_scale_offset_enabled) {
-        float x = static_cast<float>(regs.surface_clip.x);
-        float y = static_cast<float>(regs.surface_clip.y);
-        float width = (std::max)(1.0f, static_cast<float>(regs.surface_clip.width));
-        float height = (std::max)(1.0f, static_cast<float>(regs.surface_clip.height));
+        const bool clip_set = regs.surface_clip.width != 0 && regs.surface_clip.height != 0;
+        const float clip_width = static_cast<float>(clip_set ? u32{regs.surface_clip.width}
+                                                             : u32{regs.rt[0].width});
+        const float clip_height = static_cast<float>(clip_set ? u32{regs.surface_clip.height}
+                                                              : u32{regs.rt[0].height});
+        float x = static_cast<float>(regs.surface_clip.x) * scale;
+        float y = static_cast<float>(regs.surface_clip.y) * scale;
+        float width = (std::max)(1.0f, clip_width * scale);
+        float height = (std::max)(1.0f, clip_height * scale);
         if (regs.window_origin.mode != Maxwell::WindowOrigin::Mode::UpperLeft) {
             y += height;
             height = -height;
@@ -7252,8 +7287,6 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
         });
         return;
     }
-    const bool is_rescaling{texture_cache.IsRescaling()};
-    const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
     std::array viewport_list{
         GetViewportState(device, regs, 0, scale),  GetViewportState(device, regs, 1, scale),
         GetViewportState(device, regs, 2, scale),  GetViewportState(device, regs, 3, scale),
@@ -7281,13 +7314,25 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
     if (!state_tracker.TouchScissors()) {
         return;
     }
+    u32 up_scale = 1;
+    u32 down_shift = 0;
+    if (texture_cache.IsRescaling()) {
+        up_scale = Settings::values.resolution_info.up_scale;
+        down_shift = Settings::values.resolution_info.down_shift;
+    }
     if (!regs.viewport_scale_offset_enabled) {
-        u32 x = regs.surface_clip.x;
-        u32 y = regs.surface_clip.y;
-        u32 width = (std::max)(1u, static_cast<u32>(regs.surface_clip.width));
-        u32 height = (std::max)(1u, static_cast<u32>(regs.surface_clip.height));
+        const bool clip_set = regs.surface_clip.width != 0 && regs.surface_clip.height != 0;
+        const u32 clip_w = clip_set ? static_cast<u32>(regs.surface_clip.width)
+                                    : static_cast<u32>(regs.rt[0].width);
+        const u32 clip_h = clip_set ? static_cast<u32>(regs.surface_clip.height)
+                                    : static_cast<u32>(regs.rt[0].height);
+        const u32 x = (regs.surface_clip.x * up_scale) >> down_shift;
+        u32 y = (regs.surface_clip.y * up_scale) >> down_shift;
+        const u32 width = (std::max)(1u, (clip_w * up_scale) >> down_shift);
+        const u32 height = (std::max)(1u, (clip_h * up_scale) >> down_shift);
         if (regs.window_origin.mode != Maxwell::WindowOrigin::Mode::UpperLeft) {
-            y = regs.surface_clip.height - (y + height);
+            const u32 scaled_clip_h = (clip_h * up_scale) >> down_shift;
+            y = scaled_clip_h > y + height ? scaled_clip_h - (y + height) : 0u;
         }
         VkRect2D scissor{};
         scissor.offset.x = static_cast<int32_t>(x);
@@ -7302,12 +7347,6 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
             cmdbuf.SetScissor(0, scissors);
         });
         return;
-    }
-    u32 up_scale = 1;
-    u32 down_shift = 0;
-    if (texture_cache.IsRescaling()) {
-        up_scale = Settings::values.resolution_info.up_scale;
-        down_shift = Settings::values.resolution_info.down_shift;
     }
     const std::array scissor_list{
         GetScissorState(regs, 0, up_scale, down_shift),
@@ -7336,7 +7375,7 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
 
 void RasterizerVulkan::UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs) {
     // The slope term is per pixel, so a rescaled viewport needs it scaled back to guest pixels.
-    const float slope_scale = texture_cache.IsRescaling() && regs.viewport_scale_offset_enabled
+    const float slope_scale = texture_cache.IsRescaling()
                                   ? Settings::values.resolution_info.up_factor
                                   : 1.0f;
     if (!state_tracker.TouchDepthBias() && slope_scale == depth_bias_slope_scale) {
