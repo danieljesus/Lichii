@@ -104,24 +104,31 @@ TEST_CASE("A compressed section does not count an uncompressed read past its dat
 
 TEST_CASE("A compressed section does not count a pooled read past its data",
           "[core][file_sys][compressed_storage_read_count]") {
-    // The second entry's physical step differs from its virtual one, so it is read through the
-    // pooled buffer; its range runs past the 0x2800 bytes of data.
-    const auto data = Pattern(0x2800);
+    // An LZ4 block, then an uncompressed entry whose data follows the block's at 0x100 and whose
+    // range runs past the 0x800 bytes of data. A read that starts in the block holds both entries
+    // in one pooled read; one that starts in the uncompressed entry reads it directly.
+    std::vector<u8> data = Pattern(0x800);
+    data[0] = 0x31;
     const auto section = MakeSection(
-        {{0, 0, CompressionType::None, 0x1000}, {0x1000, 0x2000, CompressionType::None, 0x800}},
-        data, 0x10000);
-    std::vector<u8> out(0x10000, 0xEE);
-    SECTION("the first entry still reads") {
-        REQUIRE(section->Read(out.data(), 0x1000, 0) == 0x1000);
-        CHECK(std::memcmp(out.data(), data.data(), 0x1000) == 0);
+        {{0, 0, CompressionType::Lz4, 0x100}, {BlockSize, 0x100, CompressionType::None, 0x10000}},
+        data, BlockSize + 0x10000);
+    std::vector<u8> out(BlockSize * 2, 0xEE);
+    SECTION("the LZ4 block still reads") {
+        REQUIRE(section->Read(out.data(), BlockSize, 0) == BlockSize);
+        CHECK(out[0] == 0x31);
+        CHECK(out[BlockSize - 1] == 0x31);
     }
-    SECTION("the second entry's part inside the data still reads") {
-        REQUIRE(section->Read(out.data(), 0x800, 0x1000) == 0x800);
-        CHECK(std::memcmp(out.data(), data.data() + 0x2000, 0x800) == 0);
+    SECTION("the uncompressed entry's part inside the data still reads") {
+        REQUIRE(section->Read(out.data(), 0x400, BlockSize) == 0x400);
+        CHECK(std::memcmp(out.data(), data.data() + 0x100, 0x400) == 0);
     }
-    SECTION("a read past the data is refused") {
+    SECTION("a pooled read of both entries inside the data still reads") {
+        REQUIRE(section->Read(out.data(), BlockSize + 0x400, 0) == BlockSize + 0x400);
+        CHECK(out[BlockSize - 1] == 0x31);
+        CHECK(std::memcmp(out.data() + BlockSize, data.data() + 0x100, 0x400) == 0);
+    }
+    SECTION("a pooled read of both entries past the data is refused") {
         CHECK(section->Read(out.data(), out.size(), 0) == 0);
-        CHECK(section->Read(out.data(), 0x1000, 0x1000) == 0);
     }
 }
 
