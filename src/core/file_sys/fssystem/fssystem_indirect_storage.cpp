@@ -147,7 +147,7 @@ size_t IndirectStorage::Read(u8* buffer, size_t size, size_t offset) const {
     //   (ReadDeliveredBytes) stops there instead of reading the claim in full.
     // - A base entry past the end of a missing base (a patch opened without its base) is skipped,
     //   as before: left unwritten, reported once (ReportMissingOriginal), and counted as read,
-    //   while the skipped base spans cover up to MissingOriginalReadAllowance bytes of one read;
+    //   while the skipped base entries cover up to MissingOriginalReadAllowance bytes of one read;
     //   the read stops where that ends.
     std::optional<size_t> delivered;
     s64 reached = static_cast<s64>(offset);

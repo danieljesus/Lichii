@@ -918,7 +918,11 @@ jobs:
             tools/ci/prune-caches.sh '^cpm-(${{ runner.os }}|${{ matrix.platform }})-v[0-9]+-' '${{ steps.cpm-cache.outputs.cache-primary-key }}'
           fi
           tools/ci/prune-caches.sh '^apt-${{ matrix.platform }}-v[0-9]+-' '${{ steps.apt-cache.outputs.cache-primary-key }}'
-          tools/ci/prune-caches.sh '^cmake-probes-v[0-9]+-${{ matrix.platform }}-img-' '${{ steps.probe-cache.outputs.cache-primary-key }}'
+          # Scope probe pruning to the current runner image version so two simultaneously rolling
+          # runner images (e.g. windows-2022 weekly rollouts) don't delete each other's ~15 KB probe
+          # caches and ping-pong into cold configures; retired image entries auto-expire in 7 days.
+          img_re=$(printf '%s' '${{ steps.runner-env.outputs.image_version }}' | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+          tools/ci/prune-caches.sh "^cmake-probes-v[0-9]+-${{ matrix.platform }}-img-${img_re}-" '${{ steps.probe-cache.outputs.cache-primary-key }}'
           if [[ '${{ matrix.platform }}' == windows* && '${{ matrix.pgo }}' != 'true' ]]; then
             tools/ci/prune-caches.sh '^llvm-win64-v[0-9]+-' '${{ steps.llvm-cache.outputs.cache-primary-key }}'
           fi

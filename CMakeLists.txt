@@ -21,6 +21,15 @@ include(DefaultConfig)
 include(UseLTO)
 include(FasterLinker)
 include(UseCcache)
+# ccache marks any clang-cl invocation containing /clang:<arg> uncacheable,
+# forcing bundled SDL3 (266 files) and zstd (37 files) to recompile on every
+# build solely for warning/doc flags. Pre-disable those warning-only probes
+# when ccache + clang-cl are active so 100% of calls stay cacheable.
+if (USE_CCACHE AND MSVC AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    set(HAVE_CLANG_COMMENT_BLOCK_COMMANDS FALSE CACHE INTERNAL "Avoid SDL3 /clang: flag unsupported by ccache" FORCE)
+    set(C_FLAG_CLANG_WALL FALSE CACHE INTERNAL "Avoid zstd /clang:-Wall unsupported by ccache" FORCE)
+    set(CXX_FLAG_CLANG_WALL FALSE CACHE INTERNAL "Avoid zstd /clang:-Wall unsupported by ccache" FORCE)
+endif()
 include(CMakeDependentOption)
 include(CTest)
 include(CPMUtil)
