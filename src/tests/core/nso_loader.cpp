@@ -141,18 +141,20 @@ TEST_CASE("NSO rejects segments that end past a 32-bit image", "[core][loader]")
     // The review of #1920: text at 0xfffffff0 with 0x20 bytes ends at 0x100000010, which the
     // image's u32 size arithmetic wrapped to 0x10 after allocating over 4 GiB.
     SECTION(".text") {
-        CHECK_FALSE(Load(MakeStoredNso({{{0xfffffff0, 0x20, 0x20}, {0x1000, 0x10, 0x10},
-                                         {0x2000, 0x10, 0x10}}}))
-                        .has_value());
+        CHECK_FALSE(
+            Load(MakeStoredNso(
+                     {{{0xfffffff0, 0x20, 0x20}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}}))
+                .has_value());
     }
     SECTION(".data, the segments laid out as the console loads them") {
         // Only the 32-bit image check refuses this one: .text is at 0, the segments are in order
-        // on pages, and under the 8 GiB layout the application pool holds the image.
+        // on pages, and under the 6 GiB layout the application pool holds the image.
         constexpr u64 Extent = 0xFFFFF000ULL + 0x2000;
-        CHECK_FALSE(Load(MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10},
-                                         {0xFFFFF000, 0x2000, 0x2000}}}),
-                         Settings::MemoryLayout::Memory_8Gb, Extent)
-                        .has_value());
+        CHECK_FALSE(
+            Load(MakeStoredNso(
+                     {{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0xFFFFF000, 0x2000, 0x2000}}}),
+                 Settings::MemoryLayout::Memory_6Gb, Extent)
+                .has_value());
     }
 }
 
@@ -281,37 +283,37 @@ TEST_CASE("NSO refuses a segment larger than the console loads", "[core][loader]
 TEST_CASE("NSO refuses a segment that does not start on a page", "[core][loader]") {
     // The console's loader refuses it (Atmosphere's ldr, CheckAutoLoad).
     SECTION(".rodata") {
-        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x1800, 0x10, 0x10},
-                                        {0x2000, 0x10, 0x10}}}));
+        CHECK(RefusedBeforeAllocating(
+            {{{0, 0x10, 0x10}, {0x1800, 0x10, 0x10}, {0x2000, 0x10, 0x10}}}));
     }
     SECTION(".data") {
-        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10},
-                                        {0x2010, 0x10, 0x10}}}));
+        CHECK(RefusedBeforeAllocating(
+            {{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0x2010, 0x10, 0x10}}}));
     }
 }
 
 TEST_CASE("NSO refuses a text segment that does not start at 0", "[core][loader]") {
-    CHECK(RefusedBeforeAllocating({{{0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10},
-                                    {0x3000, 0x10, 0x10}}}));
+    CHECK(RefusedBeforeAllocating(
+        {{{0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}, {0x3000, 0x10, 0x10}}}));
 }
 
 TEST_CASE("NSO refuses a text segment that runs into .rodata", "[core][loader]") {
-    CHECK(RefusedBeforeAllocating({{{0, 0x1010, 0x1010}, {0x1000, 0x10, 0x10},
-                                    {0x2000, 0x10, 0x10}}}));
+    CHECK(RefusedBeforeAllocating(
+        {{{0, 0x1010, 0x1010}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}}));
 }
 
 TEST_CASE("NSO refuses a .rodata segment that runs into .data", "[core][loader]") {
     SECTION("overlapping") {
-        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x1000, 0x1010, 0x1010},
-                                        {0x2000, 0x10, 0x10}}}));
+        CHECK(RefusedBeforeAllocating(
+            {{{0, 0x10, 0x10}, {0x1000, 0x1010, 0x1010}, {0x2000, 0x10, 0x10}}}));
     }
     SECTION("after it") {
         // The layout of "NSO image covers a segment that ends after the last one": the image
         // used to be sized by .data, the last in the header, so a segment placed after it was
         // copied past the end of the image. The image is now sized by the furthest segment, and
         // the console refuses the layout, as this does now.
-        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x3000, 0x10, 0x10},
-                                        {0x2000, 0x10, 0x10}}}));
+        CHECK(RefusedBeforeAllocating(
+            {{{0, 0x10, 0x10}, {0x3000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}}));
     }
 }
 
@@ -326,7 +328,7 @@ TEST_CASE("NSO loads segments with gaps between them", "[core][loader]") {
 }
 
 TEST_CASE("NSO loads segments that end where the next one starts", "[core][loader]") {
-    CHECK(Load(MakeStoredNso({{{0, 0x1000, 0x1000}, {0x1000, 0x1000, 0x1000},
-                              {0x2000, 0x10, 0x10}}}))
-              .has_value());
+    CHECK(
+        Load(MakeStoredNso({{{0, 0x1000, 0x1000}, {0x1000, 0x1000, 0x1000}, {0x2000, 0x10, 0x10}}}))
+            .has_value());
 }
