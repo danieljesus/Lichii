@@ -276,35 +276,57 @@ TEST_CASE("On a device that substitutes no size, view lists and view formats are
     // Every guest format's list and views, as TextureCacheRuntime and ImageView make them, on a
     // real driver (lavapipe in CI): neither rule drops or changes anything there.
     VideoCore::Tests::VulkanTestDevice vk;
-    for (const auto recompression :
-         {Settings::AstcRecompression::Uncompressed, Settings::AstcRecompression::Bc3}) {
-        Settings::SetAstcRecompressionOverride(recompression);
-        for (u32 a = 0; a < VideoCore::Surface::MaxPixelFormat; ++a) {
-            const auto image_format = static_cast<PixelFormat>(a);
-            const VkFormat created =
-                Vulkan::MaxwellToVK::SurfaceFormat(*vk.device, Vulkan::FormatType::Optimal,
-                                                   false, image_format)
-                    .format;
-            const StorageViewImage image{.created_format = created,
-                                         .texel_bytes = HostTexelBytes(created)};
-            for (u32 b = 0; b < VideoCore::Surface::MaxPixelFormat; ++b) {
-                const auto view_format = static_cast<PixelFormat>(b);
-                if (!VideoCore::Surface::IsViewCompatible(image_format, view_format, false,
-                                                          true)) {
-                    continue;
-                }
-                const VkFormat view =
+    // Calls `pair` with the host formats of every image and view of compatible guest formats.
+    const auto for_each_pair = [&vk](auto&& pair) {
+        for (const auto recompression :
+             {Settings::AstcRecompression::Uncompressed, Settings::AstcRecompression::Bc3}) {
+            Settings::SetAstcRecompressionOverride(recompression);
+            for (u32 a = 0; a < VideoCore::Surface::MaxPixelFormat; ++a) {
+                const auto image_format = static_cast<PixelFormat>(a);
+                const VkFormat created =
                     Vulkan::MaxwellToVK::SurfaceFormat(*vk.device, Vulkan::FormatType::Optimal,
-                                                       true, view_format)
+                                                       false, image_format)
                         .format;
-                INFO("image " << a << " (VkFormat " << static_cast<u32>(created) << "), view "
-                              << b << " (VkFormat " << static_cast<u32>(view) << ")");
-                CHECK(ListableViewFormat(created, view));
-                CHECK(ImageViewFormat(image, view) == view);
+                for (u32 b = 0; b < VideoCore::Surface::MaxPixelFormat; ++b) {
+                    const auto view_format = static_cast<PixelFormat>(b);
+                    if (!VideoCore::Surface::IsViewCompatible(image_format, view_format, false,
+                                                              true)) {
+                        continue;
+                    }
+                    const VkFormat view =
+                        Vulkan::MaxwellToVK::SurfaceFormat(*vk.device, Vulkan::FormatType::Optimal,
+                                                           true, view_format)
+                            .format;
+                    pair(a, created, b, view);
+                }
             }
         }
+        Settings::SetAstcRecompressionOverride(std::nullopt);
+    };
+    // The precondition: a device that lacks a feature SurfaceFormat asks of a format creates it
+    // in a substitute of another texel size (B10G11R11 as RGBA16F, say), and then the rules do
+    // change the pairs it touches, as the tests above check.
+    u32 substituted_pairs = 0;
+    for_each_pair([&](u32, VkFormat created, u32, VkFormat view) {
+        const u32 image_bytes = HostTexelBytes(created);
+        const u32 view_bytes = HostTexelBytes(view);
+        if (image_bytes != 0 && view_bytes != 0 && image_bytes != view_bytes) {
+            ++substituted_pairs;
+        }
+    });
+    if (substituted_pairs != 0) {
+        SKIP("This device creates " << substituted_pairs
+                                    << " compatible image and view formats at different texel "
+                                       "sizes");
     }
-    Settings::SetAstcRecompressionOverride(std::nullopt);
+    for_each_pair([](u32 a, VkFormat created, u32 b, VkFormat view) {
+        const StorageViewImage image{.created_format = created,
+                                     .texel_bytes = HostTexelBytes(created)};
+        INFO("image " << a << " (VkFormat " << static_cast<u32>(created) << "), view " << b
+                      << " (VkFormat " << static_cast<u32>(view) << ")");
+        CHECK(ListableViewFormat(created, view));
+        CHECK(ImageViewFormat(image, view) == view);
+    });
 }
 
 TEST_CASE("Every host format SurfaceFormat creates an image in has a texel size",
