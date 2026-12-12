@@ -11,9 +11,11 @@
 
 #include "common/common_funcs.h"
 #include "common/scope_exit.h"
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/file_sys/vfs/vfs_vector.h"
+#include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
@@ -78,9 +80,13 @@ FileSys::VirtualFile MakeStoredNso(const std::array<Segment, 3>& segments) {
     return std::make_shared<FileSys::VectorVfsFile>(std::move(bytes), "main");
 }
 
-// Loads `nso` without mapping it into the process.
-std::optional<VAddr> Load(const FileSys::VirtualFile& nso) {
+// Loads `nso` without mapping it into the process, in a kernel with the memory layout given,
+// whose application pool must hold at least `application_pool_at_least` bytes.
+std::optional<VAddr> Load(const FileSys::VirtualFile& nso,
+                          Settings::MemoryLayout layout = Settings::MemoryLayout::Memory_4Gb,
+                          u64 application_pool_at_least = 0) {
     ScopedSystemTestContext environment;
+    Settings::values.memory_layout_mode.SetValue(layout);
     Core::System system;
     system.Initialize();
     auto& kernel = system.Kernel();
@@ -88,6 +94,8 @@ std::optional<VAddr> Load(const FileSys::VirtualFile& nso) {
     REQUIRE(Kernel::KThread::InitializeDummyThread(system, &bootstrap, nullptr).IsSuccess());
     kernel.SetCurrentEmuThread(&bootstrap);
     kernel.Initialize();
+    REQUIRE(kernel.MemoryManager().GetSize(Kernel::KMemoryManager::Pool::Application) >=
+            application_pool_at_least);
     SCOPE_EXIT {
         system.CoreTiming().ClearPendingEvents();
         kernel.Shutdown();
@@ -122,7 +130,6 @@ TEST_CASE("NSO rejects an LZ4 segment that does not decompress to its size", "[c
     }
 }
 
-
 TEST_CASE("NSO rejects a stored segment larger than its data", "[core][loader]") {
     // 0x40 bytes were copied from the 0x10 read for the text segment.
     CHECK_FALSE(Load(MakeStoredNso({{{0, 0x40, 0x10}, {0x1000, 0x10, 0x10},
@@ -133,9 +140,20 @@ TEST_CASE("NSO rejects a stored segment larger than its data", "[core][loader]")
 TEST_CASE("NSO rejects segments that end past a 32-bit image", "[core][loader]") {
     // The review of #1920: text at 0xfffffff0 with 0x20 bytes ends at 0x100000010, which the
     // image's u32 size arithmetic wrapped to 0x10 after allocating over 4 GiB.
-    CHECK_FALSE(Load(MakeStoredNso({{{0xfffffff0, 0x20, 0x20}, {0x1000, 0x10, 0x10},
-                                     {0x2000, 0x10, 0x10}}}))
-                    .has_value());
+    SECTION(".text") {
+        CHECK_FALSE(Load(MakeStoredNso({{{0xfffffff0, 0x20, 0x20}, {0x1000, 0x10, 0x10},
+                                         {0x2000, 0x10, 0x10}}}))
+                        .has_value());
+    }
+    SECTION(".data, the segments laid out as the console loads them") {
+        // Only the 32-bit image check refuses this one: .text is at 0, the segments are in order
+        // on pages, and under the 8 GiB layout the application pool holds the image.
+        constexpr u64 Extent = 0xFFFFF000ULL + 0x2000;
+        CHECK_FALSE(Load(MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10},
+                                         {0xFFFFF000, 0x2000, 0x2000}}}),
+                         Settings::MemoryLayout::Memory_8Gb, Extent)
+                        .has_value());
+    }
 }
 
 namespace {
@@ -166,8 +184,8 @@ public:
     mutable std::size_t segment_reads = 0;
 };
 
-// Whether the NSO with these three stored segments is refused before a segment is read, which
-// is after the image is allocated.
+// Whether the NSO with these three stored segments is refused before a segment is read: segment
+// reads come only after the image is allocated.
 bool RefusedBeforeAllocating(const std::array<Segment, 3>& segments) {
     const auto file = std::make_shared<SegmentReadCountingFile>(StoredNsoBytes(segments));
     const bool refused = !Load(file).has_value();
