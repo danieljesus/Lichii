@@ -122,14 +122,6 @@ TEST_CASE("NSO rejects an LZ4 segment that does not decompress to its size", "[c
     }
 }
 
-TEST_CASE("NSO image covers a segment that ends after the last one", "[core][loader]") {
-    // The image used to be sized by the data segment, the last in the header, so the text segment
-    // placed after it was copied past the end of the image.
-    const auto end = Load(MakeStoredNso({{{0x3000, 0x10, 0x10}, {0x1000, 0x10, 0x10},
-                                          {0x2000, 0x10, 0x10}}}));
-    REQUIRE(end.has_value());
-    CHECK(*end - 0x8000000 >= 0x3010);
-}
 
 TEST_CASE("NSO rejects a stored segment larger than its data", "[core][loader]") {
     // 0x40 bytes were copied from the 0x10 read for the text segment.
@@ -156,6 +148,30 @@ std::vector<u8> StoredNsoBytes(const std::array<Segment, 3>& segments) {
 
 FileSys::VirtualFile AsFile(std::vector<u8> bytes) {
     return std::make_shared<FileSys::VectorVfsFile>(std::move(bytes), "main");
+}
+
+// An NSO file that counts the reads of its segments, past the header.
+class SegmentReadCountingFile final : public FileSys::VectorVfsFile {
+public:
+    explicit SegmentReadCountingFile(std::vector<u8> bytes)
+        : FileSys::VectorVfsFile(std::move(bytes), "main") {}
+
+    std::size_t Read(u8* buffer, std::size_t length, std::size_t offset) const override {
+        if (offset >= sizeof(Loader::NSOHeader)) {
+            ++segment_reads;
+        }
+        return FileSys::VectorVfsFile::Read(buffer, length, offset);
+    }
+
+    mutable std::size_t segment_reads = 0;
+};
+
+// Whether the NSO with these three stored segments is refused before a segment is read, which
+// is after the image is allocated.
+bool RefusedBeforeAllocating(const std::array<Segment, 3>& segments) {
+    const auto file = std::make_shared<SegmentReadCountingFile>(StoredNsoBytes(segments));
+    const bool refused = !Load(file).has_value();
+    return refused && file->segment_reads == 0;
 }
 
 } // Anonymous namespace
@@ -242,4 +258,57 @@ TEST_CASE("NSO refuses a segment larger than the console loads", "[core][loader]
     Put32(bytes, 0x0C, Get32(bytes, 0x0C) | (1u << 7)); // ZBIC, which has no ratio bound
     Put32(bytes, 0x18, 0x80000000);                       // .text's size
     CHECK_FALSE(Load(AsFile(std::move(bytes))).has_value());
+}
+
+TEST_CASE("NSO refuses a segment that does not start on a page", "[core][loader]") {
+    // The console's loader refuses it (Atmosphere's ldr, CheckAutoLoad).
+    SECTION(".rodata") {
+        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x1800, 0x10, 0x10},
+                                        {0x2000, 0x10, 0x10}}}));
+    }
+    SECTION(".data") {
+        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10},
+                                        {0x2010, 0x10, 0x10}}}));
+    }
+}
+
+TEST_CASE("NSO refuses a text segment that does not start at 0", "[core][loader]") {
+    CHECK(RefusedBeforeAllocating({{{0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10},
+                                    {0x3000, 0x10, 0x10}}}));
+}
+
+TEST_CASE("NSO refuses a text segment that runs into .rodata", "[core][loader]") {
+    CHECK(RefusedBeforeAllocating({{{0, 0x1010, 0x1010}, {0x1000, 0x10, 0x10},
+                                    {0x2000, 0x10, 0x10}}}));
+}
+
+TEST_CASE("NSO refuses a .rodata segment that runs into .data", "[core][loader]") {
+    SECTION("overlapping") {
+        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x1000, 0x1010, 0x1010},
+                                        {0x2000, 0x10, 0x10}}}));
+    }
+    SECTION("after it") {
+        // The layout of "NSO image covers a segment that ends after the last one": the image
+        // used to be sized by .data, the last in the header, so a segment placed after it was
+        // copied past the end of the image. The image is now sized by the furthest segment, and
+        // the console refuses the layout, as this does now.
+        CHECK(RefusedBeforeAllocating({{{0, 0x10, 0x10}, {0x3000, 0x10, 0x10},
+                                        {0x2000, 0x10, 0x10}}}));
+    }
+}
+
+TEST_CASE("NSO loads segments with gaps between them", "[core][loader]") {
+    // Segments in order, each on a page, need not touch: the gaps stay zero, as on the console.
+    const auto file = std::make_shared<SegmentReadCountingFile>(
+        StoredNsoBytes({{{0, 0x10, 0x10}, {0x3000, 0x1000, 0x1000}, {0x8000, 0x10, 0x10}}}));
+    const auto end = Load(file);
+    REQUIRE(end.has_value());
+    CHECK(*end - 0x8000000 >= 0x8010);
+    CHECK(file->segment_reads == 3);
+}
+
+TEST_CASE("NSO loads segments that end where the next one starts", "[core][loader]") {
+    CHECK(Load(MakeStoredNso({{{0, 0x1000, 0x1000}, {0x1000, 0x1000, 0x1000},
+                              {0x2000, 0x10, 0x10}}}))
+              .has_value());
 }

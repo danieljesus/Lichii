@@ -192,6 +192,26 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
                   nso_file.GetName(), image_extent);
         return std::nullopt;
     }
+    // The console's loader refuses an NSO whose segments are not laid out as a linker lays out a
+    // module (Atmosphere's ldr, CheckAutoLoad): each one starts on a page, .text at 0, and .text,
+    // .rodata and .data come in that order without overlapping. Gaps between them are allowed
+    // and stay zero. This does the same, a deliberate tightening: such a layout used to load, and
+    // a crafted one could place a segment far out and make the image as large as the checks above
+    // allow.
+    const auto& text_segment = nso_header.segments[0];
+    const auto& rodata_segment = nso_header.segments[1];
+    const auto& data_segment = nso_header.segments[2];
+    const bool page_aligned = std::all_of(
+        nso_header.segments.begin(), nso_header.segments.end(), [](const NSOSegmentHeader& s) {
+            return (s.location & Core::Memory::LICHII_PAGEMASK) == 0;
+        });
+    if (!page_aligned || text_segment.location != 0 ||
+        u64{text_segment.location} + text_segment.size > rodata_segment.location ||
+        u64{rodata_segment.location} + rodata_segment.size > data_segment.location) {
+        LOG_ERROR(Loader, "{}: segments are not laid out as the console loads them",
+                  nso_file.GetName());
+        return std::nullopt;
+    }
     Kernel::CodeSet codeset;
     // The image grows in place below, the argument block, .bss and a patch section appended, up
     // to the extent checked above: reserved now, as growing a vector past its capacity doubles
@@ -247,7 +267,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
             if (static_cast<u32>(r) != segment.size) {
                 LOG_WARNING(Loader, "{}: segment {} decompressed to {:#x} of {:#x} bytes",
                             nso_file.GetName(), i, r, segment.size);
-                // Where segments overlap, an earlier one's bytes may be there.
                 std::fill(target.begin() + r, target.end(), u8{0});
             }
         } else {
