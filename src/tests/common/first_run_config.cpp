@@ -279,6 +279,36 @@ TEST_CASE("Existing default markers and missing keys keep their historical value
     }
 }
 
+TEST_CASE("GPU thread pinning takes the new default unless it was turned on", "[config]") {
+    ConfigDirectory directory;
+    bool expected{};
+    SECTION("Stored at the old default") {
+        directory.Write("qt-config.ini",
+                        "[Renderer]\npin_gpu_threads=true\npin_gpu_threads\\default=true\n");
+        expected = false;
+    }
+    SECTION("Turned on") {
+        directory.Write("qt-config.ini",
+                        "[Renderer]\npin_gpu_threads=true\npin_gpu_threads\\default=false\n");
+        expected = true;
+    }
+    SECTION("Turned off") {
+        directory.Write("qt-config.ini",
+                        "[Renderer]\npin_gpu_threads=false\npin_gpu_threads\\default=false\n");
+        expected = false;
+    }
+    SECTION("Not stored") {
+        directory.Write("qt-config.ini", "[Renderer]\nasync_presentation=true\n");
+        expected = false;
+    }
+    CAPTURE(expected);
+    for (int i = 0; i < 2; ++i) {
+        FileConfig config{std::string{"qt-config"}};
+        CHECK(Settings::values.pin_gpu_threads.GetValue() == expected);
+        config.SaveValues();
+    }
+}
+
 TEST_CASE("Resetting a seeded setting does not reapply the first-run profile", "[config]") {
     ConfigDirectory directory;
     {

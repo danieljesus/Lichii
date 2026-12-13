@@ -61,8 +61,8 @@ void ForEachRecommendedSetting(Values& settings, Func&& func) {
     entry(settings.gpu_unswizzle_chunk_size, GpuUnswizzleChunk::Medium);
     entry(settings.gpu_unswizzle_enabled, false);
 #if defined(_WIN32) || defined(__linux__)
-    // Other hosts skip the pinning.
-    entry(settings.pin_gpu_threads, true);
+    // Other hosts skip the pinning. Off: see the setting.
+    entry(settings.pin_gpu_threads, false);
 #endif
 #ifndef __APPLE__
     // Extended dynamic state stays disabled on macOS: MoltenVK renders black screens with it.
