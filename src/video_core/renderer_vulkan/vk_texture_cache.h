@@ -122,6 +122,9 @@ public:
     void RetireDepthImage(Image& image);
     vk::Image AcquireDepthImage(const VideoCommon::ImageInfo& info);
 
+    /// Whether images of `info` may be scaled (TextureCache::ImageCanRescale): not those made
+    /// in a block-compressed host format.
+    [[nodiscard]] bool CanRescaleFormat(const VideoCommon::ImageInfo& info) const;
     bool TransientImageReuseEnabled() const;
     u64 TransientImagePoolBytes() const noexcept;
     bool PrepareTransientImageRetirement(bool hard_pressure, bool soft_pressure,

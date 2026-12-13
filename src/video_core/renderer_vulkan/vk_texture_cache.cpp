@@ -66,6 +66,8 @@
 #include "video_core/vulkan_common/unbacked_fallback.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+
+#include <vulkan/utility/vk_format_utils.h>
 #include "video_core/textures/decoders.h"
 
 namespace Vulkan {
@@ -418,6 +420,15 @@ constexpr std::array<VkFormat, 2> OpaqueAstcViewFormats{VK_FORMAT_BC1_RGBA_UNORM
                                                                   : VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
     }
     return HugeAstcHostFormat(device, info);
+}
+
+// Whether an image of `info` is made in a block-compressed host format: the format the image's
+// constructor makes it in (the ASTC override, or SurfaceFormat's). ASTC or BCn decoded to RGBA8
+// is not.
+[[nodiscard]] bool HasCompressedHostFormat(const Device& device, const ImageInfo& info) {
+    const VkFormat format = AstcHostFormat(device, info).value_or(
+        MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format).format);
+    return vkuFormatIsCompressed(format);
 }
 
 // Finished fallback decode images wait for the next texture of their shape, up to this much memory.
@@ -3434,6 +3445,13 @@ vk::Image TextureCacheRuntime::AcquireDepthImage(const ImageInfo& info) {
     return {};
 }
 
+bool TextureCacheRuntime::CanRescaleFormat(const ImageInfo& info) const {
+    // Kept at 1x: a block-compressed format has no blit destination, and the scale helper would
+    // draw into the image as a colour attachment, which Vulkan does not allow. Scaling one adds
+    // no detail either.
+    return !HasCompressedHostFormat(device, info);
+}
+
 bool TextureCacheRuntime::TransientImageReuseEnabled() const {
     if (ImagePoolEnabled()) {
         return false;
@@ -5152,6 +5170,11 @@ bool Image::ScaleUp(bool ignore) {
     if (VideoCommon::HostMipLevelCount(host_scaled_width, host_scaled_height, info.size.depth,
                                        HostMipCount(info)) < HostMipCount(info)) {
         // Keep both images on the same mip chain; downscaling can otherwise lose its tail.
+        return false;
+    }
+    if (HasCompressedHostFormat(runtime->device, info)) {
+        // The texture cache does not ask for this (CanRescaleFormat): kept at 1x before anything
+        // is made or recorded, should it.
         return false;
     }
 

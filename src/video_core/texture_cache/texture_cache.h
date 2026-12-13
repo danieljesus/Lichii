@@ -5362,6 +5362,13 @@ bool TextureCache<P>::ImageCanRescale(ImageBase& image) {
     if (!image.info.rescaleable || True(image.flags & ImageFlagBits::CompactLayers)) {
         return false;
     }
+    if constexpr (requires { runtime.CanRescaleFormat(image.info); }) {
+        // Before the shortcuts below: an image the backend keeps at 1x is never rescaleable, nor
+        // is any image aliasing it, so that no copy between them mixes scales.
+        if (!runtime.CanRescaleFormat(image.info)) {
+            return false;
+        }
+    }
     if constexpr (requires { runtime.GetMaxScaledExtent(); }) {
         // Past the device's limits the scaled image is invalid. Ocarina of Time's 12288x12288
         // sun shadow map is 18432 wide at 1.5x and 24576 at 2x, over AMD's 16384, and drawing
@@ -5876,6 +5883,10 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
                                region_check_gpu);
 
     bool can_rescale = info.rescaleable;
+    if constexpr (requires { runtime.CanRescaleFormat(info); }) {
+        // As ImageCanRescale asks of the images joined: the new one does not exist yet.
+        can_rescale &= runtime.CanRescaleFormat(info);
+    }
     bool any_rescaled = false;
     for (const auto& copy : join_copies_to_do) {
         if (!can_rescale) {

@@ -81,6 +81,11 @@ struct TestAsyncBuffer {
 struct TestImage;
 
 struct TestRuntime {
+    /// A format CanRescaleFormat refuses, as a backend keeps a block-compressed image at 1x.
+    std::optional<VideoCore::Surface::PixelFormat> unscalable_format;
+    bool CanRescaleFormat(const VideoCommon::ImageInfo& info) const {
+        return info.format != unscalable_format;
+    }
     TestAsyncBuffer DownloadStagingBuffer(size_t size, bool deferred = false) {
         REQUIRE(deferred);
         ++downloads;
@@ -369,6 +374,10 @@ VideoCommon::ImageInfo MakeInfo() {
 namespace VideoCommon {
 
 struct TextureCacheTestAccess {
+    template <class C>
+    static bool CanRescale(C& cache, ImageId id) {
+        return cache.ImageCanRescale(cache.slot_images[id]);
+    }
     template <class C>
     static constexpr auto FirstRecycledCase() {
         return C::RecycledCase::StaleSkip;
@@ -2056,4 +2065,42 @@ TEST_CASE("SoftwareBlitEngine reports native ranges only for complete nonempty b
         CHECK(written.first == 0x108000);
         CHECK(written.second == 2048);
     }
+}
+
+TEST_CASE("An image whose format the runtime keeps at 1x is not rescaleable, nor are its aliases",
+          "[video_core][texture_cache][rescale]") {
+    Fixture f;
+    f.runtime.unscalable_format = VideoCore::Surface::PixelFormat::BC1_RGBA_UNORM;
+    auto target_info = MakeInfo();
+    target_info.rescaleable = true;
+    auto compressed_info = target_info;
+    compressed_info.format = VideoCore::Surface::PixelFormat::BC1_RGBA_UNORM;
+    const auto target = Access::Insert(*f.cache, target_info, 0x100000, 0x10000);
+    const auto compressed = Access::Insert(*f.cache, compressed_info, 0x100000 + 0x4000, 0x14000);
+    REQUIRE(target != VideoCommon::ImageId{});
+    REQUIRE(compressed != VideoCommon::ImageId{});
+
+    CHECK(Access::CanRescale(*f.cache, target));
+    CHECK_FALSE(Access::CanRescale(*f.cache, compressed));
+    // Asked before the flags that say it already is: an image marked rescaled or rescalable is
+    // still refused.
+    auto& compressed_image = Access::Image(*f.cache, compressed);
+    compressed_image.flags |= VideoCommon::ImageFlagBits::IsRescalable;
+    CHECK_FALSE(Access::CanRescale(*f.cache, compressed));
+    compressed_image.flags |= VideoCommon::ImageFlagBits::Rescaled;
+    CHECK_FALSE(Access::CanRescale(*f.cache, compressed));
+    compressed_image.flags &= ~(VideoCommon::ImageFlagBits::IsRescalable |
+                                VideoCommon::ImageFlagBits::Rescaled);
+
+    // An image aliasing it is not rescaleable either, so their copies keep one scale.
+    auto& target_image = Access::Image(*f.cache, target);
+    target_image.aliased_images.push_back({{}, compressed});
+    compressed_image.aliased_images.push_back({{}, target});
+    target_image.flags &= ~VideoCommon::ImageFlagBits::IsRescalable;
+    CHECK_FALSE(Access::CanRescale(*f.cache, target));
+
+    // Without the runtime's refusal, both are.
+    f.runtime.unscalable_format.reset();
+    CHECK(Access::CanRescale(*f.cache, compressed));
+    CHECK(Access::CanRescale(*f.cache, target));
 }
