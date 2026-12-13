@@ -460,6 +460,16 @@ OGLTexture MakeImage(const VideoCommon::ImageInfo& info, GLenum gl_internal_form
 }
 } // Anonymous namespace
 
+bool TextureCacheRuntime::CanRescaleFormat(const VideoCommon::ImageInfo& info) const {
+    // As Image::ScaleUp decides from the image's pixel transfer format: a texture converted on
+    // upload always has one; any other has its format's, which compressed formats lack.
+    if (IsConverted(device, info.format, info.type)) {
+        return true;
+    }
+    const auto& tuple = MaxwellToGL::GetFormatTuple(info.format);
+    return tuple.format != GL_NONE || tuple.type != GL_NONE;
+}
+
 TextureCacheRuntime::TextureCacheRuntime(const Device& device_, ProgramManager& program_manager,
                                          StateTracker& state_tracker_,
                                          StagingBufferPool& staging_buffer_pool_)

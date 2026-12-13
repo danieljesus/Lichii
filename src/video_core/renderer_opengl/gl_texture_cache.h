@@ -101,6 +101,10 @@ public:
         return true;
     }
 
+    /// Whether images of `info` may be scaled (TextureCache::ImageCanRescale): not the ones
+    /// Image::ScaleUp keeps at 1x, compressed textures with no pixel transfer format.
+    [[nodiscard]] bool CanRescaleFormat(const VideoCommon::ImageInfo& info) const;
+
     void CopyImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
 
     void CopyImageMSAA(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
