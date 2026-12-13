@@ -9,6 +9,7 @@
 #include <climits>
 #include <numeric>
 #include <span>
+#include <vector>
 
 #include <boost/container/static_vector.hpp>
 
@@ -242,6 +243,11 @@ Id DefineOutput(EmitContext& ctx, Id type, std::optional<u32> invocations,
                 std::optional<Id> initializer = std::nullopt) {
     if (invocations && ctx.stage == Stage::TessellationControl) {
         type = ctx.TypeArray(type, ctx.Const(*invocations));
+        if (initializer) {
+            // One copy of the initializer for each output vertex
+            const std::vector<Id> copies(*invocations, *initializer);
+            initializer = ctx.ConstantComposite(type, copies);
+        }
     }
     return DefineVariable(ctx, type, builtin, spv::StorageClass::Output, initializer);
 }

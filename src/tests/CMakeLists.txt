@@ -662,9 +662,15 @@ add_executable(shader_translation_tests
     video_core/sparse_gather_operands.cpp
     video_core/stage_translation.cpp
     video_core/tcs_invocation_id.cpp
+    video_core/tcs_builtin_outputs.cpp
     ../video_core/shader_jobs.cpp
     video_core/storage_atomic_exchange64.cpp
     ../video_core/shader_stage_translation.cpp)
+# The GLSL check of the tessellation control built-in outputs needs the OpenGL backends.
+if (ENABLE_OPENGL)
+    set_source_files_properties(video_core/tcs_builtin_outputs.cpp
+        PROPERTIES COMPILE_DEFINITIONS LICHII_TEST_GL_BACKENDS)
+endif()
 target_link_libraries(shader_translation_tests PRIVATE common shader_recompiler
     Catch2::Catch2WithMain Threads::Threads)
 target_compile_definitions(shader_translation_tests PRIVATE

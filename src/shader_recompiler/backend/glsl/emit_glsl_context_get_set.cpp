@@ -289,6 +289,9 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, std::string_view val
     }
     const u32 element{static_cast<u32>(attr) % 4};
     const char swizzle{"xyzw"[element]};
+    // A tessellation control program writes the built-ins of its own output vertex.
+    const std::string_view per_vertex{
+        ctx.stage == Stage::TessellationControl ? "gl_out[gl_InvocationID]." : ""};
     switch (attr) {
     case IR::Attribute::Layer:
         if (ctx.stage != Stage::Geometry &&
@@ -318,13 +321,13 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, std::string_view val
         ctx.Add("gl_ViewportMask[0]=ftoi({});", value);
         break;
     case IR::Attribute::PointSize:
-        ctx.Add("gl_PointSize={};", value);
+        ctx.Add("{}gl_PointSize={};", per_vertex, value);
         break;
     case IR::Attribute::PositionX:
     case IR::Attribute::PositionY:
     case IR::Attribute::PositionZ:
     case IR::Attribute::PositionW:
-        ctx.Add("gl_Position.{}={};", swizzle, value);
+        ctx.Add("{}gl_Position.{}={};", per_vertex, swizzle, value);
         break;
     case IR::Attribute::ClipDistance0:
     case IR::Attribute::ClipDistance1:
@@ -335,7 +338,7 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, std::string_view val
     case IR::Attribute::ClipDistance6:
     case IR::Attribute::ClipDistance7: {
         const u32 index{static_cast<u32>(attr) - static_cast<u32>(IR::Attribute::ClipDistance0)};
-        ctx.Add("gl_ClipDistance[{}]={};", index, value);
+        ctx.Add("{}gl_ClipDistance[{}]={};", per_vertex, index, value);
         break;
     }
     default:
