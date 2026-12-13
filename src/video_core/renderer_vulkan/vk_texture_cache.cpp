@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 #include <boost/container/small_vector.hpp>
+#include <vulkan/utility/vk_format_utils.h>
 #include "common/alignment.h"
 #include "common/bit_util.h"
 #include "common/div_ceil.h"
@@ -67,7 +68,6 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
-#include <vulkan/utility/vk_format_utils.h>
 #include "video_core/textures/decoders.h"
 
 namespace Vulkan {
@@ -426,6 +426,12 @@ constexpr std::array<VkFormat, 2> OpaqueAstcViewFormats{VK_FORMAT_BC1_RGBA_UNORM
 // constructor makes it in (the ASTC override, or SurfaceFormat's). ASTC or BCn decoded to RGBA8
 // is not.
 [[nodiscard]] bool HasCompressedHostFormat(const Device& device, const ImageInfo& info) {
+    // Only a block-compressed guest format (ASTC, BCn, ETC2, EAC) can have one. Asked on every
+    // ImageCanRescale, render targets included: they return here, before SurfaceFormat's lookup.
+    if (VideoCore::Surface::DefaultBlockWidth(info.format) == 1 &&
+        VideoCore::Surface::DefaultBlockHeight(info.format) == 1) {
+        return false;
+    }
     const VkFormat format = AstcHostFormat(device, info).value_or(
         MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format).format);
     return vkuFormatIsCompressed(format);

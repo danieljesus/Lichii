@@ -5884,7 +5884,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
 
     bool can_rescale = info.rescaleable;
     if constexpr (requires { runtime.CanRescaleFormat(info); }) {
-        // As ImageCanRescale asks of the images joined: the new one does not exist yet.
+        // As ImageCanRescale asks of the images joined: the new one does not exist yet. Asked of
+        // `info`, before new_info grows its resources and gets astc_opaque below: an ASTC image
+        // whose host format is compressed for `info` stays compressed with either (BC1 or BC3),
+        // and one that only new_info's size or levels would make RGBA8 (a huge array, uneven
+        // mips) is refused, which is only conservative. Growing never undoes RGBA8.
         can_rescale &= runtime.CanRescaleFormat(info);
     }
     bool any_rescaled = false;
