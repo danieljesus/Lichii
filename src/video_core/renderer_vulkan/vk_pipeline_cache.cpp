@@ -2553,7 +2553,8 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
                                                             incomplete);
                     if (incomplete) {
                         std::scoped_lock lock{incomplete_prebuilds_mutex};
-                        incomplete_prebuilds.insert(record.key.Hash());
+                        RemoveIncompletePrebuild(cache_v2->Writer(), record.record_key,
+                                                 record.key.Hash(), incomplete_prebuilds);
                     }
                     return pipeline;
                 } catch (const std::ios_base::failure&) {

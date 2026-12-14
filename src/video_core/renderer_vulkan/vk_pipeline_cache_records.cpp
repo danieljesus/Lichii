@@ -8,6 +8,8 @@
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache_records.h"
+#include "video_core/shader_cache_v2/cache_format.h"
+#include "video_core/shader_cache_v2/cache_writer.h"
 
 namespace Vulkan {
 namespace {
@@ -229,6 +231,14 @@ void AddIncompleteGraphics(std::span<const std::pair<u64, VideoCommon::PipelineR
         }
         removed.push_back(record);
     }
+}
+
+void RemoveIncompletePrebuild(VideoCommon::ShaderCacheV2::CacheWriter& writer, u64 record_key,
+                              u64 pipeline_hash, std::unordered_set<u64>& incomplete_prebuilds) {
+    using VideoCommon::ShaderCacheV2::RecordKind;
+    writer.Append(RecordKind::Tombstone, record_key,
+                  VideoCommon::ShaderCacheV2::TombstonePayload(RecordKind::Graphics));
+    incomplete_prebuilds.insert(pipeline_hash);
 }
 
 } // namespace Vulkan
