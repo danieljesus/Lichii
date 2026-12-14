@@ -1,20 +1,15 @@
 {
-  "summary": "Lichii in Spanish, the new design from Lichii nx2, precompiled shaders from your play, and MoltenVK with cooperative matrices.",
+  "summary": "The render thread on by default, GPU thread pinning off by default, a fix for a GPU-thread crash, and Lichii nx2 up to nightly 650.",
   "changes": [
     {
-      "icon": "globe",
-      "title": "Lichii in Spanish",
-      "body": "Menus, settings, dialogs and the in-game menu are translated into Spanish. Choose the language in Settings › General › Launcher language, where each language is now listed by its own name. Games keep using the language set in System › Language."
+      "icon": "cpu",
+      "title": "The render thread is on",
+      "body": "Vulkan work is now recorded on a thread of its own by default. If you had Render thread turned off, this build turns it on once; if you turn it off again, it stays off."
     },
     {
-      "icon": "apps",
-      "title": "The new design",
-      "body": "This build follows Lichii nx2 up to early December, including its new launcher design: a new game library, settings pages with search and an Advanced view, and a new in-game menu."
-    },
-    {
-      "icon": "clock",
-      "title": "Precompiled shaders from your play",
-      "body": "In the game list, Precompile All Shaders builds a game's precompiled shaders from what you have played. Prepare precompiled shaders in Settings chooses when they are made ready: while you play, in the background, with the progress shown; before the game starts, on the loading screen, where Start anyway lets you keep playing while the rest finishes; or never. Work already done is kept between launches."
+      "icon": "cpu",
+      "title": "GPU thread pinning is off",
+      "body": "Pinning the GPU threads to their own cores is now off by default, because it left too few cores for the emulated CPU and caused long slowdowns in CPU-heavy scenes. You can turn it on again in Settings › Graphics › Extras, in the Hacks group."
     },
     {
       "icon": "clock",
@@ -22,19 +17,19 @@
       "body": "After updating, the first session prepares every precompiled shader again, and the graphics driver compiles them anew, so it hitches more and can run slower until that finishes. It happens once: the next start has nothing left to prepare."
     },
     {
-      "icon": "layers",
-      "title": "MoltenVK from Lichii nx2 on macOS",
-      "body": "The Mac build uses the MoltenVK that Lichii nx2 ships, which exposes cooperative matrices, instead of this branch's own. Compute pipelines that use them get the full subgroups they need."
+      "icon": "sparkles",
+      "title": "Fixes",
+      "body": "A crash of the GPU thread when a shader uses a constant buffer the game never binds, precompiled compute shaders matched by their real use of local memory, and this branch's fixes for shaders the emulator cannot translate, damaged game files, audio devices that go away and shutting games down."
     },
     {
-      "icon": "cpu",
+      "icon": "apps",
       "title": "From Lichii nx2",
-      "body": "Fixes for video decoding that stays within the surfaces the game describes, syncpoint waits that are released when abandoned, uploads that are no longer dropped for clears that don't write them, NCA tables larger than their file refused instead of read, the GPU thread getting its own core on four-core Linux machines with SMT, the right rounding in a CPU instruction fallback, and other fixes. Several of these came from this branch."
+      "body": "Faster Ocarina of Time and Mario Kart World, better Switch 2 Editions of Tears of the Kingdom, Breath of the Wild, Metroid Prime 4 and Xenoblade 3, settings export and import in one file, updates and DLC installed from XCI files, and Joy-Con 2 as mice."
     },
     {
       "icon": "download",
       "title": "Optimization profiles",
-      "body": "The Linux and Windows PGO builds use profiles trained again on this build's code, so they fit the new design."
+      "body": "The Linux and Windows PGO builds use profiles trained again on this build's code. As in Lichii nx2, they now apply to the emulator's own code only."
     },
     {
       "icon": "sparkles",
