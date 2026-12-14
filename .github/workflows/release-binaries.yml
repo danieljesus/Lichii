@@ -646,7 +646,8 @@ jobs:
       # File-local function names drop the checkout as on Linux: the strip option for the
       # profile's file prefix, and the macro prefix map for the source path that clang-cl hashes
       # into anonymous namespace names (?A0x<hash>@). clang-cl 22 still hashes the unmapped path,
-      # D:\a\Lichii\Lichii on every runner and pgo_train build; LLVM 23 hashes the mapped one.
+      # C:\lx-src (the WINDOWS_SOURCE junction) in every build, pgo_train ones included; LLVM 23
+      # hashes the mapped one.
       # clang-cl ignores a bare -fmacro-prefix-map ("unknown argument ignored"), so it is passed
       # as /clang:-fmacro-prefix-map. ccache treats any call with a /clang: option as uncacheable,
       # so the PGO build has to stay without ccache.
