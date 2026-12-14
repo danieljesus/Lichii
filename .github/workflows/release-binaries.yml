@@ -646,6 +646,8 @@ jobs:
       # profile's file prefix, and the macro prefix map for the source path that clang-cl hashes
       # into anonymous namespace names (?A0x<hash>@). clang-cl 22 still hashes the unmapped path,
       # D:\a\Lichii\Lichii on every runner and pgo_train build; LLVM 23 hashes the mapped one.
+      # clang-cl ignores a bare -fmacro-prefix-map ("unknown argument ignored"), so it is passed
+      # as /clang:-fmacro-prefix-map.
       # The warning flags are Linux's, so the summary counts the same things (docs/CI.md).
       - name: Configure Windows
         if: startsWith(matrix.platform, 'windows')
@@ -669,7 +671,7 @@ jobs:
           if [ '${{ matrix.pgo }}' = true ]; then
             root=$(cygpath -m "$PWD")
             strip_n=$(( $(printf '%s' "$root" | tr -cd / | wc -c) + 1 ))
-            src_flags+=" -fmacro-prefix-map=$root/= -mllvm -static-func-strip-dirname-prefix=$strip_n"
+            src_flags+=" /clang:-fmacro-prefix-map=$root/= -mllvm -static-func-strip-dirname-prefix=$strip_n"
             if [ '${{ inputs.pgo_train }}' = true ]; then
               src_flags+=" -fprofile-generate -fprofile-update=atomic"
             else
