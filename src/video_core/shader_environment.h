@@ -250,15 +250,31 @@ private:
 std::optional<u32> ReadNativeGuardConstant(Tegra::Engines::KeplerCompute& compute,
                                          Tegra::MemoryManager& memory, u32 bank, u32 offset);
 
-/// A cache record lacks a value its translation reads (FileEnvironment, without a guess): made
-/// before this build's translation read it, or with other code. Not a translation error: the
-/// record is incomplete (FileEnvironment::LacksRecordedValue) and the game's draw or dispatch
-/// translates the program from live state, so it is neither logged as an error nor dumped.
+/// A cache record lacks a value its translation reads (FileEnvironment, without a guess). Not a
+/// translation error, so pipeline creation dumps no program for it: the game's draw or dispatch
+/// translates the program from live state. Where the record was made decides what becomes of it
+/// (ConclusiveFor).
 class MissingRecordedValue final : public Shader::LogicError {
 public:
+    /// `recorded_read_properties` are the record's (FileEnvironment), `dropped` whether the load
+    /// dropped the value as stale.
     template <typename... Args>
-    explicit MissingRecordedValue(const char* message, Args&&... args)
-        : Shader::LogicError{message, std::forward<Args>(args)...} {}
+    explicit MissingRecordedValue(std::optional<u32> recorded_read_properties_, bool dropped_,
+                                  const char* message, Args&&... args)
+        : Shader::LogicError{message, std::forward<Args>(args)...},
+          recorded_read_properties{recorded_read_properties_}, dropped{dropped_} {}
+
+    /// Whether the record is incomplete for a host with these `read_properties`, as
+    /// FileEnvironment::LacksRecordedValue tells after this read: made where translation reads
+    /// the same values, by a build that didn't record where, or the value dropped. Otherwise the
+    /// record was made where translation reads other values, and stays for that host.
+    [[nodiscard]] bool ConclusiveFor(u32 read_properties) const noexcept {
+        return dropped || !recorded_read_properties || *recorded_read_properties == read_properties;
+    }
+
+private:
+    std::optional<u32> recorded_read_properties;
+    bool dropped;
 };
 
 /// A cache record lacks the native compute local memory layout its translation reads: made before

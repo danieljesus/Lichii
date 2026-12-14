@@ -5224,8 +5224,17 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     return pipeline;
 
 } catch (const VideoCommon::MissingRecordedValue& exception) {
-    // An incomplete cache record (see TranslateCachedGraphics), not a program to dump.
-    LOG_DEBUG(Render_Vulkan, "Pipeline record {:016x}: {}", key.Hash(), exception.what());
+    // A cache record's missing value, not a program to dump. An incomplete record is removed by
+    // the load (TranslateCachedGraphics); one made where translation reads other values stays
+    // for that host and fails again at each boot here, so it is reported.
+    if (exception.ConclusiveFor(host_info.EnvironmentReadProperties())) {
+        LOG_DEBUG(Render_Vulkan, "Pipeline record {:016x}: {}", key.Hash(), exception.what());
+    } else {
+        LOG_WARNING(Render_Vulkan,
+                    "Pipeline record {:016x}, made where translation reads other values, lacks "
+                    "one this host reads ({}); kept, and translated when the game draws it",
+                    key.Hash(), exception.what());
+    }
     return nullptr;
 } catch (const Shader::Exception& exception) {
     auto hash = key.Hash();
@@ -5789,8 +5798,17 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
     return {.failure = exception.what(),
             .refused_bound_buffer = VideoCommon::RetryableComputeHandleBank(env, exception.bank)};
 } catch (const VideoCommon::MissingRecordedValue& exception) {
-    LOG_DEBUG(Render_Vulkan, "Compute pipeline record shader={:#016x} pipeline={:#016x}: {}",
-              lookup.key.unique_hash, lookup.key.Hash(), exception.what());
+    // As for graphics records (CreateGraphicsPipeline)
+    if (exception.ConclusiveFor(host_info.EnvironmentReadProperties())) {
+        LOG_DEBUG(Render_Vulkan, "Compute pipeline record shader={:#016x} pipeline={:#016x}: {}",
+                  lookup.key.unique_hash, lookup.key.Hash(), exception.what());
+    } else {
+        LOG_WARNING(Render_Vulkan,
+                    "Compute pipeline record shader={:#016x} pipeline={:#016x}, made where "
+                    "translation reads other values, lacks one this host reads ({}); kept, and "
+                    "translated when the game dispatches it",
+                    lookup.key.unique_hash, lookup.key.Hash(), exception.what());
+    }
     return {.failure = exception.what()};
 } catch (const Shader::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",

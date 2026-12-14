@@ -678,6 +678,8 @@ TEST_CASE("A cached environment tells when the translator asked for a value it l
                 REQUIRE(env.ReadCbufValue(1, 16) == 0x1357);
                 REQUIRE(env.ReadTextureType(3) == Shader::TextureType::Color2D);
                 // Code outside the record is not a missing value: a live environment fails too.
+                REQUIRE_THROWS_AS(static_cast<void>(env.ReadInstruction(0x1000)),
+                                  Shader::LogicError);
                 bool missing_value = false;
                 try {
                     static_cast<void>(env.ReadInstruction(0x1000));
@@ -704,6 +706,8 @@ TEST_CASE("A missing value is conclusive where the record was made, or for an ol
     AppendOlderPipeline(path, 2);
     std::vector<bool> lacks_here;
     std::vector<bool> lacks_elsewhere;
+    std::vector<bool> conclusive_here;
+    std::vector<bool> conclusive_elsewhere;
     VideoCommon::LoadPipelines(
         {}, path, VideoCommon::VulkanPipelineCacheVersion,
         [](std::ifstream&, VideoCommon::FileEnvironment) { FAIL("Unexpected compute record"); },
@@ -713,13 +717,23 @@ TEST_CASE("A missing value is conclusive where the record was made, or for an ol
             auto& env = envs.front();
             REQUIRE(env.ReadCbufValue(1, 16) == 0x1357);
             // The read properties are not a value translation can read.
-            REQUIRE_THROWS_AS(static_cast<void>(env.ReadCbufValue(~0U, 0)), Shader::LogicError);
+            try {
+                static_cast<void>(env.ReadCbufValue(~0U, 0));
+                FAIL("A missing value was read");
+            } catch (const VideoCommon::MissingRecordedValue& missing) {
+                // Pipeline creation decides from the exception what the load decides from the
+                // environment: whether to report the record as kept for another host.
+                conclusive_here.push_back(missing.ConclusiveFor(ReadProperties));
+                conclusive_elsewhere.push_back(missing.ConclusiveFor(ReadProperties ^ 1));
+            }
             lacks_here.push_back(env.LacksRecordedValue(ReadProperties));
             lacks_elsewhere.push_back(env.LacksRecordedValue(ReadProperties ^ 1));
         });
     // Another host's translation can read other values: its record may hold all of them.
     REQUIRE(lacks_here == std::vector<bool>{true, true});
     REQUIRE(lacks_elsewhere == std::vector<bool>{false, true});
+    REQUIRE(conclusive_here == lacks_here);
+    REQUIRE(conclusive_elsewhere == lacks_elsewhere);
 }
 
 TEST_CASE("Removing pipelines keeps every other byte of the cache",

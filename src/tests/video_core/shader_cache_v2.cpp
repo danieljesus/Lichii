@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
 #include <span>
@@ -374,9 +375,22 @@ TEST_CASE("Carried native records rebuild ambiguous header-offset classification
                 REQUIRE(env.ReadTexturePixelFormat(3) == Shader::TexturePixelFormat::R16_FLOAT);
                 REQUIRE_FALSE(env.LacksRecordedValue(ReadProperties));
                 if (!current && native && program_id != 0x04008E001F098000ULL) {
-                    REQUIRE_THROWS_AS(env.ReadTextureType(5), Shader::LogicError);
+                    // Whether each missing read leaves the record incomplete on another host
+                    const auto conclusive_elsewhere = [](const auto& read) -> std::optional<bool> {
+                        try {
+                            static_cast<void>(read());
+                        } catch (const VideoCommon::MissingRecordedValue& missing) {
+                            return missing.ConclusiveFor(ReadProperties ^ 1);
+                        }
+                        return std::nullopt;
+                    };
+                    REQUIRE(conclusive_elsewhere([&] { return env.ReadTextureType(5); }) == false);
                     REQUIRE_FALSE(env.LacksRecordedValue(ReadProperties ^ 1));
-                    REQUIRE_THROWS_AS(env.ReadTextureType(0xbe000), Shader::LogicError);
+                    // A dropped value counts wherever the record was made.
+                    REQUIRE(conclusive_elsewhere([&] { return env.ReadTextureType(0xbe000); }) ==
+                            true);
+                    REQUIRE(conclusive_elsewhere(
+                                [&] { return env.ReadTexturePixelFormat(0xbe000); }) == true);
                     REQUIRE_THROWS_AS(env.ReadTexturePixelFormat(0xbe000), Shader::LogicError);
                     REQUIRE(env.LacksRecordedValue(ReadProperties));
                     REQUIRE(env.LacksRecordedValue(ReadProperties ^ 1));

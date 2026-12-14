@@ -1603,8 +1603,9 @@ bool FileEnvironment::IsCbufStorageBufferPointer(u32 index, u32 offset) {
             return index == 0 ? guess->storage_pointer_bank0 : guess->storage_pointer_other;
         }
         lacks_recorded_value = true;
-        throw MissingRecordedValue("Uncached storage pointer classification of cbuf {} offset {:#x}",
-                                 index, offset);
+        throw MissingRecordedValue(
+            recorded_read_properties, false,
+            "Uncached storage pointer classification of cbuf {} offset {:#x}", index, offset);
     }
     return it->second != 0;
 }
@@ -1618,6 +1619,7 @@ bool FileEnvironment::IsCbufIndirectStorageBufferPointer(u32 index, u32 offset, 
         }
         lacks_recorded_value = true;
         throw MissingRecordedValue(
+            recorded_read_properties, false,
             "Uncached storage pointer table classification of cbuf {} offset {:#x} entry {:#x}",
             index, offset, indirect);
     }
@@ -1641,7 +1643,8 @@ u32 FileEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
         }
         lacks_recorded_value = true;
         // Not "constant buffer": ShaderCache dumps the vertex stage's buffers for errors that say it.
-        throw MissingRecordedValue("Uncached read cbuf {} offset {:#x}", cbuf_index, cbuf_offset);
+        throw MissingRecordedValue(recorded_read_properties, false,
+                                   "Uncached read cbuf {} offset {:#x}", cbuf_index, cbuf_offset);
     }
     return it->second;
 }
@@ -1654,9 +1657,11 @@ Shader::TextureType FileEnvironment::ReadTextureType(u32 handle) {
             return guess->texture_type;
         }
         lacks_recorded_value = true;
-        lacks_dropped_value |= std::ranges::find(dropped_texture_handles, handle) !=
-                               dropped_texture_handles.end();
-        throw MissingRecordedValue("Uncached read texture type of handle {:#x}", handle);
+        const bool dropped = std::ranges::find(dropped_texture_handles, handle) !=
+                             dropped_texture_handles.end();
+        lacks_dropped_value |= dropped;
+        throw MissingRecordedValue(recorded_read_properties, dropped,
+                                   "Uncached read texture type of handle {:#x}", handle);
     }
     return it->second;
 }
@@ -1670,9 +1675,11 @@ Shader::TexturePixelFormat FileEnvironment::ReadTexturePixelFormat(u32 handle) {
             return guess->pixel_format;
         }
         lacks_recorded_value = true;
-        lacks_dropped_value |= std::ranges::find(dropped_texture_handles, handle) !=
-                               dropped_texture_handles.end();
-        throw MissingRecordedValue("Uncached read texture pixel format of handle {:#x}", handle);
+        const bool dropped = std::ranges::find(dropped_texture_handles, handle) !=
+                             dropped_texture_handles.end();
+        lacks_dropped_value |= dropped;
+        throw MissingRecordedValue(recorded_read_properties, dropped,
+                                   "Uncached read texture pixel format of handle {:#x}", handle);
     }
     return it->second;
 }
