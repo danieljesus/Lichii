@@ -903,6 +903,16 @@ jobs:
                   echo "::warning::$missing missing-profile warnings (more than $PGO_MISSING_MAX): the profile no longer matches this tree or its paths, retrain (docs/CI.md)"
                 fi
               ) || echo "::warning::PGO mismatch summary failed; the build itself succeeded"
+              # A source path with doubled backslashes (a response file written with escaped
+              # backslashes, as ccache's) is not the path the profile was trained from, so every
+              # function in that file misses its profile. That build is not shipped.
+              doubled='warning: [^ ]*\\\\[^ ]*: (no profile data available for function|function control flow change detected)'
+              doubled_count=$(grep -cE "$doubled" "$RUNNER_TEMP/pgo-build.log" || true)
+              if (( doubled_count > 0 )); then
+                first=$(grep -m 1 -oE "$doubled" "$RUNNER_TEMP/pgo-build.log" | sed 's/^warning: //; s/: [a-z].*//')
+                echo "::error::$doubled_count PGO warnings name a source path with doubled backslashes, such as $first: the compiler saw another path than the profile's"
+                exit 1
+              fi
             else
               build_status=${PIPESTATUS[0]}
               if (( build_status != 0 )); then exit "$build_status"; fi
