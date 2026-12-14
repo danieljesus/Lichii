@@ -1193,6 +1193,28 @@ jobs:
             echo "::error::these link /usr/lib/libhvf.dylib, which macOS 15.0 to 15.3 lack: $hvf"
             exit 1
           fi
+          # Homebrew builds each bottle for the macOS it is tagged with (a Tahoe bottle requires
+          # macOS 26), so a bundled library can need a newer macOS than the deployment target.
+          target=$(sed -n 's/^CMAKE_OSX_DEPLOYMENT_TARGET:STRING=//p' build/release/CMakeCache.txt)
+          test -n "$target"
+          too_new=$(while IFS= read -r binary; do
+            [ -n "$binary" ] || continue
+            otool -l "$binary" | awk -v target="$target" -v binary="$binary" '
+              function newer(v, t,  a, b) {
+                split(v, a, "."); split(t, b, ".")
+                return a[1] + 0 > b[1] + 0 || (a[1] + 0 == b[1] + 0 && a[2] + 0 > b[2] + 0)
+              }
+              /cmd LC_BUILD_VERSION/ { key = "minos" }
+              /cmd LC_VERSION_MIN_MACOSX/ { key = "version" }
+              key != "" && $1 == key {
+                if (newer($2, target)) print binary " (macOS " $2 ")"
+                key = ""
+              }'
+          done <<< "$binaries")
+          if [ -n "$too_new" ]; then
+            echo "::error::these need a newer macOS than the $target deployment target: $too_new"
+            exit 1
+          fi
           # macdeployqt invalidates the signatures. The programs get the entitlements when the
           # tree has them (the Hypervisor CPU backend needs com.apple.security.hypervisor).
           codesign --force --deep --sign - "$app"
