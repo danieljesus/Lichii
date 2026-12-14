@@ -45,6 +45,36 @@ void OrderComputeTranslations(std::vector<CachedComputeTranslation>& candidates)
     candidates = std::move(ordered);
 }
 
+/// Warns once for each translation tried before `chosen` that asked for a value its record lacks
+/// and that AddUnchosenComputeTranslations kept (neither in `incomplete` nor in `copies`, what it
+/// added this time): kept, it fails the same way at each boot.
+void WarnKeptIncompleteTranslations(const ComputePipelineCacheKey& key,
+                                    std::span<const CachedComputeTranslation> candidates,
+                                    size_t chosen, u32 read_properties,
+                                    std::span<const VideoCommon::PipelineRecord> incomplete,
+                                    std::span<const VideoCommon::PipelineRecord> copies) {
+    const auto removed = [&](const VideoCommon::PipelineRecord& record) {
+        const auto same = [&](const VideoCommon::PipelineRecord& other) {
+            return other.begin == record.begin;
+        };
+        return std::ranges::any_of(incomplete, same) || std::ranges::any_of(copies, same);
+    };
+    for (size_t index = 0; index < chosen && index < candidates.size(); ++index) {
+        const CachedComputeTranslation& candidate = candidates[index];
+        if (!candidate.env.AskedMissingValue() || removed(candidate.record)) {
+            continue;
+        }
+        const ComputePipelineLookupKey lookup = RecordLookupKey(key, candidate.env);
+        LOG_WARNING(Render_Vulkan,
+                    "Compute pipeline record shader={:#016x} pipeline={:#016x} lacks a value this "
+                    "host's translation reads and is kept: {}",
+                    lookup.key.unique_hash, lookup.key.Hash(),
+                    candidate.env.LacksRecordedValue(read_properties)
+                        ? "the order of its program's other translations is relative to it"
+                        : "it was made where translation reads other values");
+    }
+}
+
 } // Anonymous namespace
 
 std::unordered_map<u64, u8> LoadUsedPipelines(const std::filesystem::path& path, u8 max_age) {
@@ -111,8 +141,14 @@ CachedComputeLoad RestoreCachedComputeLayouts(
         }
         if (scope != CachedComputeScope::AnyLayoutOnly || result != CachedComputeResult::ExactLayout) {
             ++load.layouts;
+            const size_t incomplete_before = load.incomplete.size();
+            const size_t copies_before = load.copies.size();
             AddUnchosenComputeTranslations(translations, chosen, read_properties, load.incomplete,
                                            load.copies);
+            WarnKeptIncompleteTranslations(
+                key, translations, chosen, read_properties,
+                std::span{load.incomplete}.subspan(incomplete_before),
+                std::span{load.copies}.subspan(copies_before));
         }
         return result;
     };
@@ -177,15 +213,6 @@ void AddUnchosenComputeTranslations(std::span<const CachedComputeTranslation> ca
     for (size_t index = 0; index < candidates.size(); ++index) {
         if (removed[index]) {
             incomplete.push_back(candidates[index].record);
-        } else if (index < chosen && candidates[index].env.AskedMissingValue()) {
-            // Kept, it fails the same way at each boot
-            LOG_WARNING(Render_Vulkan,
-                        "Compute pipeline record {:016x} lacks a value this host's translation "
-                        "reads and is kept: {}",
-                        candidates[index].record.hash,
-                        candidates[index].env.LacksRecordedValue(read_properties)
-                            ? "the order of its program's other translations is relative to it"
-                            : "it was made where translation reads other values");
         }
     }
     // A copy has the same bytes as an earlier record kept, so they bind the same pointers and the
