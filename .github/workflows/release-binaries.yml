@@ -547,8 +547,9 @@ jobs:
         id: compiler-cache
         uses: actions/cache/restore@v5
         with:
+          # The Windows PGO build has no ccache, so its entries hold only the ThinLTO cache.
           path: |
-            .ccache
+            ${{ matrix.platform != 'windows-x86_64-pgo' && '.ccache' || '' }}
             .lto-cache
           # The profile's hash is part of the key, so objects built against an older profile are
           # never restored.
@@ -647,7 +648,8 @@ jobs:
       # into anonymous namespace names (?A0x<hash>@). clang-cl 22 still hashes the unmapped path,
       # D:\a\Lichii\Lichii on every runner and pgo_train build; LLVM 23 hashes the mapped one.
       # clang-cl ignores a bare -fmacro-prefix-map ("unknown argument ignored"), so it is passed
-      # as /clang:-fmacro-prefix-map.
+      # as /clang:-fmacro-prefix-map. ccache treats any call with a /clang: option as uncacheable,
+      # so the PGO build has to stay without ccache.
       # The warning flags are Linux's, so the summary counts the same things (docs/CI.md).
       - name: Configure Windows
         if: startsWith(matrix.platform, 'windows')
@@ -796,7 +798,10 @@ jobs:
           # resolve to the workspace's.
           PGO_SOURCE_ROOT: ${{ startsWith(matrix.platform, 'windows') && env.WINDOWS_SOURCE || '' }}
         run: |
-          ccache --zero-stats
+          # The Windows PGO build has no ccache (see Configure Windows), so it has no stats to show
+          # and no cache to evict.
+          use_ccache=${{ matrix.platform != 'windows-x86_64-pgo' }}
+          if [ "$use_ccache" = true ]; then ccache --zero-stats; fi
           start=$(date +%s)
           targets="lichii lichii-cmd"
           if [[ "${{ matrix.platform }}" == windows* ]]; then targets="$targets lichii-updater"; fi
@@ -923,8 +928,10 @@ jobs:
           else
             cmake --build build/release --target $targets --parallel
           fi
-          ccache --show-stats
-          ccache --evict-older-than "$(( $(date +%s) - start + 60 ))s"
+          if [ "$use_ccache" = true ]; then
+            ccache --show-stats
+            ccache --evict-older-than "$(( $(date +%s) - start + 60 ))s"
+          fi
           du -sh .ccache .lto-cache 2> /dev/null || true
 
       # An instrumented build's objects would replace the ones the next release build restores.
@@ -932,8 +939,9 @@ jobs:
         if: github.ref == 'refs/heads/nx2' && !inputs.pgo_train && !cancelled() && steps.compiler-cache.outcome == 'success'
         uses: actions/cache/save@v5
         with:
+          # The Windows PGO build has no ccache, so its entries hold only the ThinLTO cache.
           path: |
-            .ccache
+            ${{ matrix.platform != 'windows-x86_64-pgo' && '.ccache' || '' }}
             .lto-cache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
