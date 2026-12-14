@@ -14,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include "common/container/unordered_map.h"
 #include <vector>
 
@@ -248,6 +249,17 @@ private:
 
 std::optional<u32> ReadNativeGuardConstant(Tegra::Engines::KeplerCompute& compute,
                                          Tegra::MemoryManager& memory, u32 bank, u32 offset);
+
+/// A cache record lacks a value its translation reads (FileEnvironment, without a guess): made
+/// before this build's translation read it, or with other code. Not a translation error: the
+/// record is incomplete (FileEnvironment::LacksRecordedValue) and the game's draw or dispatch
+/// translates the program from live state, so it is neither logged as an error nor dumped.
+class MissingRecordedValue final : public Shader::LogicError {
+public:
+    template <typename... Args>
+    explicit MissingRecordedValue(const char* message, Args&&... args)
+        : Shader::LogicError{message, std::forward<Args>(args)...} {}
+};
 
 /// A cache record lacks the native compute local memory layout its translation reads: made before
 /// the layout was recorded, or a precache file entry, which records no reads. The game's dispatch

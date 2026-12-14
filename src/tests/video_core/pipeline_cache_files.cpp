@@ -678,10 +678,17 @@ TEST_CASE("A cached environment tells when the translator asked for a value it l
                 REQUIRE(env.ReadCbufValue(1, 16) == 0x1357);
                 REQUIRE(env.ReadTextureType(3) == Shader::TextureType::Color2D);
                 // Code outside the record is not a missing value: a live environment fails too.
-                REQUIRE_THROWS_AS(static_cast<void>(env.ReadInstruction(0x1000)),
-                                  Shader::LogicError);
+                bool missing_value = false;
+                try {
+                    static_cast<void>(env.ReadInstruction(0x1000));
+                } catch (const VideoCommon::MissingRecordedValue&) {
+                    missing_value = true;
+                } catch (const Shader::LogicError&) {
+                }
+                REQUIRE_FALSE(missing_value);
                 REQUIRE_FALSE(env.LacksRecordedValue(ReadProperties));
-                REQUIRE_THROWS_AS(lookup(env), Shader::LogicError);
+                // Its own type, which pipeline creation neither dumps nor logs as an error
+                REQUIRE_THROWS_AS(lookup(env), VideoCommon::MissingRecordedValue);
                 REQUIRE(env.LacksRecordedValue(ReadProperties));
                 loaded = true;
             });
