@@ -1214,25 +1214,48 @@ jobs:
             exit 1
           fi
           # Homebrew builds each bottle for the macOS it is tagged with (a Tahoe bottle requires
-          # macOS 26), so a bundled library can need a newer macOS than the deployment target.
+          # macOS 26), so a bundled library can need a newer macOS than the deployment target. A
+          # binary whose minimum can't be read fails too, so the check can't pass without reading.
           target=$(sed -n 's/^CMAKE_OSX_DEPLOYMENT_TARGET:STRING=//p' build/release/CMakeCache.txt)
-          test -n "$target"
-          too_new=$(while IFS= read -r binary; do
+          if [ -z "$target" ]; then
+            echo "::error::CMAKE_OSX_DEPLOYMENT_TARGET is not in build/release/CMakeCache.txt, so the bundle's minimum macOS cannot be checked"
+            exit 1
+          fi
+          for program in lichii eden-cli; do
+            if ! grep -qxF "$app/Contents/MacOS/$program" <<< "$binaries"; then
+              echo "::error::$app/Contents/MacOS/$program is not among the bundle's Mach-O files, so the minimum macOS check would not cover it"
+              exit 1
+            fi
+          done
+          too_new=
+          while IFS= read -r binary; do
             [ -n "$binary" ] || continue
-            otool -l "$binary" | awk -v target="$target" -v binary="$binary" '
-              function newer(v, t,  a, b) {
+            if ! commands=$(otool -arch arm64 -l "$binary"); then
+              echo "::error::otool could not read the load commands of $binary"
+              exit 1
+            fi
+            found=$(awk -v target="$target" -v binary="$binary" '
+              function newer(v, t,  a, b, i) {
                 split(v, a, "."); split(t, b, ".")
-                return a[1] + 0 > b[1] + 0 || (a[1] + 0 == b[1] + 0 && a[2] + 0 > b[2] + 0)
+                for (i = 1; i <= 3; i++) {
+                  if (a[i] + 0 != b[i] + 0) return a[i] + 0 > b[i] + 0
+                }
+                return 0
               }
               /cmd LC_BUILD_VERSION/ { key = "minos" }
               /cmd LC_VERSION_MIN_MACOSX/ { key = "version" }
               key != "" && $1 == key {
+                seen = 1
                 if (newer($2, target)) print binary " (macOS " $2 ")"
                 key = ""
-              }'
-          done <<< "$binaries")
+              }
+              END { if (!seen) print binary " (no minimum macOS in its load commands)" }' <<< "$commands")
+            if [ -n "$found" ]; then
+              too_new+="$found"$'\n'
+            fi
+          done <<< "$binaries"
           if [ -n "$too_new" ]; then
-            echo "::error::these need a newer macOS than the $target deployment target: $too_new"
+            echo "::error::these need a newer macOS than the $target deployment target, or don't say which: $(printf '%s' "$too_new" | paste -sd ' ' -)"
             exit 1
           fi
           # macdeployqt invalidates the signatures. The programs get the entitlements when the
