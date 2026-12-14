@@ -387,6 +387,11 @@ public:
         return lacks_local_memory_layout;
     }
 
+    /// Whether the translator asked for a value the record lacks, wherever the record was made
+    [[nodiscard]] bool AskedMissingValue() const noexcept {
+        return lacks_recorded_value || lacks_dropped_value || lacks_local_memory_layout;
+    }
+
     /// Whether the translator asked for a constant buffer value, texture or pointer classification
     /// the record lacks, while the record was made where translation reads the same values (with
     /// these `read_properties`, see Shader::HostTranslateInfo::EnvironmentReadProperties) or by a

@@ -689,9 +689,11 @@ TEST_CASE("A cached environment tells when the translator asked for a value it l
                 }
                 REQUIRE_FALSE(missing_value);
                 REQUIRE_FALSE(env.LacksRecordedValue(ReadProperties));
+                REQUIRE_FALSE(env.AskedMissingValue());
                 // Its own type, which pipeline creation neither dumps nor logs as an error
                 REQUIRE_THROWS_AS(lookup(env), VideoCommon::MissingRecordedValue);
                 REQUIRE(env.LacksRecordedValue(ReadProperties));
+                REQUIRE(env.AskedMissingValue());
                 loaded = true;
             });
         REQUIRE(loaded);
@@ -728,6 +730,8 @@ TEST_CASE("A missing value is conclusive where the record was made, or for an ol
             }
             lacks_here.push_back(env.LacksRecordedValue(ReadProperties));
             lacks_elsewhere.push_back(env.LacksRecordedValue(ReadProperties ^ 1));
+            // Wherever it was made: a compute record kept although it lacks one is reported.
+            REQUIRE(env.AskedMissingValue());
         });
     // Another host's translation can read other values: its record may hold all of them.
     REQUIRE(lacks_here == std::vector<bool>{true, true});

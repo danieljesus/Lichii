@@ -5,6 +5,7 @@
 #include <fstream>
 #include <numeric>
 
+#include "common/logging.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache_records.h"
@@ -176,6 +177,15 @@ void AddUnchosenComputeTranslations(std::span<const CachedComputeTranslation> ca
     for (size_t index = 0; index < candidates.size(); ++index) {
         if (removed[index]) {
             incomplete.push_back(candidates[index].record);
+        } else if (index < chosen && candidates[index].env.AskedMissingValue()) {
+            // Kept, it fails the same way at each boot
+            LOG_WARNING(Render_Vulkan,
+                        "Compute pipeline record {:016x} lacks a value this host's translation "
+                        "reads and is kept: {}",
+                        candidates[index].record.hash,
+                        candidates[index].env.LacksRecordedValue(read_properties)
+                            ? "the order of its program's other translations is relative to it"
+                            : "it was made where translation reads other values");
         }
     }
     // A copy has the same bytes as an earlier record kept, so they bind the same pointers and the

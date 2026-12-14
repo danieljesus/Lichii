@@ -2658,12 +2658,6 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
     std::vector<DuplicateGraphicsRecord> no_duplicates;
     AddIncompleteGraphics(state.incomplete_graphics, no_duplicates, disk_pipelines,
                           state.incomplete);
-    if (!state.incomplete.empty()) {
-        LOG_INFO(Render_Vulkan,
-                 "Shader cache v2: {} pipeline records lack a value this build's translation "
-                 "reads; they are removed, and each pipeline is translated when the game uses it",
-                 state.incomplete.size());
-    }
     // The records the load never chooses go by tombstones, and the log is compacted once a
     // quarter of it is records no load reads: once the prebuild read its records by offset.
     bool compact = false;
@@ -2674,6 +2668,12 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
                 cache_v2->Writer().Append(RecordKind::Tombstone, read.key,
                                           CacheV2::TombstonePayload(read.kind));
             }
+        }
+        if (!state.incomplete.empty()) {
+            LOG_INFO(Render_Vulkan,
+                     "Shader cache v2: {} incomplete pipeline records removed; their pipelines "
+                     "are translated when the game uses them",
+                     state.incomplete.size());
         }
         const CacheV2::LogStats& stats = log->parsed.stats;
         compact = stats.dead_bytes != 0 && stats.dead_bytes >= stats.file_size / 4;
@@ -5798,17 +5798,10 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
     return {.failure = exception.what(),
             .refused_bound_buffer = VideoCommon::RetryableComputeHandleBank(env, exception.bank)};
 } catch (const VideoCommon::MissingRecordedValue& exception) {
-    // As for graphics records (CreateGraphicsPipeline)
-    if (exception.ConclusiveFor(host_info.EnvironmentReadProperties())) {
-        LOG_DEBUG(Render_Vulkan, "Compute pipeline record shader={:#016x} pipeline={:#016x}: {}",
-                  lookup.key.unique_hash, lookup.key.Hash(), exception.what());
-    } else {
-        LOG_WARNING(Render_Vulkan,
-                    "Compute pipeline record shader={:#016x} pipeline={:#016x}, made where "
-                    "translation reads other values, lacks one this host reads ({}); kept, and "
-                    "translated when the game dispatches it",
-                    lookup.key.unique_hash, lookup.key.Hash(), exception.what());
-    }
+    // A load can try a record more than once (RestoreCachedComputeLayouts): one it keeps although
+    // it lacks a value is reported once, by AddUnchosenComputeTranslations.
+    LOG_DEBUG(Render_Vulkan, "Compute pipeline record shader={:#016x} pipeline={:#016x}: {}",
+              lookup.key.unique_hash, lookup.key.Hash(), exception.what());
     return {.failure = exception.what()};
 } catch (const Shader::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",
