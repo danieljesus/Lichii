@@ -1300,14 +1300,16 @@ bool EmulatedController::SetVibration(u32 slot, Core::HID::VibrationGcErmCommand
     return SetVibration(DeviceIndex::Left, vibration_value, Common::Input::VibrationSide::Both);
 }
 
-bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationValue& vibration) {
+bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationValue& vibration,
+                                      bool nx2_mode2) {
     return SetVibration(device_index, vibration,
                         device_index == DeviceIndex::Left ? Common::Input::VibrationSide::Left
-                                                          : Common::Input::VibrationSide::Right);
+                                                          : Common::Input::VibrationSide::Right,
+                        nx2_mode2);
 }
 
 bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationValue& vibration,
-                                      Common::Input::VibrationSide side) {
+                                      Common::Input::VibrationSide side, bool nx2_mode2) {
     const auto outputs = LoadOutputDevices();
     if (!is_initialized || !AllLoaded(outputs)) {
         return false;
@@ -1320,8 +1322,11 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         return false;
     }
 
+    const bool streamed = outputs[index]->IsVibrationStreamed();
+    const bool changed_route = last_vibration_streamed[index] != streamed;
     // Skip duplicated vibrations
-    if (last_vibration_value[index] == vibration) {
+    if (!changed_route && last_vibration_value[index] == vibration &&
+        !(Settings::values.enable_renhdrum.GetValue() && streamed)) {
         return Settings::values.vibration_enabled.GetValue();
     }
 
@@ -1339,8 +1344,7 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         return false;
     }
 
-    if (!Settings::values.enable_accurate_vibrations.GetValue() &&
-        !outputs[index]->IsVibrationStreamed()) {
+    if (!Settings::values.enable_accurate_vibrations.GetValue() && !streamed) {
         using std::chrono::duration_cast;
         using std::chrono::milliseconds;
         using std::chrono::steady_clock;
@@ -1348,7 +1352,7 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         const auto now = steady_clock::now();
 
         // Filter out non-zero vibrations that are within 15ms of each other.
-        if ((vibration.low_amplitude != 0.0f || vibration.high_amplitude != 0.0f) &&
+        if (!changed_route && (vibration.low_amplitude != 0.0f || vibration.high_amplitude != 0.0f) &&
             duration_cast<milliseconds>(now - last_vibration_timepoint[index]) < milliseconds(15)) {
             return false;
         }
@@ -1369,12 +1373,17 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         .high_frequency = vibration.high_frequency,
         .type = type,
         .side = side,
+        .nx2_mode2 = nx2_mode2,
     };
 
     // Send vibrations to Android's input overlay
     outputs[4]->SetVibration(status);
 
-    return outputs[index]->SetVibration(status) == Common::Input::DriverResult::Success;
+    const bool sent = outputs[index]->SetVibration(status) == Common::Input::DriverResult::Success;
+    if (sent) {
+        last_vibration_streamed[index] = streamed;
+    }
+    return sent;
 }
 
 VibrationValue EmulatedController::GetActualVibrationValue(DeviceIndex device_index) const {

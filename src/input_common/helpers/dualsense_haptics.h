@@ -17,22 +17,17 @@
 
 namespace InputCommon {
 
-// Drives the DualSense voice coil actuators through the controller's USB audio device. The
-// actuators are exposed as channels 3 and 4 of a 4 channel playback device, so HD rumble can be
-// reproduced by synthesizing the requested frequencies instead of collapsing them into motor
-// strengths. The left side of the emulated controller plays on the left actuator and the right
-// side on the right one.
-class DualSenseHaptics {
+class DualSenseAudioStream {
 public:
-    DualSenseHaptics() = default;
-    ~DualSenseHaptics();
+    DualSenseAudioStream() = default;
+    ~DualSenseAudioStream();
 
-    DualSenseHaptics(const DualSenseHaptics&) = delete;
-    DualSenseHaptics& operator=(const DualSenseHaptics&) = delete;
+    DualSenseAudioStream(const DualSenseAudioStream&) = delete;
+    DualSenseAudioStream& operator=(const DualSenseAudioStream&) = delete;
 
     // Opens the DualSense audio device. Returns false if there is none, more than one, or it is
     // already used by another controller.
-    bool Open();
+    bool Open(SDL_AudioStreamCallback callback, void* userdata);
     void Close();
 
     bool IsOpen() const {
@@ -42,6 +37,34 @@ public:
     // True when the stream plays on the given physical audio device
     bool UsesDevice(SDL_AudioDeviceID device_id) const {
         return stream != nullptr && device == device_id;
+    }
+
+private:
+    SDL_AudioStream* stream{};
+    SDL_AudioDeviceID device{};
+};
+
+// Drives the DualSense voice coil actuators through the controller's USB audio device. The
+// actuators are exposed as channels 3 and 4 of a 4 channel playback device, so HD rumble can be
+// reproduced by synthesizing the requested frequencies instead of collapsing them into motor
+// strengths. The left side of the emulated controller plays on the left actuator and the right
+// side on the right one.
+class DualSenseHaptics {
+public:
+    bool Open() {
+        return audio.Open(AudioCallback, this);
+    }
+
+    void Close() {
+        audio.Close();
+    }
+
+    bool IsOpen() const {
+        return audio.IsOpen();
+    }
+
+    bool UsesDevice(SDL_AudioDeviceID device_id) const {
+        return audio.UsesDevice(device_id);
     }
 
     // Amplitudes are in the range [0, 1], frequencies in Hz.
@@ -76,15 +99,13 @@ private:
     void Render(int frames);
     void UpdateTargets();
 
-    SDL_AudioStream* stream{};
-    SDL_AudioDeviceID device{};
-
     std::array<Target, 2> targets;
     std::atomic<u64> last_update_ms{};
 
     std::array<Actuator, 2> actuators;
     int frames_until_update{};
     std::vector<f32> buffer;
+    DualSenseAudioStream audio;
 };
 
 } // namespace InputCommon

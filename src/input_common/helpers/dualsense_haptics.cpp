@@ -85,11 +85,11 @@ bool AcquireAudio() {
 }
 } // Anonymous namespace
 
-DualSenseHaptics::~DualSenseHaptics() {
+DualSenseAudioStream::~DualSenseAudioStream() {
     Close();
 }
 
-bool DualSenseHaptics::Open() {
+bool DualSenseAudioStream::Open(SDL_AudioStreamCallback callback, void* userdata) {
     if (stream != nullptr) {
         return true;
     }
@@ -144,7 +144,7 @@ bool DualSenseHaptics::Open() {
         .channels = Channels,
         .freq = SampleRate,
     };
-    stream = SDL_OpenAudioDeviceStream(haptics_device, &spec, AudioCallback, this);
+    stream = SDL_OpenAudioDeviceStream(haptics_device, &spec, callback, userdata);
     if (stream == nullptr) {
         LOG_ERROR(Input, "Failed to open DualSense haptics stream: {}", SDL_GetError());
         device_in_use = false;
@@ -160,7 +160,7 @@ bool DualSenseHaptics::Open() {
     return true;
 }
 
-void DualSenseHaptics::Close() {
+void DualSenseAudioStream::Close() {
     if (stream == nullptr) {
         return;
     }

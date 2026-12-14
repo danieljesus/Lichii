@@ -105,6 +105,7 @@ jobs:
             autoconf gcc-13 g++-13 git glslang-tools libglu1-mesa-dev libegl-dev \
             libdbus-1-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev \
             libpulse-dev libtool libudev-dev libxkbcommon-x11-0 \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
             mesa-common-dev mold nasm ninja-build \
             libavfilter-dev libavcodec-dev libswscale-dev pkg-config zlib1g-dev \
             libva-dev libvdpau-dev spirv-tools spirv-headers libusb-1.0-0-dev \
@@ -243,6 +244,7 @@ jobs:
           ccache --zero-stats
           start=$(date +%s)
           cmake --build build --parallel "$(nproc)"
+          test -x build/bin/renhdrum_tests
           ccache --show-stats
           ccache --evict-older-than "$(( $(date +%s) - start + 60 ))s"
 
@@ -626,6 +628,7 @@ jobs:
           ccache --zero-stats
           start=$(date +%s)
           cmake --build build --parallel
+          test -f build/bin/renhdrum_tests.exe
           ccache --show-stats -v
           ccache --evict-older-than "$(( $(date +%s) - start + 60 ))s"
 

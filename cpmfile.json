@@ -300,6 +300,12 @@
         "repo": "stachenov/quazip",
         "version": "2e95c9001b"
     },
+    "renhdrum": {
+        "bundled": true,
+        "hash": "1c1fc46870a9b28380bcaa00974eb83081112ed1a04ec4aa67b151d054d279948ea64f7cf5e4ac3bd9f31cd7aa34c4fa40c3ba7443fff61eef1170f970d8db58",
+        "repo": "trzz1214/RenHDrum",
+        "version": "493dfddc7967bd184423d16b84287882e0e363ec"
+    },
     "reshade": {
         "hash": "6fc9b39821ca6e2d91160f05846b3a42159fec759f5d6fba91d1a57801a1bdaf6047740578c136f0b1a60a9c29ad160d87dbfe0dbfbcdf6ea879a8a078377b8c",
         "patches": [
@@ -316,7 +322,8 @@
             "0001-use-parent-libusb.patch",
             "0002-switch2-sensor-counter-wrap.patch",
             "0003-switch2-sensor-enabled.patch",
-            "0004-no-static-export-without-install.patch"
+            "0004-no-static-export-without-install.patch",
+            "0005-switch2-raw-hd-rumble.patch"
         ],
         "repo": "libsdl-org/SDL",
         "version": "release-3.4.20"

@@ -728,6 +728,13 @@ if (NOT ANDROID)
                                  input_common/switch2_protocol.cpp)
     target_link_libraries(tests PRIVATE SDL3::SDL3)
 
+    if (ENABLE_RENHDRUM)
+        add_executable(renhdrum_tests input_common/renhdrum.cpp)
+        target_link_libraries(renhdrum_tests PRIVATE input_common common renhdrum SDL3::SDL3
+                                                    Catch2::Catch2WithMain)
+        add_test(NAME renhdrum_tests COMMAND renhdrum_tests)
+    endif()
+
     add_executable(config_tests
         common/first_run_config.cpp
         common/online_speed.cpp
