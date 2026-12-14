@@ -688,6 +688,14 @@ jobs:
           if [ '${{ inputs.nsight_aftermath }}' = true ]; then
             aftermath=(-DENABLE_NSIGHT_AFTERMATH=ON)
           fi
+          # No ccache in the PGO build: ccache 4.14 passes a command line over 8192 characters in a
+          # response file with its backslashes doubled, which clang-cl reads as is. The source path
+          # then reaches clang-cl as C:\\lx-src\\..., so the file-local names and ?A0x hashes of
+          # the objects with the longest command lines (all of src/lichii) miss the profile.
+          ccache=ON
+          if [ '${{ matrix.pgo }}' = true ]; then
+            ccache=OFF
+          fi
           cmake ${probe_args[@]+"${probe_args[@]}"} -S . -B build/release -G Ninja "${aftermath[@]}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF \
@@ -705,7 +713,7 @@ jobs:
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES" \
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
-            -DUSE_CCACHE=ON \
+            "-DUSE_CCACHE=$ccache" \
             -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
             -DCMAKE_JOB_POOLS:STRING=link=1 \
             -DCMAKE_JOB_POOL_LINK=link \
