@@ -3750,7 +3750,7 @@ Se aplica al iniciar un juego.</translation>
 Above 60 Hz most games run too fast; use it with a game patch that follows real time, such as &quot;FPS Unlock (built-in)&quot; for Ocarina of Time.
 Takes effect when a game starts.</source>
         <translation type="vanished">Frecuencia del evento VSync de Switch 2 con el que los juegos inician sus fotogramas (60 Hz por defecto).
-Por encima de 60 Hz la mayoría de los juegos van demasiado rápido; úselo con un parche del juego que siga el tiempo real, como &quot;FPS Unlock (built-in)&quot; para Ocarina of Time.
+Por encima de 60 Hz la mayoría de los juegos van demasiado rápido; úselo con un parche del juego que siga el tiempo real, como &quot;Desbloqueo de FPS (integrado)&quot; para Ocarina of Time.
 Se aplica al iniciar un juego.</translation>
     </message>
     <message>
@@ -4802,15 +4802,15 @@ Se aplica al reiniciar el juego.</translation>
         <translation>Algunos ajustes solo están disponibles cuando no se estén ejecutando los juegos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="646"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="985"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="647"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="986"/>
         <source>Applets</source>
         <translation>Applets</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="591"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="648"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="706"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="592"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="649"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="707"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
@@ -4819,7 +4819,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Cómo se ve y se comporta Lichii</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1449"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1438"/>
         <source>Library</source>
         <translation>Biblioteca</translation>
     </message>
@@ -4864,22 +4864,22 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Salida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="700"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="701"/>
         <source>Output device</source>
         <translation>Dispositivo de salida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="702"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="703"/>
         <source>Volume</source>
         <translation>Volumen</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="702"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="703"/>
         <source>Every game; a game can set its own</source>
         <translation>Todos los juegos; un juego puede tener el suyo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="703"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="704"/>
         <source>Mute</source>
         <translation>Silenciar</translation>
     </message>
@@ -4888,7 +4888,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">El motor de salida, el modo envolvente y el silencio en segundo plano están en Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="699"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="700"/>
         <source>Output engine</source>
         <translation>Motor de salida</translation>
     </message>
@@ -4897,22 +4897,22 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Conexión</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1040"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1041"/>
         <source>LAN play</source>
         <translation>Juego en LAN</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1040"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1041"/>
         <source>Find players on your network and in rooms</source>
         <translation>Busca jugadores en tu red y en salas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1038"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1039"/>
         <source>Airplane mode</source>
         <translation>Modo avión</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1038"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1039"/>
         <source>Games see no network at all</source>
         <translation>Los juegos no ven ninguna red</translation>
     </message>
@@ -4957,7 +4957,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">El adaptador de red, los servidores personalizados, el token de la sala y la dirección de la tienda de mods están en Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1155"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1156"/>
         <source>Network adapter</source>
         <translation>Adaptador de red</translation>
     </message>
@@ -4966,8 +4966,8 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Interfaz y lista de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="630"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="722"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="631"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="723"/>
         <source>Advanced graphics</source>
         <translation>Gráficos avanzados</translation>
     </message>
@@ -4976,34 +4976,34 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Extras</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="589"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="647"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="673"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="590"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="648"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="674"/>
         <source>CPU</source>
         <translation>CPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="642"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="643"/>
         <source>Debug</source>
         <translation>Depuración</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="645"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="984"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="646"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="985"/>
         <source>Filesystem</source>
         <translation>Sistema de archivos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="595"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="639"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1034"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1485"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1539"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="596"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="640"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1035"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1474"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1528"/>
         <source>General</source>
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="586"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="587"/>
         <source>Graphics</source>
         <translation>Gráficos</translation>
     </message>
@@ -5016,12 +5016,12 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">GraficasExtra</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="597"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="598"/>
         <source>Hotkeys</source>
         <translation>Teclas de acceso rápido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="593"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="594"/>
         <source>Controls</source>
         <translation>Controles</translation>
     </message>
@@ -5050,7 +5050,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Avanzado: adaptador de red, servidores personalizados y la sala pública.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1448"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1437"/>
         <source>Behaviour</source>
         <translation>Comportamiento</translation>
     </message>
@@ -5059,42 +5059,42 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Integración con el escritorio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1494"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1483"/>
         <source>Hide the mouse when idle</source>
         <translation>Ocultar el cursor por inactividad</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1505"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1494"/>
         <source>Gamemode</source>
         <translation>Modo Juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1505"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1494"/>
         <source>Linux</source>
         <translation>Linux</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1507"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1496"/>
         <source>Force X11</source>
         <translation>Forzar X11</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1507"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1496"/>
         <source>Linux, when Wayland misbehaves</source>
         <translation>Linux, cuando Wayland da problemas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1535"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1524"/>
         <source>Reset all settings</source>
         <translation>Restablecer todos los ajustes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1535"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1524"/>
         <source>Also removes every game’s own settings</source>
         <translation>Quita también los ajustes propios de cada juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1544"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1533"/>
         <source>Screenshots</source>
         <translation>Capturas de pantalla</translation>
     </message>
@@ -5103,7 +5103,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Dónde se guardan las capturas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="600"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="601"/>
         <source>Diagnostics</source>
         <translation>Diagnóstico</translation>
     </message>
@@ -5112,43 +5112,43 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">El soporte puede pedirte que los cambies</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1859"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1848"/>
         <source>Log filter</source>
         <translation>Filtro del registro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1862"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1851"/>
         <source>Extended logging</source>
         <translation>Registro ampliado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1864"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1853"/>
         <source>Write the log on every line</source>
         <translation>Escribir el registro en cada línea</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1864"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1853"/>
         <source>Keeps the log after a crash</source>
         <translation>Conserva el registro tras un cierre inesperado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1866"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1855"/>
         <source>Show the log in a console</source>
         <translation>Mostrar el registro en una consola</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1548"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1866"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1537"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1855"/>
         <source>Windows</source>
         <translation>Windows</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1867"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1856"/>
         <source>Hide your user name in logs</source>
         <translation>Ocultar tu nombre de usuario en los registros</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1884"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1873"/>
         <source>Vulkan validation</source>
         <translation>Validación de Vulkan</translation>
     </message>
@@ -5157,44 +5157,44 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Para informes de fallos del controlador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1885"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1874"/>
         <source>RenderDoc hotkey</source>
         <translation>Atajo de RenderDoc</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1907"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1896"/>
         <source>Check Vulkan at startup</source>
         <translation>Comprobar Vulkan al iniciar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1783"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1964"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1772"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1953"/>
         <source>Change</source>
         <translation>Cambiar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1785"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1774"/>
         <source>Folder</source>
         <translation>Carpeta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1548"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1537"/>
         <source>Ask where to save</source>
         <translation>Preguntar dónde guardar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1549"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1538"/>
         <source>Height</source>
         <translation>Altura</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1916"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1905"/>
         <source>Log folder</source>
         <translation>Carpeta de registros</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1686"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1917"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1675"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1906"/>
         <source>Open</source>
         <translation>Abrir</translation>
     </message>
@@ -5207,7 +5207,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Fuentes opcionales para los iconos y las ilustraciones que falten</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1567"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1556"/>
         <source>SteamGridDB API key</source>
         <translation>Clave de API de SteamGridDB</translation>
     </message>
@@ -5216,7 +5216,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Vacía: sin búsqueda</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1790"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1779"/>
         <source>iiDB artwork API key</source>
         <translation>Clave de API de ilustraciones de iiDB</translation>
     </message>
@@ -5241,58 +5241,58 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Tamaño del icono de las carpetas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1554"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1543"/>
         <source>First line</source>
         <translation>Primera línea</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1555"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1544"/>
         <source>Second line</source>
         <translation>Segunda línea</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1556"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1545"/>
         <source>Add-ons column</source>
         <translation>Columna de complementos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1557"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1546"/>
         <source>Size column</source>
         <translation>Columna de tamaño</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1558"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1547"/>
         <source>Format column</source>
         <translation>Columna de formato</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1559"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1548"/>
         <source>Play time column</source>
         <translation>Columna de tiempo jugado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1791"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1780"/>
         <source>Add key</source>
         <translation>Añadir clave</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1066"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1067"/>
         <source>Cache game list metadata</source>
         <translation>Guardar en caché los metadatos de la lista de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1166"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1167"/>
         <source>Reset metadata cache</source>
         <translation>Restablecer la caché de metadatos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1168"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1532"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1169"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1521"/>
         <source>Reset</source>
         <translation>Restablecer</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="665"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="666"/>
         <source>Accuracy</source>
         <translation>Precisión</translation>
     </message>
@@ -5301,7 +5301,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Más alta se acerca más a la consola; más baja es más rápida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="820"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="821"/>
         <source>GPU mode</source>
         <translation>Modo de la GPU</translation>
     </message>
@@ -5310,17 +5310,17 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Elige Rápido o Preciso</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="821"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="822"/>
         <source>DMA accuracy</source>
         <translation>Precisión de DMA</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="822"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="823"/>
         <source>GPU fence behaviour</source>
         <translation>Comportamiento de vallado de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1937"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1926"/>
         <source>Switch 2 compute write mark</source>
         <translation>Marca de cómputo de Switch 2</translation>
     </message>
@@ -5329,7 +5329,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Ajuste de precisión para el cómputo de Switch 2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="825"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="826"/>
         <source>Shaders</source>
         <translation>Sombreadores</translation>
     </message>
@@ -5338,37 +5338,37 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Cuando los juegos dan tirones al aparecer efectos nuevos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1932"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1921"/>
         <source>Keep a pipeline cache on disk</source>
         <translation>Guardar una caché de canalizaciones en el disco</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1933"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1922"/>
         <source>Use the driver pipeline cache</source>
         <translation>Usar la caché de canalizaciones del controlador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="828"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="829"/>
         <source>Precache shaders before a game starts</source>
         <translation>Precachear los sombreadores antes de que empiece el juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="830"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="831"/>
         <source>Build all cached shaders first</source>
         <translation>Construir primero todos los sombreadores en caché</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="830"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="831"/>
         <source>Longer start, fewer hitches</source>
         <translation>Inicio más largo, menos tirones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="832"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="833"/>
         <source>Prepare precompiled shaders</source>
         <translation>Preparar sombreadores precompilados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="833"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="834"/>
         <source>Only for games with precompiled shaders</source>
         <translation>Solo para juegos con sombreadores precompilados</translation>
     </message>
@@ -5381,17 +5381,17 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Los dibujos omiten los efectos que no están listos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="835"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="836"/>
         <source>Switch 2 draws with unbuilt shaders</source>
         <translation>Dibujos de Switch 2 con sombreadores sin construir</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="836"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="837"/>
         <source>Wait per frame</source>
         <translation>Esperar por fotograma</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="838"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="839"/>
         <source>Skip Switch 2 mesh draws with unbuilt shaders</source>
         <translation>Omitir los dibujos de mallas de Switch 2 con sombreadores sin construir</translation>
     </message>
@@ -5404,830 +5404,830 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Cámbialo solo cuando un juego muestre gráficos rotos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="849"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="850"/>
         <source>Video decoding (NVDEC)</source>
         <translation>Decodificación de vídeo (NVDEC)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="842"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="843"/>
         <source>ASTC decoding</source>
         <translation>Decodificación ASTC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="817"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="818"/>
         <source>Skip CPU inner invalidation</source>
         <translation>Saltar invalidación interna de la CPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="856"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="857"/>
         <source>Sync memory operations</source>
         <translation>Sincronizar operaciones de memoria</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="860"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="861"/>
         <source>Compute pipelines</source>
         <translation>Canalizaciones de cómputo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="860"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="861"/>
         <source>Intel Vulkan driver only</source>
         <translation>Solo controlador Vulkan de Intel</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="857"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="858"/>
         <source>Reactive flushing</source>
         <translation>Limpieza reactiva</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1934"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1923"/>
         <source>Barrier feedback loops</source>
         <translation>Bucles de realimentación de barrera</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="858"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="859"/>
         <source>Buffer history</source>
         <translation>Historial del búfer</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="549"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="550"/>
         <source>Defaults for every game</source>
         <translation>Predeterminados para todos los juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="550"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="551"/>
         <source>Global settings</source>
         <translation>Ajustes globales</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="559"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="560"/>
         <source>Select a game in the library to edit its settings.</source>
         <translation>Selecciona un juego en la biblioteca para editar sus ajustes.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="607"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="608"/>
         <source>Save &amp; review</source>
         <translation>Guardar y revisar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="612"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="613"/>
         <source>Apply recommended settings</source>
         <translation>Aplicar los ajustes recomendados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="614"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="615"/>
         <source>Saves your edits first. If you apply, all games use these settings instead of their own.</source>
         <translation>Primero guarda tus cambios. Si aplicas, todos los juegos usarán estos ajustes en lugar de los suyos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="616"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="617"/>
         <source>Stop the game to apply recommended settings.</source>
         <translation>Detén el juego para aplicar los ajustes recomendados.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="621"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="622"/>
         <source>best settings</source>
         <translation>mejores ajustes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="640"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="641"/>
         <source>UI</source>
         <translation>Interfaz</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="665"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="666"/>
         <source>Auto, Accurate, Unsafe or Paranoid. Unsafe trades accuracy for speed.</source>
         <translation>Auto, Preciso, Inseguro o Paranoico. Inseguro cambia precisión por velocidad.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="668"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="669"/>
         <source>Off uses the game’s timing</source>
         <translation>Desactivado usa los tiempos del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="671"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="672"/>
         <source>Back off spinning threads</source>
         <translation>Ceder los hilos que giran en vacío</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="672"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="673"/>
         <source>Gives the host CPU core away when a guest thread spins on empty yields</source>
         <translation>Cede el núcleo de la CPU del equipo cuando un hilo del juego gira cediendo el turno en vacío</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="699"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="700"/>
         <source>Auto picks an available audio backend</source>
         <translation>Auto elige un backend de audio disponible</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="705"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="706"/>
         <source>Mute when Lichii is in the background</source>
         <translation>Silenciar cuando Lichii está en segundo plano</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="720"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="721"/>
         <source>Textures &amp; video</source>
         <translation>Texturas y vídeo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="721"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="722"/>
         <source>Effects</source>
         <translation>Efectos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="723"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="724"/>
         <source>Vulkan</source>
         <translation>Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="766"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="767"/>
         <source>OpenGL is for Switch 1 only.</source>
         <translation>OpenGL es solo para Switch 1.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="772"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="773"/>
         <source>Max FPS</source>
         <translation>FPS máximos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="772"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="773"/>
         <source>Auto follows the game</source>
         <translation>Auto sigue al juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="774"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="775"/>
         <source>Display refresh rate</source>
         <translation>Frecuencia de la pantalla</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="775"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="776"/>
         <source>Refresh rate reported to Switch 2 games, not a second FPS cap.</source>
         <translation>Frecuencia de actualización que se comunica a los juegos de Switch 2, no un segundo límite de FPS.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="777"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="778"/>
         <source>Frame pacing override</source>
         <translation>Forzar el ritmo de fotogramas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="778"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="779"/>
         <source>Overrides the host presenter. Auto follows Max FPS.</source>
         <translation>Sustituye al presentador del equipo. Auto sigue a FPS máximos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="779"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="780"/>
         <source>VSync</source>
         <translation>VSync</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="782"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="783"/>
         <source>Upscaling</source>
         <translation>Escalado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="785"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="786"/>
         <source>NVIDIA DLSS quality</source>
         <translation>Calidad de NVIDIA DLSS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="786"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="787"/>
         <source>NVIDIA DLSS model preset</source>
         <translation>Preset de modelo de NVIDIA DLSS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="793"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="794"/>
         <source>Adds frames between rendered frames</source>
         <translation>Añade fotogramas entre los fotogramas renderizados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="798"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="799"/>
         <source>Frame generation only. 0 uses the multiplier.</source>
         <translation>Solo generación de fotogramas. 0 usa el multiplicador.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="806"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="807"/>
         <source>Precise motion</source>
         <translation>Movimiento preciso</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="806"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="807"/>
         <source>FlyHigh only. More GPU time per pair</source>
         <translation>Solo FlyHigh. Más tiempo de GPU por par</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="808"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="809"/>
         <source>GPU priority</source>
         <translation>Prioridad de GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="808"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="809"/>
         <source>FlyHigh only. Windows only</source>
         <translation>Solo FlyHigh. Solo Windows</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="814"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="815"/>
         <source>Async shader compilation</source>
         <translation>Compilación asíncrona de sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="815"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="816"/>
         <source>Less stutter, but objects may briefly disappear.</source>
         <translation>Menos tirones, pero puede que algunos objetos desaparezcan un momento.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="818"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="819"/>
         <source>Reduces CPU work but can cause games to hang.</source>
         <translation>Reduce el trabajo de la CPU, pero puede colgar los juegos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="820"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="821"/>
         <source>The first thing to try for missing effects</source>
         <translation>Lo primero que probar si faltan efectos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="840"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="841"/>
         <source>Textures and memory</source>
         <translation>Texturas y memoria</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="847"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="848"/>
         <source>Video</source>
         <translation>Vídeo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="854"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="855"/>
         <source>Sync and pacing</source>
         <translation>Sincronización y ritmo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="868"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="869"/>
         <source>Splits Vulkan recording onto a separate core</source>
         <translation>Pasa la grabación de Vulkan a un núcleo aparte</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="871"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="872"/>
         <source>Hacks</source>
         <translation>Hacks</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="872"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="873"/>
         <source>Changing these from their default may cause issues</source>
         <translation>Cambiar estos valores respecto a su predeterminado puede causar problemas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="874"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="875"/>
         <source>Fix bloom effects</source>
         <translation>Arreglar efectos de resplandor</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="874"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="875"/>
         <source>For games with incorrect bloom</source>
         <translation>Para juegos con un resplandor incorrecto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="880"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="881"/>
         <source>HDR</source>
         <translation>HDR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="883"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="884"/>
         <source>Needs an HDR-capable display and Vulkan</source>
         <translation>Necesita una pantalla compatible con HDR y Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="894"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="895"/>
         <source>Vulkan extensions</source>
         <translation>Extensiones de Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="897"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="898"/>
         <source>Extended dynamic state</source>
         <translation>Estado dinámico extendido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="897"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="898"/>
         <source>Unavailable on macOS</source>
         <translation>No disponible en macOS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="929"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1910"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2209"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2241"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2250"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="930"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1899"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2198"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2230"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2239"/>
         <source>Advanced</source>
         <translation>Avanzado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="934"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="935"/>
         <source>Joy-Con colours</source>
         <translation>Colores de los Joy-Con</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="937"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="938"/>
         <source>Emulated devices</source>
         <translation>Dispositivos emulados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="939"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="940"/>
         <source>Keyboard</source>
         <translation>Teclado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="940"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="941"/>
         <source>Mouse</source>
         <translation>Ratón</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="942"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="943"/>
         <source>Use left Joy-Con 2 for mouse mode</source>
         <translation>Usar el Joy-Con 2 izquierdo para el modo ratón</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="942"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="943"/>
         <source>Restart the game after changing</source>
         <translation>Reinicia el juego tras cambiarlo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="943"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="944"/>
         <source>Both hands</source>
         <translation>Ambas manos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="945"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="946"/>
         <source>Ring Controller</source>
         <translation>Mando Ring</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="946"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="947"/>
         <source>Debug controller</source>
         <translation>Mando de depuración</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="947"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="948"/>
         <source>Infrared Camera</source>
         <translation>Cámara infrarroja</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="952"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="953"/>
         <source>Emulate analog with keyboard input</source>
         <translation>Emular analógico con el teclado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="954"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="955"/>
         <source>XInput 8 player support</source>
         <translation>Soporte de XInput para 8 jugadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="955"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="956"/>
         <source>Disables the web applet. Requires restarting Lichii.</source>
         <translation>Desactiva el applet web. Requiere reiniciar Lichii.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="957"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="958"/>
         <source>UDP controllers</source>
         <translation>Mandos UDP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="957"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="958"/>
         <source>Not needed for motion</source>
         <translation>No hace falta para el movimiento</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="958"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="959"/>
         <source>Controller navigation</source>
         <translation>Navegación con mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="960"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="961"/>
         <source>Direct Joy-Con driver</source>
         <translation>Driver directo de Joy-Con</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="960"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="966"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="961"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="967"/>
         <source>Requires restarting Lichii</source>
         <translation>Requiere reiniciar Lichii</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="962"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="963"/>
         <source>Direct Pro Controller driver</source>
         <translation>Driver directo del Mando Pro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="963"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="964"/>
         <source>Experimental. Requires restarting Lichii.</source>
         <translation>Experimental. Requiere reiniciar Lichii.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="964"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="965"/>
         <source>Random amiibo ID</source>
         <translation>ID de amiibo aleatorio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="966"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="967"/>
         <source>Disable SDL WGI/XInput</source>
         <translation>Desactivar SDL WGI/XInput</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1010"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1011"/>
         <source>Game speed</source>
         <translation>Velocidad del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1010"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1011"/>
         <source>100% is full speed</source>
         <translation>100 % es la velocidad completa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1018"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1019"/>
         <source>Switch 1 games. Switch 2 games always get 12 GB.</source>
         <translation>Juegos de Switch 1. Los juegos de Switch 2 siempre tienen 12 GB.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1019"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1020"/>
         <source>Core</source>
         <translation>Núcleo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1023"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1024"/>
         <source>Changes reach the running game after it restarts</source>
         <translation>Los cambios llegan al juego en curso cuando se reinicia</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1028"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1029"/>
         <source>When a game starts</source>
         <translation>Cuando empieza un juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1042"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1043"/>
         <source>Host redirect</source>
         <translation>Redirección de hosts</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1043"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1044"/>
         <source>Unavailable while a game runs</source>
         <translation>No disponible mientras se ejecuta un juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1053"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1054"/>
         <source>Storage directories</source>
         <translation>Directorios de almacenamiento</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1055"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1056"/>
         <source>NAND</source>
         <translation>NAND</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1059"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1060"/>
         <source>Patch manager</source>
         <translation>Gestor de parches</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1061"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1062"/>
         <source>Mod load root</source>
         <translation>Raíz de carga de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1064"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1065"/>
         <source>Caching</source>
         <translation>Caché</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1071"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1072"/>
         <source>Applet mode preference</source>
         <translation>Preferencia del modo Applet</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1072"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1073"/>
         <source>Lichii&apos;s own version of each console applet, or the real one</source>
         <translation>La versión propia de Lichii de cada applet de la consola, o la real</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1082"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1083"/>
         <source>Overlay applet</source>
         <translation>Applet de superposición</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1124"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1125"/>
         <source>This language isn&apos;t valid for this region</source>
         <translation>Este idioma no es válido para esta región</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1149"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1150"/>
         <source>Ask for a profile</source>
         <translation>Preguntar por un perfil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1150"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1151"/>
         <source>Pick who plays each time a game starts</source>
         <translation>Elige quién juega cada vez que empieza un juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1167"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1168"/>
         <source>Rebuilds titles, icons and play data in the list</source>
         <translation>Vuelve a crear los títulos, iconos y datos de juego de la lista</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1201"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1202"/>
         <source>Edit %1</source>
         <translation>Editar %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1231"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1232"/>
         <source>Display &amp; speed</source>
         <translation>Pantalla y velocidad</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1233"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1234"/>
         <source>Window &amp; library</source>
         <translation>Ventana y biblioteca</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1234"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1235"/>
         <source>Multiplayer &amp; TAS</source>
         <translation>Multijugador y TAS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1450"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1439"/>
         <source>Interface</source>
         <translation>Interfaz</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1495"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1484"/>
         <source>Over the game window, after a few seconds</source>
         <translation>Sobre la ventana del juego, tras unos segundos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1497"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1486"/>
         <source>Show fullscreen controls hint</source>
         <translation>Mostrar la ayuda de controles en pantalla completa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1498"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1487"/>
         <source>How to open the in-game menu and leave fullscreen</source>
         <translation>Cómo abrir el menú del juego y salir de la pantalla completa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1500"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1489"/>
         <source>Show shader building popup in fullscreen</source>
         <translation>Mostrar el aviso de compilación de sombreadores en pantalla completa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1501"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1490"/>
         <source>When turned off, exit fullscreen and expand the in-game bar if collapsed to view shader progress</source>
         <translation>Si lo desactivas, sal de la pantalla completa y despliega la barra del juego si está plegada para ver el progreso de los sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1503"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1492"/>
         <source>Use system title bar</source>
         <translation>Barra de título del sistema</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1504"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1493"/>
         <source>Your desktop draws the title bar. Restart Lichii to apply.</source>
         <translation>Tu escritorio dibuja la barra de título. Reinicia Lichii para aplicarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1511"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1500"/>
         <source>Updates</source>
         <translation>Actualizaciones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1516"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1505"/>
         <source>Update channel</source>
         <translation>Canal de actualizaciones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1517"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1506"/>
         <source>Nightly: the newest nx2 build, checked every 4 hours. Untested.</source>
         <translation>Nightly: la compilación más reciente de nx2, comprobada cada 4 horas. Sin probar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1521"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1510"/>
         <source>Lichii scans these for games</source>
         <translation>Lichii busca juegos en estas carpetas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1525"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1514"/>
         <source>External content</source>
         <translation>Contenido externo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1526"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1515"/>
         <source>Updates and DLC without installing them</source>
         <translation>Actualizaciones y DLC sin instalarlos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1552"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1541"/>
         <source>Game list</source>
         <translation>Lista de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1561"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1550"/>
         <source>Show game banner</source>
         <translation>Mostrar el banner del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1562"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1551"/>
         <source>Banner and background artwork above the library</source>
         <translation>Banner e imagen de fondo sobre la biblioteca</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1564"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1553"/>
         <source>Download artwork automatically</source>
         <translation>Descargar ilustraciones automáticamente</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1565"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1554"/>
         <source>Banners and missing icons from SteamGridDB</source>
         <translation>Banners e iconos que faltan, de SteamGridDB</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1567"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1556"/>
         <source>Optional: not needed for artwork</source>
         <translation>Opcional: no hace falta para las ilustraciones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1572"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1561"/>
         <source>Lichii Web Service</source>
         <translation>Servicio web de Lichii</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1573"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1562"/>
         <source>Used when you host or join a public room</source>
         <translation>Se usa al crear una sala pública o unirte a una</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1574"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1563"/>
         <source>Username</source>
         <translation>Nombre de usuario</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1648"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1637"/>
         <source>Also scan game folders for updates and DLC</source>
         <translation>Buscar también actualizaciones y DLC en las carpetas de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1649"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1638"/>
         <source>For updates and DLC kept next to the games</source>
         <translation>Para actualizaciones y DLC guardados junto a los juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1690"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1679"/>
         <source>Run the first-start setup again: keys, firmware, folders</source>
         <translation>Volver a hacer la configuración inicial: claves, firmware, carpetas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1717"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1706"/>
         <source>Dark or Light</source>
         <translation>Oscuro o claro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1734"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1723"/>
         <source>Default</source>
         <translation>Predeterminado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1759"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1748"/>
         <source>Background brightness</source>
         <translation>Brillo del fondo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1760"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1749"/>
         <source>Lift the dark look towards grey, or soften the light look&apos;s white</source>
         <translation>Lleva el aspecto oscuro hacia el gris, o suaviza el blanco del aspecto claro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1806"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1795"/>
         <source>Can only change while you are not hosting a public room</source>
         <translation>Solo se puede cambiar cuando no estás alojando una sala pública</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1813"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1802"/>
         <source>API base URL</source>
         <translation>URL base de la API</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1814"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1803"/>
         <source>Where the Mod Store downloads mods from</source>
         <translation>De dónde descarga los mods la tienda de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1860"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1849"/>
         <source>GPU logging level</source>
         <translation>Nivel de registro de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1862"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1851"/>
         <source>Resets when Lichii closes</source>
         <translation>Se restablece al cerrar Lichii</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1868"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1857"/>
         <source>FS access log</source>
         <translation>Registro de accesos al FS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1868"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1857"/>
         <source>For modders</source>
         <translation>Para creadores de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1869"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1875"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1879"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1858"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1864"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1868"/>
         <source>Logging</source>
         <translation>Registro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1870"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1859"/>
         <source>Debugger</source>
         <translation>Depurador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1873"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1862"/>
         <source>GDB stub</source>
         <translation>Stub de GDB</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1873"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1862"/>
         <source>Lets a debugger attach to the game</source>
         <translation>Permite que un depurador se conecte al juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1874"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1863"/>
         <source>Port</source>
         <translation>Puerto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1876"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1865"/>
         <source>Homebrew</source>
         <translation>Homebrew</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1878"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1867"/>
         <source>Arguments</source>
         <translation>Argumentos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1884"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1873"/>
         <source>Needs the Vulkan SDK; slows everything</source>
         <translation>Necesita el SDK de Vulkan; ralentiza todo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1886"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1875"/>
         <source>Dump guest shaders</source>
         <translation>Volcar sombreadores del invitado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1887"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1876"/>
         <source>Dump SPIR-V shaders</source>
         <translation>Volcar sombreadores SPIR-V</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1888"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1877"/>
         <source>Dump Maxwell macros</source>
         <translation>Volcar macros de Maxwell</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1889"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1878"/>
         <source>Disable macro JIT</source>
         <translation>Desactivar el JIT de macros</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1890"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1879"/>
         <source>Disable macro HLE</source>
         <translation>Desactivar el HLE de macros</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1891"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1880"/>
         <source>Graphics debug</source>
         <translation>Depuración gráfica</translation>
     </message>
     <message>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1881"/>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1892"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1903"/>
         <source>Driver workarounds</source>
         <translation>Soluciones para controladores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1893"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1882"/>
         <source>Change only when support asks</source>
         <translation>Cámbialo solo si te lo pide el soporte</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1935"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1924"/>
         <source>Vertex input dynamic state</source>
         <translation>Estado dinámico de entrada de vértices</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="898"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="899"/>
         <source>Mesh shaders</source>
         <translation>Sombreadores de malla</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="899"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="900"/>
         <source>Sample shading</source>
         <translation>Sombreado de muestra</translation>
     </message>
@@ -6240,12 +6240,12 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Para GPU con poca memoria de vídeo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="843"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="844"/>
         <source>ASTC recompression</source>
         <translation>Recompresión ASTC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="844"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="845"/>
         <source>VRAM use</source>
         <translation>Uso de la VRAM</translation>
     </message>
@@ -6258,18 +6258,18 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Solo para PC con más de una GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="766"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="767"/>
         <source>Graphics API</source>
         <translation>API gráfica</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="767"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="768"/>
         <source>GPU</source>
         <translation>GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="629"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="719"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="630"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="720"/>
         <source>Frame rate</source>
         <translation>Frecuencia de fotogramas</translation>
     </message>
@@ -6290,18 +6290,18 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Ritmo de fotogramas (Vulkan)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1936"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1925"/>
         <source>Asynchronous presentation</source>
         <translation>Presentación asíncrona</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="851"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="852"/>
         <source>Match video playback frame rate</source>
         <translation>Ajustarse a la frecuencia de fotogramas de los vídeos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="790"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="793"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="791"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="794"/>
         <source>Frame generation</source>
         <translation>Generación de fotogramas</translation>
     </message>
@@ -6310,7 +6310,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Ajuste fino para los métodos FlyHigh y FSR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="797"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="798"/>
         <source>Target frame rate</source>
         <translation>Frecuencia de fotogramas objetivo</translation>
     </message>
@@ -6319,27 +6319,27 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Desactivado usa el multiplicador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="800"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="801"/>
         <source>Flow scale</source>
         <translation>Escala de flujo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="800"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="801"/>
         <source>With Auto off, set the scale manually</source>
         <translation>Con Automático desactivado, fija la escala a mano</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="802"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="803"/>
         <source>Queue target</source>
         <translation>Objetivo de la cola</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="804"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="805"/>
         <source>Keep the HUD still</source>
         <translation>Mantener la interfaz fija</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="804"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="805"/>
         <source>FlyHigh only</source>
         <translation>Solo FlyHigh</translation>
     </message>
@@ -6352,32 +6352,32 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Cómo llega la imagen a tu pantalla</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="763"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="764"/>
         <source>Fullscreen mode</source>
         <translation>Modo de pantalla completa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="762"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="763"/>
         <source>Aspect ratio</source>
         <translation>Relación de aspecto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="845"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="846"/>
         <source>Anisotropic filtering</source>
         <translation>Filtrado anisotrópico</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="884"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="885"/>
         <source>HDR format</source>
         <translation>Formato HDR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="885"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="886"/>
         <source>Reference white</source>
         <translation>Blanco de referencia</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="886"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="887"/>
         <source>Peak brightness</source>
         <translation>Brillo máximo</translation>
     </message>
@@ -6390,7 +6390,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Calidad de la opción de escalado del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="889"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="890"/>
         <source>Post-processing</source>
         <translation>Posprocesado</translation>
     </message>
@@ -6399,12 +6399,12 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Filtros dibujados sobre el juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="891"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="892"/>
         <source>Post-processing effects</source>
         <translation>Efectos de posprocesado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="863"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="864"/>
         <source>Performance</source>
         <translation>Rendimiento</translation>
     </message>
@@ -6413,17 +6413,17 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Cambia consumo o estabilidad por velocidad</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="866"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="867"/>
         <source>Force maximum GPU clocks</source>
         <translation>Forzar las frecuencias máximas de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="866"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="867"/>
         <source>Uses more power</source>
         <translation>Consume más energía</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="875"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="876"/>
         <source>GPU unswizzle</source>
         <translation>Desentrelazado en la GPU</translation>
     </message>
@@ -6440,12 +6440,12 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Tamaño del bloque</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="877"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="878"/>
         <source>Pin GPU threads to their own cores</source>
         <translation>Fijar los hilos de la GPU a sus propios núcleos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="868"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="869"/>
         <source>Render thread</source>
         <translation>Hilo de renderizado</translation>
     </message>
@@ -6482,17 +6482,17 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Déjalo en Automático salvo que un juego lo pida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1015"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1016"/>
         <source>Multicore CPU emulation</source>
         <translation>Emulación de la CPU multinúcleo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1015"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1016"/>
         <source>Off is for diagnosing crashes</source>
         <translation>Desactivado sirve para diagnosticar cierres inesperados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1017"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1018"/>
         <source>Memory layout</source>
         <translation>Disposición de la memoria</translation>
     </message>
@@ -6501,12 +6501,12 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Algunos mods necesitan 6 u 8 GB</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="669"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="670"/>
         <source>Backend</source>
         <translation>Motor</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="668"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="669"/>
         <source>Custom CPU ticks</source>
         <translation>Ciclos de CPU personalizados</translation>
     </message>
@@ -6551,17 +6551,17 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Limitar la velocidad</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1011"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1012"/>
         <source>Turbo speed</source>
         <translation>Velocidad Turbo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1012"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1013"/>
         <source>Slow speed</source>
         <translation>Velocidad lenta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1013"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1014"/>
         <source>Synchronise core speed</source>
         <translation>Sincronizar la velocidad de los núcleos</translation>
     </message>
@@ -6574,17 +6574,17 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Frecuencias de reloj que ve el juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1003"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1004"/>
         <source>CPU clocks</source>
         <translation>Frecuencias de la CPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1004"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1005"/>
         <source>GPU clocks</source>
         <translation>Frecuencias de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="981"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="982"/>
         <source>Console</source>
         <translation>Consola</translation>
     </message>
@@ -6593,22 +6593,22 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">La identidad que ven los juegos; sobre todo para speedruns y TAS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1001"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1002"/>
         <source>RNG seed</source>
         <translation>Semilla del generador aleatorio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1002"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1003"/>
         <source>Device name</source>
         <translation>Nombre del dispositivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1000"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1001"/>
         <source>Custom clock</source>
         <translation>Reloj personalizado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="999"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1000"/>
         <source>Time zone</source>
         <translation>Zona horaria</translation>
     </message>
@@ -6621,7 +6621,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Almacenamiento</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1054"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1055"/>
         <source>Moving these does not move the files</source>
         <translation>Moverlos no mueve los archivos</translation>
     </message>
@@ -6630,13 +6630,13 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Sistema (NAND)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1056"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2365"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1057"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2354"/>
         <source>SD card</source>
         <translation>Tarjeta SD</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1057"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1058"/>
         <source>Save data</source>
         <translation>Datos guardados</translation>
     </message>
@@ -6649,47 +6649,47 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Elige Frontend personalizado, Applet real o Desactivado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1074"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1075"/>
         <source>Controller configuration</source>
         <translation>Configuración del mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1075"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1076"/>
         <source>Error</source>
         <translation>Error</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1076"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1077"/>
         <source>Player select</source>
         <translation>Selección de jugador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1077"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1078"/>
         <source>Software keyboard</source>
         <translation>Teclado de software</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1078"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1079"/>
         <source>Mii Edit</source>
         <translation>Editor de Mii</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1079"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1080"/>
         <source>Online web</source>
         <translation>Web en línea</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1081"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1082"/>
         <source>Offline web</source>
         <translation>Web fuera de línea</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1080"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1081"/>
         <source>Photo viewer</source>
         <translation>Álbum</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1073"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1074"/>
         <source>Amiibo editor</source>
         <translation>Editor de Amiibo</translation>
     </message>
@@ -6698,8 +6698,8 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Activar el applet de superposición</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="567"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="982"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="568"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="983"/>
         <source>Profiles</source>
         <translation>Perfiles</translation>
     </message>
@@ -6740,12 +6740,12 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Usuario en la sala</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1574"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1563"/>
         <source>4–20 characters</source>
         <translation>De 4 a 20 caracteres</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1578"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1567"/>
         <source>Mod Store</source>
         <translation>Tienda de mods</translation>
     </message>
@@ -6762,32 +6762,32 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">La redirección de hosts no está disponible mientras se ejecuta un juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1045"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1046"/>
         <source>Host names</source>
         <translation>Nombres de host</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1046"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1047"/>
         <source>Server address</source>
         <translation>Dirección del servidor</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1047"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1048"/>
         <source>CA certificate</source>
         <translation>Certificado de la CA</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1050"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1051"/>
         <source>Block all other network access</source>
         <translation>Bloquear el resto del acceso a la red</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1804"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1793"/>
         <source>Generate</source>
         <translation>Generar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1805"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1794"/>
         <source>Token</source>
         <translation>Token</translation>
     </message>
@@ -6800,17 +6800,17 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">URL base de la API de la tienda de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="997"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="998"/>
         <source>Language</source>
         <translation>Idioma</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="997"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="998"/>
         <source>The language games use</source>
         <translation>El idioma que usan los juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1121"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1122"/>
         <source>Region</source>
         <translation>Región</translation>
     </message>
@@ -6823,7 +6823,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Gestionar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1202"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1203"/>
         <source>Edit name and picture</source>
         <translation>Editar nombre e imagen</translation>
     </message>
@@ -6832,7 +6832,7 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Borrar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2130"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2119"/>
         <source>New profile</source>
         <translation>Perfil nuevo</translation>
     </message>
@@ -6845,12 +6845,12 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Gestionar perfiles</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1021"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1022"/>
         <source>Users</source>
         <translation>Usuarios</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="987"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="988"/>
         <source>Add a profile</source>
         <translation>Añadir un perfil</translation>
     </message>
@@ -6859,27 +6859,27 @@ Se aplica al reiniciar el juego.</translation>
         <translation type="vanished">Los cambios llegan al juego en curso cuando se reinicia.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1192"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1193"/>
         <source>Current</source>
         <translation>Actual</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1195"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1196"/>
         <source>Make current</source>
         <translation>Hacer actual</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1613"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1602"/>
         <source>More for %1</source>
         <translation>Más para %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1218"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1219"/>
         <source>Clear all</source>
         <translation>Borrar todo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1221"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1222"/>
         <source>Restore defaults</source>
         <translation>Restablecer valores predeterminados</translation>
     </message>
@@ -6890,7 +6890,7 @@ Restore defaults</source>
 Restablecer valores predeterminados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1232"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1233"/>
         <source>Playing</source>
         <translation>Jugando</translation>
     </message>
@@ -6907,45 +6907,45 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Multijugador y TAS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1314"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1360"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1309"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1349"/>
         <source>Restore default</source>
         <translation>Restablecer el valor predeterminado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1331"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1336"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1320"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1325"/>
         <source>Not set</source>
         <translation>Sin asignar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1334"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1323"/>
         <source>Keyboard: %1</source>
         <translation>Teclado: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1334"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1339"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1323"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1328"/>
         <source>not set</source>
         <translation>sin asignar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1339"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1328"/>
         <source>Controller: %1</source>
         <translation>Mando: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1352"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1341"/>
         <source>Binding actions</source>
         <translation>Asignando acciones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1353"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1342"/>
         <source>Edit</source>
         <translation>Editar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1356"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1345"/>
         <source>Clear</source>
         <translation>Borrar</translation>
     </message>
@@ -6958,38 +6958,38 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Combinación del mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1658"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1984"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1647"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1973"/>
         <source>Auto</source>
         <translation>Auto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1658"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1647"/>
         <source>Picks for your GPU</source>
         <translation>Elige según tu GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1659"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1648"/>
         <source>Older or integrated GPUs</source>
         <translation>GPU antiguas o integradas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1661"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1650"/>
         <source>Most gaming laptops</source>
         <translation>La mayoría de los portátiles para juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1663"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1652"/>
         <source>Desktop GPUs</source>
         <translation>GPU de sobremesa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1673"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1662"/>
         <source>No GPU identified</source>
         <translation>No se ha identificado ninguna GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1674"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1663"/>
         <source> → %1</source>
         <translation> → %1</translation>
     </message>
@@ -6998,22 +6998,22 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Aspecto e idioma</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1698"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1687"/>
         <source>Dark</source>
         <translation>Oscuro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1698"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1687"/>
         <source>Light</source>
         <translation>Claro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="949"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="950"/>
         <source>Other</source>
         <translation>Otros</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1716"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1705"/>
         <source>Look</source>
         <translation>Aspecto</translation>
     </message>
@@ -7022,12 +7022,12 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Elige el aspecto del lanzador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1773"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1762"/>
         <source>Launcher language</source>
         <translation>Idioma del lanzador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1774"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1763"/>
         <source>Menus and settings. Games use System › Language.</source>
         <translation>Menús y ajustes. Los juegos usan Sistema › Idioma.</translation>
     </message>
@@ -7036,22 +7036,22 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Mientras juegas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1491"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1480"/>
         <source>Pause when Lichii is in the background</source>
         <translation>Pausar cuando Lichii está en segundo plano</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1492"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1481"/>
         <source>The game waits while you use another window</source>
         <translation>El juego espera mientras usas otra ventana</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1488"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1477"/>
         <source>Ask before stopping a game</source>
         <translation>Preguntar antes de detener un juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1489"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1478"/>
         <source>Unsaved progress is lost when a game stops</source>
         <translation>El progreso sin guardar se pierde al detener un juego</translation>
     </message>
@@ -7060,7 +7060,7 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Actualizaciones y privacidad</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1514"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1503"/>
         <source>Check for updates when Lichii starts</source>
         <translation>Buscar actualizaciones al iniciar Lichii</translation>
     </message>
@@ -7077,7 +7077,7 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Las capturas de pantalla, el diagnóstico, el Modo Juego y Restablecer todos los ajustes están en Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1689"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1678"/>
         <source>Get Started</source>
         <translation>Primeros pasos</translation>
     </message>
@@ -7086,13 +7086,13 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Vuelve a hacer la configuración inicial: claves, firmware, carpetas, mando y preajuste</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1453"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1457"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1442"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1446"/>
         <source>Add folder</source>
         <translation>Añadir carpeta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1520"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1509"/>
         <source>Game folders</source>
         <translation>Carpetas de juegos</translation>
     </message>
@@ -7101,29 +7101,29 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Carpetas de actualizaciones y DLC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1615"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2330"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1604"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2319"/>
         <source>Open location</source>
         <translation>Abrir ubicación</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1618"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2354"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1607"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2343"/>
         <source>Remove folder</source>
         <translation>Quitar carpeta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1629"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1618"/>
         <source>Updates and DLC here apply without installing</source>
         <translation>Las actualizaciones y los DLC de aquí se aplican sin instalarlos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1633"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1622"/>
         <source>No update and DLC folders</source>
         <translation>No hay carpetas de actualizaciones y DLC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1634"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1623"/>
         <source>Lichii reads updates and DLC from them without installing</source>
         <translation>Lichii lee de ellas actualizaciones y DLC sin instalarlos</translation>
     </message>
@@ -7136,17 +7136,17 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Quitando una carpeta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1984"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1973"/>
         <source>Low</source>
         <translation>Bajo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1984"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1973"/>
         <source>Mid</source>
         <translation>Medio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1984"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1973"/>
         <source>High</source>
         <translation>Alto</translation>
     </message>
@@ -7155,12 +7155,12 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Preajuste</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2009"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1998"/>
         <source>Custom graphics settings</source>
         <translation>Ajustes gráficos personalizados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2010"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1999"/>
         <source>%1: %2 resolution, %3, %4. Game overrides stay.</source>
         <translation>%1: resolución %2, %3, %4. Se mantienen los ajustes de cada juego.</translation>
     </message>
@@ -7177,7 +7177,7 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Modo de sincronización vertical</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="718"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="719"/>
         <source>Picture</source>
         <translation>Imagen</translation>
     </message>
@@ -7190,12 +7190,12 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">%1× nativa · %2p en portátil / %3p en sobremesa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="760"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="761"/>
         <source>RCAS sharpness</source>
         <translation>Nitidez RCAS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="759"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="760"/>
         <source>Scaling filter</source>
         <translation>Filtro de escalado</translation>
     </message>
@@ -7204,32 +7204,32 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Cómo se ajusta la imagen a la ventana</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2037"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2026"/>
         <source>Anti-aliasing</source>
         <translation>Suavizado de bordes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2047"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2036"/>
         <source>Game DLSS</source>
         <translation>DLSS del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2048"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2037"/>
         <source>NVIDIA DLSS</source>
         <translation>NVIDIA DLSS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2049"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2038"/>
         <source>FSR 4</source>
         <translation>FSR 4</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2057"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2046"/>
         <source>Game upscaling</source>
         <translation>Escalado del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2058"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2047"/>
         <source>Replaces the upscaler a game ships with. Only what this PC supports.</source>
         <translation>Sustituye el escalador que trae un juego. Solo lo que admite este PC.</translation>
     </message>
@@ -7238,17 +7238,17 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Fluidez y pantalla</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="794"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="795"/>
         <source>Type</source>
         <translation>Tipo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="795"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="796"/>
         <source>Multiplier</source>
         <translation>Multiplicador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="883"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="884"/>
         <source>HDR output</source>
         <translation>Salida HDR</translation>
     </message>
@@ -7257,37 +7257,37 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">No disponible sin una pantalla compatible con HDR y Vulkan.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2043"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2032"/>
         <source>Fullscreen when a game starts</source>
         <translation>Pantalla completa al iniciar un juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2077"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2143"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2206"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2066"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2132"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2195"/>
         <source>Map buttons</source>
         <translation>Asignar botones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2077"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2066"/>
         <source>Click a binding, then press the button on your controller</source>
         <translation>Haz clic en una asignación y pulsa el botón en tu mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2086"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2075"/>
         <source>Off</source>
         <translation>Desactivado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2086"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2281"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2285"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2075"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2270"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2274"/>
         <source>%1%</source>
         <translation>%1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2089"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2138"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2078"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2127"/>
         <source>Configure</source>
         <translation>Configurar</translation>
     </message>
@@ -7296,13 +7296,13 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">J%1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="913"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2231"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="914"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2220"/>
         <source>Player %1</source>
         <translation>Jugador %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2116"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2105"/>
         <source>Connected</source>
         <translation>Conectado</translation>
     </message>
@@ -7323,18 +7323,18 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Perfil del mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2118"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2107"/>
         <source>Controller type</source>
         <translation>Tipo de mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2119"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2108"/>
         <source>What the game sees</source>
         <translation>Lo que ve el juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2121"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2273"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2110"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2262"/>
         <source>Input device</source>
         <translation>Dispositivo de entrada</translation>
     </message>
@@ -7343,8 +7343,8 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Elige un mando conectado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="927"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2186"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="928"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2175"/>
         <source>Motion</source>
         <translation>Movimiento</translation>
     </message>
@@ -7353,13 +7353,13 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Giroscopio y táctil de tus mandos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="921"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2145"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="922"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2134"/>
         <source>Vibration</source>
         <translation>Vibración</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2178"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2167"/>
         <source>Rumble strength for this player</source>
         <translation>Intensidad de la vibración para este jugador</translation>
     </message>
@@ -7384,8 +7384,8 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Mando y perfil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2146"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2186"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2135"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2175"/>
         <source>All players</source>
         <translation>Todos los jugadores</translation>
     </message>
@@ -7406,9 +7406,9 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Portátil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="926"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1114"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2183"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="927"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1115"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2172"/>
         <source>Console mode</source>
         <translation>Modo de la consola</translation>
     </message>
@@ -7441,27 +7441,27 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Colores del mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2218"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2207"/>
         <source>Left body</source>
         <translation>Cuerpo izquierdo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2219"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2208"/>
         <source>Left buttons</source>
         <translation>Botones izquierdos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2220"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2209"/>
         <source>Right body</source>
         <translation>Cuerpo derecho</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2221"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2210"/>
         <source>Right buttons</source>
         <translation>Botones derechos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="935"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="936"/>
         <source>Left body, left buttons, right body, right buttons</source>
         <translation>Cuerpo izquierdo, botones izquierdos, cuerpo derecho, botones derechos</translation>
     </message>
@@ -7470,225 +7470,225 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Dispositivos de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="969"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="970"/>
         <source>Microphone</source>
         <translation>Micrófono</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1938"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1927"/>
         <source>GPU unswizzle texture size</source>
         <translation>Tamaño de textura del desentrelazado en GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1939"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1928"/>
         <source>GPU unswizzle stream size</source>
         <translation>Tamaño de flujo del desentrelazado en GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1940"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1929"/>
         <source>GPU unswizzle chunk size</source>
         <translation>Tamaño de bloque del desentrelazado en GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1952"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1941"/>
         <source>Host MMU emulation</source>
         <translation>Emulación de la MMU del equipo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1953"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1942"/>
         <source>CPU fastmem, used with Unsafe CPU accuracy</source>
         <translation>Fastmem de la CPU, usado con la precisión de CPU Insegura</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1967"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1956"/>
         <source>Dump root</source>
         <translation>Raíz de volcado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1969"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1958"/>
         <source>Dump decompressed NSOs</source>
         <translation>Volcar NSO descomprimidos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1970"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1959"/>
         <source>Dump ExeFS</source>
         <translation>Volcar ExeFS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1988"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1977"/>
         <source>Graphics preset</source>
         <translation>Preajuste gráfico</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2100"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2089"/>
         <source>Standard</source>
         <translation>Estándar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2100"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2089"/>
         <source>HD rumble (RenHDrum)</source>
         <translation>Vibración HD (RenHDrum)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2131"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2120"/>
         <source>Save profile</source>
         <translation>Guardar perfil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2135"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2124"/>
         <source>None</source>
         <translation>Ninguno</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2136"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2125"/>
         <source>Player %1 profile</source>
         <translation>Perfil del jugador %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2149"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2138"/>
         <source>RenHDrum drives DualSense haptics over USB or Bluetooth. Use only one wired DualSense. Switch 2 Pro HD rumble, Xbox One S motor translation and Steam Controller (2026) grips are experimental. Other controllers use standard rumble.</source>
         <translation>RenHDrum maneja la háptica del DualSense por USB o Bluetooth. Usa un solo DualSense con cable. La vibración HD del Mando Pro de Switch 2, la traducción a los motores del Xbox One S y los grips del Steam Controller (2026) son experimentales. Los demás mandos usan la vibración estándar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2153"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2142"/>
         <source>Rumble mode</source>
         <translation>Modo de vibración</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2154"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2143"/>
         <source>All players · Standard fallback per controller</source>
         <translation>Todos los jugadores · Estándar como alternativa en cada mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2177"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2166"/>
         <source>Strength</source>
         <translation>Fuerza</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2179"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2168"/>
         <source>Vibration options</source>
         <translation>Opciones de vibración</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2180"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2169"/>
         <source>Per-controller strength and tests</source>
         <translation>Fuerza y pruebas por mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2188"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2177"/>
         <source>Motion and touch</source>
         <translation>Movimiento y táctil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2189"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2178"/>
         <source>UDP servers, touch from button</source>
         <translation>Servidores UDP, táctil desde un botón</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2240"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2229"/>
         <source>Touchscreen</source>
         <translation>Pantalla táctil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2246"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2235"/>
         <source>Retro controller types</source>
         <translation>Tipos de mandos retro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2247"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2236"/>
         <source>NES, SNES, N64, Genesis and Poké Ball Plus. Listed after reopening Settings.</source>
         <translation>NES, SNES, N64, Genesis y Poké Ball Plus. Aparecen al volver a abrir Ajustes.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2274"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2263"/>
         <source>The microphone games hear</source>
         <translation>El micrófono que oyen los juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2288"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2277"/>
         <source>Microphone volume</source>
         <translation>Volumen del micrófono</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2288"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2277"/>
         <source>Gain applied to the input</source>
         <translation>Ganancia aplicada a la entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2299"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2288"/>
         <source>Start a test and speak to check the input level</source>
         <translation>Empieza una prueba y habla para comprobar el nivel de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2301"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2290"/>
         <source>Input level</source>
         <translation>Nivel de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2332"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2321"/>
         <source>Move up</source>
         <translation>Subir</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2338"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2327"/>
         <source>Move down</source>
         <translation>Bajar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2344"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2333"/>
         <source>Scan subfolders</source>
         <translation>Explorar subcarpetas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2366"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2355"/>
         <source>User NAND</source>
         <translation>NAND del usuario</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2367"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2356"/>
         <source>System NAND</source>
         <translation>NAND del sistema</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2368"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2357"/>
         <source>Built-in location</source>
         <translation>Ubicación integrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2377"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2366"/>
         <source>Subfolders</source>
         <translation>Subcarpetas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2386"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2375"/>
         <source>Subfolders scanned</source>
         <translation>Se exploran las subcarpetas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2397"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2386"/>
         <source>1 folder added</source>
         <translation>1 carpeta añadida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2397"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2386"/>
         <source>%1 folders added</source>
         <translation>%1 carpetas añadidas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2401"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="2390"/>
         <source>Select game folder</source>
         <translation>Selecciona la carpeta de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="644"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="983"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="645"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="984"/>
         <source>Network</source>
         <translation>Red</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="588"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="643"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1766"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="589"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="644"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1755"/>
         <source>System</source>
         <translation>Sistema</translation>
     </message>
@@ -7697,8 +7697,8 @@ Restablecer valores predeterminados</translation>
         <translation type="vanished">Lista de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="641"/>
-        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1451"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="642"/>
+        <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1440"/>
         <source>Web</source>
         <translation>Web</translation>
     </message>
@@ -8188,23 +8188,23 @@ Would you like to delete the old save data?</source>
         <translation>Restaurar valores predeterminados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="133"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="134"/>
         <source>Action</source>
         <translation>Acción</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="133"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="134"/>
         <source>Hotkey</source>
         <translation>Tecla de acceso rápido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="133"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="134"/>
         <source>Controller Hotkey</source>
         <translation>Teclas de atajo del control</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="173"/>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="531"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="174"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="532"/>
         <source>Conflicting Key Sequence</source>
         <translation>Combinación de teclas en conflicto</translation>
     </message>
@@ -8213,12 +8213,12 @@ Would you like to delete the old save data?</source>
         <translation type="vanished">La combinación de teclas introducida ya ha sido asignada a: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="272"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="273"/>
         <source>[waiting]</source>
         <translation>[esperando]</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="351"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="352"/>
         <source>Invalid</source>
         <translation>No válido</translation>
     </message>
@@ -8231,72 +8231,72 @@ Would you like to delete the old save data?</source>
         <translation type="vanished">Ha ocurrido un error. Por favor, repórtelo en Github.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="467"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="468"/>
         <source>Restore Default</source>
         <translation>Restaurar valor predeterminado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="468"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="469"/>
         <source>Clear</source>
         <translation>Eliminar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="256"/>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="511"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="257"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="512"/>
         <source>Conflicting Button Sequence</source>
         <translation>Secuencia de botones en conflicto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="175"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="176"/>
         <source>%1 is already assigned to %2. %3 remains unbound.</source>
         <translation>%1 ya está asignado a %2. %3 se queda sin asignar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="177"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="178"/>
         <source>%1 is already assigned to %2. %3 still uses %4.</source>
         <translation>%1 ya está asignado a %2. %3 sigue usando %4.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="180"/>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="259"/>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="512"/>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="532"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="181"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="260"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="513"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="533"/>
         <source>OK</source>
         <translation>Aceptar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="196"/>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="199"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="197"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="200"/>
         <source>Controller binding</source>
         <translation>Asignación del mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="208"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="209"/>
         <source>Press a controller chord</source>
         <translation>Pulsa una combinación del mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="210"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="211"/>
         <source>Waiting…</source>
         <translation>Esperando…</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="224"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="225"/>
         <source>Lichii restores the prior binding if no input arrives within 2.5 seconds.</source>
         <translation>Lichii recupera la asignación anterior si no llega ninguna entrada en 2,5 segundos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="257"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="258"/>
         <source>%1 is already assigned to %2. The previous binding was kept.</source>
         <translation>%1 ya está asignado a %2. Se ha conservado la asignación anterior.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="512"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="513"/>
         <source>The default button sequence is already assigned to: %1</source>
-        <translation>La secuencia de botones por defecto ya esta asignada a: %1</translation>
+        <translation>La secuencia de botones por defecto ya está asignada a: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="532"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="533"/>
         <source>The default key sequence is already assigned to: %1</source>
         <translation>La combinación de teclas predeterminada ya ha sido asignada a: %1</translation>
     </message>
@@ -8855,7 +8855,7 @@ Would you like to delete the old save data?</source>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="186"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1909"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1912"/>
         <source>Left Stick</source>
         <translation>Palanca izquierda</translation>
     </message>
@@ -8961,36 +8961,36 @@ Would you like to delete the old save data?</source>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="743"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="755"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1906"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1909"/>
         <source>ZL</source>
         <translation>ZL</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="799"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="811"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1290"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1914"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1291"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1917"/>
         <source>L</source>
         <translation>L</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="981"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="993"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1289"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1290"/>
         <source>Minus</source>
         <translation>Menos</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1008"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1020"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1905"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1908"/>
         <source>Plus</source>
         <translation>Más</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="862"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="874"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1907"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1910"/>
         <source>ZR</source>
         <translation>ZR</translation>
     </message>
@@ -9003,8 +9003,8 @@ Would you like to delete the old save data?</source>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="836"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="848"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1908"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1915"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1911"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1918"/>
         <source>R</source>
         <translation>R</translation>
     </message>
@@ -9023,14 +9023,14 @@ Would you like to delete the old save data?</source>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1090"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1102"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1313"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1314"/>
         <source>Capture</source>
         <translation>Captura</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1110"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1122"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1312"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1313"/>
         <source>Home</source>
         <translation>Inicio</translation>
     </message>
@@ -9047,34 +9047,34 @@ Would you like to delete the old save data?</source>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1206"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1218"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1286"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1287"/>
         <source>X</source>
         <translation>X</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1305"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1317"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1285"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1286"/>
         <source>B</source>
         <translation>B</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1269"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1281"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1284"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1285"/>
         <source>A</source>
         <translation>A</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1242"/>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1254"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1287"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1288"/>
         <source>Y</source>
         <translation>Y</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_player.ui" line="1340"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1910"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1913"/>
         <source>Right Stick</source>
         <translation>Palanca derecha</translation>
     </message>
@@ -9089,58 +9089,58 @@ Would you like to delete the old save data?</source>
         <translation>Configurar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="749"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="851"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="947"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1042"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="750"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="852"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="948"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1043"/>
         <source>Clear</source>
         <translation>Borrar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="751"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="853"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="951"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="970"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1044"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="752"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="854"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="952"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="971"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1045"/>
         <source>[not set]</source>
         <translation>[no definido]</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="754"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="755"/>
         <source>Set second binding</source>
         <translation>Asignar un segundo control</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="766"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="767"/>
         <source>Clear second binding</source>
         <translation>Borrar el segundo control</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="773"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="799"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1056"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="774"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="800"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1057"/>
         <source>Invert button</source>
         <translation>Invertir botón</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="779"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1047"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="780"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1048"/>
         <source>Toggle button</source>
         <translation>Alternar botón</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="785"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="786"/>
         <source>Turbo button</source>
         <translation>Botón turbo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="793"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="998"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="794"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="999"/>
         <source>Invert axis</source>
         <translation>Invertir ejes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="805"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="806"/>
         <source>Set threshold</source>
         <translation>Configurar umbral</translation>
     </message>
@@ -9149,263 +9149,263 @@ Would you like to delete the old save data?</source>
         <translation type="vanished">Seleccione un valor entre 0% y 100%.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="819"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="820"/>
         <source>Toggle axis</source>
         <translation>Alternar ejes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="856"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="857"/>
         <source>Set gyro threshold</source>
         <translation>Configurar umbral del Giroscopio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="863"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="864"/>
         <source>Calibrate sensor</source>
         <translation>Calibrar sensor</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="903"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="904"/>
         <source>Map Analog Stick</source>
         <translation>Configuración de palanca analógico</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="904"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="905"/>
         <source>After pressing OK, first move your joystick horizontally, and then vertically.
 To invert the axes, first move your joystick vertically, and then horizontally.</source>
         <translation>Después de pulsar OK, mueve primero el joystick de manera horizontal, y luego verticalmente.
 Para invertir los ejes, mueve primero el joystick de manera vertical, y luego horizontalmente.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="972"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="973"/>
         <source>Center axis</source>
         <translation>Centrar ejes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1080"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1568"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1081"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1569"/>
         <source>Deadzone: %1%</source>
         <translation>Punto muerto: %1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1089"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1573"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1090"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1574"/>
         <source>Modifier Range: %1%</source>
         <translation>Rango del modificador: %1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1131"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1599"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1132"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1600"/>
         <source>Pro Controller</source>
         <translation>Controlador Pro</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1294"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1295"/>
         <source>Left SL</source>
         <translation>SL izquierdo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1295"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1296"/>
         <source>Left SR</source>
         <translation>SR izquierdo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1296"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1297"/>
         <source>Right SL</source>
         <translation>SL derecho</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1297"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1298"/>
         <source>Right SR</source>
         <translation>SR derecho</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1298"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1299"/>
         <source>D-pad up</source>
         <translation>Cruceta arriba</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1299"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1300"/>
         <source>D-pad down</source>
         <translation>Cruceta abajo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1300"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1301"/>
         <source>D-pad left</source>
         <translation>Cruceta izquierda</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1301"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1302"/>
         <source>D-pad right</source>
         <translation>Cruceta derecha</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1305"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1306"/>
         <source>%1 up</source>
         <translation>%1 arriba</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1306"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1307"/>
         <source>%1 down</source>
         <translation>%1 abajo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1307"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1308"/>
         <source>%1 left</source>
         <translation>%1 izquierda</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1308"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1309"/>
         <source>%1 right</source>
         <translation>%1 derecha</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1310"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1311"/>
         <source>Press left stick</source>
         <translation>Pulsar stick izquierdo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1311"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1312"/>
         <source>Press right stick</source>
         <translation>Pulsar stick derecho</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1603"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1604"/>
         <source>Dual Joycons</source>
         <translation>Joycons duales</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1607"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1608"/>
         <source>Left Joycon</source>
         <translation>Joycon izquierdo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1611"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1612"/>
         <source>Right Joycon</source>
         <translation>Joycon derecho</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1615"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1616"/>
         <source>Handheld</source>
         <translation>Portátil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1619"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1620"/>
         <source>GameCube Controller</source>
         <translation>Controlador de GameCube</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1631"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1632"/>
         <source>ONLY WHEN THE GAME SUPPORTS THEM</source>
         <translation>SOLO CUANDO EL JUEGO LOS ADMITE</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1641"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1642"/>
         <source>Poke Ball Plus</source>
         <translation>Poke Ball Plus</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1645"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1646"/>
         <source>NES Controller</source>
         <translation>Controlador NES</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1649"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1650"/>
         <source>SNES Controller</source>
         <translation>Controlador SNES</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1653"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1654"/>
         <source>N64 Controller</source>
         <translation>Controlador N64</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1657"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1658"/>
         <source>Sega Genesis</source>
         <translation>Sega Genesis</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1913"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1916"/>
         <source>Start / Pause</source>
         <translation>Inicio / Pausa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1916"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1919"/>
         <source>Z</source>
         <translation>Z</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1917"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1920"/>
         <source>Control Stick</source>
         <translation>Palanca de control</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1918"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="1921"/>
         <source>C-Stick</source>
         <translation>C-Stick</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2019"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2022"/>
         <source>Shake!</source>
         <translation>¡Agita!</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2021"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2024"/>
         <source>[waiting]</source>
         <translation>[esperando]</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2147"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2150"/>
         <source>New Profile</source>
         <translation>Nuevo perfil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2147"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2150"/>
         <source>Enter a profile name:</source>
         <translation>Introduce un nombre de perfil:</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2155"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2163"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2158"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2166"/>
         <source>Create Input Profile</source>
         <translation>Crear perfil de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2156"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2159"/>
         <source>The given profile name is not valid!</source>
         <translation>¡El nombre de perfil introducido no es válido!</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2164"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2167"/>
         <source>Failed to create the input profile &quot;%1&quot;</source>
         <translation>Error al crear el perfil de entrada &quot;%1&quot;</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2184"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2187"/>
         <source>Delete Input Profile</source>
         <translation>Eliminar perfil de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2185"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2188"/>
         <source>Failed to delete the input profile &quot;%1&quot;</source>
         <translation>Error al eliminar el perfil de entrada &quot;%1&quot;</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2207"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2210"/>
         <source>Load Input Profile</source>
         <translation>Cargar perfil de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2208"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2211"/>
         <source>Failed to load the input profile &quot;%1&quot;</source>
         <translation>Error al cargar el perfil de entrada &quot;%1&quot;</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2233"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2236"/>
         <source>Save Input Profile</source>
         <translation>Guardar perfil de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2234"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="2237"/>
         <source>Failed to save the input profile &quot;%1&quot;</source>
         <translation>Error al guardar el perfil de entrada &quot;%1&quot;</translation>
     </message>
@@ -10185,7 +10185,7 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_per_game.ui" line="26"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="675"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="676"/>
         <source>Info</source>
         <translation>Información</translation>
     </message>
@@ -10218,23 +10218,23 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation>Quitar el icono personalizado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="565"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1911"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="566"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1914"/>
         <source>Game Settings</source>
         <translation>Ajustes del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="583"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="584"/>
         <source>Edit title and icon in the file</source>
         <translation>Editar el título y el icono en el archivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="586"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="587"/>
         <source>Saves and closes Game Settings, then opens the editor</source>
         <translation>Guarda y cierra Ajustes del juego, y luego abre el editor</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="610"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="611"/>
         <source>Upload an image or enable online lookup.</source>
         <translation>Sube una imagen o activa la búsqueda en línea.</translation>
     </message>
@@ -10259,8 +10259,8 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Avanzado: las filas dicen Global hasta que las cambies para este juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="691"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="872"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="692"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="873"/>
         <source>Frame rate</source>
         <translation>Frecuencia de fotogramas</translation>
     </message>
@@ -10273,12 +10273,12 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Controles</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="667"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="668"/>
         <source>Choose a saved profile for each slot. Button mapping is in global Controls.</source>
         <translation>Elige un perfil guardado para cada ranura. La asignación de botones está en Controles globales.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="765"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="766"/>
         <source>Mods and cheats</source>
         <translation>Mods y trucos</translation>
     </message>
@@ -10287,8 +10287,8 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Activa mods y trucos para cada juego. Los cambios se aplican en el siguiente inicio.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="766"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1598"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="767"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1599"/>
         <source>Updates and DLC</source>
         <translation>Actualizaciones y DLC</translation>
     </message>
@@ -10297,7 +10297,7 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Elige qué actualización se ejecuta y qué DLC está activado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="738"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="739"/>
         <source>Save data</source>
         <translation>Datos guardados</translation>
     </message>
@@ -10306,33 +10306,33 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Abre las partidas guardadas de este juego en el gestor de archivos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="655"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="656"/>
         <source>Only what you change here differs from global.</source>
         <translation>Solo lo que cambies aquí será distinto de lo global.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="678"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1306"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="679"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1307"/>
         <source>Artwork</source>
         <translation>Ilustraciones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="679"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="680"/>
         <source>How this game looks in your library. Icons go into the game file.</source>
         <translation>Cómo se ve este juego en tu biblioteca. Los iconos se guardan en el archivo del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="680"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="681"/>
         <source>How this game looks in your library. Stays on this PC.</source>
         <translation>Cómo se ve este juego en tu biblioteca. Se queda en este PC.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="675"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="676"/>
         <source>What Lichii knows about this game and its file</source>
         <translation>Lo que Lichii sabe de este juego y de su archivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1206"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1207"/>
         <source>Info and file</source>
         <translation>Información y archivo</translation>
     </message>
@@ -10353,7 +10353,7 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Restablecer todo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="716"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="717"/>
         <source>Remove this game&apos;s custom configuration</source>
         <translation>Quitar la configuración personalizada de este juego</translation>
     </message>
@@ -10366,7 +10366,7 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">¿Quitar la configuración personalizada de este juego y cerrar Ajustes del juego?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1486"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1487"/>
         <source>Auto</source>
         <translation>Auto</translation>
     </message>
@@ -10447,12 +10447,12 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Este juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="715"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="716"/>
         <source>Reset all is unavailable while emulation runs.</source>
         <translation>Restablecer todo no está disponible durante la emulación.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="914"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="915"/>
         <source>Scaling filter</source>
         <translation>Filtro de escalado</translation>
     </message>
@@ -10481,33 +10481,33 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">La página Frecuencia de fotogramas aparece en los juegos de Switch 2 que tienen un editor de límite disponible. El mismo ajuste está en Resumen y en Gráficos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="735"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1774"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="736"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1777"/>
         <source>Open folder</source>
         <translation>Abrir carpeta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="739"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="740"/>
         <source>Save data folder</source>
         <translation>Carpeta de datos guardados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="740"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="741"/>
         <source>Opens the saves for the applicable profile.</source>
         <translation>Abre las partidas guardadas del perfil correspondiente.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="741"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="742"/>
         <source>Unavailable for files without a game title ID.</source>
         <translation>No disponible para archivos sin ID de título del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="793"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="794"/>
         <source>Player %1 profile</source>
         <translation>Perfil del jugador %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="800"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="801"/>
         <source>If a profile no longer exists, Lichii falls back to its usual input configuration.</source>
         <translation>Si un perfil ya no existe, Lichii vuelve a su configuración de entrada habitual.</translation>
     </message>
@@ -10516,14 +10516,14 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Elige un idioma y una región compatibles si un juego empieza con la configuración regional equivocada.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="692"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="846"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="875"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="693"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="847"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="876"/>
         <source>Advanced graphics</source>
         <translation>Gráficos avanzados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="847"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="848"/>
         <source>Extra graphics</source>
         <translation>Gráficos adicionales</translation>
     </message>
@@ -10548,7 +10548,7 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Gráficos · Escalado y efectos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="930"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="931"/>
         <source>On supported builds and devices</source>
         <translation>En compilaciones y dispositivos compatibles</translation>
     </message>
@@ -10569,7 +10569,7 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Gráficos adicionales · Trucos y extensiones de Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="897"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="898"/>
         <source>Mario Kart World</source>
         <translation>Mario Kart World</translation>
     </message>
@@ -10582,17 +10582,17 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Ajustes específicos del título</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="902"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="903"/>
         <source>Hyrule Warriors: Age of Imprisonment</source>
         <translation>Hyrule Warriors: Age of Imprisonment</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="906"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="907"/>
         <source>The Legend of Zelda: Ocarina of Time</source>
         <translation>The Legend of Zelda: Ocarina of Time</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1045"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1046"/>
         <source>Console</source>
         <translation>Consola</translation>
     </message>
@@ -10609,17 +10609,17 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Velocidad de emulación</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1081"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1082"/>
         <source>Backend</source>
         <translation>Motor</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1081"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1082"/>
         <source>Hypervisor requires multicore.</source>
         <translation>El hipervisor requiere multinúcleo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1082"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1083"/>
         <source>Accuracy</source>
         <translation>Precisión</translation>
     </message>
@@ -10628,12 +10628,12 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Inseguro muestra las opciones de Dynarmic.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1083"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1084"/>
         <source>Custom CPU ticks</source>
         <translation>Ciclos de CPU personalizados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1083"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1084"/>
         <source>77–65535</source>
         <translation>77–65535</translation>
     </message>
@@ -10654,22 +10654,22 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Instrucciones ASIMD más rápidas (32 bits)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1090"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1091"/>
         <source>The output engine determines the device list</source>
         <translation>El motor de salida determina la lista de dispositivos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1125"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1126"/>
         <source>Uses your global settings.</source>
         <translation>Usa tus ajustes globales.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1127"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1128"/>
         <source>Uses your global settings, except 1 change. Presets never overwrite these.</source>
         <translation>Usa tus ajustes globales, salvo 1 cambio. Los preajustes nunca los sobrescriben.</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1128"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1129"/>
         <source>Uses your global settings, except %n changes. Presets never overwrite these.</source>
         <translation>
             <numerusform>Usa tus ajustes globales, salvo %n cambio. Los preajustes nunca los sobrescriben.</numerusform>
@@ -10677,13 +10677,13 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="898"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="903"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="899"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="904"/>
         <source>30 FPS mode</source>
         <translation>Modo de 30 FPS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="898"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="899"/>
         <source>60 FPS mode</source>
         <translation>Modo de 60 FPS</translation>
     </message>
@@ -10696,87 +10696,87 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Los modos nativos del juego son independientes del límite del juego, la sincronización vertical y los fotogramas generados.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1155"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1156"/>
         <source>NUP archive</source>
         <translation>Archivo NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1156"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1157"/>
         <source>NX archive</source>
         <translation>Archivo NX</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1158"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1159"/>
         <source>%1 file</source>
         <translation>Archivo %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1162"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1227"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1163"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1228"/>
         <source>Name</source>
         <translation>Nombre</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1163"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1164"/>
         <source>Title ID</source>
         <translation>ID del título</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1164"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1165"/>
         <source>Filename</source>
         <translation>Nombre del archivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1165"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1196"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1166"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1197"/>
         <source>Format</source>
         <translation>Formato</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1166"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1167"/>
         <source>Version</source>
         <translation>Versión</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1167"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1168"/>
         <source>Size</source>
         <translation>Tamaño</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1168"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1169"/>
         <source>Developer</source>
         <translation>Desarrollador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1234"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1235"/>
         <source>Use the name from the game file</source>
         <translation>Usar el nombre del archivo del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1242"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1243"/>
         <source>Clear the custom name to use the name from the game file.</source>
         <translation>Borra el nombre personalizado para usar el del archivo del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1288"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1289"/>
         <source>Lichii is looking for an icon. Wait for detection before closing Game Settings.</source>
         <translation>Lichii está buscando un icono. Espera a que termine antes de cerrar Ajustes del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1486"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1507"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1487"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1508"/>
         <source>Low</source>
         <translation>Bajo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1486"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1507"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1487"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1508"/>
         <source>Mid</source>
         <translation>Medio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1486"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1507"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1487"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1508"/>
         <source>High</source>
         <translation>Alto</translation>
     </message>
@@ -10785,34 +10785,34 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Preajuste</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1489"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1490"/>
         <source>Global clears resolution, scaling filter, anti-aliasing and frame generation overrides.</source>
         <translation>Global borra los ajustes de este juego para resolución, filtro de escalado, suavizado de bordes y generación de fotogramas.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1491"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1508"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1492"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1509"/>
         <source>Custom</source>
         <translation>Personalizado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1508"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1509"/>
         <source>Global (%1)</source>
         <translation>Global (%1)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="775"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="776"/>
         <source>Game version</source>
         <translation>Versión del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1584"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1585"/>
         <source>Currently detected version</source>
         <translation>Versión detectada ahora</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="776"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1708"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="777"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1709"/>
         <source>Installed</source>
         <translation>Instalados</translation>
     </message>
@@ -10821,17 +10821,17 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Si no hay actualizaciones ni DLC instalados, usa el menú del juego en la biblioteca para instalar contenido.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="751"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="752"/>
         <source>Add folder</source>
         <translation>Añadir carpeta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="757"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="758"/>
         <source>Add ZIP</source>
         <translation>Añadir ZIP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="761"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="762"/>
         <source>Browse the Mod Store</source>
         <translation>Explorar la tienda de mods</translation>
     </message>
@@ -10852,48 +10852,48 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">v%1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1712"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1713"/>
         <source>Embedded</source>
         <translation>Integrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1741"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1744"/>
         <source>Unverified</source>
         <translation>Sin verificar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1747"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1750"/>
         <source>Update</source>
         <translation>Actualizar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1770"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1773"/>
         <source>More for %1</source>
         <translation>Más para %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1773"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1776"/>
         <source>Local mod actions</source>
         <translation>Acciones del mod local</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1779"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1782"/>
         <source>Remove</source>
         <translation>Quitar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1793"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1796"/>
         <source>Mod Store</source>
         <translation>Tienda de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1798"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1801"/>
         <source>by %1</source>
         <translation>de %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1706"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1808"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1707"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1811"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
@@ -10906,17 +10906,17 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Tus propios archivos · %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1820"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1823"/>
         <source>No mods yet</source>
         <translation>Aún no hay mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1820"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1823"/>
         <source>Add a folder or ZIP, or browse the Mod Store.</source>
         <translation>Añade una carpeta o un ZIP, o explora la tienda de mods.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1823"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1826"/>
         <source>No updates or DLC</source>
         <translation>No hay actualizaciones ni DLC</translation>
     </message>
@@ -10933,47 +10933,47 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">%1 de %2 activados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1839"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1842"/>
         <source>Unknown</source>
         <translation>Desconocido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1946"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1949"/>
         <source>Icons you pick are written into the NUP file when you close Game Settings, so they show on every PC.</source>
         <translation>Los iconos que elijas se escriben en el archivo NUP al cerrar Ajustes del juego, así que se ven en cualquier PC.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1948"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1951"/>
         <source>Icons you pick are written into the NX archive when you close Game Settings, so they show on every PC.</source>
         <translation>Los iconos que elijas se escriben en el archivo NX al cerrar Ajustes del juego, así que se ven en cualquier PC.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1950"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1953"/>
         <source>Icons you pick are saved for this PC only: %1 files are never changed.</source>
         <translation>Los iconos que elijas solo se guardan en este PC: los archivos %1 nunca se modifican.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1954"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1957"/>
         <source>game</source>
         <translation>del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2125"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2128"/>
         <source>Detecting icon…</source>
         <translation>Detectando el icono…</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2331"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2334"/>
         <source>The artwork could not be removed. Game Settings remains open so you can try again.</source>
         <translation>No se han podido quitar las ilustraciones. Ajustes del juego sigue abierto para que puedas volver a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2351"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2354"/>
         <source>The artwork could not be saved. Game Settings remains open so you can try again.</source>
         <translation>No se han podido guardar las ilustraciones. Ajustes del juego sigue abierto para que puedas volver a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2372"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2375"/>
         <source>The game name could not be saved. Game Settings remains open so you can try again.</source>
         <translation>No se ha podido guardar el nombre del juego. Ajustes del juego sigue abierto para que puedas volver a intentarlo.</translation>
     </message>
@@ -10987,22 +10987,22 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Complementos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="660"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="841"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1038"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="661"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="842"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1039"/>
         <source>System</source>
         <translation>Sistema</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="661"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="842"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1079"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="662"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="843"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1080"/>
         <source>CPU</source>
         <translation>CPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="657"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="845"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="658"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="846"/>
         <source>Graphics</source>
         <translation>Gráficos</translation>
     </message>
@@ -11015,9 +11015,9 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Gráficos ext.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="663"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="843"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1089"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="664"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="844"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1090"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
@@ -11026,14 +11026,14 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Perfiles de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="669"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="815"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="670"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="816"/>
         <source>Network</source>
         <translation>Red</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="672"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="844"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="673"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="845"/>
         <source>Applets</source>
         <translation>Applets</translation>
     </message>
@@ -11042,12 +11042,12 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Propiedades</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1965"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1968"/>
         <source>Name shown in the library. Clear it to use the game&apos;s own name.</source>
         <translation>Nombre que se muestra en la biblioteca. Bórralo para usar el nombre propio del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1437"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1438"/>
         <source>Game Artwork</source>
         <translation>Ilustraciones del juego</translation>
     </message>
@@ -11073,9 +11073,9 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_per_game.ui" line="71"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="597"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2115"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2120"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="598"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2118"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2123"/>
         <source>Detect Icon</source>
         <translation>Detectar icono</translation>
     </message>
@@ -11117,773 +11117,773 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation type="vanished">Editar el nombre del juego guardado en los metadatos del NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2072"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2075"/>
         <source>Select Game Icon</source>
         <translation>Seleccionar icono del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1353"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2073"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1354"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2076"/>
         <source>Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)</source>
         <translation>Imágenes (*.png *.jpg *.jpeg *.bmp *.webp);;Todos los archivos (*)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="666"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="667"/>
         <source>Input profiles</source>
         <translation>Perfiles de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="683"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="684"/>
         <source>Add-ons</source>
         <translation>Complementos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="684"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="685"/>
         <source>Turn mods, cheats, updates and DLC on per game. Changes apply next launch.</source>
         <translation>Activa mods, trucos, actualizaciones y DLC por juego. Los cambios se aplican en el próximo inicio.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="708"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="709"/>
         <source>Global settings</source>
         <translation>Ajustes globales</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="719"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="720"/>
         <source>Reset game settings?</source>
         <translation>¿Restablecer los ajustes del juego?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="720"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="721"/>
         <source>Remove the custom configuration for %1 and return to global settings? Other games and saves are not affected.</source>
         <translation>¿Quitar la configuración personalizada de %1 y volver a los ajustes globales? No afecta a otros juegos ni a las partidas guardadas.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="723"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="724"/>
         <source>Reset game</source>
         <translation>Restablecer juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="723"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="724"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="769"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1596"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="770"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1597"/>
         <source>Your own files</source>
         <translation>Tus propios archivos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="770"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="771"/>
         <source>Cheats included</source>
-        <translation>Trucos incluidos</translation>
+        <translation>Con trucos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="774"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1597"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="775"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1598"/>
         <source>From the Mod Store</source>
         <translation>De la tienda de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="777"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="778"/>
         <source>Use Install update or DLC… in the game&apos;s menu</source>
         <translation>Usa Instalar actualización o DLC… en el menú del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="792"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="793"/>
         <source>Default input</source>
         <translation>Entrada predeterminada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="816"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="817"/>
         <source>Airplane mode</source>
         <translation>Modo avión</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="816"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="817"/>
         <source>Games see no network at all</source>
         <translation>Los juegos no ven ninguna red</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="871"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="872"/>
         <source>Picture</source>
         <translation>Imagen</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="873"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="874"/>
         <source>Textures &amp; video</source>
         <translation>Texturas y vídeo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="874"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="875"/>
         <source>Effects</source>
         <translation>Efectos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="876"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1002"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="877"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1003"/>
         <source>Vulkan</source>
         <translation>Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="899"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="900"/>
         <source>Drop to 30 FPS when slow</source>
         <translation>Bajar a 30 FPS cuando va lento</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="900"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="904"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="901"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="905"/>
         <source>Dynamic FPS</source>
         <translation>FPS dinámicos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="900"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="904"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="901"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="905"/>
         <source>Experimental</source>
         <translation>Experimental</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="907"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="908"/>
         <source>AMD FSR 3.1 upscaling</source>
         <translation>Escalado AMD FSR 3.1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="908"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="916"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="909"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="917"/>
         <source>Anti-aliasing</source>
         <translation>Suavizado de bordes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="915"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="916"/>
         <source>RCAS sharpness</source>
         <translation>Nitidez RCAS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="916"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="917"/>
         <source>Aspect ratio</source>
         <translation>Relación de aspecto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="917"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="918"/>
         <source>Fullscreen mode</source>
         <translation>Modo de pantalla completa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="917"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="918"/>
         <source>Graphics API</source>
         <translation>API gráfica</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="918"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="919"/>
         <source>GPU</source>
         <translation>GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="922"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="923"/>
         <source>Max FPS</source>
         <translation>FPS máximos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="922"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="923"/>
         <source>Auto follows the game</source>
         <translation>Auto sigue al juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="923"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="924"/>
         <source>Display refresh rate</source>
         <translation>Frecuencia de la pantalla</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="924"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="925"/>
         <source>Refresh rate reported to Switch 2 games, not a second FPS cap.</source>
         <translation>Frecuencia de actualización que se comunica a los juegos de Switch 2, no un segundo límite de FPS.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="925"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="926"/>
         <source>Frame pacing override</source>
         <translation>Forzar el ritmo de fotogramas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="926"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="927"/>
         <source>Overrides Max FPS on the host presenter; Auto follows Max FPS</source>
         <translation>Sustituye a FPS máximos en el presentador del equipo; Auto sigue a FPS máximos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="927"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="928"/>
         <source>VSync</source>
         <translation>VSync</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="929"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="930"/>
         <source>Upscaling</source>
         <translation>Escalado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="931"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="932"/>
         <source>Use the game&apos;s own DLSS</source>
         <translation>Usar el DLSS propio del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="932"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="933"/>
         <source>NVIDIA DLSS</source>
         <translation>NVIDIA DLSS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="933"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="934"/>
         <source>NVIDIA DLSS quality</source>
         <translation>Calidad de NVIDIA DLSS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="934"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="935"/>
         <source>NVIDIA DLSS model preset</source>
         <translation>Preset de modelo de NVIDIA DLSS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="934"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="935"/>
         <source>FSR 4</source>
         <translation>FSR 4</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="937"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="939"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="938"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="940"/>
         <source>Frame generation</source>
         <translation>Generación de fotogramas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="939"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="940"/>
         <source>Adds frames between rendered frames</source>
         <translation>Añade fotogramas entre los fotogramas renderizados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="940"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="941"/>
         <source>Type</source>
         <translation>Tipo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="940"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="941"/>
         <source>Multiplier</source>
         <translation>Multiplicador</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="941"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="942"/>
         <source>Target frame rate</source>
         <translation>Frecuencia de fotogramas objetivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="942"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="943"/>
         <source>Auto flow scale</source>
         <translation>Escala de flujo automática</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="943"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="944"/>
         <source>Flow scale</source>
         <translation>Escala de flujo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="944"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="945"/>
         <source>Queue target</source>
         <translation>Objetivo de la cola</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="945"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="946"/>
         <source>Keep the HUD still</source>
         <translation>Mantener la interfaz fija</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="945"/>
         <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="946"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="947"/>
         <source>FlyHigh only</source>
         <translation>Solo FlyHigh</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="946"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="947"/>
         <source>Precise motion</source>
         <translation>Movimiento preciso</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="947"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="948"/>
         <source>GPU priority</source>
         <translation>Prioridad de GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="948"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="949"/>
         <source>FlyHigh only. Windows only</source>
         <translation>Solo FlyHigh. Solo Windows</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="954"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="955"/>
         <source>Only for this game</source>
         <translation>Solo para este juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="964"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="965"/>
         <source>Async shader compilation</source>
         <translation>Compilación asíncrona de sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="965"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="966"/>
         <source>Less stutter, but objects may briefly disappear.</source>
         <translation>Menos tirones, pero puede que algunos objetos desaparezcan un momento.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="966"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="967"/>
         <source>Skip CPU inner invalidation</source>
         <translation>Saltar invalidación interna de la CPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="967"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="968"/>
         <source>Reduces CPU work but can cause games to hang.</source>
         <translation>Reduce el trabajo de la CPU, pero puede colgar los juegos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="968"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="969"/>
         <source>GPU mode</source>
         <translation>Modo de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="968"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="969"/>
         <source>The first thing to try for missing effects</source>
         <translation>Lo primero que probar si faltan efectos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="969"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="970"/>
         <source>DMA accuracy</source>
         <translation>Precisión de DMA</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="970"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="971"/>
         <source>GPU fence behaviour</source>
         <translation>Comportamiento de vallado de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="972"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="973"/>
         <source>Shaders</source>
         <translation>Sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="974"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="975"/>
         <source>Precache shaders before a game starts</source>
         <translation>Precachear los sombreadores antes de que empiece el juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="975"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="976"/>
         <source>Build all cached shaders first</source>
         <translation>Construir primero todos los sombreadores en caché</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="976"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="977"/>
         <source>Prepare precompiled shaders</source>
         <translation>Preparar sombreadores precompilados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="977"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="978"/>
         <source>Switch 2 draws with unbuilt shaders</source>
         <translation>Dibujos de Switch 2 con sombreadores sin construir</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="978"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="979"/>
         <source>Wait per frame</source>
         <translation>Esperar por fotograma</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="979"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="980"/>
         <source>Skip Switch 2 mesh draws with unbuilt shaders</source>
         <translation>Omitir los dibujos de mallas de Switch 2 con sombreadores sin construir</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="981"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="982"/>
         <source>Textures and memory</source>
         <translation>Texturas y memoria</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="983"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="984"/>
         <source>ASTC decoding</source>
         <translation>Decodificación ASTC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="984"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="985"/>
         <source>ASTC recompression</source>
         <translation>Recompresión ASTC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="985"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="986"/>
         <source>VRAM use</source>
         <translation>Uso de la VRAM</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="986"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="987"/>
         <source>Anisotropic filtering</source>
         <translation>Filtrado anisotrópico</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="988"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="989"/>
         <source>Video</source>
         <translation>Vídeo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="990"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="991"/>
         <source>Video decoding (NVDEC)</source>
         <translation>Decodificación de vídeo (NVDEC)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="991"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="992"/>
         <source>Match video playback frame rate</source>
         <translation>Ajustarse a la frecuencia de fotogramas de los vídeos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="993"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="994"/>
         <source>Sync and pacing</source>
         <translation>Sincronización y ritmo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="995"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="996"/>
         <source>Sync memory operations</source>
         <translation>Sincronizar operaciones de memoria</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="996"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="997"/>
         <source>Reactive flushing</source>
         <translation>Limpieza reactiva</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="997"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="998"/>
         <source>Buffer history</source>
         <translation>Historial del búfer</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="998"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="999"/>
         <source>Compute pipelines</source>
         <translation>Canalizaciones de cómputo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="998"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="999"/>
         <source>Intel GPUs only</source>
         <translation>Solo GPU Intel</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1000"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1001"/>
         <source>Performance</source>
         <translation>Rendimiento</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1002"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1003"/>
         <source>Force maximum GPU clocks</source>
         <translation>Forzar las frecuencias máximas de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1003"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1004"/>
         <source>Render thread</source>
         <translation>Hilo de renderizado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1004"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1005"/>
         <source>Splits Vulkan recording onto a separate core</source>
         <translation>Pasa la grabación de Vulkan a un núcleo aparte</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1006"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1007"/>
         <source>Hacks</source>
         <translation>Hacks</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1007"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1008"/>
         <source>Changing these from their default may cause issues</source>
         <translation>Cambiar estos valores respecto a su predeterminado puede causar problemas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1008"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1009"/>
         <source>Fix bloom effects</source>
         <translation>Arreglar efectos de resplandor</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1009"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1010"/>
         <source>GPU unswizzle</source>
         <translation>Desentrelazado en la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1010"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1011"/>
         <source>Pin GPU threads to their own cores</source>
         <translation>Fijar los hilos de la GPU a sus propios núcleos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1012"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1013"/>
         <source>HDR</source>
         <translation>HDR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1014"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1015"/>
         <source>HDR output</source>
         <translation>Salida HDR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1014"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1015"/>
         <source>HDR format</source>
         <translation>Formato HDR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1015"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1016"/>
         <source>Reference white</source>
         <translation>Blanco de referencia</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1016"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1017"/>
         <source>Peak brightness</source>
         <translation>Brillo máximo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1018"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1019"/>
         <source>Post-processing</source>
         <translation>Posprocesado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1020"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1021"/>
         <source>Post-processing effects</source>
         <translation>Efectos de posprocesado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1022"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1023"/>
         <source>Vulkan extensions</source>
         <translation>Extensiones de Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1024"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1025"/>
         <source>Extended dynamic state</source>
         <translation>Estado dinámico extendido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1024"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1025"/>
         <source>Mesh shaders</source>
         <translation>Sombreadores de malla</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1025"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1026"/>
         <source>Sample shading</source>
         <translation>Sombreado de muestra</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1039"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1040"/>
         <source>Pick a compatible language and region if a game starts in the wrong locale</source>
         <translation>Elige un idioma y una región compatibles si un juego empieza con la configuración regional equivocada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1040"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1041"/>
         <source>Console mode</source>
         <translation>Modo de la consola</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1040"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1041"/>
         <source>Language</source>
         <translation>Idioma</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1041"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1042"/>
         <source>Region</source>
         <translation>Región</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1041"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1042"/>
         <source>Time zone</source>
         <translation>Zona horaria</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1042"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1043"/>
         <source>Custom RTC date</source>
         <translation>Fecha del RTC personalizada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1042"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1043"/>
         <source>RNG seed</source>
         <translation>Semilla del generador aleatorio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1043"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1044"/>
         <source>CPU clocks</source>
         <translation>Frecuencias de la CPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1044"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1045"/>
         <source>GPU clocks</source>
         <translation>Frecuencias de la GPU</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1048"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1049"/>
         <source>Multicore CPU emulation</source>
         <translation>Emulación de la CPU multinúcleo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1049"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1050"/>
         <source>Memory layout</source>
         <translation>Disposición de la memoria</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1050"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1051"/>
         <source>Limit speed percent</source>
         <translation>Porcentaje del límite de velocidad</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1051"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1052"/>
         <source>Slow speed</source>
         <translation>Velocidad lenta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1052"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1053"/>
         <source>Turbo speed</source>
         <translation>Velocidad Turbo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1053"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1054"/>
         <source>Synchronize core speed</source>
         <translation>Sincronizar la velocidad del núcleo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1055"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1056"/>
         <source>Core</source>
         <translation>Núcleo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1084"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1085"/>
         <source>Back off spinning threads</source>
         <translation>Ceder los hilos que giran en vacío</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1085"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1086"/>
         <source>Gives the host CPU core away when a guest thread spins on empty yields</source>
         <translation>Cede el núcleo de la CPU del equipo cuando un hilo del juego gira cediendo el turno en vacío</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1091"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1092"/>
         <source>Output engine</source>
         <translation>Motor de salida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1091"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1092"/>
         <source>Output device</source>
         <translation>Dispositivo de salida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1092"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1093"/>
         <source>Input device</source>
         <translation>Dispositivo de entrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1092"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1093"/>
         <source>Volume</source>
         <translation>Volumen</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1096"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1097"/>
         <source>Applet mode preference</source>
         <translation>Preferencia del modo Applet</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1097"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1098"/>
         <source>Real applets need their firmware files</source>
         <translation>Los applets reales necesitan sus archivos de firmware</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1325"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1326"/>
         <source>Banner</source>
         <translation>Banner</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1335"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1336"/>
         <source>Choose image</source>
         <translation>Elegir imagen</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1337"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1338"/>
         <source>Change match</source>
         <translation>Cambiar coincidencia</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1338"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1339"/>
         <source>Use automatic</source>
         <translation>Usar automático</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1352"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1353"/>
         <source>Select Banner</source>
         <translation>Seleccionar banner</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1360"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2079"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1361"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2082"/>
         <source>Invalid Image</source>
         <translation>Imagen no válida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1361"/>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2080"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1362"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2083"/>
         <source>Select a PNG, JPEG, BMP or WebP image up to 8 MiB, 8192 pixels per side and 16 megapixels.</source>
         <translation>Seleccione una imagen PNG, JPEG, BMP o WebP de hasta 8 MiB, 8192 píxeles por lado y 16 megapíxeles.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1410"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1411"/>
         <source>No banner</source>
         <translation>Sin banner</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1420"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1421"/>
         <source>Your image.</source>
         <translation>Tu imagen.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1422"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1423"/>
         <source>Downloaded automatically, for the SteamGridDB game you chose.</source>
         <translation>Descargado automáticamente, para el juego de SteamGridDB que elegiste.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1423"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1424"/>
         <source>Downloaded automatically.</source>
         <translation>Descargado automáticamente.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1425"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1426"/>
         <source>Automatic artwork is off: turn it on in Settings, Library, Advanced.</source>
         <translation>Las ilustraciones automáticas están desactivadas: actívalas en Ajustes, Biblioteca, Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1427"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1428"/>
         <source>Looking for a banner…</source>
         <translation>Buscando un banner…</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1429"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1430"/>
         <source>No banner found. Choose another match or an image of your own.</source>
         <translation>No se ha encontrado ningún banner. Elige otra coincidencia o una imagen tuya.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1488"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1489"/>
         <source>Graphics preset</source>
         <translation>Preajuste gráfico</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1813"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1816"/>
         <source>Browse</source>
         <translation>Examinar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1815"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1818"/>
         <source>No Mod Store mods yet</source>
         <translation>Aún no hay mods de la tienda de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1816"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1819"/>
         <source>Mods you install from the Mod Store show here.</source>
         <translation>Aquí aparecen los mods que instalas desde la tienda de mods.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1824"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="1827"/>
         <source>Use Install update or DLC… in the game&apos;s menu.</source>
         <translation>Usa Instalar actualización o DLC… en el menú del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2116"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2119"/>
         <source>Please enter a game name first so the icon can be detected.</source>
         <translation>Primero escriba el nombre del juego para poder detectar el icono.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2121"/>
+        <location filename="../../src/lichii/configuration/configure_per_game.cpp" line="2124"/>
         <source>The game name is too long to search.</source>
         <translation>El nombre del juego es demasiado largo para buscarlo.</translation>
     </message>
@@ -11934,32 +11934,32 @@ Los valores actuales son %1% y %2% respectivamente.</translation>
         <translation>Explorar mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="59"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="61"/>
         <source>Patch Name</source>
         <translation>Nombre del parche</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="60"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="62"/>
         <source>Version</source>
         <translation>Versión</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="202"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="196"/>
         <source>Mod Install Succeeded</source>
         <translation>Mod instalado con éxito</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="203"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="197"/>
         <source>Successfully installed all mods.</source>
         <translation>Instalados todos los mods con éxito.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="212"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="206"/>
         <source>Mod Install Failed</source>
         <translation>Fallo al instalar mod</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="213"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="207"/>
         <source>Failed to install the following mods:
 	%1
 Check the log for details.</source>
@@ -11968,77 +11968,77 @@ Check the log for details.</source>
 Compruebe los registros para más detalles.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="232"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="226"/>
         <source>Mod Folder</source>
         <translation>Carpeta del mod</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="243"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="237"/>
         <source>Zipped Mod Location</source>
         <translation>Ubicación del mod comprimido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="245"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="239"/>
         <source>Zipped Archives (*.zip)</source>
         <translation>Archivos comprimidos (*.zip)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="263"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="257"/>
         <source>Invalid Selection</source>
         <translation>Selección inválida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="264"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="258"/>
         <source>Only mods, cheats, and patches can be deleted.
 To delete NAND-installed updates, right-click the game in the game list and click Remove -&gt; Remove Installed Update.</source>
         <translation>Solo mods, trucos y parches pueden ser borrados.
 Para borrar las actualizaciones instaladas en la NAND, haga clic derecho en el juego de la lista de juegos y haga clic en Eliminar -&gt; Eliminar actualización instalada.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="270"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="264"/>
         <source>You are about to delete the following installed mods:
 </source>
         <translation>Está a punto de eliminar los siguientes mods instalados:
 </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="274"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="268"/>
         <source>
 Once deleted, these can NOT be recovered. Are you 100% sure you want to delete them?</source>
         <translation>Una vez eliminados, estos NO se pueden recuperar. ¿Está 100% seguro de que desea eliminarlos?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="284"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="278"/>
         <source>Delete add-on(s)?</source>
         <translation>¿Borrar complemento(s)?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="298"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="292"/>
         <source>Successfully deleted</source>
         <translation>Éxito al borrar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="299"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="293"/>
         <source>Successfully deleted all selected mods.</source>
         <translation>Éxito al borrar los mods seleccionados.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="322"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="316"/>
         <source>&amp;Delete</source>
         <translation>&amp;Borrar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="332"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="326"/>
         <source>&amp;Open in File Manager</source>
         <translation>&amp;Abrir en el gestor de archivos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="379"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="373"/>
         <source>Update (%1)</source>
         <translation>Actualización (%1)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="381"/>
+        <location filename="../../src/lichii/configuration/configure_per_game_addons.cpp" line="375"/>
         <source>This update is part of the game file.</source>
         <translation>Esta actualización forma parte del archivo del juego.</translation>
     </message>
@@ -13588,6 +13588,141 @@ Arrastre los puntos para cambiar de posición, o haga doble clic en las celdas d
     </message>
 </context>
 <context>
+    <name>DisplayNames</name>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="18"/>
+        <source>Home</source>
+        <extracomment>The controller&apos;s HOME button</extracomment>
+        <translation>Inicio</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="20"/>
+        <source>Capture</source>
+        <extracomment>The controller&apos;s Capture (screenshot) button</extracomment>
+        <translation>Captura</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="21"/>
+        <source>D-pad ←</source>
+        <translation>Cruceta ←</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="22"/>
+        <source>D-pad →</source>
+        <translation>Cruceta →</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="23"/>
+        <source>D-pad ↑</source>
+        <translation>Cruceta ↑</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="24"/>
+        <source>D-pad ↓</source>
+        <translation>Cruceta ↓</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="25"/>
+        <source>Left Stick</source>
+        <translation>Palanca izquierda</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="26"/>
+        <source>Right Stick</source>
+        <translation>Palanca derecha</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="28"/>
+        <source>Minus</source>
+        <extracomment>The controller&apos;s - (Minus) button</extracomment>
+        <translation>Menos</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="30"/>
+        <source>Plus</source>
+        <extracomment>The controller&apos;s + (Plus) button</extracomment>
+        <translation>Más</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="37"/>
+        <source>Max Resolution (built-in)</source>
+        <translation>Resolución máxima (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="38"/>
+        <source>Texture Pool x2 (built-in)</source>
+        <translation>Reserva de texturas x2 (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="39"/>
+        <source>FPS Unlock (built-in)</source>
+        <translation>Desbloqueo de FPS (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="40"/>
+        <source>Dynamic FPS by Dark (built-in)</source>
+        <translation>FPS dinámicos de Dark (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="41"/>
+        <source>Text Speed Instant (built-in)</source>
+        <translation>Velocidad de texto instantánea (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="42"/>
+        <source>Text Speed 4x (built-in)</source>
+        <translation>Velocidad de texto x4 (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="43"/>
+        <source>Text Speed 2x (built-in)</source>
+        <translation>Velocidad de texto x2 (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="44"/>
+        <source>Texture heap compaction interval (built-in)</source>
+        <translation>Intervalo de compactación del montón de texturas (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="45"/>
+        <source>Full Scene Resolution with FXAA (built-in)</source>
+        <translation>Resolución completa de la escena con FXAA (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="46"/>
+        <source>60 FPS (built-in)</source>
+        <translation>60 FPS (integrado)</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="53"/>
+        <source>Any</source>
+        <extracomment>An input device: whichever controller is connected</extracomment>
+        <translation>Cualquiera</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="54"/>
+        <source>Keyboard Only</source>
+        <translation>Solo teclado</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="55"/>
+        <source>Keyboard/Mouse</source>
+        <translation>Teclado/ratón</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="57"/>
+        <source>Unknown</source>
+        <extracomment>An input device without a name</extracomment>
+        <translation>Desconocido</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/configuration/display_names.cpp" line="116"/>
+        <source>IPS, replaced by %1 when it applies</source>
+        <extracomment>An add-on&apos;s version column; %1 is the built-in add-on that replaces it</extracomment>
+        <translation>IPS, sustituido por %1 si se aplica</translation>
+    </message>
+</context>
+<context>
     <name>ErrorManager</name>
     <message>
         <location filename="../../src/lichii/multiplayer/message.cpp" line="16"/>
@@ -14798,7 +14933,7 @@ Mensaje de depuración:</translation>
     <message>
         <location filename="../../src/qt_common/config/uisettings.cpp" line="42"/>
         <source>Configure Current Game</source>
-        <translation>Configure el juego actual</translation>
+        <translation>Configurar el juego actual</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/uisettings.cpp" line="43"/>
@@ -14935,7 +15070,7 @@ Mensaje de depuración:</translation>
         <translation>Alternar superposición de rendimiento</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="40"/>
+        <location filename="../../src/lichii/configuration/configure_hotkeys.cpp" line="41"/>
         <source>Exit Lichii</source>
         <translation>Salir de Lichii</translation>
     </message>
@@ -16256,7 +16391,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="665"/>
-        <location filename="../../src/lichii/main_window.cpp" line="529"/>
+        <location filename="../../src/lichii/main_window.cpp" line="530"/>
         <location filename="../../src/qt_common/config/shared_translation.h" line="53"/>
         <source>None</source>
         <translation>Nada</translation>
@@ -16282,63 +16417,61 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
         <translation>Vista de ca&amp;rrusel</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="531"/>
+        <location filename="../../src/lichii/main_window.cpp" line="532"/>
         <source>Small (32x32)</source>
         <translation>Pequeño (32x32)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="532"/>
+        <location filename="../../src/lichii/main_window.cpp" line="533"/>
         <source>Medium (44x44)</source>
         <translation>Mediano (44x44)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="533"/>
+        <location filename="../../src/lichii/main_window.cpp" line="534"/>
         <source>Standard (64x64)</source>
         <translation>Estándar (64x64)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="534"/>
+        <location filename="../../src/lichii/main_window.cpp" line="535"/>
         <source>Large (128x128)</source>
         <translation>Grande (128x128)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="535"/>
+        <location filename="../../src/lichii/main_window.cpp" line="536"/>
         <source>Cover (160x160)</source>
         <translation>Portada (160x160)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="536"/>
+        <location filename="../../src/lichii/main_window.cpp" line="537"/>
         <source>Full Size (256x256)</source>
         <translation>Tamaño completo (256x256)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="537"/>
+        <location filename="../../src/lichii/main_window.cpp" line="538"/>
         <source>Extra Large (384x384)</source>
         <translation>Extragrande (384x384)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="544"/>
-        <location filename="../../src/lichii/main_window.cpp" line="1306"/>
         <source>Capture</source>
-        <translation>Captura</translation>
+        <translation type="vanished">Captura</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="675"/>
+        <location filename="../../src/lichii/main_window.cpp" line="676"/>
         <source>Your Nextendo session expired, so Lichii signed you out.</source>
         <translation>Tu sesión de Nextendo ha caducado, así que Lichii ha cerrado tu sesión.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="678"/>
+        <location filename="../../src/lichii/main_window.cpp" line="679"/>
         <source>Your session was ended on nextendo.network, so Lichii signed you out.</source>
         <translation>Tu sesión se ha cerrado en nextendo.network, así que Lichii ha cerrado tu sesión.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="682"/>
+        <location filename="../../src/lichii/main_window.cpp" line="683"/>
         <source>Your Nextendo sign-in didn&apos;t allow online play, so Lichii signed you out.</source>
         <translation>Tu inicio de sesión en Nextendo no permitía el juego en línea, así que Lichii ha cerrado tu sesión.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="686"/>
+        <location filename="../../src/lichii/main_window.cpp" line="687"/>
         <source>Signed out of Nextendo</source>
         <translation>Sesión de Nextendo cerrada</translation>
     </message>
@@ -16355,27 +16488,27 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
         <translation type="vanished">Este juego se juega en línea a través de NextRupees. Vuelve a iniciar sesión en Nextendo en Configurar &gt; Red y permítelo, y después activa el juego en línea en la página de NextRupees de la aplicación de Nextendo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="743"/>
+        <location filename="../../src/lichii/main_window.cpp" line="744"/>
         <source>Nextendo doesn&apos;t offer online play for this game right now.</source>
         <translation>Nextendo no ofrece juego en línea para este juego en este momento.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="744"/>
+        <location filename="../../src/lichii/main_window.cpp" line="745"/>
         <source>This version of the game can&apos;t play online on Nextendo. Update it to %1.</source>
         <translation>Esta versión del juego no puede jugar en línea en Nextendo. Actualízala a la %1.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="838"/>
+        <location filename="../../src/lichii/main_window.cpp" line="839"/>
         <source>Broken Vulkan Installation Detected</source>
         <translation>Detectada instalación fallida de Vulkan</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="839"/>
+        <location filename="../../src/lichii/main_window.cpp" line="840"/>
         <source>Vulkan initialization failed during boot.</source>
         <translation>La inicialización de Vulkan falló durante el arranque.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="866"/>
+        <location filename="../../src/lichii/main_window.cpp" line="867"/>
         <source>Running a game</source>
         <extracomment>TRANSLATORS: This string is shown to the user to explain why Lichii needs to prevent the computer from sleeping</extracomment>
         <translation>Ejecutando un juego</translation>
@@ -16398,18 +16531,18 @@ Remove and sign out those sign-ins? Keep them if the profiles are in another NAN
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="1167"/>
+        <location filename="../../src/lichii/main_window.cpp" line="1168"/>
         <source>Loading Web Applet...</source>
         <translation>Cargando applet web...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="1218"/>
-        <location filename="../../src/lichii/main_window.cpp" line="1221"/>
+        <location filename="../../src/lichii/main_window.cpp" line="1219"/>
+        <location filename="../../src/lichii/main_window.cpp" line="1222"/>
         <source>Disable Web Applet</source>
         <translation>Desactivar applet web</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="1222"/>
+        <location filename="../../src/lichii/main_window.cpp" line="1223"/>
         <source>Disabling the web applet can lead to undefined behavior and should only be used with Super Mario 3D All-Stars. Are you sure you want to disable the web applet?
 (This can be re-enabled in the Debug settings.)</source>
         <translation>Desactivar el applet web puede causar comportamientos inesperados y debería solo ser usado con Super Mario 3D All-Stars. ¿Está seguro de que quiere desactivar el applet web?
@@ -16739,22 +16872,22 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="530"/>
+        <location filename="../../src/lichii/main_window.cpp" line="531"/>
         <source>Automatic</source>
         <translation>Automático</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="688"/>
+        <location filename="../../src/lichii/main_window.cpp" line="689"/>
         <source>Sign in again in Settings › System › Network.</source>
         <translation>Vuelve a iniciar sesión en Ajustes › Sistema › Red.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="702"/>
+        <location filename="../../src/lichii/main_window.cpp" line="703"/>
         <source>Nextendo online play is on, but you aren&apos;t signed in. Sign in in Settings › System › Network.</source>
         <translation>El juego en línea de Nextendo está activado, pero no has iniciado sesión. Inicia sesión en Ajustes › Sistema › Red.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="734"/>
+        <location filename="../../src/lichii/main_window.cpp" line="735"/>
         <source>This game plays online through NextRupees. Sign in to Nextendo again in Settings › System › Network and allow it, then turn on Online play on the NextRupees page of the Nextendo App.</source>
         <translation>Este juego se juega en línea a través de NextRupees. Vuelve a iniciar sesión en Nextendo en Ajustes › Sistema › Red y permítelo; luego activa Juego en línea en la página de NextRupees de la app de Nextendo.</translation>
     </message>
@@ -21794,30 +21927,30 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>Migrando, Esto se puede tardar...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="55"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="56"/>
         <location filename="../../src/lichii/configuration/configure_touch_from_button.cpp" line="26"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="35"/>
         <source>Shift</source>
         <translation>Shift</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="57"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="58"/>
         <location filename="../../src/lichii/configuration/configure_touch_from_button.cpp" line="28"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="37"/>
         <source>Ctrl</source>
         <translation>Ctrl</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="59"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="60"/>
         <location filename="../../src/lichii/configuration/configure_touch_from_button.cpp" line="30"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="39"/>
         <source>Alt</source>
         <translation>Alt</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="468"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="508"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="576"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="469"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="509"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="577"/>
         <location filename="../../src/lichii/configuration/configure_touch_from_button.cpp" line="40"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="396"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="462"/>
@@ -21830,10 +21963,10 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>Rotación %1 %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="599"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="603"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="607"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="611"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="600"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="604"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="608"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="612"/>
         <location filename="../../src/lichii/configuration/configure_touch_from_button.cpp" line="59"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="485"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="489"/>
@@ -21848,9 +21981,9 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>Botón %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="570"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="584"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="614"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="571"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="585"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="615"/>
         <location filename="../../src/lichii/configuration/configure_touch_from_button.cpp" line="71"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="456"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="470"/>
@@ -21859,155 +21992,155 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>[desconocido]</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="70"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="158"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="71"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="159"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="50"/>
         <source>Left</source>
         <translation>Izquierda</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="72"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="161"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="73"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="162"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="52"/>
         <source>Right</source>
         <translation>Derecha</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="74"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="167"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="75"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="168"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="54"/>
         <source>Down</source>
         <translation>Abajo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="76"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="164"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="77"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="165"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="56"/>
         <source>Up</source>
         <translation>Arriba</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="78"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="79"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="58"/>
         <source>Z</source>
         <translation>Z</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="80"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="81"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="60"/>
         <source>R</source>
         <translation>R</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="82"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="83"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="62"/>
         <source>L</source>
         <translation>L</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="96"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="97"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="64"/>
         <source>A</source>
         <translation>A</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="98"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="99"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="66"/>
         <source>B</source>
         <translation>B</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="100"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="101"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="68"/>
         <source>X</source>
         <translation>X</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="102"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="103"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="70"/>
         <source>Y</source>
         <translation>Y</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="104"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="105"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="72"/>
         <source>Start</source>
         <translation>Comenzar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="114"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="115"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="74"/>
         <source>L1</source>
         <translation>L1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="116"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="117"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="76"/>
         <source>L2</source>
         <translation>L2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="118"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="119"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="78"/>
         <source>L3</source>
         <translation>L3</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="120"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="121"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="80"/>
         <source>R1</source>
         <translation>R1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="122"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="123"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="82"/>
         <source>R2</source>
         <translation>R2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="124"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="125"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="84"/>
         <source>R3</source>
         <translation>R3</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="126"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="127"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="86"/>
         <source>Circle</source>
         <translation>Círculo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="128"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="129"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="88"/>
         <source>Cross</source>
         <translation>Cruz</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="130"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="131"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="90"/>
         <source>Square</source>
         <translation>Cuadrado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="132"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="133"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="92"/>
         <source>Triangle</source>
         <translation>Triángulo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="134"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="135"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="94"/>
         <source>Share</source>
         <translation>Compartir</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="136"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="137"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="96"/>
         <source>Options</source>
         <translation>Opciones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="152"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="153"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="98"/>
         <source>[undefined]</source>
         <translation>[sin definir]</translation>
@@ -22018,7 +22151,7 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>%1%2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="524"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="525"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="410"/>
         <source>[invalid]</source>
         <translation>[inválido]</translation>
@@ -22030,7 +22163,7 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>%1%2Rotación %3</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="564"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="565"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="424"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="447"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="450"/>
@@ -22038,13 +22171,13 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>%1%2Eje %3</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="544"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="545"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="430"/>
         <source>%1%2Axis %3,%4,%5</source>
         <translation>%1%2Eje %3,%4,%5</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="548"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="549"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="434"/>
         <source>%1%2Motion %3</source>
         <translation>%1%2Movimiento %3</translation>
@@ -22056,123 +22189,123 @@ Cierra esta ventana para decidirlo en el siguiente inicio.</translation>
         <translation>%1%2Botón %3</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="594"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="595"/>
         <location filename="../../src/lichii/configuration/configure_ringcon.cpp" line="480"/>
         <source>[unused]</source>
         <translation>[no usado]</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="84"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="85"/>
         <source>ZR</source>
         <translation>ZR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="86"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="87"/>
         <source>ZL</source>
         <translation>ZL</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="88"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="89"/>
         <source>SR</source>
         <translation>SR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="90"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="91"/>
         <source>SL</source>
         <translation>SL</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="92"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="93"/>
         <source>Stick L</source>
         <translation>Palanca L</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="94"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="95"/>
         <source>Stick R</source>
         <translation>Palanca R</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="106"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="107"/>
         <source>Plus</source>
         <translation>Más</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="108"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="109"/>
         <source>Minus</source>
         <translation>Menos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="110"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="138"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="111"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="139"/>
         <source>Home</source>
         <translation>Inicio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="112"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="113"/>
         <source>Capture</source>
         <translation>Captura</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="140"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="141"/>
         <source>Touch</source>
         <translation>Táctil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="142"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="143"/>
         <source>Wheel</source>
         <comment>Indicates the mouse wheel</comment>
         <translation>Rueda</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="144"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="145"/>
         <source>Backward</source>
         <translation>Atrás</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="146"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="147"/>
         <source>Forward</source>
         <translation>Adelante</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="148"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="149"/>
         <source>Task</source>
         <translation>Tarea</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="150"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="151"/>
         <source>Extra</source>
         <translation>Extra</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="356"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="357"/>
         <source>Set threshold</source>
         <translation>Fijar el umbral</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="358"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="359"/>
         <source>Choose a value between 0% and 100%</source>
         <translation>Elige un valor entre 0 % y 100 %</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="520"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="521"/>
         <source>%1%2%3%4</source>
         <translation>%1%2%3%4</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="534"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="558"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="535"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="559"/>
         <source>%1%2%3Hat %4</source>
         <translation>%1%2%3Rotación %4</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="538"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="561"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="539"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="562"/>
         <source>%1%2%3Axis %4</source>
         <translation>%1%2%3Axis %4</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="552"/>
-        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="567"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="553"/>
+        <location filename="../../src/lichii/configuration/configure_input_player.cpp" line="568"/>
         <source>%1%2%3Button %4</source>
         <translation>%1%2%3Botón %4</translation>
     </message>
@@ -24626,253 +24759,253 @@ Tus ajustes no han cambiado.</translation>
 <context>
     <name>Spotlight::GetStarted</name>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="406"/>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="431"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="407"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="432"/>
         <source>Get Started</source>
         <translation>Primeros pasos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="433"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="434"/>
         <source>Keys</source>
         <translation>Llaves</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="433"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="434"/>
         <source>Firmware</source>
         <translation>Firmware</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="433"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="434"/>
         <source>Game folders</source>
         <translation>Carpetas de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="433"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="434"/>
         <source>Controller</source>
         <translation>Mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="434"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="435"/>
         <source>Preset</source>
         <translation>Preajuste</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="442"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="443"/>
         <source>You can change all of this later in Settings.</source>
         <translation>Puedes cambiar todo esto más tarde en Ajustes.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="511"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="512"/>
         <source>While playing, open the in-game menu with</source>
         <translation>Mientras juegas, abre el menú del juego con</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="514"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="515"/>
         <source>or</source>
         <translation>o</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="518"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="519"/>
         <source>· change it in Shortcuts</source>
-        <translation>· cámbialo en Atajos</translation>
+        <translation>· cámbialo en Teclas de acceso rápido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="526"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="527"/>
         <source>Back</source>
         <translation>Atrás</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="541"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="542"/>
         <source>Skip</source>
         <translation>Omitir</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="571"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="572"/>
         <source>Add your keys</source>
         <translation>Añade tus llaves</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="571"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="572"/>
         <source>Lichii needs the keys from your own Switch to read games. They stay on this computer.</source>
         <translation>Lichii necesita las llaves de tu propia Switch para leer los juegos. Se quedan en este ordenador.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="573"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="574"/>
         <source>Add firmware</source>
         <translation>Añade el firmware</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="573"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="574"/>
         <source>Some games need the system files from your own Switch. Choose the folder or ZIP you dumped.</source>
         <translation>Algunos juegos necesitan los archivos del sistema de tu propia Switch. Elige la carpeta o el ZIP que volcaste.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="575"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="576"/>
         <source>Add game folders</source>
         <translation>Añade carpetas de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="576"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="577"/>
         <source>Lichii looks for games in these folders and shows them in your library.</source>
         <translation>Lichii busca juegos en estas carpetas y los muestra en tu biblioteca.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="577"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="578"/>
         <source>Check your controller</source>
         <translation>Comprueba tu mando</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="578"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="579"/>
         <source>Player 1 plays with this controller. Map its buttons if they don&apos;t match.</source>
         <translation>El jugador 1 juega con este mando. Asigna sus botones si no coinciden.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="579"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="580"/>
         <source>Pick a preset</source>
         <translation>Elige un preajuste</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="579"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="580"/>
         <source>Sets resolution, scaling and anti-aliasing for this computer. Game overrides stay.</source>
         <translation>Fija la resolución, el escalado y el suavizado de bordes para este ordenador. Se mantienen los ajustes de cada juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="584"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="585"/>
         <source>Step %1 of %2</source>
         <translation>Paso %1 de %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="588"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="589"/>
         <source>Finish</source>
         <translation>Terminar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="588"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="589"/>
         <source>Continue</source>
         <translation>Continuar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="616"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="617"/>
         <source>Stop the game to change keys</source>
         <translation>Detén el juego para cambiar las llaves</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="618"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="619"/>
         <source>Choose prod.keys</source>
         <translation>Elegir prod.keys</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="619"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="620"/>
         <source>Found in the switch folder after you dump them from your console</source>
         <translation>Está en la carpeta switch después de volcarlas de tu consola</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="621"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="622"/>
         <source>prod.keys · installed</source>
         <translation>prod.keys · instalado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="624"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="625"/>
         <source>Add title.keys (optional)</source>
         <translation>Añadir title.keys (opcional)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="625"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="626"/>
         <source>Needed for some updates and DLC</source>
         <translation>Necesario para algunas actualizaciones y DLC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="627"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="628"/>
         <source>title.keys · installed</source>
         <translation>title.keys · instalado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="628"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="629"/>
         <source>Put it next to prod.keys, then choose prod.keys again</source>
         <translation>Ponlo junto a prod.keys y vuelve a elegir prod.keys</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="649"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="650"/>
         <source>Stop the game to change firmware</source>
         <translation>Detén el juego para cambiar el firmware</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="650"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="651"/>
         <source>Firmware %1 installed</source>
         <translation>Firmware %1 instalado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="651"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="652"/>
         <source>Add your keys first</source>
         <translation>Añade antes tus llaves</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="654"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="655"/>
         <source>Choose a firmware folder</source>
         <translation>Elegir una carpeta de firmware</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="655"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="656"/>
         <source>The folder of .nca files you dumped from your console</source>
         <translation>La carpeta de archivos .nca que volcaste de tu consola</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="659"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="660"/>
         <source>Choose a firmware ZIP</source>
         <translation>Elegir un ZIP de firmware</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="660"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="661"/>
         <source>The same files packed in a .zip archive</source>
         <translation>Los mismos archivos empaquetados en un archivo .zip</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="684"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="685"/>
         <source>Add a game folder</source>
         <translation>Añadir una carpeta de juegos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="685"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="686"/>
         <source>Lichii scans it and lists its games in your library</source>
         <translation>Lichii la explora y muestra sus juegos en tu biblioteca</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="701"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="702"/>
         <source>Player 1 · connected</source>
         <translation>Jugador 1 · conectado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="702"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="703"/>
         <source>Player 1 · not connected</source>
         <translation>Jugador 1 · no conectado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="704"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="705"/>
         <source>Input: %1</source>
         <translation>Entrada: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="708"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="709"/>
         <source>Map buttons</source>
         <translation>Asignar botones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="709"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="710"/>
         <source>Opens player 1&apos;s buttons in Controls when you finish</source>
         <translation>Abre los botones del jugador 1 en Controles al terminar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="710"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="711"/>
         <source>Opens after Finish</source>
         <translation>Se abre al pulsar Terminar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="735"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="736"/>
         <source>Now</source>
         <translation>Ahora</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="736"/>
+        <location filename="../../src/lichii/spotlight/settings_get_started.cpp" line="737"/>
         <source>Done</source>
         <translation>Hecho</translation>
     </message>
