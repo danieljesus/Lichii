@@ -1183,7 +1183,11 @@ QString GlobalValue(const ConfigurationShared::Widget* editor) {
         if (setting == &Settings::values.fps_limit && value.toInt() == 0) {
             return SettingsPage::tr("Auto");
         }
-        return spin->prefix() + value + spin->suffix();
+        // A word suffix ("nits") gets the space BindSpin gives the copy's suffix.
+        const QString suffix = spin->suffix();
+        return spin->prefix() + value +
+               (!suffix.isEmpty() && suffix.front().isLetter() ? QChar::fromLatin1(' ') + suffix
+                                                               : suffix);
     }
     if (value == QStringLiteral("true") || value == QStringLiteral("false")) {
         return value == QStringLiteral("true") ? SettingsPage::tr("On") : SettingsPage::tr("Off");
