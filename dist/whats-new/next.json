@@ -1,35 +1,4 @@
 {
-  "summary": "Metroid Prime 4, Zelda, and Xenoblade Switch 2 Edition fixes, faster Vulkan rendering, settings export/import, and Nextendo removal.",
-  "changes": [
-    {
-      "icon": "gamepad",
-      "title": "Metroid Prime 4: Beyond – Switch 2 Edition",
-      "body": "Boots past startup and plays videos cleanly. Fixes corrupted textures, missing lighting, Morph Ball visual artifacts, and shader translation issues."
-    },
-    {
-      "icon": "gamepad",
-      "title": "Zelda Switch 2 Editions and Ocarina of Time",
-      "body": "Fixes corrupted textures and rendering issues in Breath of the Wild and Tears of the Kingdom Switch 2 Editions, with smoother 60 FPS pacing in Tears of the Kingdom. Ocarina of Time fixes volumetric fog corruption and Water Temple stalls while improving Hyrule Field performance."
-    },
-    {
-      "icon": "gamepad",
-      "title": "Xenoblade Chronicles 3 and Switch 2 upgrades",
-      "body": "Xenoblade Chronicles 3 Switch 2 Edition now boots from upgrade packages with corrected textures. Switch 2 Edition upgrade packages mount more reliably across supported titles."
-    },
-    {
-      "icon": "cpu",
-      "title": "Faster Vulkan rendering and upscaling",
-      "body": "The dedicated Vulkan render thread is enabled by default and per-draw overhead is lower across the GPU pipeline. Fixes Vulkan resolution scaling and dynamic resolution issues, and updates FlyHigh upscaling to v0.15.3."
-    },
-    {
-      "icon": "apps",
-      "title": "Settings backup, update channels, and UI fixes",
-      "body": "Export and import all settings through a single file, and choose between Stable and Nightly update channels with in-place Linux tar.gz updates. Fixes Linux fullscreen behavior, hides non-bootable update and DLC files from the library, and resolves several stability bugs."
-    },
-    {
-      "icon": "globe",
-      "title": "Nextendo Network disabled",
-      "body": "Nextendo Network integration and UI have been disabled now that the service has shut down. Custom Host Redirect and LAN or room multiplayer remain available."
-    }
-  ]
+  "summary": "",
+  "changes": []
 }

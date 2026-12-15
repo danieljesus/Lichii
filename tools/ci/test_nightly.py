@@ -117,8 +117,10 @@ class NightlyScripts(unittest.TestCase):
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
         self.state_path = self.dir / "state.json"
+        self.summary = self.dir / "summary.md"
         self.env = dict(os.environ, FAKE_GH_STATE=str(self.state_path),
                         GITHUB_REPOSITORY="test/lichii",
+                        GITHUB_STEP_SUMMARY=str(self.summary),
                         PATH=f"{self.dir / 'bin'}{os.pathsep}{os.environ['PATH']}")
 
     def tearDown(self):
@@ -198,6 +200,15 @@ class NightlyScripts(unittest.TestCase):
     def test_force_builds_anyway(self):
         self.save(head=NEW, tag=NEW, runs=[self.run_of(NEW, conclusion="failure")])
         self.assertEqual(self.check(force=True), {"sha": NEW, "dispatch": "true"})
+
+    def test_summary_links_the_failed_run_that_prevented_a_retry(self):
+        url = "https://github.com/test/lichii/actions/runs/123"
+        run = dict(self.run_of(NEW, conclusion="failure"), url=url)
+        self.save(head=NEW, tag=OLD, runs=[run])
+        self.assertEqual(self.check()["dispatch"], "false")
+        summary = self.summary.read_text()
+        self.assertIn("failure", summary)
+        self.assertIn(url, summary)
 
     def test_first_publish_tags_the_commit_then_creates_a_prerelease(self):
         self.save(head=NEW)

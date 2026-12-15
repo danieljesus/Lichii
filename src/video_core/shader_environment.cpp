@@ -255,6 +255,10 @@ u32 GenericEnvironment::TranslateProgramAddress(u32 address) const {
     return address;
 }
 
+std::optional<bool> GenericEnvironment::TextureBoundBufferIsRegister() const {
+    return !lowered_native || lowered_native->texture_bound == ~0U;
+}
+
 bool GenericEnvironment::IsNativeProgram() const {
     return native_source_size != 0 || Shader::Ampere::HasNativeAddressMap(code);
 }
@@ -517,13 +521,18 @@ Tegra::Texture::TICEntry GenericEnvironment::ReadTextureInfo(GPUVAddr tic_addr, 
     } else {
         gpu_memory->ReadBlock(descriptor_addr, &entry, sizeof(entry));
     }
-    if (entry.raw == decltype(entry.raw){}) {
+    if (entry.raw == decltype(entry.raw){} ||
+        (entry.format.Value() == Tegra::Texture::TextureFormat{} && entry.Address() == 0)) {
         // An empty descriptor (the null texture, handle 0 in NVN games): a game can draw with it
         // before it assigns the real texture, and the shader built for that draw is kept for the
         // pipeline. Read as it is, the zeroes say "1D texture", so a size query of a texture that
         // turns out 2D (it has no type of its own) got a null 1D view for good: Pokemon Legends
         // Z-A's tonemap then samples one texel for the whole screen (issue #846). Compile for a
         // plain 2D RGBA8 texture instead, as for an index past the pool.
+        // A descriptor can also be empty by meaning rather than by bits: Ocarina of Time hands
+        // this path an entry whose format and image address are zero while its other words are
+        // not (#2015). It is the same not-yet-assigned texture, so compile the same null 2D
+        // texture instead of asserting on format 0 in the lookup table.
         null_2d_texture();
         return entry;
     }
@@ -1014,12 +1023,33 @@ GraphicsEnvironment::GraphicsEnvironment(Tegra::Engines::Maxwell3D& maxwell3d_,
 }
 
 u32 GraphicsEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
-    const auto& cbuf{maxwell3d->state.shader_stages[stage_index].const_buffers[cbuf_index]};
-    // Root tables 1-7 (banks 25-31) are read from an unbound bank 17 at byte 256 and up, which only
-    // the buffer cache streams: a pointer or handle there can't be resolved, so reject the program.
-    if (cbuf_index == 17 && !cbuf.enabled && cbuf_offset >= 256) {
-        throw Shader::RuntimeError("Root table {} offset {:#x} resolves a resource (unsupported)",
-                                   cbuf_offset / 256, cbuf_offset % 256);
+    const auto& cbufs{maxwell3d->state.shader_stages[stage_index].const_buffers};
+    if (cbuf_index >= cbufs.size()) {
+        throw Shader::RuntimeError("Graphics program reads constant buffer {}", cbuf_index);
+    }
+    const auto& cbuf{cbufs[cbuf_index]};
+    // Banks 24-31 are lowered to bank 17, table n at byte n * 256 (table 0 holds NVN2's push
+    // constants). Games that use them do not bind bank 17: the guest writes the tables through
+    // methods 0x504/0x508, and the buffer cache streams Maxwell3D::RootTables in its place. Read
+    // the same words here so a pointer or handle kept in a table resolves to what the shader reads
+    // at draw time instead of rejecting the program.
+    if (cbuf_index == 17 && !cbuf.enabled) {
+        if (maxwell3d->root_tables.loaded) {
+            const auto& words{maxwell3d->root_tables.tables};
+            if (cbuf_offset % 4 == 0 && cbuf_offset < sizeof(words)) {
+                const u32 value{words[cbuf_offset / 256][(cbuf_offset % 256) / 4]};
+                cbuf_values.emplace(MakeCbufKey(cbuf_index, cbuf_offset), value);
+                return value;
+            }
+            throw Shader::RuntimeError("Root table {} offset {:#x} is outside the root tables",
+                                       cbuf_offset / 256, cbuf_offset % 256);
+        }
+        // Nothing streams bank 17 before the first table load, so a table read cannot resolve.
+        if (cbuf_offset >= 256) {
+            throw Shader::RuntimeError(
+                "Root table {} offset {:#x} is read before any root table was loaded",
+                cbuf_offset / 256, cbuf_offset % 256);
+        }
     }
     ASSERT(cbuf.enabled);
     u32 value{};
@@ -1401,7 +1431,9 @@ bool FileEnvironment::IsCbufStorageBufferPointer(u32 index, u32 offset) {
             return index == 0 ? guess->storage_pointer_bank0 : guess->storage_pointer_other;
         }
         lacks_recorded_value = true;
-        throw Shader::LogicError("Uncached storage pointer classification");
+        throw MissingRecordedValue(recorded_read_properties, false,
+                                   "Uncached storage pointer classification of cbuf {} offset {:#x}",
+                                   index, offset);
     }
     return it->second != 0;
 }
@@ -1414,7 +1446,10 @@ bool FileEnvironment::IsCbufIndirectStorageBufferPointer(u32 index, u32 offset, 
             return index == 0 ? guess->storage_pointer_bank0 : guess->storage_pointer_other;
         }
         lacks_recorded_value = true;
-        throw Shader::LogicError("Uncached storage pointer table classification");
+        throw MissingRecordedValue(
+            recorded_read_properties, false,
+            "Uncached storage pointer table classification of cbuf {} offset {:#x} entry {:#x}",
+            index, offset, indirect);
     }
     return it->second != 0;
 }
@@ -1435,7 +1470,9 @@ u32 FileEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
             return cbuf_index == 0 ? guess->cbuf_bank0 : guess->cbuf_other;
         }
         lacks_recorded_value = true;
-        throw Shader::LogicError("Uncached read texture type");
+        // Not "constant buffer": ShaderCache dumps the vertex stage's buffers for errors that say it.
+        throw MissingRecordedValue(recorded_read_properties, false,
+                                   "Uncached read cbuf {} offset {:#x}", cbuf_index, cbuf_offset);
     }
     return it->second;
 }
@@ -1448,9 +1485,11 @@ Shader::TextureType FileEnvironment::ReadTextureType(u32 handle) {
             return guess->texture_type;
         }
         lacks_recorded_value = true;
-        lacks_dropped_value |= std::ranges::find(dropped_texture_handles, handle) !=
-                               dropped_texture_handles.end();
-        throw Shader::LogicError("Uncached read texture type");
+        const bool dropped = std::ranges::find(dropped_texture_handles, handle) !=
+                             dropped_texture_handles.end();
+        lacks_dropped_value |= dropped;
+        throw MissingRecordedValue(recorded_read_properties, dropped,
+                                   "Uncached read texture type of handle {:#x}", handle);
     }
     return it->second;
 }
@@ -1464,9 +1503,11 @@ Shader::TexturePixelFormat FileEnvironment::ReadTexturePixelFormat(u32 handle) {
             return guess->pixel_format;
         }
         lacks_recorded_value = true;
-        lacks_dropped_value |= std::ranges::find(dropped_texture_handles, handle) !=
-                               dropped_texture_handles.end();
-        throw Shader::LogicError("Uncached read texture pixel format");
+        const bool dropped = std::ranges::find(dropped_texture_handles, handle) !=
+                             dropped_texture_handles.end();
+        lacks_dropped_value |= dropped;
+        throw MissingRecordedValue(recorded_read_properties, dropped,
+                                   "Uncached read texture pixel format of handle {:#x}", handle);
     }
     return it->second;
 }
@@ -1882,6 +1923,47 @@ void CheckGraphicsRecord(std::span<const u64> unique_hashes, size_t num_envs) {
     if (static_cast<size_t>(shaders) != num_envs) {
         throw std::ios_base::failure("Pipeline cache key and shader environments disagree");
     }
+}
+
+std::optional<u32> RetryableComputeHandleBank(const Shader::Environment& env, u32 refused_bank) {
+    // A native program's lowering replaces the register when the instruction names the bank, and a
+    // recorded native environment doesn't say where its bound buffer came from.
+    if (refused_bank != env.TextureBoundBuffer() ||
+        !env.TextureBoundBufferIsRegister().value_or(false)) {
+        return std::nullopt;
+    }
+    return refused_bank;
+}
+
+bool RetryComputeHandleBankRefusal(u32 refused_bound_buffer, u32 bound_buffer, u32 retries) {
+    return bound_buffer != refused_bound_buffer &&
+           bound_buffer < Tegra::Engines::KeplerCompute::NumConstBuffers &&
+           retries < MaxComputeHandleBankRetries;
+}
+
+void CheckComputeHandleBanks(const Shader::Info& info) {
+    constexpr u32 banks{static_cast<u32>(Tegra::Engines::KeplerCompute::NumConstBuffers)};
+    const auto check{[](const auto& descriptors) {
+        for (const auto& desc : descriptors) {
+            // A handle program reads its words through the bounded constant buffer addresses.
+            if (desc.handle_program != ~0U) {
+                continue;
+            }
+            u32 bank{desc.cbuf_index};
+            if constexpr (requires { desc.has_secondary; }) {
+                if (desc.has_secondary) {
+                    bank = (std::max)(bank, desc.secondary_cbuf_index);
+                }
+            }
+            if (bank >= banks) {
+                throw ComputeHandleBankError(bank);
+            }
+        }
+    }};
+    check(info.texture_buffer_descriptors);
+    check(info.image_buffer_descriptors);
+    check(info.texture_descriptors);
+    check(info.image_descriptors);
 }
 
 void CheckComputeRecord(const FileEnvironment& env, u32 shared_memory_size,

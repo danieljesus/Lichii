@@ -12,31 +12,31 @@ set -euo pipefail
 branch=$1 force=${2:-false}
 repo=${GITHUB_REPOSITORY:?}
 
+decision() {
+    echo "dispatch=$1"
+    echo "$2" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" >&2
+    exit 0
+}
+
 head=$(gh api "repos/$repo/commits/$branch" --jq .sha)
 echo "sha=$head"
 if [ "$force" = true ]; then
-    echo "Forced: building $branch at $head" >&2
-    echo "dispatch=true"
-    exit 0
+    decision true "Manual build requested for $branch at $head."
 fi
 
 notes=$(gh release view nightly --repo "$repo" --json body --jq .body 2> /dev/null || true)
 if grep -qF -- "$head" <<< "$notes"; then
-    echo "The nightly is already $branch at $head" >&2
-    echo "dispatch=false"
-    exit 0
+    decision false "Skipped: the nightly is already $branch at $head."
 fi
 
 export NIGHTLY_TITLE="release-binaries nightly $head"
-runs=$(gh run list --repo "$repo" --workflow release-binaries.yml --branch "$branch" \
-    --event workflow_dispatch --limit 100 --json displayTitle,status,conclusion \
+run=$(gh run list --repo "$repo" --workflow release-binaries.yml --branch "$branch" \
+    --event workflow_dispatch --limit 100 --json displayTitle,status,conclusion,url \
     --jq '[.[] | select(.displayTitle == env.NIGHTLY_TITLE)
-                | select(.status != "completed" or .conclusion != "cancelled")] | length')
-if [ "$runs" -gt 0 ]; then
-    echo "A nightly run of $head is already queued, running or finished" >&2
-    echo "dispatch=false"
-    exit 0
+                | select(.status != "completed" or .conclusion != "cancelled")][0] // empty
+          | "\(if .status == "completed" then .conclusion else .status end): \(.url)"')
+if [ -n "$run" ]; then
+    decision false "Skipped: existing nightly for $head, $run"
 fi
 
-echo "$branch moved to $head since the last nightly" >&2
-echo "dispatch=true"
+decision true "$branch moved to $head since the last nightly."

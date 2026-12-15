@@ -215,6 +215,7 @@ struct VibrationStatus {
     f32 high_frequency{};
     VibrationAmplificationType type;
     VibrationSide side{VibrationSide::Both};
+    bool nx2_mode2{};
 };
 
 // Physical controller LED pattern

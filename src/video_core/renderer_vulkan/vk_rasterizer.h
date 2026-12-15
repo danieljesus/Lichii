@@ -227,7 +227,7 @@ private:
     void PrepareDraw(bool is_indexed, Func&&, bool is_indirect = false,
                      std::optional<u32> direct_instances = std::nullopt);
 
-    void CaptureIndirectTrace();
+    void CaptureIndirectTrace(const Framebuffer* framebuffer);
     void CollectIndirectTrace();
     void TraceDrawFailure(std::string_view reason);
     /// Remembers render target 0 of a draw that can hold Ocarina of Time's tonemapped image.
@@ -684,6 +684,9 @@ private:
     /// itself, and posts GPURender's half (the collected uploads, the query and image
     /// invalidations). False to lend the call: an upload over a shader page.
     bool PostInlineToMemory(GPUVAddr address, size_t copy_size, std::span<const u8> memory);
+    /// AccelerateInlineToMemory for one piece SplitInlineWrite gave: device-contiguous, or with no
+    /// device address at its start. It does not split again.
+    void InlineToMemoryPiece(GPUVAddr address, size_t copy_size, std::span<const u8> memory);
     VideoCommon::CommandArena inline_commands;
     /// The back (EDEN_NX2_RENDER_POST_CONDITIONAL): a dynamic render enable may have set host
     /// conditional rendering since the last end it posted.

@@ -676,6 +676,11 @@ GraphicsPipeline::GraphicsPipeline(
       descriptor_buffer_ring{descriptor_buffer_ring_}, spirv{std::move(stages)},
       worker_only_build{build_queue.jobs && static_cast<bool>(emit_stages)},
       mesh_emulation{std::move(mesh_emulation_)} {
+    for (size_t i = 0; i < key.state.color_formats.size(); ++i) {
+        if (key.state.color_formats[i] != static_cast<u8>(Tegra::RenderTargetFormat::NONE)) {
+            color_slots |= 1U << i;
+        }
+    }
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
@@ -849,6 +854,18 @@ GraphicsPipeline::GraphicsPipeline(
         }
     }
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
+    // Without a shader that picks the viewport, only the first one and its scissor apply; with one,
+    // every viewport the host binds. A mesh pipeline may pick it from host-made code (the
+    // emulation's vertex shader). The texture cache uses this only where it cuts attachment-less
+    // passes (CutsAttachmentlessRenderArea).
+    const bool picks_viewport =
+        IsMeshPipeline() || IsEmulatedMesh() ||
+        std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
+            return info.stores[Shader::IR::Attribute::ViewportIndex] ||
+                   info.stores[Shader::IR::Attribute::ViewportMask];
+        });
+    bounding_scissors =
+        picks_viewport ? (std::min)(device.GetMaxViewports(), u32{Maxwell::NumViewports}) : 1;
     if (!IsMeshPipeline() && !mesh_emulation) {
         for (size_t index = 0; index < Maxwell::NumVertexAttributes; ++index) {
             if (!stage_infos[0].loads.Generic(index)) {
@@ -2157,7 +2174,7 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
     bool mesh_reads_target{};
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
-        texture_cache.UpdateRenderTargets(false);
+        texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);
         texture_cache.CheckFeedbackLoop(view_span, bound_view_serial);
@@ -2253,8 +2270,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
     const auto& regs{maxwell3d->regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
 
-    const bool use_memo{texture_memo_eligible && !RecordingSampledTextures()};
-    const bool verify_memo{use_memo && TextureMemoVerify()};
+    bool use_memo{texture_memo_eligible && !RecordingSampledTextures()};
+    bool verify_memo{use_memo && TextureMemoVerify()};
     boost::container::small_vector<GPUVAddr, 32> handle_addresses;
     boost::container::small_vector<VideoCommon::TextureHandleRead, 32> handle_reads;
     boost::container::small_vector<VideoCommon::ImageViewInOut, 32> memo_views;
@@ -2264,8 +2281,18 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
     bool memo_hit{};
     if (use_memo) {
         const auto collect_addresses{[&](size_t stage) LAMBDA_FORCEINLINE {
+            if (!use_memo) {
+                return;
+            }
             const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
             for (const auto& desc : stage_infos[stage].texture_descriptors) {
+                if (desc.cbuf_index == 17 && !cbufs[17].enabled) {
+                    // Root-table handles are read from Maxwell3D::root_tables, not guest memory.
+                    use_memo = false;
+                    verify_memo = false;
+                    handle_addresses.clear();
+                    return;
+                }
                 ASSERT(cbufs[desc.cbuf_index].enabled);
                 for (u32 index = 0; index < desc.count; ++index) {
                     handle_addresses.push_back(cbufs[desc.cbuf_index].address + desc.cbuf_offset +
@@ -2288,25 +2315,27 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
         if constexpr (Spec::enabled_stages[4]) {
             collect_addresses(4);
         }
-        views.resize(num_image_elements);
-        samplers.resize(num_textures);
-        if (verify_memo) {
-            // The full resolve prepares the images: the memo only lists those it would prepare.
-            texture_cache.LogPrepares(&memo_prepared, true);
-        }
-        memo_hit = texture_cache.ResolveMemoizedTextures(
-            texture_memo, std::span(handle_addresses.data(), handle_addresses.size()),
-            std::span(views.data(), views.size()), std::span(samplers.data(), samplers.size()));
-        if (verify_memo) {
-            texture_cache.LogPrepares(nullptr, false);
-        }
-        if (memo_hit && verify_memo) {
-            memo_views.assign(views.begin(), views.end());
-            memo_samplers.assign(samplers.begin(), samplers.end());
-        }
-        if (!memo_hit || verify_memo) {
-            views.clear();
-            samplers.clear();
+        if (use_memo) {
+            views.resize(num_image_elements);
+            samplers.resize(num_textures);
+            if (verify_memo) {
+                // The full resolve prepares the images: the memo only lists those it would prepare.
+                texture_cache.LogPrepares(&memo_prepared, true);
+            }
+            memo_hit = texture_cache.ResolveMemoizedTextures(
+                texture_memo, std::span(handle_addresses.data(), handle_addresses.size()),
+                std::span(views.data(), views.size()), std::span(samplers.data(), samplers.size()));
+            if (verify_memo) {
+                texture_cache.LogPrepares(nullptr, false);
+            }
+            if (memo_hit && verify_memo) {
+                memo_views.assign(views.begin(), views.end());
+                memo_samplers.assign(samplers.begin(), samplers.end());
+            }
+            if (!memo_hit || verify_memo) {
+                views.clear();
+                samplers.clear();
+            }
         }
     }
     const bool resolve_in_full{!memo_hit || verify_memo};
@@ -2374,6 +2403,17 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
             }
             return gpu_memory->Read<u32>(addr);
         }};
+        const auto read_cbuf_word{[&](u32 cbuf_index, u32 offset) -> u32 {
+            if (cbuf_index == 17 && !cbufs[17].enabled) {
+                const auto& tables{maxwell3d->root_tables.tables};
+                if (maxwell3d->root_tables.loaded && offset % 4 == 0 &&
+                    offset < sizeof(tables)) {
+                    return tables[offset / 256][(offset % 256) / 4];
+                }
+                return 0;
+            }
+            return read_u32(cbufs[cbuf_index].address + offset);
+        }};
         const auto read_handle{[&](const auto& desc, u32 index) {
             if (desc.handle_program != ~0U) {
                 // Read by the shader from a storage buffer: computed for this draw.
@@ -2383,24 +2423,24 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
                 note_computed(desc, index, value);
                 return TexturePair(value, via_header_index);
             }
-            ASSERT(cbufs[desc.cbuf_index].enabled);
+            ASSERT(cbufs[desc.cbuf_index].enabled ||
+                   (desc.cbuf_index == 17 && maxwell3d->root_tables.loaded));
             const u32 index_offset{index << desc.size_shift};
             const u32 offset{desc.cbuf_offset + index_offset};
-            const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
-                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled ||
+                           (desc.secondary_cbuf_index == 17 && maxwell3d->root_tables.loaded));
                     const u32 second_offset{desc.secondary_cbuf_offset};
-                    const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
-                                                 second_offset};
-                    const u32 lhs_raw{read_u32(addr) << desc.shift_left};
-                    const u32 rhs_raw{read_u32(separate_addr) << desc.secondary_shift_left};
+                    const u32 lhs_raw{read_cbuf_word(desc.cbuf_index, offset) << desc.shift_left};
+                    const u32 rhs_raw{read_cbuf_word(desc.secondary_cbuf_index, second_offset)
+                                      << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(read_u32(addr), via_header_index);
+            return TexturePair(read_cbuf_word(desc.cbuf_index, offset), via_header_index);
         }};
         // A large array of handles read from a constant buffer: resolved from the per-thread
         // cache while its bytes, sampler word and sampler table are unchanged (HandleArrayEntry).
@@ -2976,7 +3016,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
     bool mesh_reads_target{};
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
-        texture_cache.UpdateRenderTargets(false);
+        texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), views.size()};
         // Which images the draw samples, each array's views once: the same answers for the
         // checks below, which ask only that.
@@ -3243,7 +3283,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBin
     bool mesh_reads_target{};
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
-        texture_cache.UpdateRenderTargets(false);
+        texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         const std::span<const VideoCommon::ImageViewInOut> view_span{delta_views};
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);
@@ -3399,6 +3439,10 @@ bool GraphicsPipeline::CheckColorFeedbackLoop(
     return true;
 }
 
+const Framebuffer* GraphicsPipeline::DrawFramebuffer() const {
+    return texture_cache.GetFramebuffer(color_slots);
+}
+
 /// Writes the descriptors the stages queued and the push constants, then records the draw's state
 /// and bindings. Returns false, and the draw is skipped, when the queued descriptor count does not
 /// match the pipeline or no descriptor memory can be reserved.
@@ -3409,8 +3453,8 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     if (guest_descriptor_queue.HasRejectedTexelBuffer()) {
         return false;
     }
-    if (const Framebuffer* const framebuffer = texture_cache.GetFramebuffer();
-        framebuffer && framebuffer->MissesAttachment()) {
+    const Framebuffer* const framebuffer = DrawFramebuffer();
+    if (framebuffer && framebuffer->MissesAttachment()) {
         return false;
     }
     if (guest_descriptor_queue.UpdateCount() != num_descriptor_entries) {
@@ -3613,7 +3657,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         // place: an earlier draw of the pass could read them.
         const bool hoists{HoistsMeshDispatches() && !writes_storage};
         if (hoists && IsBuilt() && !mesh_reads_target &&
-            scheduler.CanHoist(texture_cache.GetFramebuffer())) {
+            scheduler.CanHoist(framebuffer)) {
             scheduler.Hoist(std::move(dispatch));
         } else {
             scheduler.RequestOutsideRenderPassOperationContext();
@@ -3632,7 +3676,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         pending_mesh_draws = std::move(draws_cell);
     }
     const u64 render_pass = deferred != nullptr ? scheduler.RenderPassSerial() : 0;
-    scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
+    scheduler.RequestRenderpass(framebuffer);
     // The render target update above can finish a tick, so the views this draw binds are stamped
     // for the tick it records in.
     guest_descriptor_queue.RestampTexelViews(buffer_cache.runtime.Arena().Now());

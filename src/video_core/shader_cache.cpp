@@ -27,6 +27,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/fire_emblem_upscale.h"
+#include "video_core/scarlet_upscale.h"
 #include "video_core/nx2_compute_writes.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/memory_manager.h"
@@ -245,12 +246,11 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
             }
             shader_info = TryGet(*cpu_shader_addr);
             if (!shader_info) {
-                if (const auto error = LookupRejection(*cpu_shader_addr, shader_addr, seen_map_serial)) {
-                    if (!native) {
-                        std::rethrow_exception(error);
+                if (LookupRejection(*cpu_shader_addr, shader_addr, seen_map_serial)) {
+                    // A rejected program skips draws without throwing again.
+                    if (native) {
+                        maxwell3d->GetNativeMacroEngine().native_execution_failed = true;
                     }
-                    // A rejected native program skips draws without throwing again.
-                    maxwell3d->GetNativeMacroEngine().native_execution_failed = true;
                     last_shaders_valid = false;
                     return false;
                 }
@@ -263,8 +263,17 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
                                             native ? shader_addr : base_addr, start_address, {},
                                             shader_cache_v2};
                     shader_info = MakeShaderInfo(env, *cpu_shader_addr);
-                } catch (const Shader::Exception&) {
+                } catch (const Shader::Exception& rejection) {
                     RememberRejection(*cpu_shader_addr, shader_addr, seen_map_serial);
+                    if (!native) {
+                        // Once per program, with the stage it is bound to (a bounded set: a game
+                        // that keeps writing new programs stops being reported, not remembered).
+                        static std::unordered_set<GPUVAddr> logged;
+                        if (logged.size() < 512 && logged.insert(shader_addr).second) {
+                            LOG_ERROR(HW_GPU, "Graphics program {:#x} for stage {} rejected: {}",
+                                      shader_addr, index, rejection.what());
+                        }
+                    }
                     // Once per program: which stage slot it is bound to, its header and the slot's
                     // registers (to tell how a pipeline with task/mesh programs is set up).
                     static std::unordered_set<GPUVAddr> described;
@@ -323,9 +332,13 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     return true;
 } catch (const Shader::Exception& error) {
     auto& native = maxwell3d->GetNativeMacroEngine();
-    if (!native.native_turing) throw;
-    native.native_execution_failed = true;
     last_shaders_valid = false;
+    if (!native.native_turing) {
+        // A program the recompiler cannot take (remembered and logged above) skips its draws, as a
+        // compute program's dispatches do. Thrown on, the error ended the GPU thread.
+        return false;
+    }
+    native.native_execution_failed = true;
     // Each rejected program is logged once (the draws that use it keep failing quietly).
     static std::unordered_set<std::string> logged;
     if (logged.insert(error.what()).second) {
@@ -430,7 +443,8 @@ bool ShaderCache::KnownComputeShaderChecks(const ShaderInfo* shader) {
              key == NetworkProgramKey || key == OutputProgramKey ||
              std::ranges::find(BaseOutputPrograms, key, &BaseOutputProgram::key) !=
                  BaseOutputPrograms.end());
-        if (network_pass || DlssContract::IsFastFusionCandidate(program_id, key) ||
+        if (network_pass || ScarletUpscale::Matches(program_id, key) ||
+            DlssContract::IsFastFusionCandidate(program_id, key) ||
             FireEmblemUpscale::CapturedPasses(program_id)) {
             return false;
         }

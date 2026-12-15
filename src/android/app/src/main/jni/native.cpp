@@ -2223,6 +2223,10 @@ static std::vector<uint8_t> DecompressYaz0(const FileSys::VirtualFile& file) {
     file->ReadObject(&decoded_length, 4);
     decoded_length = Common::swap32(decoded_length);
 
+    if (file->GetSize() < 16) {
+        return std::vector<uint8_t>();
+    }
+
     std::size_t input_size = file->GetSize() - 16;
     std::vector<uint8_t> input(input_size);
     file->ReadBytes(input.data(), input_size, 16);
@@ -2252,6 +2256,9 @@ static std::vector<uint8_t> DecompressYaz0(const FileSys::VirtualFile& file) {
             uint8_t byte2 = input[input_offset++];
 
             uint32_t dist = ((byte1 & 0xF) << 8) | byte2;
+            if (dist + 1 > output_offset) {
+                return std::vector<uint8_t>();
+            }
             uint32_t position = output_offset - (dist + 1);
 
             uint32_t length = byte1 >> 4;

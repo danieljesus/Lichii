@@ -59,6 +59,7 @@
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/async_draw_policy.h"
+#include "video_core/renderer_vulkan/disabled_color_aliases.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/mesh_fallback_limits.h"
@@ -852,8 +853,13 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         device.IsCooperativeHmmaSupported() && TestCooperativeHmma(device);
     profile.support_cooperative_hmma_16x16x16 =
         !profile.support_cooperative_hmma && device.IsCooperativeHmma16x16x16Supported();
+    profile.support_cooperative_hmma_8x16x16 = !profile.support_cooperative_hmma &&
+                                               !profile.support_cooperative_hmma_16x16x16 &&
+                                               device.IsCooperativeHmma8x16x16Supported();
     if (profile.support_cooperative_hmma_16x16x16) {
         LOG_INFO(Render_Vulkan, "Guest tensor operations run on 16x16x16 cooperative matrices");
+    } else if (profile.support_cooperative_hmma_8x16x16) {
+        LOG_INFO(Render_Vulkan, "Guest tensor operations run on 8x16x16 cooperative matrices");
     }
     // Apple GPUs run compute in 32-lane SIMD groups, the tiles' and the staging's granularity,
     // though MoltenVK reports a minimum subgroup size of 4; other MoltenVK hosts may run smaller
@@ -1226,9 +1232,11 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool key_unchanged) {
     const bool mesh_draw =
         maxwell3d->GetNativeMacroEngine().native_turing && maxwell3d->regs.IsMeshEnabled();
     // Refresh would rebuild the key current_pipeline was found with: same registers, programs and
-    // topology (its parts kept behind dirty flags come from the same registers).
+    // topology (its parts kept behind dirty flags come from the same registers). Color aliases
+    // also depend on dynamic masks and RT addresses not tracked by the register key mask.
     if (key_unchanged && current_pipeline != nullptr && !mesh_draw && !vertex_input_lent &&
-        hashes == graphics_key.unique_hashes) {
+        hashes == graphics_key.unique_hashes &&
+        CanKeepDrawColorFormats(maxwell3d->regs, graphics_key.state.color_formats)) {
         last_lookup_kept = true;
         current_pipeline->MarkUsed(frame_count);
         if (current_pipeline->IsBuilt()) [[likely]] {
@@ -1368,6 +1376,18 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
                 entry->rebuilds = MaxComputeRebuilds;
             }
         }
+    } else if (!entry->pipeline && entry->refused_bound_buffer &&
+               VideoCommon::RetryComputeHandleBankRefusal(*entry->refused_bound_buffer,
+                                                          kepler_compute->regs.tex_cb_index,
+                                                          entry->handle_bank_retries)) {
+        // Refused for the bank the bound-buffer register named, which the lookup key leaves out:
+        // the guest set a usable one, so translate again for it. The retry has its own count,
+        // apart from the rebuilds PublishComputeRebuild counts.
+        const u32 rebuilds = entry->rebuilds;
+        const u32 retries = entry->handle_bank_retries + 1;
+        replace(CreateComputePipeline(key, shader));
+        entry->rebuilds = rebuilds;
+        entry->handle_bank_retries = retries;
     } else if (!entry->null_pointer_slots.empty() && entry->rebuilds < MaxComputeRebuilds &&
                StaleNullPointerSlot(*entry)) {
         // The translation dropped accesses through a pointer that was null back then. Which slots
@@ -1513,7 +1533,13 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     }
     const auto migration =
         MigrateLegacyPipelineCache(base_dir, pipeline_cache_filename, MaxUsedPipelineAge(device));
-    if (migration.version) {
+    if (migration.version && migration.sources > 1) {
+        LOG_INFO(Render_Vulkan,
+                 "Shader cache v2 started from {} older caches (newest version {}): {} graphics "
+                 "and {} compute pipelines ({} records collapsed), {} used-list entries",
+                 migration.sources, *migration.version, migration.graphics, migration.compute,
+                 migration.collapsed, migration.used);
+    } else if (migration.version) {
         LOG_INFO(Render_Vulkan,
                  "Shader cache v2 started from the version {} cache: {} graphics and {} "
                  "compute pipelines ({} records collapsed), {} used-list entries",
@@ -2122,7 +2148,8 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
                                                             incomplete);
                     if (incomplete) {
                         std::scoped_lock lock{incomplete_prebuilds_mutex};
-                        incomplete_prebuilds.insert(record.key.Hash());
+                        RemoveIncompletePrebuild(cache_v2->Writer(), record.record_key,
+                                                 record.key.Hash(), incomplete_prebuilds);
                     }
                     return pipeline;
                 } catch (const std::ios_base::failure&) {
@@ -2236,6 +2263,12 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
                 cache_v2->Writer().Append(RecordKind::Tombstone, read.key,
                                           CacheV2::TombstonePayload(read.kind));
             }
+        }
+        if (!state.incomplete.empty()) {
+            LOG_INFO(Render_Vulkan,
+                     "Shader cache v2: {} incomplete pipeline records removed; their pipelines "
+                     "are translated when the game uses them",
+                     state.incomplete.size());
         }
         const CacheV2::LogStats& stats = log->parsed.stats;
         compact = stats.dead_bytes != 0 && stats.dead_bytes >= stats.file_size / 4;
@@ -3663,6 +3696,19 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     pipeline->SetMappedPointers(std::move(mapped_pointers));
     return pipeline;
 
+} catch (const VideoCommon::MissingRecordedValue& exception) {
+    // A cache record's missing value, not a program to dump. An incomplete record is removed by
+    // the load (TranslateCachedGraphics); one made where translation reads other values stays
+    // for that host and fails again at each boot here, so it is reported.
+    if (exception.ConclusiveFor(host_info.EnvironmentReadProperties())) {
+        LOG_DEBUG(Render_Vulkan, "Pipeline record {:016x}: {}", key.Hash(), exception.what());
+    } else {
+        LOG_WARNING(Render_Vulkan,
+                    "Pipeline record {:016x}, made where translation reads other values, lacks "
+                    "one this host reads ({}); kept, and translated when the game draws it",
+                    key.Hash(), exception.what());
+    }
+    return nullptr;
 } catch (const Shader::Exception& exception) {
     auto hash = key.Hash();
     size_t env_index{0};
@@ -4057,6 +4103,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
         throw Shader::RuntimeError("Compute program reads constant buffer mask {:#x}",
                                    program.info.constant_buffer_mask);
     }
+    VideoCommon::CheckComputeHandleBanks(program.info);
     // VK_DRIVER_ID_AURORA_BOREALIS (Vulkan-Docs #2841), not yet in a tagged Vulkan-Headers.
     constexpr auto driver_id_aurora_borealis = static_cast<VkDriverIdKHR>(35);
     const VkDriverIdKHR driver_id = device.GetDriverID();
@@ -4139,6 +4186,18 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
              "layout; the program is translated when the game dispatches it",
              lookup.key.unique_hash, lookup.key.Hash());
     return {.failure = exception.what()};
+} catch (const VideoCommon::MissingRecordedValue& exception) {
+    // A load can try a record more than once (RestoreCachedComputeLayouts): one it keeps although
+    // it lacks a value is reported once, by RestoreCachedComputeLayouts.
+    LOG_DEBUG(Render_Vulkan, "Compute pipeline record shader={:#016x} pipeline={:#016x}: {}",
+              lookup.key.unique_hash, lookup.key.Hash(), exception.what());
+    return {.failure = exception.what()};
+} catch (const VideoCommon::ComputeHandleBankError& exception) {
+    LOG_ERROR(Render_Vulkan,
+              "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",
+              lookup.key.unique_hash, lookup.key.Hash(), exception.what());
+    return {.failure = exception.what(),
+            .refused_bound_buffer = VideoCommon::RetryableComputeHandleBank(env, exception.bank)};
 } catch (const Shader::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",
               lookup.key.unique_hash, lookup.key.Hash(), exception.what());

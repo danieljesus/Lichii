@@ -160,6 +160,8 @@ public:
     static std::pair<u64, u64> TakeTextureMemoCounts() noexcept;
 
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
+
+    [[nodiscard]] const Framebuffer* DrawFramebuffer() const;
     /// EDEN_NX2_VERTEX_BIND_CHECK: has the arena check the vertex buffers this draw reads.
     void CheckVertexReads() const;
     u64 DynamicAttributeTypes() const noexcept { return key.state.attribute_types; }
@@ -568,6 +570,7 @@ private:
     void Validate();
 
     const GraphicsPipelineCacheKey key;
+    u8 color_slots{};
     Tegra::Engines::Maxwell3D* maxwell3d;
     Tegra::MemoryManager* gpu_memory;
     const Device& device;
@@ -683,6 +686,9 @@ private:
     std::vector<SampledImage> sampled_images;
     u32 num_textures{};
     bool fragment_has_color0_output{};
+    /// The guest scissors that can bound a draw: those a pass without attachments is cut to where
+    /// the texture cache cuts them (CutsAttachmentlessRenderArea).
+    u32 bounding_scissors{};
     bool on_far_plane{};
     u32 color_output_mask{};
     /// Generic attributes the vertex stage loads, and with static vertex input the vertex

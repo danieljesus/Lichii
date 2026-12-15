@@ -155,6 +155,8 @@ public:
 
     u64 GetDeviceHeapMemoryBudget() const;
 
+    bool CapsDeviceMemoryBudget() const;
+
     u64 GetDeviceMemorySlack() const;
 
     bool CanReportMemoryUsage() const;
@@ -234,6 +236,12 @@ public:
 
     bool CanAccelerateImageUpload(Image&) const noexcept {
         return false;
+    }
+
+    /// Attachment-less passes are cut to their scissors where the render area costs
+    /// (AttachmentlessRenderArea, Device::HasRenderAreaCost)
+    bool CutsAttachmentlessRenderArea() const noexcept {
+        return device.HasRenderAreaCost();
     }
 
     bool CanUploadMSAA() const noexcept {
@@ -326,7 +334,7 @@ public:
     bool UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageView& input_color,
                          ImageView& motion_vectors, ImageView& depth,
                          std::array<u32, 2> render_size, std::array<f32, 2> jitter,
-                         std::array<f32, 2> motion_scale);
+                         std::array<f32, 2> motion_scale, bool preserve_native);
     std::unique_ptr<Fsr3Upscaler> fsr3_upscaler;
     bool fsr3_unsupported{};
     /// The backend that last drew a DLSS replacement and why, so each change is logged once.
@@ -353,7 +361,7 @@ public:
     bool UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageView& input_color,
                          ImageView& motion_vectors, ImageView& depth,
                          std::array<u32, 2> render_size, std::array<f32, 2> jitter,
-                         std::array<f32, 2> motion_scale, bool reset);
+                         std::array<f32, 2> motion_scale, bool reset, bool preserve_native);
     std::unique_ptr<StreamlineDlssUpscaler> dlss_upscaler;
     bool dlss_unsupported{};
 #endif
