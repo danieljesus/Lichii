@@ -744,6 +744,7 @@ if (ENABLE_OPENGL)
 endif()
 target_sources(shader_translation_tests PRIVATE video_core/isberd_unhandled_fields.cpp)
 add_test(NAME shader_translation_tests COMMAND shader_translation_tests)
+target_sources(shader_translation_tests PRIVATE video_core/stage_misuse_refusal.cpp)
 if (ENABLE_OPENGL)
     # The GLASM backend is built into shader_recompiler only with OpenGL.
     target_sources(shader_translation_tests PRIVATE video_core/glasm_f2i_double_select.cpp)

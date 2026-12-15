@@ -421,6 +421,96 @@ const char* StageName(Stage stage) {
     return "unknown";
 }
 
+/// The built-in input an instruction of a program in this stage cannot read, or null.
+const char* StageMisuseInput(Stage stage, IR::Attribute attribute) {
+    const bool vertex{stage == Stage::VertexA || stage == Stage::VertexB};
+    const bool compute{stage == Stage::Compute};
+    if (IR::IsGeneric(attribute)) {
+        return compute ? "Generic attribute input" : nullptr;
+    }
+    switch (attribute) {
+    case IR::Attribute::PositionX:
+    case IR::Attribute::PositionY:
+    case IR::Attribute::PositionZ:
+    case IR::Attribute::PositionW:
+        return vertex || compute ? "Position input" : nullptr;
+    case IR::Attribute::PrimitiveId:
+        return vertex || compute ? "PrimitiveId input" : nullptr;
+    case IR::Attribute::Layer:
+        // Vulkan allows a Layer input only in fragment programs. Geometry and tessellation programs
+        // that read it are left alone on purpose, though their module is not valid: a Maxwell
+        // geometry program may read the layer its vertices were given.
+        return vertex || compute ? "Layer input" : nullptr;
+    case IR::Attribute::PointSpriteS:
+    case IR::Attribute::PointSpriteT:
+        return stage != Stage::Fragment ? "PointCoord input" : nullptr;
+    case IR::Attribute::FrontFace:
+        return stage != Stage::Fragment ? "FrontFacing input" : nullptr;
+    case IR::Attribute::VertexId:
+        return !vertex ? "VertexId input" : nullptr;
+    case IR::Attribute::InstanceId:
+        return !vertex ? "InstanceId input" : nullptr;
+    case IR::Attribute::TessellationEvaluationPointU:
+    case IR::Attribute::TessellationEvaluationPointV:
+        return stage != Stage::TessellationEval ? "TessCoord input" : nullptr;
+    default:
+        // BaseVertex, BaseInstance and DrawID are left alone: constant propagation reads them
+        // in place of the driver constants the macro engine replaces, in any graphics stage.
+        return nullptr;
+    }
+}
+
+/// What an instruction of a program in this stage does that the stage cannot have, or null.
+const char* StageMisuse(Stage stage, const IR::Inst& inst) {
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::GetAttribute:
+    case IR::Opcode::GetAttributeU32:
+        return StageMisuseInput(stage, inst.Arg(0).Attribute());
+    case IR::Opcode::SetAttribute:
+        return stage == Stage::Compute ? "Attribute output" : nullptr;
+    case IR::Opcode::EmitVertex:
+        return stage != Stage::Geometry ? "EmitVertex" : nullptr;
+    case IR::Opcode::EndPrimitive:
+        return stage != Stage::Geometry ? "EndPrimitive" : nullptr;
+    case IR::Opcode::DemoteToHelperInvocation:
+        return stage != Stage::Fragment ? "Demote to helper invocation (KIL)" : nullptr;
+    case IR::Opcode::Barrier:
+        return stage != Stage::Compute && stage != Stage::TessellationControl
+                   ? "Execution barrier (BAR)"
+                   : nullptr;
+    case IR::Opcode::LocalInvocationId:
+        // S2R SR_TID: the thread's position in a workgroup, which only compute programs have.
+        return stage != Stage::Compute ? "LocalInvocationId input (S2R SR_TID)" : nullptr;
+    case IR::Opcode::WorkgroupId:
+        // S2R SR_CTAID: the workgroup's position in a dispatch, likewise.
+        return stage != Stage::Compute ? "WorkgroupId input (S2R SR_CTAID)" : nullptr;
+    default:
+        return nullptr;
+    }
+}
+
+// Built-ins and operations exist only in some stages: a vertex program has no fragment's front
+// face, only a geometry program emits vertices, only fragments demote, and so on. The SPIR-V
+// backend declares and emits them in any stage, which makes a module Vulkan does not allow
+// (spirv-val rejects it, and a driver may fail to compile it). Refuse such a program here, for
+// every backend, as a program the recompiler cannot handle. Only instructions count: an input the
+// header declares for indexed attribute access is not a use of it. Task and mesh programs are
+// emulated with programs of other stages, and are not checked.
+// This can fold into the per-instruction stage checks of the shader info pass, once those exist.
+void RejectStageMisuse(const IR::Program& program) {
+    const Stage stage{program.stage};
+    if (stage == Stage::Task || stage == Stage::Mesh) {
+        return;
+    }
+    for (const IR::Block* const block : program.blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            if (const char* const misuse{StageMisuse(stage, inst)}) {
+                throw NotImplementedException("{} in a {} program", misuse, StageName(stage));
+            }
+        }
+    }
+}
+
 // Shared memory is sized only for compute programs (the size of the launch). A program without it
 // that still accesses it would have the backends refer to storage they never declare: the SPIR-V
 // backend aborts the process there, and GLSL and GLASM emit code that does not compile. Refuse it
@@ -663,7 +753,9 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     pass(Step::NvnStorageBuffers, [&] { AddNVNStorageBuffers(program, normalized_host_info); });
     pass(Step::LimitSampledTextureArrays,
          [&] { Optimization::LimitSampledTextureArrays(program, normalized_host_info); });
-    // After the passes, so an access dead code elimination removed is not refused.
+    // After the passes, so a use or access dead code elimination removed is not refused.
+    // Programs this translation makes itself (GenerateGeometryPassthrough) are not checked.
+    RejectStageMisuse(program);
     RejectSharedMemoryAccessWithoutSharedMemory(program, launch_shared_memory_size);
     return program;
 }

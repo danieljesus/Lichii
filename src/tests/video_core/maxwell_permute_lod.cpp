@@ -14,6 +14,11 @@ namespace IR = Shader::IR;
 
 class TestEnvironment final : public Shader::Environment {
 public:
+    // TMML queries a level of detail only in fragment programs; elsewhere it gives zero.
+    TestEnvironment() {
+        stage = Shader::Stage::Fragment;
+    }
+
     u64 ReadInstruction(u32) override { return 0; }
     u32 ReadCbufValue(u32, u32) override { return cbuf; }
     Shader::TextureType ReadTextureType(u32) override { return Shader::TextureType::Color2D; }
