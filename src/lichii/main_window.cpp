@@ -100,6 +100,7 @@
 #include "configuration/configure_network.h"
 #include "configuration/configure_per_game.h"
 #include "configuration/configure_tas.h"
+#include "configuration/display_names.h"
 
 #include "util/clickable_label.h"
 #include "util/controller_navigation.h"
@@ -540,8 +541,8 @@ constexpr std::array<std::pair<u32, const char*>, 9> default_game_icon_sizes{
 QString ControllerHotkey(std::string_view action) {
     for (const auto& shortcut : UISettings::values.shortcuts) {
         if (shortcut.group == "Main Window" && shortcut.name == action) {
-            return QString::fromStdString(shortcut.shortcut.controller_keyseq)
-                .replace(QStringLiteral("Screenshot"), MainWindow::tr("Capture"));
+            return DisplayNames::ControllerSequence(
+                QString::fromStdString(shortcut.shortcut.controller_keyseq));
         }
     }
     return {};
@@ -1302,9 +1303,8 @@ namespace {
 QString ControllerKeys(std::string_view action) {
     for (const auto& shortcut : UISettings::values.shortcuts) {
         if (shortcut.group == "Main Window" && shortcut.name == action) {
-            return QString::fromStdString(shortcut.shortcut.controller_keyseq)
-                .replace(QStringLiteral("Screenshot"), MainWindow::tr("Capture"))
-                .replace(QLatin1Char('+'), QStringLiteral(" + "));
+            return DisplayNames::ControllerSequence(
+                QString::fromStdString(shortcut.shortcut.controller_keyseq));
         }
     }
     return {};

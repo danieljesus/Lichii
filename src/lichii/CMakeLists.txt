@@ -143,6 +143,7 @@ add_executable(lichii
     configuration/configure_per_game.h
     configuration/configure_per_game.ui
     configuration/configure_per_game_addons.cpp
+    configuration/configure_per_game_addons_items.cpp
     configuration/configure_per_game_addons.h
     configuration/configure_per_game_addons.ui
     mod_store/mod_store_client.cpp
@@ -185,6 +186,8 @@ add_executable(lichii
     configuration/configure_web.cpp
     configuration/configure_web.h
     configuration/configure_web.ui
+    configuration/display_names.cpp
+    configuration/display_names.h
     configuration/input_profiles.cpp
     configuration/input_profiles.h
     configuration/shared_widget.cpp

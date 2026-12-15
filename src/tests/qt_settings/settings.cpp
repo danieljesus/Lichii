@@ -1,28 +1,40 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
 #include <system_error>
+#include <vector>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialog>
 #include <QFile>
 #include <QFontDatabase>
 #include <QGlyphRun>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRawFont>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStandardItem>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextLayout>
+#include <QTranslator>
 #include "common/fs/path_util.h"
 #include "common/fs/profile_migration.h"
 #include "common/scope_exit.h"
-#include <QTextLayout>
 #include "common/settings.h"
+#include "core/file_sys/patch_manager.h"
 #include "frontend_common/profile_import.h"
+#include "lichii/configuration/configure_per_game_addons.h"
+#include "lichii/configuration/display_names.h"
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/spotlight/fullscreen_hint.h"
 #include "lichii/spotlight/quick_settings.h"
@@ -41,6 +53,44 @@ QAbstractButton* FindButton(QWidget& parent, const QString& text) {
     }
     return nullptr;
 }
+
+// Spanish for a few DisplayNames texts, as a loaded .qm would give them.
+class SpanishDisplayNames final : public QTranslator {
+public:
+    SpanishDisplayNames() {
+        QCoreApplication::installTranslator(this);
+    }
+    ~SpanishDisplayNames() override {
+        QCoreApplication::removeTranslator(this);
+    }
+
+    bool isEmpty() const override {
+        return false;
+    }
+
+    QString translate(const char* context, const char* source, const char*, int) const override {
+        static const QHash<QString, QString> spanish{
+            {QStringLiteral("Home"), QStringLiteral("Inicio")},
+            {QStringLiteral("Plus"), QStringLiteral("Más")},
+            {QStringLiteral("D-pad ↑"), QStringLiteral("Cruceta ↑")},
+            {QStringLiteral("Capture"), QStringLiteral("Captura")},
+            {QStringLiteral("Unknown"), QStringLiteral("Desconocido")},
+            {QStringLiteral("Keyboard Only"), QStringLiteral("Solo teclado")},
+            {QStringLiteral("Max Resolution (built-in)"),
+             QStringLiteral("Resolución máxima (integrado)")},
+            {QStringLiteral("Text Speed Instant (built-in)"),
+             QStringLiteral("Texto instantáneo (integrado)")},
+            {QStringLiteral("FPS Unlock (built-in)"),
+             QStringLiteral("Desbloqueo de FPS (integrado)")},
+            {QStringLiteral("IPS, replaced by %1 when it applies"),
+             QStringLiteral("IPS, sustituido por %1 si se aplica")},
+        };
+        if (qstrcmp(context, "DisplayNames") != 0) {
+            return {};
+        }
+        return spanish.value(QString::fromUtf8(source));
+    }
+};
 
 class SettingsTests final : public QObject {
     Q_OBJECT
@@ -118,6 +168,91 @@ private slots:
         QCOMPARE(status->text(), QStringLiteral("Changed · Global: Unlimited"));
         Settings::SetConfiguringGlobal(true);
         values.use_speed_limit.SetValue(limited);
+    }
+
+    void StoredControllerSequencesShowTranslated() {
+        const SpanishDisplayNames spanish;
+        // The Shortcuts rows, the binding chip, the conflict message and the main window's
+        // hints show a stored sequence through ControllerSequence.
+        QCOMPARE(DisplayNames::ControllerSequence(QStringLiteral("Home+Dpad_Up")),
+                 QStringLiteral("Inicio + Cruceta ↑"));
+        QCOMPARE(DisplayNames::ControllerSequence(QStringLiteral("Screenshot+Plus"),
+                                                  QStringLiteral("+")),
+                 QStringLiteral("Captura+Más"));
+        QCOMPARE(DisplayNames::ControllerSequence(QStringLiteral("A+Plus...")),
+                 QStringLiteral("A + Más..."));
+        QCOMPARE(DisplayNames::ControllerSequence(QStringLiteral("ZL+ZR")),
+                 QStringLiteral("ZL + ZR"));
+        QCOMPARE(DisplayNames::ControllerSequence(QStringLiteral("[waiting]")),
+                 QStringLiteral("[waiting]"));
+        QCOMPARE(DisplayNames::ControllerSequence(QString{}), QString{});
+        QCOMPARE(DisplayNames::InputDevice(QStringLiteral("Keyboard Only")),
+                 QStringLiteral("Solo teclado"));
+        QCOMPARE(DisplayNames::InputDevice(QStringLiteral("Unknown")),
+                 QStringLiteral("Desconocido"));
+        QCOMPARE(DisplayNames::InputDevice(QStringLiteral("Xbox 360 Controller")),
+                 QStringLiteral("Xbox 360 Controller"));
+    }
+
+    void AddonItemsKeepTheirStoredKey() {
+        // The items as ConfigurePerGameAddons::LoadConfiguration builds them, and the key
+        // ApplyConfiguration stores for each.
+        const SpanishDisplayNames spanish;
+        const auto make = [](std::string name, FileSys::PatchType type, FileSys::PatchSource source,
+                             std::string location, u32 numeric_version) {
+            return std::unique_ptr<QStandardItem>(
+                ConfigurePerGameAddons::MakeNameItem(FileSys::Patch{
+                    .enabled = true,
+                    .name = std::move(name),
+                    .version = "IPS",
+                    .type = type,
+                    .program_id = 0,
+                    .title_id = 0,
+                    .source = source,
+                    .location = std::move(location),
+                    .numeric_version = numeric_version,
+                }));
+        };
+        const auto builtin = make("Max Resolution (built-in)", FileSys::PatchType::Mod,
+                                  FileSys::PatchSource::Unknown, {}, 0);
+        const auto mod =
+            make("My mod", FileSys::PatchType::Mod, FileSys::PatchSource::SDMC, "/mods/My mod", 0);
+        const auto update =
+            make("Update", FileSys::PatchType::Update, FileSys::PatchSource::External, {}, 65536);
+        QCOMPARE(builtin->text(), QStringLiteral("Resolución máxima (integrado)"));
+        QCOMPARE(ConfigurePerGameAddons::AddonKey(*builtin),
+                 QStringLiteral("Max Resolution (built-in)"));
+        QCOMPARE(mod->text(), QStringLiteral("My mod"));
+        QCOMPARE(ConfigurePerGameAddons::AddonKey(*mod), QStringLiteral("My mod"));
+        QCOMPARE(ConfigurePerGameAddons::AddonKey(*update), QStringLiteral("Update@65536"));
+
+        // Max Resolution unchecked and Text Speed Instant (off by default) checked, in Spanish:
+        // the unchecked items' keys, as ApplyConfiguration lists them, store the English names.
+        const auto text_speed = make("Text Speed Instant (built-in)", FileSys::PatchType::Mod,
+                                     FileSys::PatchSource::Unknown, {}, 0);
+        QCOMPARE(text_speed->text(), QStringLiteral("Texto instantáneo (integrado)"));
+        constexpr u64 ocarina = 0x0400486024DEC000;
+        const auto stored = FileSys::StoredDisabledAddons(
+            ocarina, {ConfigurePerGameAddons::AddonKey(*builtin).toStdString()});
+        const auto has = [&stored](std::string_view key) {
+            return std::ranges::find(stored, key) != stored.end();
+        };
+#ifdef __APPLE__
+        // Off by default on macOS: unchecked is stored as nothing.
+        QVERIFY(!has("Max Resolution (built-in)"));
+#else
+        QVERIFY(has("Max Resolution (built-in)"));
+#endif
+        QVERIFY(has("+Text Speed Instant (built-in)"));
+
+        // The version column names the replacing built-in add-on as the list does.
+        QCOMPARE(DisplayNames::AddonVersion(
+                     QStringLiteral("IPS, replaced by FPS Unlock (built-in) when it applies")),
+                 QStringLiteral("IPS, sustituido por Desbloqueo de FPS (integrado) si se aplica"));
+        QCOMPARE(DisplayNames::AddonVersion(QStringLiteral("IPS")), QStringLiteral("IPS"));
+        // Prefix and suffix overlapping, with no name between them.
+        const auto overlap = QStringLiteral("IPS, replaced by when it applies");
+        QCOMPARE(DisplayNames::AddonVersion(overlap), overlap);
     }
 
     void AliasDestinations() {

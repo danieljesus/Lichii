@@ -4,6 +4,8 @@
 add_executable(qt_settings_tests
     settings.cpp
     ../../lichii/configuration/configuration_shared.cpp
+    ../../lichii/configuration/configure_per_game_addons_items.cpp
+    ../../lichii/configuration/display_names.cpp
     ../../lichii/configuration/shared_widget.cpp
     ../../lichii/game/search_field.cpp
     ../../lichii/spotlight/dialog.cpp

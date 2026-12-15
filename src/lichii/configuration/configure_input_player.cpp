@@ -30,6 +30,7 @@
 #include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_input_player_widget.h"
 #include "lichii/configuration/configure_mouse_panning.h"
+#include "lichii/configuration/display_names.h"
 #include "lichii/configuration/input_profiles.h"
 #include "lichii/spotlight/dialog.h"
 #include "lichii/spotlight/menu.h"
@@ -1688,10 +1689,12 @@ void ConfigureInputPlayer::UpdateInputDevices() {
     for (const auto& device : input_devices) {
         const auto engine = device.Get("engine", "");
         const bool keyboard = engine == "keyboard" || engine == "mouse";
-        ui->comboDevices->addItem(
-            Spotlight::Icon(keyboard ? QStringLiteral("keyboard") : QStringLiteral("game-controller"),
-                            Spotlight::Color::TextSecondary(), 15),
-            QString::fromStdString(device.Get("display", "Unknown")));
+        const auto name =
+            DisplayNames::InputDevice(QString::fromStdString(device.Get("display", "Unknown")));
+        ui->comboDevices->addItem(Spotlight::Icon(keyboard ? QStringLiteral("keyboard")
+                                                           : QStringLiteral("game-controller"),
+                                                  Spotlight::Color::TextSecondary(), 15),
+                                  name);
     }
 }
 

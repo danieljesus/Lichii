@@ -66,6 +66,7 @@
 #include "lichii/configuration/configure_system.h"
 #include "lichii/configuration/configure_ui.h"
 #include "lichii/configuration/configure_web.h"
+#include "lichii/configuration/display_names.h"
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/configuration/vibration_strengths.h"
 #include "lichii/hotkeys.h"
@@ -1269,12 +1270,6 @@ void ConfigureDialog::BuildShortcuts(int hotkeys) {
         QStringLiteral("hotkeys_playing"), QStringLiteral("hotkeys_display"),
         QStringLiteral("hotkeys_window"), QStringLiteral("hotkeys_multiplayer"),
         QStringLiteral("hotkeys_renderdoc")};
-    static const QHash<QString, QString> pad_names{
-        {QStringLiteral("Dpad_Right"), QStringLiteral("D-pad →")},
-        {QStringLiteral("Dpad_Left"), QStringLiteral("D-pad ←")},
-        {QStringLiteral("Dpad_Up"), QStringLiteral("D-pad ↑")},
-        {QStringLiteral("Dpad_Down"), QStringLiteral("D-pad ↓")},
-    };
     std::array<std::vector<std::pair<std::size_t, QPersistentModelIndex>>, 5> members;
     auto* model = hotkeys_tab->Model();
     for (int group_row = 0; group_row < model->rowCount(); ++group_row) {
@@ -1308,7 +1303,7 @@ void ConfigureDialog::BuildShortcuts(int hotkeys) {
             layout->setContentsMargins(0, 0, 0, 0);
             layout->setSpacing(8);
             auto* keyboard = new BindingButton({}, 98);
-            auto* pad = new BindingButton(QStringLiteral("game-controller"), 133);
+            auto* pad = new BindingButton(QStringLiteral("game-controller"), 145);
             auto* reset =
                 new Spotlight::CircleButton(QStringLiteral("arrow-counter-clockwise"), 26);
             reset->setToolTip(tr("Restore default"));
@@ -1320,14 +1315,8 @@ void ConfigureDialog::BuildShortcuts(int hotkeys) {
             const auto refresh = [this, action, keyboard, pad, reset] {
                 const QString key = Spotlight::KeyText(QKeySequence::fromString(
                     action.sibling(action.row(), 1).data().toString(), QKeySequence::NativeText));
-                QStringList buttons = action.sibling(action.row(), 2)
-                                          .data()
-                                          .toString()
-                                          .split(QLatin1Char('+'), Qt::SkipEmptyParts);
-                for (QString& button : buttons) {
-                    button = pad_names.value(button, button);
-                }
-                const QString pad_text = buttons.join(QStringLiteral(" + "));
+                const QString pad_text = DisplayNames::ControllerSequence(
+                    action.sibling(action.row(), 2).data().toString());
                 keyboard->SetBinding(key.isEmpty() ? QStringList{tr("Not set")}
                                                    : key.split(QLatin1Char(' ')),
                                      !key.isEmpty());

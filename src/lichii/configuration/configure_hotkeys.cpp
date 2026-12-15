@@ -15,6 +15,7 @@
 
 #include "frontend_common/config.h"
 #include "lichii/configuration/configure_hotkeys.h"
+#include "lichii/configuration/display_names.h"
 #include "lichii/configuration/settings_dialog.h"
 #include "lichii/hotkeys.h"
 #include "lichii/util/sequence_dialog/sequence_dialog.h"
@@ -230,7 +231,7 @@ void ConfigureHotkeys::ConfigureController(QModelIndex index) {
     connect(model, &QAbstractItemModel::dataChanged, waiting, [this, index, chip] {
         if (pressed_buttons != Core::HID::NpadButton::None || pressed_home_button ||
             pressed_capture_button) {
-            chip->setText(model->data(index).toString());
+            chip->setText(DisplayNames::ControllerSequence(model->data(index).toString()));
         }
     });
     connect(waiting, &QDialog::rejected, this, [this] {
@@ -255,7 +256,7 @@ void ConfigureHotkeys::ConfigureController(QModelIndex index) {
         if (key_sequence_used) {
             Message{this, 390, tr("Conflicting Button Sequence"),
                     tr("%1 is already assigned to %2. The previous binding was kept.")
-                        .arg(button_string, used_action),
+                        .arg(DisplayNames::ControllerSequence(button_string), used_action),
                     tr("OK")}
                 .exec();
             model->setData(index, previous_key);

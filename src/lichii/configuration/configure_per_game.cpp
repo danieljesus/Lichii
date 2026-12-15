@@ -86,6 +86,7 @@
 #include "lichii/configuration/configure_per_game_addons.h"
 #include "lichii/configuration/configure_profile_manager.h"
 #include "lichii/configuration/configure_system.h"
+#include "lichii/configuration/display_names.h"
 #include "lichii/configuration/iidb_artwork_dialog.h"
 #include "lichii/configuration/iidb_key_dialog.h"
 #include "lichii/configuration/settings_dialog.h"
@@ -1733,7 +1734,9 @@ void ConfigurePerGame::RebuildAddons() {
         if (toggle != nullptr) {
             leading_layout->addWidget(toggle);
         }
-        const auto found = store.constFind(item->text());
+        // The Mod Store keys mods by their stored name; the item may show a translated one.
+        const auto found = store.constFind(
+            DisplayNames::StoredAddonName(*item, ConfigurePerGameAddons::STORED_NAME));
         const bool from_store = found != store.cend();
         if (from_store) {
             if (found->verified == false) {

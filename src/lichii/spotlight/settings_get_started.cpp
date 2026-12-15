@@ -22,6 +22,7 @@
 #include "core/core.h"
 #include "frontend_common/content_manager.h"
 #include "frontend_common/firmware_manager.h"
+#include "lichii/configuration/display_names.h"
 #include "lichii/spotlight/settings_get_started.h"
 #include "lichii/spotlight/settings_page.h"
 #include "lichii/spotlight/theme.h"
@@ -491,8 +492,8 @@ GetStarted::GetStarted(QWidget* parent, Core::System& system_, Setup setup_)
             keys.append(KeyText(keyboard));
         }
         if (!shortcut.shortcut.controller_keyseq.empty()) {
-            keys.append(QString::fromStdString(shortcut.shortcut.controller_keyseq)
-                            .replace(QLatin1Char('+'), QStringLiteral(" + ")));
+            keys.append(DisplayNames::ControllerSequence(
+                QString::fromStdString(shortcut.shortcut.controller_keyseq)));
         }
     }
     if (!keys.isEmpty()) {

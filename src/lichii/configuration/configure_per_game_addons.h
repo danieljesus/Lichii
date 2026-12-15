@@ -19,6 +19,10 @@ namespace Core {
 class System;
 }
 
+namespace FileSys {
+struct Patch;
+}
+
 class QGraphicsScene;
 class QStandardItem;
 class QStandardItemModel;
@@ -36,7 +40,9 @@ public:
     enum PatchData {
         NUMERIC_VERSION = Qt::UserRole,
         PATCH_LOCATION,
-        PATCH_TYPE = PATCH_LOCATION + 2
+        PATCH_TYPE = PATCH_LOCATION + 2,
+        // The add-on's name as stored in DisabledAddOns; the item shows it translated.
+        STORED_NAME,
     };
 
     explicit ConfigurePerGameAddons(Core::System& system_, QWidget* parent = nullptr);
@@ -53,6 +59,12 @@ public:
         return item_model;
     }
     void ReloadAfterModStore(const QSet<QString>& store_toggled);
+
+    /// The item that names `patch` in the list, its stored name kept apart from the text shown
+    /// (configure_per_game_addons_items.cpp).
+    static QStandardItem* MakeNameItem(const FileSys::Patch& patch);
+    /// The key `item` is stored under in DisabledAddOns.
+    static QString AddonKey(const QStandardItem& item);
 
 signals:
     void BrowseModsRequested();
@@ -72,7 +84,6 @@ protected:
 private:
     static constexpr int LOADED_CHECK_STATE = PATCH_LOCATION + 1;
 
-    static QString AddonKey(const QStandardItem& item);
     void changeEvent(QEvent* event) override;
     void RetranslateUI();
 

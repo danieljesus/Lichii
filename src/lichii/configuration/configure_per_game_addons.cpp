@@ -37,6 +37,8 @@
 #include "lichii/configuration/configure_input.h"
 #include "lichii/configuration/configure_per_game_addons.h"
 
+#include "lichii/configuration/display_names.h"
+
 ConfigurePerGameAddons::ConfigurePerGameAddons(Core::System& system_, QWidget* parent)
     : QWidget(parent), ui{std::make_unique<Ui::ConfigurePerGameAddons>()}, system{system_} {
     ui->setupUi(this);
@@ -104,14 +106,6 @@ void ConfigurePerGameAddons::OnItemChanged(QStandardItem* item) {
             }
         }
     }
-}
-
-QString ConfigurePerGameAddons::AddonKey(const QStandardItem& item) {
-    const auto version = item.data(NUMERIC_VERSION);
-    if (version.isValid() && item.text() == QStringLiteral("Update")) {
-        return QStringLiteral("Update@%1").arg(version.toUInt());
-    }
-    return item.text();
 }
 
 void ConfigurePerGameAddons::ApplyConfiguration() {
@@ -386,27 +380,7 @@ void ConfigurePerGameAddons::LoadConfiguration() {
         if (patch.type == FileSys::PatchType::Update && !show_installed_updates) {
             continue;
         }
-        const auto name = QString::fromStdString(patch.name);
-
-        auto* const first_item = new QStandardItem;
-        first_item->setText(name);
-        first_item->setCheckable(true);
-        first_item->setData(static_cast<int>(patch.type), PATCH_TYPE);
-        if (!patch.description.empty()) {
-            first_item->setToolTip(QString::fromStdString(patch.description));
-        }
-
-        const bool is_external_update = patch.type == FileSys::PatchType::Update &&
-                                        patch.source == FileSys::PatchSource::External &&
-                                        patch.numeric_version != 0;
-
-        const bool is_mod = patch.type == FileSys::PatchType::Mod;
-
-        if (is_external_update) {
-            first_item->setData(static_cast<quint32>(patch.numeric_version), NUMERIC_VERSION);
-        } else if (is_mod) {
-            first_item->setData(QString::fromStdString(patch.location), PATCH_LOCATION);
-        }
+        auto* const first_item = MakeNameItem(patch);
 
         bool should_enable = patch.enabled;
 
@@ -426,7 +400,8 @@ void ConfigurePerGameAddons::LoadConfiguration() {
         first_item->setData(static_cast<int>(check_state), LOADED_CHECK_STATE);
 
         list_items.push_back(QList<QStandardItem*>{
-            first_item, new QStandardItem{QString::fromStdString(patch.version)}});
+            first_item,
+            new QStandardItem{DisplayNames::AddonVersion(QString::fromStdString(patch.version))}});
         item_model->appendRow(list_items.back());
     }
 
