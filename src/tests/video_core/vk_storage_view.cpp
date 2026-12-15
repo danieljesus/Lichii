@@ -11,6 +11,7 @@
 #include "common/settings.h"
 // Before the test device: it pulls in the platform headers, whose macros break nvdata.h.
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
+#include "tests/video_core/astc_recompression_override.h"
 #include "tests/video_core/vulkan_test_device.h"
 #include "video_core/compatible_formats.h"
 #include "video_core/renderer_vulkan/vk_storage_view.h"
@@ -335,7 +336,8 @@ TEST_CASE("Every host format SurfaceFormat creates an image in has a texel size"
     // before any ASTC override: decoded and substituted formats included. Only the packed
     // depth-stencil formats may have no size.
     VideoCore::Tests::VulkanTestDevice vk;
-    Settings::SetAstcRecompressionOverride(Settings::AstcRecompression::Uncompressed);
+    const VideoCore::Tests::AstcRecompressionOverride recompression{
+        Settings::AstcRecompression::Uncompressed};
     for (u32 index = 0; index < VideoCore::Surface::MaxPixelFormat; ++index) {
         const auto pixel_format = static_cast<PixelFormat>(index);
         const VkFormat created =
@@ -354,5 +356,4 @@ TEST_CASE("Every host format SurfaceFormat creates an image in has a texel size"
             CHECK(HostTexelBytes(created) == 4);
         }
     }
-    Settings::SetAstcRecompressionOverride(std::nullopt);
 }

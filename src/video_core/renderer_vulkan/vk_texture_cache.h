@@ -648,6 +648,32 @@ struct ImagePoolKey {
     bool operator==(const ImagePoolKey&) const = default;
 };
 
+/// How the host images of an image are created: its view format list, the host format that
+/// replaces SurfaceFormat's for some ASTC (decoded to RGBA8, or re-compressed to BC1 when opaque),
+/// the format that results and its texel (or block) size, and whether the transient image pool
+/// may hold them. Image::Image and Image::ScaleUp both take it from the image's own, unscaled
+/// info, so the original and the scaled image are what Image::CreatedFormat, CreatedTexelBytes
+/// and ViewFormats say.
+struct ImageHostFormats {
+    std::span<const VkFormat> view_formats;
+    std::optional<VkFormat> format_override;
+    VkFormat format{};
+    u32 texel_bytes{};
+    bool transient_reuse{};
+};
+
+[[nodiscard]] ImageHostFormats ChooseImageHostFormats(TextureCacheRuntime& runtime,
+                                                      const VideoCommon::ImageInfo& info);
+
+/// The scaled copy of an image of `info` (Image::ScaleUp), at `scaled_info`'s size and in the
+/// formats ChooseImageHostFormats gives `info`, not `scaled_info`: a scaled size could change the
+/// choice (a huge ASTC array is decided by its size). Taken from the transient image pool where
+/// the choice allows it; `reuse_key` is set to the pool key of the image, or left invalid.
+[[nodiscard]] vk::Image MakeScaledImage(TextureCacheRuntime& runtime,
+                                        const VideoCommon::ImageInfo& info,
+                                        const VideoCommon::ImageInfo& scaled_info,
+                                        VideoCommon::TransientImageReuseKey& reuse_key);
+
 class Image : public VideoCommon::ImageBase {
 public:
     explicit Image(TextureCacheRuntime&, const VideoCommon::ImageInfo& info, GPUVAddr gpu_addr,

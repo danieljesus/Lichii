@@ -3360,8 +3360,9 @@ bool TextureCacheRuntime::CanBackScaledImage(const VideoCommon::ImageInfo& info)
         scaled_info.size.height = resolution.ScaleUp(info.size.height);
     }
     // The same create info Image::MakeScaledImage makes the copy with, without its log.
+    const ImageHostFormats host_formats = ChooseImageHostFormats(*this, info);
     return WithImageCreateInfo(
-        device, scaled_info, ViewFormats(info.format), {}, false,
+        device, scaled_info, host_formats.view_formats, host_formats.format_override, false,
         [this](const VkImageCreateInfo& ci) { return !memory_allocator.TooLargeToBack(ci); });
 }
 
@@ -3769,6 +3770,43 @@ void TextureCacheRuntime::TickFrame() {
     });
 }
 
+ImageHostFormats ChooseImageHostFormats(TextureCacheRuntime& runtime, const ImageInfo& info) {
+    const Device& device = runtime.device;
+    ImageHostFormats formats;
+    formats.view_formats = IsHugeAstcArray(device, info) || IsUnevenMipRgba8Astc(device, info)
+                               ? std::span<const VkFormat>{HugeAstcViewFormats}
+                           : IsOpaqueBc1Astc(device, info)
+                               ? std::span<const VkFormat>{OpaqueAstcViewFormats}
+                               : runtime.ViewFormats(info.format);
+    formats.format_override = AstcHostFormat(device, info);
+    // The format MakeImageCreateInfo gives the image (what SurfaceFormat picks for the host,
+    // decoded or substituted formats included), and the size of its texel (or block).
+    formats.format = formats.format_override.value_or(
+        MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format).format);
+    formats.texel_bytes = HostTexelBytes(formats.format);
+    // The pool's key is the host shape and view formats alone; an overridden image is not pooled.
+    formats.transient_reuse = !formats.format_override && runtime.TransientImageReuseEnabled();
+    return formats;
+}
+
+vk::Image MakeScaledImage(TextureCacheRuntime& runtime, const ImageInfo& info,
+                          const ImageInfo& scaled_info,
+                          VideoCommon::TransientImageReuseKey& reuse_key) {
+    const ImageHostFormats host_formats = ChooseImageHostFormats(runtime, info);
+    reuse_key = {};
+    if (host_formats.transient_reuse) {
+        reuse_key = MakeTransientImageReuseKey(runtime.device, scaled_info, host_formats.view_formats);
+        if (reuse_key.IsValid()) {
+            if (vk::Image image = runtime.AcquireTransientImage(reuse_key)) {
+                return image;
+            }
+        }
+    }
+    // May fail: the caller refuses the scale then (Image::MakeScaledImage).
+    return MakeImage(runtime.device, runtime.memory_allocator, scaled_info,
+                     host_formats.view_formats, host_formats.format_override, false, false, true);
+}
+
 Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu_addr_,
              VAddr cpu_addr_)
     : VideoCommon::ImageBase(info_, gpu_addr_, cpu_addr_), scheduler{&runtime_.scheduler},
@@ -3778,18 +3816,12 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
     const bool layered = UsesSparseLayers(device, info, gpu_addr_);
     const bool sparse_tiles = UsesSparseTiles(device, info, gpu_addr_);
     const bool unwritten = !layered && !sparse_tiles && IsUnwrittenSparse(device, info, gpu_addr_);
-    const auto view_formats = IsHugeAstcArray(device, info) || IsUnevenMipRgba8Astc(device, info)
-                                  ? std::span<const VkFormat>{HugeAstcViewFormats}
-                              : IsOpaqueBc1Astc(device, info)
-                                  ? std::span<const VkFormat>{OpaqueAstcViewFormats}
-                                  : runtime_.ViewFormats(info.format);
+    const ImageHostFormats host_formats = ChooseImageHostFormats(runtime_, info);
+    const auto view_formats = host_formats.view_formats;
+    const auto format_override = host_formats.format_override;
     created_view_formats = view_formats;
-    const auto format_override = AstcHostFormat(device, info);
-    // The format MakeImageCreateInfo gives the image (what SurfaceFormat picks for the host,
-    // decoded or substituted formats included), and the size of its texel (or block).
-    created_format = format_override.value_or(
-        MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format).format);
-    created_texel_bytes = HostTexelBytes(created_format);
+    created_format = host_formats.format;
+    created_texel_bytes = host_formats.texel_bytes;
     const auto make = [&](const ImageInfo& host, bool sparse = false, bool aliased = false) {
         // Each call leaves pool_key describing the image it returns, or invalid for an unbacked
         // one, so the key always matches whichever of these ends up as original_image.
@@ -3803,7 +3835,7 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
     const ImageInfo host = TrimmedHostInfo(device, info, host_level_offset);
     if (!layered && !sparse_tiles && !unwritten) {
         original_image = runtime_.AcquireDepthImage(host);
-        if (!format_override && runtime_.TransientImageReuseEnabled()) {
+        if (host_formats.transient_reuse) {
             original_reuse_key = MakeTransientImageReuseKey(device, host, view_formats);
             if (!original_image && original_reuse_key.IsValid()) {
                 original_image = runtime_.AcquireTransientImage(original_reuse_key);
@@ -5230,19 +5262,9 @@ bool Image::MakeScaledImage() {
     if (info.type == ImageType::e2D) {
         scaled_info.size.height = resolution.ScaleUp(info.size.height);
     }
-    const auto view_formats = runtime->ViewFormats(info.format);
-    if (runtime->TransientImageReuseEnabled()) {
-        // A recycled image of the same shape, if the pool holds one (it is given back there when
-        // this image goes away).
-        scaled_reuse_key = MakeTransientImageReuseKey(runtime->device, scaled_info, view_formats);
-        if (scaled_reuse_key.IsValid()) {
-            scaled_image = runtime->AcquireTransientImage(scaled_reuse_key);
-        }
-    }
-    if (!scaled_image) {
-        scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
-                                 view_formats, {}, false, false, true);
-    }
+    // In the formats of the original, which CreatedFormat, CreatedTexelBytes and ViewFormats
+    // describe; recycled from the pool where they allow it.
+    scaled_image = Vulkan::MakeScaledImage(*runtime, info, scaled_info, scaled_reuse_key);
     if (!scaled_image) {
         scale_refused = true;
         return false;
@@ -5404,10 +5426,12 @@ bool Image::NeedsScaleHelper() const {
         return true;
     }
     static constexpr auto OPTIMAL_FORMAT = FormatType::Optimal;
-    const auto vk_format =
-        MaxwellToVK::SurfaceFormat(device, OPTIMAL_FORMAT, false, info.format).format;
+    // The format both images were made in, ASTC overrides included (ChooseImageHostFormats),
+    // not SurfaceFormat's for the guest format: an image decoded to RGBA8 is blitted, where the
+    // helper would draw into an image made without colour attachment usage.
     const auto blit_usage = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
-    const bool needs_blit_helper = !device.IsFormatSupported(vk_format, blit_usage, OPTIMAL_FORMAT);
+    const bool needs_blit_helper =
+        !device.IsFormatSupported(created_format, blit_usage, OPTIMAL_FORMAT);
     return needs_blit_helper;
 }
 
