@@ -5817,12 +5817,6 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
               lookup.key.unique_hash, lookup.key.Hash(), exception.what());
     return {.failure = exception.what(),
             .refused_bound_buffer = VideoCommon::RetryableComputeHandleBank(env, exception.bank)};
-} catch (const VideoCommon::MissingRecordedValue& exception) {
-    // A load can try a record more than once (RestoreCachedComputeLayouts): one it keeps although
-    // it lacks a value is reported once, by RestoreCachedComputeLayouts.
-    LOG_DEBUG(Render_Vulkan, "Compute pipeline record shader={:#016x} pipeline={:#016x}: {}",
-              lookup.key.unique_hash, lookup.key.Hash(), exception.what());
-    return {.failure = exception.what()};
 } catch (const Shader::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",
               lookup.key.unique_hash, lookup.key.Hash(), exception.what());
