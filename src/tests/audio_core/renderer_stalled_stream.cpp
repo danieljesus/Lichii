@@ -79,7 +79,7 @@ bool WaitFor(Predicate predicate, std::chrono::milliseconds deadline = Deadline)
     return true;
 }
 
-/// A command list with `count` commands, which the processor refuses (they have no magic).
+/// A command list with `commands` commands, which the processor refuses (they have no magic).
 struct alignas(16) CommandList {
     explicit CommandList(u32 count) {
         header.command_count = count;

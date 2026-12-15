@@ -83,12 +83,11 @@ FileSys::VirtualFile MakeStoredNso(const std::array<Segment, 3>& segments) {
     return std::make_shared<FileSys::VectorVfsFile>(std::move(bytes), "main");
 }
 
-// Loads `nso` without mapping it into the process, passing it the program arguments if asked, in a
-// kernel with the memory layout given, whose application pool must hold at least
-// `application_pool_at_least` bytes.
-std::optional<VAddr> Load(const FileSys::VirtualFile& nso, bool pass_arguments = false,
+// Loads `nso` without mapping it into the process, in a kernel with the memory layout given,
+// whose application pool must hold at least `application_pool_at_least` bytes.
+std::optional<VAddr> Load(const FileSys::VirtualFile& nso,
                           Settings::MemoryLayout layout = Settings::MemoryLayout::Memory_4Gb,
-                          u64 application_pool_at_least = 0) {
+                          u64 application_pool_at_least = 0, bool pass_arguments = false) {
     ScopedSystemTestContext environment;
     Settings::values.memory_layout_mode.SetValue(layout);
     Core::System system;
@@ -113,6 +112,10 @@ std::optional<VAddr> Load(const FileSys::VirtualFile& nso, bool pass_arguments =
     };
     return Loader::AppLoader_NSO::LoadModule(process, system, *nso, 0x8000000, pass_arguments,
                                              false);
+}
+
+std::optional<VAddr> Load(const FileSys::VirtualFile& nso, bool pass_arguments) {
+    return Load(nso, Settings::MemoryLayout::Memory_4Gb, 0, pass_arguments);
 }
 
 // Loads `nso` into a process with arguments and reads back `size` bytes of its image from
@@ -205,62 +208,9 @@ TEST_CASE("NSO rejects segments that end past a 32-bit image", "[core][loader]")
         CHECK_FALSE(
             Load(MakeStoredNso(
                      {{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0xFFFFF000, 0x2000, 0x2000}}}),
-                 false, Settings::MemoryLayout::Memory_6Gb, Extent)
+                 Settings::MemoryLayout::Memory_6Gb, Extent)
                 .has_value());
     }
-}
-
-TEST_CASE("NSO argument block is sized for its arguments", "[core][loader]") {
-    const auto nso = [] {
-        return MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}});
-    };
-    const auto without = Load(nso());
-    REQUIRE(without);
-    // Sized as the console's loader sizes it: room for the arguments twice over and 32 KiB more,
-    // page aligned. Short arguments get the 0x9000 bytes they always did.
-    {
-        const ProgramArguments arguments{"homebrew --flag"};
-        const auto with = Load(nso(), true);
-        REQUIRE(with);
-        CHECK(*with - *without == 0x9000);
-    }
-    {
-        const ProgramArguments arguments{std::string(0x7FFF, 'a')};
-        const auto with = Load(nso(), true);
-        REQUIRE(with);
-        CHECK(*with - *without == 0x19000); // AlignUp(8 + 2 * 0x7FFF + 0x8000)
-    }
-}
-
-TEST_CASE("NSO starts without arguments longer than the console accepts", "[core][loader]") {
-    const auto nso = [] {
-        return MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}});
-    };
-    const auto without = Load(nso());
-    REQUIRE(without);
-    // One byte under the limit is passed (above); at the limit, and well past the 0x9000 byte
-    // block they were once copied into whatever their length, there is no block at all.
-    for (const std::size_t size : {std::size_t{0x8000}, std::size_t{0x9000}}) {
-        const ProgramArguments arguments{std::string(size, 'a')};
-        const auto with = Load(nso(), true);
-        REQUIRE(with);
-        CHECK(*with == *without);
-    }
-}
-
-TEST_CASE("NSO argument block holds its header and the arguments", "[core][loader]") {
-    const ProgramArguments arguments{"homebrew --flag"};
-    // The block starts where the last segment's bytes end: .data at 0x2000, 0x10 bytes.
-    const auto block = LoadIntoProcess(
-        MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}}), 0x2010,
-        0x40);
-    Loader::NSOArgumentHeader header{};
-    std::memcpy(&header, block.data(), sizeof(header));
-    CHECK(header.allocated_size == 0x9000);
-    CHECK(header.actual_size == 15);
-    CHECK(std::string(reinterpret_cast<const char*>(block.data()) + sizeof(header), 15) ==
-          "homebrew --flag");
-    CHECK(block[sizeof(header) + 15] == 0);
 }
 
 namespace {
@@ -436,4 +386,57 @@ TEST_CASE("NSO loads segments that end where the next one starts", "[core][loade
     CHECK(
         Load(MakeStoredNso({{{0, 0x1000, 0x1000}, {0x1000, 0x1000, 0x1000}, {0x2000, 0x10, 0x10}}}))
             .has_value());
+}
+
+TEST_CASE("NSO argument block is sized for its arguments", "[core][loader]") {
+    const auto nso = [] {
+        return MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}});
+    };
+    const auto without = Load(nso());
+    REQUIRE(without);
+    // Sized as the console's loader sizes it: room for the arguments twice over and 32 KiB more,
+    // page aligned. Short arguments get the 0x9000 bytes they always did.
+    {
+        const ProgramArguments arguments{"homebrew --flag"};
+        const auto with = Load(nso(), true);
+        REQUIRE(with);
+        CHECK(*with - *without == 0x9000);
+    }
+    {
+        const ProgramArguments arguments{std::string(0x7FFF, 'a')};
+        const auto with = Load(nso(), true);
+        REQUIRE(with);
+        CHECK(*with - *without == 0x19000); // AlignUp(8 + 2 * 0x7FFF + 0x8000)
+    }
+}
+
+TEST_CASE("NSO starts without arguments longer than the console accepts", "[core][loader]") {
+    const auto nso = [] {
+        return MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}});
+    };
+    const auto without = Load(nso());
+    REQUIRE(without);
+    // One byte under the limit is passed (above); at the limit, and well past the 0x9000 byte
+    // block they were once copied into whatever their length, there is no block at all.
+    for (const std::size_t size : {std::size_t{0x8000}, std::size_t{0x9000}}) {
+        const ProgramArguments arguments{std::string(size, 'a')};
+        const auto with = Load(nso(), true);
+        REQUIRE(with);
+        CHECK(*with == *without);
+    }
+}
+
+TEST_CASE("NSO argument block holds its header and the arguments", "[core][loader]") {
+    const ProgramArguments arguments{"homebrew --flag"};
+    // The block starts where the last segment's bytes end: .data at 0x2000, 0x10 bytes.
+    const auto block = LoadIntoProcess(
+        MakeStoredNso({{{0, 0x10, 0x10}, {0x1000, 0x10, 0x10}, {0x2000, 0x10, 0x10}}}), 0x2010,
+        0x40);
+    Loader::NSOArgumentHeader header{};
+    std::memcpy(&header, block.data(), sizeof(header));
+    CHECK(header.allocated_size == 0x9000);
+    CHECK(header.actual_size == 15);
+    CHECK(std::string(reinterpret_cast<const char*>(block.data()) + sizeof(header), 15) ==
+          "homebrew --flag");
+    CHECK(block[sizeof(header) + 15] == 0);
 }

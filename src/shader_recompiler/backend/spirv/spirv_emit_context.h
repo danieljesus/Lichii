@@ -58,6 +58,7 @@ struct ImageBufferDefinition {
     Id pointer_type;
     u32 count;
     bool is_integer;
+    bool is_signed{};
 };
 
 struct ImageDefinition {
@@ -66,6 +67,7 @@ struct ImageDefinition {
     Id pointer_type;
     u32 count;
     bool is_integer;
+    bool is_signed{};
     bool has_read_format{};
 };
 

@@ -874,24 +874,13 @@ void ConfigurePerGame::BuildSettings() {
     const QString effects = tr("Effects");
     const QString advanced_chip = tr("Advanced graphics");
     const QString extra_chip = tr("Vulkan");
-    QStringList graphics_removed{
-        QStringLiteral("fps_limit"),
-        QStringLiteral("resolution_setup"),
-        QStringLiteral("frame_gen_dump_flow"),
-        QStringLiteral("use_asynchronous_gpu_emulation"),
-        QStringLiteral("bg_button"),
-        QStringLiteral("native_compute_write_mark"),
-        QStringLiteral("use_disk_shader_cache"),
-        QStringLiteral("use_vulkan_driver_pipeline_cache"),
-        QStringLiteral("barrier_feedback_loops"),
-        QStringLiteral("vertex_input_dynamic_state"),
-        QStringLiteral("async_presentation"),
-        QStringLiteral("gpu_unswizzle_texture_size"),
-        QStringLiteral("gpu_unswizzle_stream_size"),
-        QStringLiteral("gpu_unswizzle_chunk_size"),
-        QStringLiteral("use_optimized_vertex_buffers"),
-        QStringLiteral("emulate_bgr565"),
-    };
+    QStringList global_only;
+    for (const std::string_view label : Config::desktop_global_only_settings) {
+        global_only.append(QString::fromLatin1(label.data(), static_cast<qsizetype>(label.size())));
+    }
+    QStringList graphics_removed = global_only;
+    graphics_removed << QStringLiteral("fps_limit") << QStringLiteral("resolution_setup")
+                     << QStringLiteral("bg_button") << QStringLiteral("use_optimized_vertex_buffers");
     if (!is_switch_2) {
         graphics_removed.append(QStringLiteral("nx2_frame_rate_limit"));
     }
@@ -1091,20 +1080,17 @@ void ConfigurePerGame::BuildSettings() {
           {},
           {row("cpu_backend", tr("Backend"), tr("Hypervisor requires multicore.")),
            row("cpu_accuracy", tr("Accuracy")),
-           row("cpu_ticks", tr("Custom CPU ticks"), tr("77–65535"))}}},
-        {QStringLiteral("cpuopt_unsafe_host_mmu"), QStringLiteral("cpuopt_unsafe_unfuse_fma"),
-         QStringLiteral("cpuopt_unsafe_reduce_fp_error"),
-         QStringLiteral("cpuopt_unsafe_ignore_standard_fpcr"),
-         QStringLiteral("cpuopt_unsafe_inaccurate_nan"),
-         QStringLiteral("cpuopt_unsafe_fastmem_check"),
-         QStringLiteral("cpuopt_unsafe_ignore_global_monitor")});
+           row("cpu_ticks", tr("Custom CPU ticks"), tr("77–65535")),
+           row("yield_backoff", tr("Back off spinning threads"),
+               tr("Gives the host CPU core away when a guest thread spins on empty yields"))}}},
+        global_only);
     settings_page->SetAdvancedSections(
         audio,
         {{tr("Audio"),
           tr("The output engine determines the device list"),
           {row("output_engine", tr("Output engine")), row("output_device", tr("Output device")),
            row("input_device", tr("Input device")), row("volume", tr("Volume"))}}},
-        {QStringLiteral("sound_index")});
+        global_only);
     settings_page->SetAdvancedSections(
         applets,
         {{tr("Applet mode preference"),

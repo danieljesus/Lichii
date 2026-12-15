@@ -8,6 +8,7 @@ add_executable(qt_settings_tests
     ../../lichii/game/search_field.cpp
     ../../lichii/spotlight/dialog.cpp
     ../../lichii/spotlight/dither.cpp
+    ../../lichii/spotlight/fullscreen_hint.cpp
     ../../lichii/spotlight/menu.cpp
     ../../lichii/spotlight/quick_settings.cpp
     ../../lichii/spotlight/settings_page.cpp
@@ -19,7 +20,7 @@ add_executable(qt_settings_tests
 )
 target_include_directories(qt_settings_tests PRIVATE ../..)
 target_link_libraries(qt_settings_tests PRIVATE
-    common core qt_common frontend_common video_core Qt6::Widgets Qt6::Test ${PLATFORM_LIBRARIES}
+    common core qt_common frontend_common input_common video_core Qt6::Widgets Qt6::Test ${PLATFORM_LIBRARIES}
 )
 if(WIN32)
     target_link_libraries(qt_settings_tests PRIVATE dwmapi)

@@ -395,13 +395,20 @@ TEST_CASE("Star Fox uniform U16 conversion rejects invalid uniform sources and o
         CHECK_FALSE(lowered);
         CHECK(lowered.instructions.empty());
     }
-    for (const u32 mode : {0x00101000U, 0x08109000U, 0x08100800U}) {
+    for (const u32 mode : {0x00101000U, 0x08109000U, 0x08104800U}) {
         auto instruction = CapturedI2F;
         instruction.words[2] = mode;
         const auto lowered = LowerToMaxwell(std::array{instruction, Exit});
         CHECK_FALSE(lowered);
         CHECK(lowered.instructions.empty());
     }
+    // A half destination from the same uniform source reads bits 75-76 as the conversion width.
+    auto half_destination = CapturedI2F;
+    half_destination.words[2] = 0x08100800U;
+    const auto lowered_half = LowerToMaxwell(std::array{half_destination, Exit});
+    INFO(lowered_half.error);
+    REQUIRE(static_cast<bool>(lowered_half));
+    CHECK(((lowered_half.instructions.front() >> 8) & 3) == 1);
     for (const u32 bit : {24U, 96U}) {
         auto instruction = CapturedI2F;
         SetBits(instruction, bit, 1, 1);

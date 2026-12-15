@@ -60,9 +60,14 @@ VirtualFile PatchIPS(const VirtualFile& in, const VirtualFile& ips) {
             break;
         }
 
-        u32 real_offset = (type == IPSFileType::IPS32)
-            ? ((temp[0] << 24) | (temp[1] << 16) | (temp[2] << 8) | temp[3])
-            : ((temp[0] << 16) | (temp[1] << 8) | temp[2]);
+        // Promote before shifting: temp holds u8, and an int shift of 0x80+ by 24
+        // overflows the sign bit (UB) before the value ever reaches the u32.
+        const auto word = [](u32 a, u32 b, u32 c, u32 d) {
+            return (a << 24) | (b << 16) | (c << 8) | d;
+        };
+        const u32 real_offset = (type == IPSFileType::IPS32)
+            ? word(temp[0], temp[1], temp[2], temp[3])
+            : word(0, temp[0], temp[1], temp[2]);
         if (real_offset > in_data.size()) {
             return nullptr;
         }

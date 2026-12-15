@@ -323,7 +323,9 @@
             "0002-switch2-sensor-counter-wrap.patch",
             "0003-switch2-sensor-enabled.patch",
             "0004-no-static-export-without-install.patch",
-            "0005-switch2-raw-hd-rumble.patch"
+            "0005-switch2-raw-hd-rumble.patch",
+            "0006-hidapi-libusb-ignore-devices-early.patch",
+            "0007-hidapi-libusb-open-path-ignore-devices-early.patch"
         ],
         "repo": "libsdl-org/SDL",
         "version": "release-3.4.20"

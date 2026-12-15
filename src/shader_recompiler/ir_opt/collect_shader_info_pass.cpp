@@ -905,7 +905,7 @@ void Visit(Info& info, IR::Inst& inst) {
     VisitCbufs(info, inst);
 }
 
-void GatherInfoFromHeader(Environment& env, Info& info) {
+void GatherInfoFromHeader(Environment& env, Info& info, const VaryingState& direct_stores) {
     Stage stage{env.ShaderStage()};
     if (stage == Stage::Compute) {
         return;
@@ -965,6 +965,9 @@ void GatherInfoFromHeader(Environment& env, Info& info) {
         // TODO: Legacy varyings
     }
     if (info.stores_indexed_attributes) {
+        // The header lists the outputs indexed stores may write. Attributes the program stores
+        // directly stay outputs even when the header leaves them out: the backends emit those
+        // stores to the output they declare from this info, and have none to store to otherwise.
         for (size_t index = 0; index < IR::NUM_GENERICS; ++index) {
             const IR::Attribute attribute{IR::Attribute::Generic0X + index * 4};
             const auto mask{header.vtg.OutputGeneric(index)};
@@ -999,6 +1002,8 @@ void GatherInfoFromHeader(Environment& env, Info& info) {
         info.stores.Set(IR::Attribute::InstanceId, header.vtg.omap_systemc.instance_id != 0);
         info.stores.Set(IR::Attribute::VertexId, header.vtg.omap_systemc.vertex_id != 0);
         // TODO: Legacy varyings
+        info.indexed_stores = info.stores;
+        info.stores.mask |= direct_stores.mask;
     }
 }
 
@@ -1086,13 +1091,20 @@ void CollectShaderInfoPass(Environment& env, IR::Program& program) {
         info.uses_local_invocation_id = true;
     }
 
+    // The attributes this program's instructions store. A merged dual vertex program is collected
+    // again from Vertex A's info, which already holds Vertex A's header outputs: those must not
+    // count as direct stores.
+    VaryingState direct_stores;
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
             RejectPatchAccessOutsideTessellation(program.stage, inst);
             Visit(info, inst);
+            if (inst.GetOpcode() == IR::Opcode::SetAttribute) {
+                direct_stores.Set(inst.Arg(0).Attribute());
+            }
         }
     }
-    GatherInfoFromHeader(env, info);
+    GatherInfoFromHeader(env, info, direct_stores);
     info.position_on_far_plane = program.stage == Stage::VertexB && PositionOnFarPlane(program);
 }
 

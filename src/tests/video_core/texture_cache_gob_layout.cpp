@@ -169,11 +169,11 @@ struct TestRuntime {
     bool HasNativeBgr() const {
         return false;
     }
+    // Reached by UpdateRenderTargets' paths. TransitionImageLayout and CanUploadMSAA are the
+    // pool's, above; CopyImage, below, counts the copies the rescale tests make.
     bool CutsAttachmentlessRenderArea() const noexcept {
         return false;
     }
-    // Reached by UpdateRenderTargets' paths. TransitionImageLayout and CanUploadMSAA are the
-    // pool's, above; CopyImage, below, counts the copies the rescale tests make.
     void CopyImageMSAA(auto&, auto&, auto) {
         FAIL("Unexpected multisampled image copy");
     }

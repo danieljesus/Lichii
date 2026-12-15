@@ -1,18 +1,35 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <filesystem>
+#include <system_error>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QFile>
+#include <QFontDatabase>
+#include <QGlyphRun>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRawFont>
+#include <QSignalSpy>
 #include <QSpinBox>
+#include <QTemporaryDir>
 #include <QTest>
+#include "common/fs/path_util.h"
+#include "common/fs/profile_migration.h"
+#include "common/scope_exit.h"
+#include <QTextLayout>
 #include "common/settings.h"
+#include "frontend_common/profile_import.h"
 #include "lichii/configuration/shared_widget.h"
+#include "lichii/spotlight/fullscreen_hint.h"
 #include "lichii/spotlight/quick_settings.h"
 #include "lichii/spotlight/settings_page.h"
+#include "qt_common/config/qt_config.h"
+#include "qt_common/config/uisettings.h"
+#include "lichii/spotlight/theme.h"
 
 namespace {
 
@@ -138,6 +155,174 @@ private slots:
         QVERIFY(search->text().isEmpty());
         QVERIFY(invalidation->isVisible() && shader->isVisible());
         QVERIFY(!presentation->isVisible());
+    }
+
+    void ShowLibraryBannerPersistence() {
+        QTemporaryDir temp_dir;
+        QVERIFY(temp_dir.isValid());
+        const std::filesystem::path root{temp_dir.path().toStdU16String()};
+        const std::filesystem::path eden_dir = root / "eden";
+        const std::filesystem::path config_dir = root / "config";
+        QVERIFY(std::filesystem::create_directories(eden_dir));
+        QVERIFY(std::filesystem::create_directories(config_dir));
+
+        const auto orig_eden = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
+        const auto orig_config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+        const bool orig_banner = UISettings::values.show_library_banner.GetValue();
+        const bool orig_global = UISettings::values.show_library_banner.UsingGlobal();
+        SCOPE_EXIT {
+            Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, orig_eden);
+            Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, orig_config);
+            UISettings::values.show_library_banner.SetGlobal(orig_global);
+            UISettings::values.show_library_banner.SetValue(orig_banner);
+        };
+
+        Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, eden_dir);
+        Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, config_dir);
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+
+        UISettings::values.show_library_banner.SetGlobal(true);
+        QVERIFY(UISettings::values.show_library_banner.GetValue());
+
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QVERIFY(UISettings::values.show_library_banner.GetValue());
+            UISettings::values.show_library_banner.SetValue(false);
+            config.SaveAllValues();
+        }
+
+        UISettings::values.show_library_banner.SetValue(true);
+        {
+            QtConfig reloaded{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(UISettings::values.show_library_banner.GetValue(), false);
+            UISettings::values.show_library_banner.SetValue(true);
+            reloaded.SaveAllValues();
+        }
+
+        UISettings::values.show_library_banner.SetValue(false);
+        {
+            QtConfig reloaded_true{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(UISettings::values.show_library_banner.GetValue(), true);
+        }
+    }
+
+    void WindowsChineseFallbackFont() {
+#ifndef _WIN32
+        QSKIP("Windows Chinese fallback test");
+#else
+        const QString yahei = QStringLiteral("Microsoft YaHei");
+        if (!QFontDatabase::hasFamily(yahei)) {
+            const QString msyh_path = QStringLiteral("C:/Windows/Fonts/msyh.ttc");
+            if (!QFile::exists(msyh_path)) {
+                QSKIP("Microsoft YaHei font not available on this host");
+            }
+            const int id = QFontDatabase::addApplicationFont(msyh_path);
+            QVERIFY2(id != -1, "Failed to load C:/Windows/Fonts/msyh.ttc");
+        }
+        QVERIFY(QFontDatabase::hasFamily(yahei));
+
+        Spotlight::LoadFonts();
+
+        const QString sample = QStringLiteral("Lichii \u4e2d\u6587");
+        const auto verify_fallback = [&](const QFont& font, const QString& expected_latin) {
+            QTextLayout layout(sample, font);
+            layout.beginLayout();
+            layout.createLine();
+            layout.endLayout();
+
+            bool saw_latin = false;
+            bool saw_cjk = false;
+            for (const QGlyphRun& run :
+                 layout.glyphRuns(-1, -1, QTextLayout::RetrieveStringIndexes)) {
+                const QString family = run.rawFont().familyName();
+                for (const int index : run.stringIndexes()) {
+                    const QChar ch = sample.at(index);
+                    if (ch.isLetter() && ch.unicode() < 0x80) {
+                        saw_latin = true;
+                        QCOMPARE(family, expected_latin);
+                    } else if (ch.unicode() >= 0x4e00 && ch.unicode() <= 0x9fff) {
+                        saw_cjk = true;
+                        QVERIFY2(family.startsWith(yahei),
+                                 qPrintable(QStringLiteral("Expected Microsoft YaHei, got %1")
+                                                .arg(family)));
+                        QVERIFY(family != QStringLiteral("SimSun"));
+                    }
+                }
+            }
+            QVERIFY(saw_latin);
+            QVERIFY(saw_cjk);
+        };
+
+        verify_fallback(Spotlight::Font(13), QStringLiteral("Lexend"));
+        verify_fallback(Spotlight::DisplayFont(24), QStringLiteral("Cal Sans"));
+
+        QLabel label(sample);
+        label.setStyleSheet(QStringLiteral("font: 600 13px \"Lexend\";"));
+        label.ensurePolished();
+        verify_fallback(label.font(), QStringLiteral("Lexend"));
+#endif
+    }
+
+    void FullscreenHintDismissalAndPersistence() {
+        QWidget anchor;
+        anchor.resize(800, 600);
+        anchor.show();
+
+        Spotlight::FullscreenHint controls(Spotlight::FullscreenHint::Kind::Controls, &anchor);
+        QSignalSpy dismissed(&controls, &Spotlight::FullscreenHint::Dismissed);
+
+        controls.ShowControls(&anchor, QStringLiteral("F10"), QStringLiteral("Home"),
+                              QStringLiteral("F11"));
+        QVERIFY(controls.isVisible());
+
+        // Auto-fade hides directly without emitting Dismissed so ignored hints reappear.
+        controls.hide();
+        QVERIFY(!controls.isVisible());
+        QCOMPARE(dismissed.count(), 0);
+
+        controls.ShowControls(&anchor, QStringLiteral("F10"), QStringLiteral("Home"),
+                              QStringLiteral("F11"));
+        QVERIFY(controls.isVisible());
+        QTest::mouseClick(&controls, Qt::LeftButton, Qt::NoModifier,
+                          controls.DismissRect().center());
+        QVERIFY(!controls.isVisible());
+        QCOMPARE(dismissed.count(), 1);
+
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto temp_root = std::filesystem::path{dir.path().toStdU16String()};
+        const auto temp_eden = temp_root / "eden";
+        const auto temp_config = temp_root / "config";
+        std::error_code create_error;
+        std::filesystem::create_directories(temp_eden, create_error);
+        QVERIFY(!create_error && std::filesystem::is_directory(temp_eden));
+        std::filesystem::create_directories(temp_config, create_error);
+        QVERIFY(!create_error && std::filesystem::is_directory(temp_config));
+
+        const auto previous_eden = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
+        const auto previous_config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+        const auto previous_show = UISettings::values.show_fullscreen_hint.GetValue();
+        SCOPE_EXIT {
+            std::error_code error;
+            std::filesystem::create_directories(previous_eden, error);
+            std::filesystem::create_directories(previous_config, error);
+            Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, previous_eden);
+            Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, previous_config);
+            UISettings::values.show_fullscreen_hint = previous_show;
+        };
+
+        Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, temp_eden);
+        Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, temp_config);
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        {
+            QtConfig config;
+            config.SaveShowFullscreenHint(false);
+        }
+        UISettings::values.show_fullscreen_hint = true;
+        {
+            QtConfig reloaded;
+            QCOMPARE(UISettings::values.show_fullscreen_hint.GetValue(), false);
+        }
     }
 };
 

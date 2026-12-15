@@ -35,6 +35,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_async_readback.h"
 #include "video_core/nx2_compute_writes.h"
 #include "video_core/nx2_back_idle_trace.h"
 #include "video_core/nx2_fast_draw.h"
@@ -1856,6 +1857,7 @@ void GpuSplit::RenderLoop() {
     }
     system->RegisterHostThread();
     on_render_thread = true;
+    VideoCore::AsyncReadback::t_plays_read_downloads = true;
     render_flush_active.store(true, std::memory_order_release);
     const auto run_flush = [](void* self_ptr) {
         auto* const self = static_cast<GpuSplit*>(self_ptr);

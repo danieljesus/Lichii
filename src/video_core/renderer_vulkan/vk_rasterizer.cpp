@@ -4803,10 +4803,11 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
                                  std::scoped_lock lock{texture_cache.mutex};
                                  texture_cache.DownloadMemory(addr, size);
                              }
+                             // As the lent path: query results written after it land it first.
+                             buffer_cache.PlayUnlentReadDownload(unlent);
                              if (query_cache.page_filter.Any(addr, size)) {
                                  query_cache.FlushRegion(addr, size);
                              }
-                             buffer_cache.PlayUnlentReadDownload(unlent);
                          });
             return;
         }

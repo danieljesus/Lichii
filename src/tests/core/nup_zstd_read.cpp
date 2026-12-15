@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <string>
@@ -21,6 +22,7 @@
 #ifdef __linux__
 #include <sys/stat.h>
 #endif
+#include <zstd_errors.h>
 
 #include "common/zstd_compression.h"
 #include "core/file_sys/nup_container.h"
@@ -226,8 +228,252 @@ std::vector<std::pair<std::string, std::uintmax_t>> SpillFiles(const fs::path& d
     return files;
 }
 #endif
+// A zstd frame of `size` bytes (under 4 GiB) that is small whatever its size: a raw block of
+// up to 127 KiB, so that the reader's first input chunk decodes only some MiB, then RLE blocks
+// of zeros, 4 bytes for each 128 KiB.
+std::vector<u8> LargeFrame(u64 size) {
+    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD,
+                          0x80,             // a 4-byte content size, a window descriptor
+                          (17 - 10) << 3};  // a 128 KiB window
+    for (int i = 0; i < 4; ++i) {
+        frame.push_back(static_cast<u8>(size >> (8 * i)));
+    }
+    u64 left = size;
+    bool raw = true;
+    while (left != 0) {
+        const u64 block = std::min<u64>(left, raw ? 127 * 1024 : 128 * 1024);
+        left -= block;
+        const u32 header =
+            static_cast<u32>(block << 3) | (raw ? 0 : 1 << 1) | (left == 0 ? 1 : 0);
+        frame.push_back(static_cast<u8>(header));
+        frame.push_back(static_cast<u8>(header >> 8));
+        frame.push_back(static_cast<u8>(header >> 16));
+        if (raw) {
+            frame.insert(frame.end(), static_cast<std::size_t>(block), u8{0x5A});
+        } else {
+            frame.push_back(0);
+        }
+        raw = false;
+    }
+    return frame;
+}
+
+// A zstd frame whose header declares a window of 2^window_log bytes and the content size, as
+// the NUP format requires, and holds `size` bytes of `fill` in RLE blocks: a few bytes of frame
+// for any content size.
+std::vector<u8> RleFrame(u8 fill, std::size_t size, int window_log) {
+    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD,
+                          0x80, // a 4-byte content size, a window descriptor
+                          static_cast<u8>((window_log - 10) << 3)};
+    for (int i = 0; i < 4; ++i) {
+        frame.push_back(static_cast<u8>(size >> (8 * i)));
+    }
+    std::size_t left = size;
+    do {
+        const std::size_t block = std::min<std::size_t>(left, 128 * 1024);
+        left -= block;
+        const u32 header = static_cast<u32>(block << 3) | (1 << 1) | (left == 0 ? 1 : 0);
+        frame.push_back(static_cast<u8>(header));
+        frame.push_back(static_cast<u8>(header >> 8));
+        frame.push_back(static_cast<u8>(header >> 16));
+        frame.push_back(fill);
+    } while (left != 0);
+    return frame;
+}
 
 } // namespace
+
+TEST_CASE("NUP spill budget scales with the container and saturates",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    STATIC_REQUIRE(NupContainer::SpillBudget(0) == 2 * GiB);
+    STATIC_REQUIRE(NupContainer::SpillBudget(GiB) == 18 * GiB);
+    STATIC_REQUIRE(NupContainer::SpillBudget(~u64{0}) == ~u64{0});
+    STATIC_REQUIRE(NupContainer::SpillBudget(~u64{0} / 16) == ~u64{0});
+}
+
+namespace {
+// Whether the spill files' bytes on disk can be counted here (SpillBytes).
+#if defined(_WIN32) || defined(__linux__)
+constexpr bool CountsSpillBytes = true;
+std::size_t SpillBytesOrZero(const fs::path& dir) {
+    return SpillBytes(dir);
+}
+#else
+constexpr bool CountsSpillBytes = false;
+std::size_t SpillBytesOrZero(const fs::path&) {
+    return 0;
+}
+#endif
+
+/// Reports `Free` bytes free on every disk while it lives.
+template <u64 Free>
+struct ReportedFreeSpace {
+    ReportedFreeSpace() {
+        NupContainer::SetFreeSpaceProviderForTest(
+            [](const fs::path&) -> std::optional<u64> { return Free; });
+    }
+    ~ReportedFreeSpace() {
+        NupContainer::SetFreeSpaceProviderForTest(nullptr);
+    }
+};
+} // namespace
+
+TEST_CASE("A spilled NUP member past the container's spill budget fails to read",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    // A container of some 223 KiB whose member decodes to 3 GiB, past its budget of 2 GiB and
+    // some 3.5 MiB.
+    const std::vector<Member> members{{LargeFrame(3 * GiB), 3 * GiB, 1, "Huge.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(3 * GiB > NupContainer::SpillBudget(bytes.size()));
+    // Plenty of free space: only the budget refuses it.
+    const ReportedFreeSpace<u64{1} << 50> reported;
+    TempDir t;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    const auto file = nup.OpenFile(0);
+    std::vector<u8> buffer(4096);
+    // Refused before anything is decoded: no spill file is written, every time.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        CHECK(file->Read(buffer.data(), buffer.size(), 0) == 0);
+    }
+    if constexpr (CountsSpillBytes) {
+        CHECK(SpillBytesOrZero(t.path) == 0);
+    }
+}
+
+TEST_CASE("Spilled NUP members share the container's spill budget",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 Size = u64{3} << 29; // 1.5 GiB
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"},
+                                      {LargeFrame(Size), Size, 1, "B.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(Size <= NupContainer::SpillBudget(bytes.size()));
+    REQUIRE(2 * Size > NupContainer::SpillBudget(bytes.size()));
+    const ReportedFreeSpace<u64{1} << 50> reported;
+    TempDir t;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    std::vector<u8> buffer(4096);
+    // The first fits the budget and reads; the second would take the container past it.
+    REQUIRE(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    CHECK(std::all_of(buffer.begin(), buffer.end(), [](u8 byte) { return byte == 0x5A; }));
+    const std::size_t spilled = SpillBytesOrZero(t.path);
+    CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == 0);
+    if constexpr (CountsSpillBytes) {
+        // Only the first member's decoded prefix is on disk.
+        CHECK(SpillBytesOrZero(t.path) == spilled);
+        CHECK(spilled < (std::size_t{64} << 20));
+    }
+    // Reading the first member again still works.
+    CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 4096) == buffer.size());
+}
+
+TEST_CASE("A spilled NUP member that would leave the disk too full fails to read",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    constexpr u64 Size = u64{3} << 29; // 1.5 GiB, within the budget
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(Size <= NupContainer::SpillBudget(bytes.size()));
+    TempDir t;
+    std::vector<u8> buffer(4096);
+    {
+        // 2 GiB free: the member would leave less than the 1 GiB margin.
+        const ReportedFreeSpace<2 * GiB> reported;
+        NupContainer nup{Backing(bytes), 64 << 10, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == 0);
+        if constexpr (CountsSpillBytes) {
+            CHECK(SpillBytesOrZero(t.path) == 0);
+        }
+    }
+    {
+        // With the margin left over, it reads.
+        const ReportedFreeSpace<Size + NupContainer::SpillFreeSpaceMargin> reported;
+        NupContainer nup{Backing(bytes), 64 << 10, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    }
+}
+
+TEST_CASE("A zstd frame asking for a window over the NUP cap is refused without its window",
+          "[nup][nup-read]") {
+    const auto decode = [](int window_log, std::size_t& decoder_bytes) {
+        const std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder{
+            FileSys::CreateNupZstdDecoder(), &ZSTD_freeDCtx};
+        REQUIRE(decoder != nullptr);
+        const auto frame = RleFrame(0x5A, 64 * 1024, window_log);
+        // As the header probe decodes: the first bytes only, into a small buffer.
+        std::array<u8, 4> head{};
+        ZSTD_inBuffer in{frame.data(), frame.size(), 0};
+        ZSTD_outBuffer out{head.data(), head.size(), 0};
+        std::size_t result = 0;
+        while (out.pos < out.size && in.pos < in.size && !ZSTD_isError(result)) {
+            result = ZSTD_decompressStream(decoder.get(), &out, &in);
+        }
+        // Everything the decoder holds, its window buffer included.
+        decoder_bytes = ZSTD_sizeof_DCtx(decoder.get());
+        return result;
+    };
+    std::size_t decoder_bytes = 0;
+    // At the cap, the frame decodes.
+    REQUIRE_FALSE(ZSTD_isError(decode(FileSys::NupZstdWindowLogMax, decoder_bytes)));
+    // Past it, the frame is refused before a window is reserved: a 1 GiB window would otherwise
+    // be allocated for a frame of a few bytes.
+    for (const int window_log : {FileSys::NupZstdWindowLogMax + 1, 30}) {
+        const std::size_t result = decode(window_log, decoder_bytes);
+        REQUIRE(ZSTD_isError(result));
+        CHECK(ZSTD_getErrorCode(result) == ZSTD_error_frameParameter_windowTooLarge);
+        CHECK(decoder_bytes < (std::size_t{1} << 20));
+    }
+}
+
+TEST_CASE("The NUP header probe does not decode a frame asking for a window over the cap",
+          "[nup][nup-read]") {
+    // A .zs member without the zstd magic is damaged, and a probe that decoded it would serve
+    // a sound sibling in its place. Its frame asks for a window past the cap, so the probe
+    // cannot read it: it is served as stored.
+    constexpr std::size_t HugeSize = 192 * 1024;
+    const std::vector<u8> huge(HugeSize, 0x5A);
+    auto stand_in = Content(64 * 1024, 11);
+    const std::array<u8, 4> magic{0x28, 0xB5, 0x2F, 0xFD};
+    std::copy(magic.begin(), magic.end(), stand_in.begin());
+    const auto normal = Content(64 * 1024, 7);
+    const auto named = [](Member member, std::string name) {
+        member.name = std::move(name);
+        return member;
+    };
+    const std::vector<Member> members{
+        named({RleFrame(0x5A, HugeSize, 30), HugeSize, 1}, "Huge_A_01_Nrm.bntx.zs"),
+        named(ZstdMember(stand_in), "Huge_B_01_Nrm.bntx.zs"),
+        named(ZstdMember(normal), "Model.bfres"),
+    };
+    TempDir t;
+    for (const bool spilled : {false, true}) {
+        DYNAMIC_SECTION((spilled ? "spilled" : "in memory")) {
+            NupContainer nup{Backing(BuildNup(members)),
+                             spilled ? std::size_t{64} << 10 : std::size_t{64} << 20, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            const auto dir = nup.GetRomFSDir(0);
+            REQUIRE(dir != nullptr);
+            const auto bytes = dir->GetFile("Huge_A_01_Nrm.bntx.zs")->ReadAllBytes();
+            CHECK(bytes != stand_in);
+            if (spilled) {
+                // Decoded into a buffer smaller than its content, the frame is refused, so
+                // reading it fails cleanly.
+                CHECK(bytes.empty());
+            } else {
+                // In memory it is decoded straight into the member's buffer, which needs no
+                // window: zstd decodes a whole frame that fits in one pass, without the cap.
+                CHECK(bytes == huge);
+            }
+            CHECK(dir->GetFile("Huge_B_01_Nrm.bntx.zs")->ReadAllBytes() == stand_in);
+            CHECK(dir->GetFile("Model.bfres")->ReadAllBytes() == normal);
+        }
+    }
+}
 
 TEST_CASE("NUP zstd random reads match the source in memory and spilled", "[nup][nup-read]") {
     const std::vector<std::size_t> sizes{1, 100, 64 * 1024, 300 * 1024, 3 * 1024 * 1024};
@@ -594,49 +840,60 @@ TEST_CASE("Verifying a NUP checks a compressed member's frames against its size"
 
 TEST_CASE("Verifying a NUP accepts a frame with a large window exactly when reading does",
           "[nup][nup-read]") {
-    // A frame declaring a 256 MiB window and no content size, made by hand: the stream decoder
-    // refuses it (zstd's default limit is 128 MiB), so verification hashes the member through the
-    // reader, which reads it when it decodes the member in memory and refuses it when it spills.
+    // Frames with no content size, made by hand, declaring a 128 MiB window (zstd's default limit
+    // for stream decoders, which every NUP decoder accepts) or a 256 MiB one. Whether a reader that
+    // decodes the member in memory accepts the larger depends on its decoder's limit; verification
+    // must agree with reading, in memory and spilled, and find a changed byte when it accepts.
     std::vector<u8> content(64 * 1024);
     std::mt19937 rng{16};
     std::ranges::generate(content, [&] { return static_cast<u8>(rng()); });
-    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD, // magic
-                          0x00,                   // no content size, not single segment
-                          18 << 3};               // window descriptor: 2^(10 + 18)
-    const u32 block = static_cast<u32>(content.size() << 3) | 1; // last block, raw
-    frame.insert(frame.end(), {static_cast<u8>(block), static_cast<u8>(block >> 8),
-                               static_cast<u8>(block >> 16)});
-    frame.insert(frame.end(), content.begin(), content.end());
-    REQUIRE(ZSTD_getFrameContentSize(frame.data(), frame.size()) == ZSTD_CONTENTSIZE_UNKNOWN);
-    {
-        // Refused at the frame header by a decoder at the default limit, before any window.
-        std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(),
-                                                                  &ZSTD_freeDCtx};
-        std::vector<u8> scratch(16);
-        ZSTD_outBuffer out{scratch.data(), scratch.size(), 0};
-        ZSTD_inBuffer in{frame.data(), frame.size(), 0};
-        REQUIRE(ZSTD_isError(ZSTD_decompressStream(dctx.get(), &out, &in)));
-    }
-    const Member sound{frame, content.size(), 1, {}, Sha256(content)};
-    Member flipped = sound;
-    flipped.extent[1000] ^= 1;
-    TempDir t;
-    // Decoded in memory: read, so verified, and a changed byte is found.
-    {
-        NupContainer nup{Backing(BuildNup({sound})), std::size_t{64} << 20, t.path};
-        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
-        REQUIRE(ReadMatches(nup.OpenFile(0), content, 0, content.size()));
-        REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
-        NupContainer changed{Backing(BuildNup({flipped})), std::size_t{64} << 20, t.path};
-        REQUIRE(changed.VerifyIntegrity({}) ==
-                Loader::ResultStatus::ErrorIntegrityVerificationFailed);
-    }
-    // Spilled: the reader keeps the default limit and refuses it, and so does verification.
-    {
-        NupContainer nup{Backing(BuildNup({sound})), std::size_t{64} << 10, t.path};
-        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
-        REQUIRE(nup.OpenFile(0)->ReadAllBytes().empty());
-        REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::ErrorIntegrityVerificationFailed);
+    for (const u8 window_log : {u8{27}, u8{28}}) {
+        // Magic; no content size, not single segment; a window of 2^window_log.
+        const auto descriptor = static_cast<u8>((window_log - 10) << 3);
+        std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD, 0x00, descriptor};
+        const u32 block = static_cast<u32>(content.size() << 3) | 1; // last block, raw
+        frame.insert(frame.end(), {static_cast<u8>(block), static_cast<u8>(block >> 8),
+                                   static_cast<u8>(block >> 16)});
+        frame.insert(frame.end(), content.begin(), content.end());
+        REQUIRE(ZSTD_getFrameContentSize(frame.data(), frame.size()) == ZSTD_CONTENTSIZE_UNKNOWN);
+        {
+            // A decoder at the default limit refuses the larger window at the frame header.
+            std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(),
+                                                                      &ZSTD_freeDCtx};
+            std::vector<u8> scratch(16);
+            ZSTD_outBuffer out{scratch.data(), scratch.size(), 0};
+            ZSTD_inBuffer in{frame.data(), frame.size(), 0};
+            REQUIRE(ZSTD_isError(ZSTD_decompressStream(dctx.get(), &out, &in)) ==
+                    (window_log > 27));
+        }
+        const Member sound{frame, content.size(), 1, {}, Sha256(content)};
+        Member flipped = sound;
+        flipped.extent[1000] ^= 1;
+        // 64 MiB decodes the member in memory, 64 KiB spills it.
+        for (const std::size_t cap : {std::size_t{64} << 20, std::size_t{64} << 10}) {
+            DYNAMIC_SECTION("window 2^" << int{window_log} << ", cap " << cap) {
+                // As the cache decides: a member over half the cap spills.
+                const bool spills = content.size() > cap / 2;
+                TempDir t;
+                NupContainer nup{Backing(BuildNup({sound})), cap, t.path};
+                REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+                const bool read = ReadMatches(nup.OpenFile(0), content, 0, content.size());
+                const bool verified = nup.VerifyIntegrity({}) == Loader::ResultStatus::Success;
+                REQUIRE(verified == read);
+                if (window_log == 27) {
+                    REQUIRE(read);
+                } else if (spills) {
+                    // A reader that spills keeps the default limit.
+                    REQUIRE(!read);
+                }
+                if (read) {
+                    NupContainer changed{Backing(BuildNup({flipped})), cap, t.path};
+                    REQUIRE(changed.GetStatus() == Loader::ResultStatus::Success);
+                    REQUIRE(changed.VerifyIntegrity({}) ==
+                            Loader::ResultStatus::ErrorIntegrityVerificationFailed);
+                }
+            }
+        }
     }
 }
 
@@ -651,21 +908,46 @@ TEST_CASE("Verifying a NUP through the reader leaves the game's cache as it was"
         }
         mutable std::atomic<std::size_t> reads{};
     };
-    // A frame declaring a 256 MiB window, in raw blocks of at most 128 KiB, which only the reader
-    // decodes, and only in memory.
-    const auto large_window = [](const std::vector<u8>& content) {
-        std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD, 0x00, 18 << 3};
-        for (std::size_t at = 0; at < content.size();) {
-            const std::size_t size = std::min<std::size_t>(128 * 1024, content.size() - at);
-            const bool last = at + size == content.size();
-            const u32 block = static_cast<u32>(size << 3) | (last ? 1u : 0u);
-            frame.insert(frame.end(), {static_cast<u8>(block), static_cast<u8>(block >> 8),
-                                       static_cast<u8>(block >> 16)});
-            frame.insert(frame.end(), content.begin() + static_cast<std::ptrdiff_t>(at),
-                         content.begin() + static_cast<std::ptrdiff_t>(at + size));
-            at += size;
+    // A frame declaring a 256 MiB window and its content size, in RLE blocks of at most 128 KiB:
+    // the whole frame is in the first piece a reader decodes. A reader that decodes the member in
+    // memory has room for all of it and takes it in one pass, which skips the window limit; the
+    // stream decoder, with less room, refuses it, as a reader that spills does. So only the reader
+    // decodes it, and only in memory, with the 128 MiB limit or without one.
+    const auto large_window = [](std::size_t size, u32 seed) {
+        std::vector<u8> content;
+        std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD, 0x80, 18 << 3}; // 4-byte content size
+        for (std::size_t shift = 0; shift < 32; shift += 8) {
+            frame.push_back(static_cast<u8>(size >> shift));
         }
-        return frame;
+        std::mt19937 rng{seed};
+        for (std::size_t at = 0; at < size;) {
+            const std::size_t run = std::min<std::size_t>(128 * 1024, size - at);
+            const bool last = at + run == size;
+            const u32 block = static_cast<u32>(run << 3) | 2u | (last ? 1u : 0u); // RLE
+            const auto value = static_cast<u8>(rng());
+            frame.insert(frame.end(), {static_cast<u8>(block), static_cast<u8>(block >> 8),
+                                       static_cast<u8>(block >> 16), value});
+            content.insert(content.end(), run, value);
+            at += run;
+        }
+        REQUIRE(ZSTD_getFrameContentSize(frame.data(), frame.size()) == size);
+        REQUIRE(frame.size() <= 128 * 1024);
+        {
+            std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(),
+                                                                      &ZSTD_freeDCtx};
+            REQUIRE(!ZSTD_isError(ZSTD_DCtx_setParameter(dctx.get(), ZSTD_d_windowLogMax, 27)));
+            std::vector<u8> scratch(ZSTD_DStreamOutSize());
+            ZSTD_outBuffer out{scratch.data(), scratch.size(), 0};
+            ZSTD_inBuffer in{frame.data(), frame.size(), 0};
+            REQUIRE(ZSTD_isError(ZSTD_decompressStream(dctx.get(), &out, &in)));
+            REQUIRE(!ZSTD_isError(ZSTD_DCtx_reset(dctx.get(), ZSTD_reset_session_only)));
+            std::vector<u8> whole(size);
+            out = {whole.data(), whole.size(), 0};
+            in = {frame.data(), frame.size(), 0};
+            REQUIRE(ZSTD_decompressStream(dctx.get(), &out, &in) == 0);
+            REQUIRE(whole == content);
+        }
+        return Member{std::move(frame), size, 1, {}, Sha256(content)};
     };
     const auto member_of = [](const std::vector<u8>& content) {
         Member member = ZstdMember(content);
@@ -677,8 +959,7 @@ TEST_CASE("Verifying a NUP through the reader leaves the game's cache as it was"
         // with no decoder charged: read through the game's cache, the retry would evict one.
         const auto first = Content(700 * 1024, 41);
         const auto second = Content(700 * 1024, 43);
-        const auto wide = Content(700 * 1024, 42);
-        const Member wide_member{large_window(wide), wide.size(), 1, {}, Sha256(wide)};
+        const Member wide_member = large_window(700 * 1024, 42);
         // After the wide member, whose retry frees the stream decoder, a stored member and a
         // compressed one, which verifies with the decoder made again.
         const auto stored = Content(4096, 45);
@@ -712,8 +993,7 @@ TEST_CASE("Verifying a NUP through the reader leaves the game's cache as it was"
         // temporary file and decoder; the large window is refused as reading it is, without
         // writing anything there, and the game's member reads on as if nothing had happened.
         const auto game = Content(std::size_t{2} << 20, 44);
-        const auto wide = Content(700 * 1024, 42);
-        const Member wide_member{large_window(wide), wide.size(), 1, {}, Sha256(wide)};
+        const Member wide_member = large_window(700 * 1024, 42);
         const auto bytes = BuildNup({member_of(game), wide_member});
         // The same reads on a container nobody verifies, for the backing reads they take.
         const auto backing = std::make_shared<CountingFile>(bytes);
