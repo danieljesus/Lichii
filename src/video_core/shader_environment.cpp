@@ -1078,7 +1078,7 @@ u32 GraphicsEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
             const auto& words{maxwell3d->root_tables.tables};
             if (cbuf_offset % 4 == 0 && cbuf_offset < sizeof(words)) {
                 const u32 value{words[cbuf_offset / 256][(cbuf_offset % 256) / 4]};
-                cbuf_values.emplace(MakeCbufKey(cbuf_index, cbuf_offset), value);
+                RecordCbufValue(cbuf_index, cbuf_offset, value);
                 return value;
             }
             throw Shader::RuntimeError("Root table {} offset {:#x} is outside the root tables",
