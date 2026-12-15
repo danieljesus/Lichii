@@ -2272,7 +2272,7 @@ En los demás controladores, la canalización de cómputo siempre está activada
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="510"/>
         <source>Barrier feedback loops</source>
-        <translation>Bucles de feedback de barrera</translation>
+        <translation>Bucles de realimentación de barrera</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="511"/>
@@ -2867,12 +2867,12 @@ Desactivado mientras la salida HDR está activa.</translation>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="745"/>
         <source>CPU Video Decoding</source>
-        <translation>Decodificación de vídeo en la CPU</translation>
+        <translation>En la CPU</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="746"/>
         <source>GPU Video Decoding (Default)</source>
-        <translation>Decodificación de vídeo en GPU (Por defecto)</translation>
+        <translation>En la GPU (predeterminado)</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="751"/>
@@ -3956,7 +3956,7 @@ Se aplica al reiniciar el juego.</translation>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="709"/>
         <source>Auto (shader extent)</source>
-        <translation>Automático (alcance del sombreador)</translation>
+        <translation>Auto (según el sombreador)</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="710"/>
@@ -5396,7 +5396,7 @@ Se aplica al reiniciar el juego.</translation>
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="1903"/>
         <source>Barrier feedback loops</source>
-        <translation>Bucles de feedback de barrera</translation>
+        <translation>Bucles de realimentación de barrera</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="836"/>
@@ -8698,7 +8698,7 @@ Would you like to delete the old save data?</source>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_per_game.cpp" line="34"/>
         <source>Use global input configuration</source>
-        <translation>Utilizar la configuración global de entrada</translation>
+        <translation>Usar la configuración global</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_input_per_game.cpp" line="46"/>
@@ -12193,82 +12193,82 @@ Once deleted, these can NOT be recovered. Are you 100% sure you want to delete t
 %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="201"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="204"/>
         <source>Users</source>
         <translation>Usuarios</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="283"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="286"/>
         <source>Switch user</source>
         <translation>Cambiar de usuario</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="287"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="290"/>
         <source>Close</source>
         <translation>Cerrar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="316"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="319"/>
         <source>Add a profile</source>
         <translation>Añadir un perfil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="322"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="325"/>
         <source>Manage profiles</source>
         <translation>Gestionar perfiles</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="345"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="348"/>
         <source>Error deleting image</source>
         <translation>Error al eliminar la imagen</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="346"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="349"/>
         <source>Error occurred attempting to overwrite previous image at: %1.</source>
         <translation>Ha ocurrido un error al intentar sobrescribir la imagen anterior en: %1.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="354"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="357"/>
         <source>Error deleting file</source>
         <translation>Error al eliminar el archivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="355"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="358"/>
         <source>Unable to delete existing file: %1.</source>
         <translation>No se puede eliminar el archivo existente: %1.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="362"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="365"/>
         <source>Error creating user image directory</source>
         <translation>Error al crear el directorio de imagen del usuario</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="363"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="366"/>
         <source>Unable to create directory %1 for storing user images.</source>
         <translation>No se pudo crear el directorio %1 para almacenar las imágenes del usuario.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="368"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="371"/>
         <source>Error saving user image</source>
         <translation>Error al guardar el imagen de usuario</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="369"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="372"/>
         <source>Unable to save image to file</source>
         <translation>Error al guardar el imagen al archivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="381"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="384"/>
         <source>&amp;Edit</source>
         <translation>&amp;Editar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="382"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="385"/>
         <source>&amp;Delete</source>
         <translation>&amp;Borrar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="462"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="465"/>
         <source>Edit profile</source>
         <translation>Editar perfil</translation>
     </message>
@@ -12294,17 +12294,17 @@ UUID: %2</source>
 UUID: %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="523"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="526"/>
         <source>Every game save of this profile is deleted from this PC. This cannot be undone.</source>
         <translation>Se borran de este PC todas las partidas guardadas de este perfil. No se puede deshacer.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="525"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="528"/>
         <source>Delete profile</source>
         <translation>Borrar perfil</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="543"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="546"/>
         <source>Delete %1?</source>
         <translation>¿Borrar %1?</translation>
     </message>
@@ -12939,7 +12939,7 @@ Arrastre los puntos para cambiar de posición, o haga doble clic en las celdas d
     <message>
         <location filename="../../src/lichii/configuration/configure_ui.cpp" line="320"/>
         <source>&lt;System&gt;</source>
-        <translation>&lt;System&gt;</translation>
+        <translation>&lt;Sistema&gt;</translation>
     </message>
     <message>
         <source>English</source>
@@ -21460,12 +21460,12 @@ p, li { white-space: pre-wrap; }
 <context>
     <name>ProfileButton</name>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="93"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="96"/>
         <source>Switch user: %1</source>
         <translation>Cambiar de usuario: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="125"/>
+        <location filename="../../src/lichii/configuration/configure_profile_manager.cpp" line="128"/>
         <source>Switch user</source>
         <translation>Cambiar de usuario</translation>
     </message>
@@ -21492,11 +21492,11 @@ p, li { white-space: pre-wrap; }
 <context>
     <name>QDialog</name>
     <message>
-        <location filename="../../src/lichii/spotlight/dialog.cpp" line="177"/>
         <location filename="../../src/lichii/configuration/settings_dialog.h" line="141"/>
         <location filename="../../src/lichii/configuration/settings_dialog.h" line="142"/>
         <location filename="../../src/lichii/configuration/graphics_panel_widgets.h" line="83"/>
         <location filename="../../src/lichii/configuration/graphics_panel_widgets.h" line="332"/>
+        <location filename="../../src/lichii/spotlight/dialog.cpp" line="177"/>
         <source>Close</source>
         <translation>Cerrar</translation>
     </message>
@@ -25305,67 +25305,67 @@ Tus ajustes no han cambiado.</translation>
         <translation>Aumentar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1228"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1232"/>
         <source>Low-end</source>
         <translation>Gama baja</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1230"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1234"/>
         <source>Mid-range</source>
         <translation>Gama media</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1232"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1236"/>
         <source>High-end</source>
         <translation>Gama alta</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1328"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1332"/>
         <source>Apply the changes and return to the library</source>
         <translation>Aplicar los cambios y volver a la biblioteca</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1416"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1420"/>
         <source>Global settings</source>
         <translation>Ajustes globales</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1419"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1423"/>
         <source>Reset game</source>
         <translation>Restablecer juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1419"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1423"/>
         <source>Reset settings</source>
         <translation>Restablecer ajustes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1439"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1443"/>
         <source>Clear filters</source>
         <translation>Quitar filtros</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1472"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1476"/>
         <source>Quick settings</source>
         <translation>Ajustes rápidos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2447"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2451"/>
         <source>Show %1 in %2</source>
         <translation>Mostrar %1 en %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2549"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2553"/>
         <source>Search results</source>
         <translation>Resultados de la búsqueda</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3009"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3013"/>
         <source>Global</source>
         <translation>Global</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3012"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3016"/>
         <source>Changed · Global: %1</source>
         <translation>Cambiado · Global: %1</translation>
     </message>
@@ -25423,7 +25423,7 @@ Tus ajustes no han cambiado.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/spotlight/quick_settings.cpp" line="290"/>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1234"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1238"/>
         <source>Custom</source>
         <translation>Personalizado</translation>
     </message>
@@ -25513,7 +25513,7 @@ Tus ajustes no han cambiado.</translation>
         <translation>Reduce el trabajo de la CPU, pero puede colgar los juegos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1327"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1331"/>
         <source>Library</source>
         <translation>Biblioteca</translation>
     </message>
@@ -25522,12 +25522,12 @@ Tus ajustes no han cambiado.</translation>
         <translation type="vanished">Volver a la biblioteca sin aplicar los cambios</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1416"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1420"/>
         <source>Game settings</source>
         <translation>Ajustes del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1331"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1335"/>
         <source>Settings</source>
         <translation>Ajustes</translation>
     </message>
@@ -25536,9 +25536,9 @@ Tus ajustes no han cambiado.</translation>
         <translation type="vanished">Buscar en los ajustes de este juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1336"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1340"/>
         <source>Search settings</source>
-        <translation>Buscar en los ajustes</translation>
+        <translation>Buscar ajustes</translation>
     </message>
     <message>
         <source>Everyday</source>
@@ -25549,13 +25549,13 @@ Tus ajustes no han cambiado.</translation>
         <translation type="vanished">Avanzado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1438"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1442"/>
         <source>No matching settings</source>
         <translation>No hay ajustes que coincidan</translation>
     </message>
     <message>
         <location filename="../../src/lichii/spotlight/quick_settings.cpp" line="252"/>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1914"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1918"/>
         <source>More</source>
         <translation>Más</translation>
     </message>
@@ -25585,58 +25585,58 @@ Tus ajustes no han cambiado.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/spotlight/quick_settings.cpp" line="281"/>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2824"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2828"/>
         <source>%1×</source>
         <translation>%1×</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2841"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2845"/>
         <source>FSR 1</source>
         <translation>FSR 1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2843"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2847"/>
         <source>FSR 1 Soft</source>
         <translation>FSR 1 suave</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2845"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2849"/>
         <source>SGSR</source>
         <translation>SGSR</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2847"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2851"/>
         <source>SGSR EdgeDir</source>
         <translation>SGSR EdgeDir</translation>
     </message>
     <message>
         <location filename="../../src/lichii/spotlight/quick_settings.cpp" line="374"/>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1189"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1193"/>
         <source>Off</source>
         <translation>Desactivado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2828"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2832"/>
         <source>LSFG</source>
         <translation>LSFG</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2830"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2834"/>
         <source>Optical Flow</source>
         <translation>Flujo óptico</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2832"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2836"/>
         <source>DLSS FG</source>
         <translation>DLSS FG</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2834"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2838"/>
         <source>FlyHigh</source>
         <translation>FlyHigh</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2836"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2840"/>
         <source>Classic Flow</source>
         <translation>Flujo clásico</translation>
     </message>
@@ -25646,12 +25646,12 @@ Tus ajustes no han cambiado.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/spotlight/quick_settings.cpp" line="374"/>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1189"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1193"/>
         <source>On</source>
         <translation>Activado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3012"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3016"/>
         <source>Global · %1</source>
         <translation>Global · %1</translation>
     </message>
@@ -25659,17 +25659,17 @@ Tus ajustes no han cambiado.</translation>
         <location filename="../../src/lichii/spotlight/quick_settings.cpp" line="286"/>
         <location filename="../../src/lichii/spotlight/quick_settings.cpp" line="298"/>
         <location filename="../../src/lichii/spotlight/settings_page.cpp" line="1184"/>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2948"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2952"/>
         <source>Auto</source>
         <translation>Auto</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3009"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3013"/>
         <source>Changed</source>
         <translation>Cambiado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="2999"/>
+        <location filename="../../src/lichii/spotlight/settings_page.cpp" line="3003"/>
         <source>Use global setting</source>
         <translation>Usar el ajuste global</translation>
     </message>
