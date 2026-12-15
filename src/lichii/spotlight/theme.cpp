@@ -29,6 +29,21 @@ constexpr int DarkLift = 32;
 constexpr int LightLift = 24;
 constexpr qreal DeepestShare = 0.4;
 constexpr qreal TextInkBoost = 0.35;
+#ifdef _WIN32
+constexpr auto WindowsChineseFallback = "Microsoft YaHei";
+bool has_windows_chinese_fallback = false;
+#endif
+
+QFont MakeFont(const QString& family) {
+#ifdef _WIN32
+    if (has_windows_chinese_fallback) {
+        QFont font;
+        font.setFamilies({family, QLatin1String(WindowsChineseFallback)});
+        return font;
+    }
+#endif
+    return QFont(family);
+}
 } // namespace
 
 bool IsLight() {
@@ -153,10 +168,21 @@ void LoadFonts() {
                              "CalSans-Regular"}) {
         QFontDatabase::addApplicationFont(QStringLiteral(":/spotlight/fonts/%1.ttf").arg(QLatin1String(face)));
     }
+#ifdef _WIN32
+    const QString yahei = QLatin1String(WindowsChineseFallback);
+    has_windows_chinese_fallback = QFontDatabase::hasFamily(yahei);
+    if (has_windows_chinese_fallback) {
+        for (const QString& family : {QStringLiteral("Lexend"), QStringLiteral("Cal Sans")}) {
+            if (!QFont::substitutes(family).contains(yahei)) {
+                QFont::insertSubstitution(family, yahei);
+            }
+        }
+    }
+#endif
 }
 
 QFont Font(int pixel_size, int weight) {
-    QFont font(QStringLiteral("Lexend"));
+    QFont font = MakeFont(QStringLiteral("Lexend"));
     font.setPixelSize(pixel_size);
     font.setWeight(QFont::Weight(weight));
     font.setHintingPreference(QFont::PreferNoHinting);
@@ -164,7 +190,7 @@ QFont Font(int pixel_size, int weight) {
 }
 
 QFont DisplayFont(int pixel_size) {
-    QFont font(QStringLiteral("Cal Sans"));
+    QFont font = MakeFont(QStringLiteral("Cal Sans"));
     font.setPixelSize(pixel_size);
     font.setHintingPreference(QFont::PreferNoHinting);
     return font;

@@ -248,6 +248,20 @@ constexpr std::size_t DecoderCharge = 256 * 1024;
 /// 128 MiB; another one restarts from its first frame when read past its prefix again.
 constexpr std::size_t MaxSpillDecoders = 4;
 
+std::atomic<NupContainer::FreeSpaceProvider> free_space_provider{nullptr};
+
+std::optional<u64> FreeSpaceAt(const std::filesystem::path& dir) {
+    if (const auto provider = free_space_provider.load(std::memory_order_acquire)) {
+        return provider(dir);
+    }
+    std::error_code ec;
+    const std::filesystem::space_info info = std::filesystem::space(dir, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    return static_cast<u64>(info.available);
+}
+
 bool HasSwitch2ResourceTable(const VirtualDir& dir) {
     return std::ranges::any_of(dir->GetFiles(), [](const VirtualFile& file) {
         return file->GetName().find(".Nin_Ounce") != std::string::npos;
@@ -309,9 +323,29 @@ struct NupDecompressCache {
     std::size_t bytes{};
     std::size_t cap{};
     std::filesystem::path spill_dir;
+    /// NupContainer::SpillBudget of the container, and how much of it spilled members took.
+    u64 spill_budget{};
+    u64 spill_reserved{};
 
     bool Spills(u64 size) const {
         return size > cap / 2;
+    }
+
+    /// Takes a spilled member's decoded size from the budget; false, taking nothing, if it would
+    /// go past it or leave less than SpillFreeSpaceMargin free (`available`, when known) on the
+    /// disk. A member takes it once: it keeps its spill file as long as the container. Other
+    /// members' files still growing are not counted against the free space.
+    bool ReserveSpill(u64 size, std::optional<u64> available) {
+        if (available && (*available < NupContainer::SpillFreeSpaceMargin ||
+                          size > *available - NupContainer::SpillFreeSpaceMargin)) {
+            return false;
+        }
+        std::scoped_lock lock{mutex};
+        if (size > spill_budget - spill_reserved) {
+            return false;
+        }
+        spill_reserved += size;
+        return true;
     }
 
     std::shared_ptr<NupMember> Get(std::size_t file_index, u64 size) {
@@ -508,9 +542,13 @@ private:
                     return fail("extent out of range");
                 }
                 if (spilled) {
-                    std::random_device random;
                     std::error_code ec;
                     std::filesystem::create_directories(cache->spill_dir, ec);
+                    if (!cache->ReserveSpill(uncompressed_size, FreeSpaceAt(cache->spill_dir))) {
+                        return fail("its size is past what the container may spill, or the "
+                                    "disk's free space");
+                    }
+                    std::random_device random;
                     // The owner's process ID lets a later run remove files a crashed run left.
                     member.path = cache->spill_dir / fmt::format("{}-{:08x}{:08x}-{}.tmp",
                                                                  CurrentProcessId(), random(),
@@ -534,7 +572,7 @@ private:
             }
             // A spilled member whose decoder was freed starts over; output already in its
             // temporary file is decoded again but not rewritten.
-            member.dctx.reset(ZSTD_createDCtx());
+            member.dctx.reset(CreateNupZstdDecoder());
             if (!member.dctx) {
                 return fail("cannot create a decoder");
             }
@@ -545,7 +583,6 @@ private:
             } else {
                 // Decoding straight into the member skips zstd's window buffer and its copy.
                 ZSTD_DCtx_setParameter(member.dctx.get(), ZSTD_d_stableOutBuffer, 1);
-                ZSTD_DCtx_setParameter(member.dctx.get(), ZSTD_d_windowLogMax, ZSTD_WINDOWLOG_MAX);
             }
         }
 
@@ -639,6 +676,10 @@ private:
 
 } // namespace
 
+void NupContainer::SetFreeSpaceProviderForTest(FreeSpaceProvider provider) {
+    free_space_provider.store(provider, std::memory_order_release);
+}
+
 void NupContainer::RemoveLeftoverSpills(const std::filesystem::path& dir) {
     RemoveSpillsOfEndedRuns(dir);
 }
@@ -660,6 +701,7 @@ NupContainer::NupContainer(VirtualFile file_, std::size_t memory_cache_cap,
                            std::filesystem::path spill_dir_)
     : file(std::move(file_)), cache(std::make_shared<NupDecompressCache>()) {
     cache->cap = memory_cache_cap;
+    cache->spill_budget = SpillBudget(file != nullptr ? file->GetSize() : 0);
     cache->spill_dir = spill_dir_.empty()
                            ? Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "nup"
                            : std::move(spill_dir_);
@@ -1173,6 +1215,16 @@ VirtualFile NupContainer::OpenFileAs(std::size_t file_index, const std::string& 
                                         name, cache, file_index);
 }
 
+ZSTD_DCtx* CreateNupZstdDecoder() {
+    ZSTD_DCtx* const dctx = ZSTD_createDCtx();
+    if (dctx != nullptr &&
+        ZSTD_isError(ZSTD_DCtx_setParameter(dctx, ZSTD_d_windowLogMax, NupZstdWindowLogMax))) {
+        ZSTD_freeDCtx(dctx);
+        return nullptr;
+    }
+    return dctx;
+}
+
 struct NupContainer::ZstdProbeScratch {
     std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{nullptr, &ZSTD_freeDCtx};
     std::vector<u8> buffer;
@@ -1203,11 +1255,10 @@ std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index,
         return std::nullopt;
     }
     if (!scratch.dctx) {
-        scratch.dctx.reset(ZSTD_createDCtx());
+        scratch.dctx.reset(CreateNupZstdDecoder());
         if (!scratch.dctx) {
             return std::nullopt;
         }
-        ZSTD_DCtx_setParameter(scratch.dctx.get(), ZSTD_d_windowLogMax, ZSTD_WINDOWLOG_MAX);
     } else {
         ZSTD_DCtx_reset(scratch.dctx.get(), ZSTD_reset_session_only);
     }

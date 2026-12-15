@@ -363,6 +363,40 @@ void TightenOutputVertices(IR::Program& program) {
     }
 }
 
+bool IsSharedMemoryAccess(IR::Opcode opcode) {
+    switch (opcode) {
+    case IR::Opcode::LoadSharedU8:
+    case IR::Opcode::LoadSharedS8:
+    case IR::Opcode::LoadSharedU16:
+    case IR::Opcode::LoadSharedS16:
+    case IR::Opcode::LoadSharedU32:
+    case IR::Opcode::LoadSharedU64:
+    case IR::Opcode::LoadSharedU128:
+    case IR::Opcode::WriteSharedU8:
+    case IR::Opcode::WriteSharedU16:
+    case IR::Opcode::WriteSharedU32:
+    case IR::Opcode::WriteSharedU64:
+    case IR::Opcode::WriteSharedU128:
+    case IR::Opcode::SharedAtomicIAdd32:
+    case IR::Opcode::SharedAtomicSMin32:
+    case IR::Opcode::SharedAtomicUMin32:
+    case IR::Opcode::SharedAtomicSMax32:
+    case IR::Opcode::SharedAtomicUMax32:
+    case IR::Opcode::SharedAtomicInc32:
+    case IR::Opcode::SharedAtomicDec32:
+    case IR::Opcode::SharedAtomicAnd32:
+    case IR::Opcode::SharedAtomicOr32:
+    case IR::Opcode::SharedAtomicXor32:
+    case IR::Opcode::SharedAtomicExchange32:
+    case IR::Opcode::SharedAtomicCompareExchange32:
+    case IR::Opcode::SharedAtomicExchange64:
+    case IR::Opcode::SharedAtomicExchange32x2:
+        return true;
+    default:
+        return false;
+    }
+}
+
 const char* StageName(Stage stage) {
     switch (stage) {
     case Stage::VertexA:
@@ -475,6 +509,32 @@ void RejectStageMisuse(const IR::Program& program) {
         }
     }
 }
+
+// Shared memory is sized only for compute programs (the size of the launch). A program without it
+// that still accesses it would have the backends refer to storage they never declare: the SPIR-V
+// backend aborts the process there, and GLSL and GLASM emit code that does not compile. Refuse it
+// here, for every backend, as a program the recompiler cannot handle.
+// The size checked is the one the program was launched with: the emulation adds shared memory of
+// its own later, the conditional barrier pass a vote word (its instructions are not accesses in
+// this sense) and the SPIR-V backend's cooperative matrix emulation its scratch at emission
+// (ReserveCooperativeHmmaScratch). A program launched without shared memory that accesses it is
+// refused even then: its accesses would land in the vote word or the scratch.
+void RejectSharedMemoryAccessWithoutSharedMemory(const IR::Program& program,
+                                                 u32 launch_shared_memory_size) {
+    if (launch_shared_memory_size != 0) {
+        return;
+    }
+    for (const IR::Block* const block : program.blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            if (IsSharedMemoryAccess(inst.GetOpcode())) {
+                throw NotImplementedException("Shared memory access ({}) in a {} program without "
+                                              "shared memory",
+                                              inst.GetOpcode(), StageName(program.stage));
+            }
+        }
+    }
+}
+
 } // Anonymous namespace
 
 void TrimGeometryPassthrough(IR::Program& program, const VaryingState& previous_stores) {
@@ -599,6 +659,8 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     default:
         break;
     }
+    // Before the passes that add shared memory of their own.
+    const u32 launch_shared_memory_size{program.shared_memory_size};
     RemoveUnreachableBlocks(program);
 
     // Replace instructions before the SSA rewrite
@@ -666,9 +728,10 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     CollectInterpolationInfo(env, program);
     AddNVNStorageBuffers(program, normalized_host_info);
     Optimization::LimitSampledTextureArrays(program, normalized_host_info);
-    // After the passes, so a use dead code elimination removed is not refused. Programs this
-    // translation makes itself (GenerateGeometryPassthrough) are not checked.
+    // After the passes, so a use or access dead code elimination removed is not refused.
+    // Programs this translation makes itself (GenerateGeometryPassthrough) are not checked.
     RejectStageMisuse(program);
+    RejectSharedMemoryAccessWithoutSharedMemory(program, launch_shared_memory_size);
     return program;
 }
 

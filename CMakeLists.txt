@@ -284,6 +284,21 @@ option(LICHII_USE_BUNDLED_SIRIT "Download bundled sirit" ${BUNDLED_SIRIT_DEFAULT
 
 # FreeBSD 15+ has libusb, versions below should disable it
 cmake_dependent_option(ENABLE_LIBUSB "Enable the use of LibUSB" ON "WIN32 OR LINUX OR FREEBSD OR APPLE" OFF)
+if (ARCHITECTURE_x86_64 AND (LINUX OR MSVC) AND NOT CMAKE_CROSSCOMPILING AND NOT ANDROID)
+    find_program(RENHDRUM_RUSTC rustc)
+    find_program(RENHDRUM_CARGO cargo)
+    if (RENHDRUM_RUSTC AND RENHDRUM_CARGO)
+        execute_process(COMMAND "${RENHDRUM_RUSTC}" -vV OUTPUT_VARIABLE rustc_info ERROR_QUIET)
+        if (rustc_info MATCHES "release: ([0-9.]+)" AND CMAKE_MATCH_1 VERSION_GREATER_EQUAL 1.87)
+            if ((MSVC AND rustc_info MATCHES "host: x86_64-pc-windows-msvc") OR
+                (LINUX AND rustc_info MATCHES "host: x86_64-unknown-linux-gnu"))
+                set(RENHDRUM_SUPPORTED ON)
+            endif()
+        endif()
+    endif()
+endif()
+cmake_dependent_option(ENABLE_RENHDRUM "Build RenHDrum controller output from source" ON
+                       "RENHDRUM_SUPPORTED AND NOT LICHII_STATIC_ROOM" OFF)
 
 cmake_dependent_option(ENABLE_OPENGL "Enable OpenGL" ON "NOT (WIN32 AND ARCHITECTURE_arm64) AND NOT APPLE AND NOT ANDROID" OFF)
 mark_as_advanced(FORCE ENABLE_OPENGL)

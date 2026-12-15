@@ -1535,6 +1535,19 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
                 }
             }
         }
+        // A transcoded or recompressed image is made without sRGB (MakeImageCreateInfo asks
+        // SurfaceFormat for no sRGB, which only the transcode paths read), its views with it.
+        // Where the view class has no linear twin of the sRGB format (ASTC 8x6 recompressed to
+        // BC3, the default without native ASTC; ETC2 or BC1-3 decoded to RGBA8), the list held
+        // the sRGB host format alone: no VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, and the image's own
+        // sRGB view broke VUID-VkImageViewCreateInfo-image-12397 (formerly 01762). The image's
+        // format goes in too. Native formats keep sRGB in the image format and add nothing.
+        const VkFormat image_vk_format =
+            MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, image_format).format;
+        if (std::ranges::find(view_formats[index_a], image_vk_format) ==
+            view_formats[index_a].end()) {
+            view_formats[index_a].push_back(image_vk_format);
+        }
     }
 
     if (Settings::values.gpu_unswizzle_enabled.GetValue()) {
@@ -3297,6 +3310,10 @@ u64 TextureCacheRuntime::GetDeviceHeapMemoryBudget() const {
     return device.GetDeviceHeapMemoryBudget();
 }
 
+bool TextureCacheRuntime::CapsDeviceMemoryBudget() const {
+    return device.CapsDeviceMemoryBudget();
+}
+
 u64 TextureCacheRuntime::GetDeviceMemorySlack() const {
     return device.GetDeviceMemorySlack();
 }
@@ -4080,12 +4097,16 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
     if (compact) {
         runtime->TransitionImageLayout(*this);
     }
-    const bool was_initialized = std::exchange(initialized, true);
-
+    // Marked initialized only once the copy is recorded, as TransitionImageLayout does: the
+    // capture of vk_copies can allocate and Record can fail to, and an image marked before would
+    // keep that mark with its layout still undefined, so that the recovery's transition and any
+    // later copy would take it for GENERAL.
+    const bool was_initialized = initialized;
     scheduler->Record([src_buffer, vk_image, vk_aspect_mask, was_initialized,
                        vk_copies](vk::CommandBuffer cmdbuf) {
         CopyBufferToImage(cmdbuf, src_buffer, vk_image, vk_aspect_mask, was_initialized, vk_copies);
     });
+    initialized = true;
 
     if (is_rescaled) {
         ScaleUp();
@@ -4742,7 +4763,8 @@ bool Image::BindZeroBlock() {
 void Image::ClearTiles() {
     scheduler->RequestOutsideRenderPassOperationContext();
     const VkImage vk_image = *original_image;
-    const bool was_initialized = std::exchange(initialized, true);
+    // Marked initialized only once the clear is recorded (see UploadMemory).
+    const bool was_initialized = initialized;
     scheduler->Record([vk_image, was_initialized](vk::CommandBuffer cmdbuf) {
         static constexpr VkImageSubresourceRange range{
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -4786,6 +4808,7 @@ void Image::ClearTiles() {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
                                to_general);
     });
+    initialized = true;
 }
 
 bool Image::BackTilesWhole() {
@@ -6696,7 +6719,7 @@ VideoCommon::RecycledFill TextureCacheRuntime::DefineRecycledContents(Image& ima
 }
 
 void TextureCacheRuntime::TransitionImageLayout(Image& image) {
-    if (!image.ExchangeInitialization()) {
+    if (!image.IsInitialized()) {
         VkImageMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -6720,6 +6743,9 @@ void TextureCacheRuntime::TransitionImageLayout(Image& image) {
             cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
                                    vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, barrier);
         });
+        // Only once the barrier is recorded: Record can fail to allocate, and the image would
+        // stay marked initialized with its layout still undefined.
+        void(image.ExchangeInitialization());
     }
 }
 

@@ -2,8 +2,10 @@
 
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -13,7 +15,10 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/hle/kernel/k_process.h"
+#include "shader_recompiler/exception.h"
 #include "tests/core/system_test_context.h"
+#include "video_core/dirty_flags.h"
+#include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_debug_control.h"
@@ -67,6 +72,20 @@ struct ShaderCacheTestAccess {
     static bool IsRejected(ShaderCache& cache, VAddr address, GPUVAddr gpu_addr) {
         const u64 serial = cache.gpu_memory ? cache.gpu_memory->HostPointerSerial() : 0;
         return bool(cache.LookupRejection(address, gpu_addr, serial));
+    }
+    static void RejectProgram(ShaderCache& cache, VAddr address, GPUVAddr gpu_addr) {
+        try {
+            throw Shader::RuntimeError("program rejected");
+        } catch (...) {
+            cache.RememberRejection(address, gpu_addr, cache.gpu_memory->HostPointerSerial());
+        }
+    }
+    static void SetMaxwell3D(ShaderCache& cache, Tegra::Engines::Maxwell3D& maxwell3d) {
+        cache.maxwell3d = &maxwell3d;
+    }
+    static bool RefreshStages(ShaderCache& cache) {
+        std::array<u64, 6> hashes{};
+        return cache.RefreshStages(hashes);
     }
     static void SetMemory(ShaderCache& cache, Tegra::MemoryManager& memory) {
         cache.gpu_memory = &memory;
@@ -361,4 +380,105 @@ TEST_CASE("Shader invalidation CPU benchmark", "[.][cache_bench]") {
     }
     std::cout << "Shader invalidation: sequential=" << sequential_ms << " ms batched=" << batched_ms
               << " ms (CPU only, not gameplay FPS)\n";
+}
+
+namespace {
+
+// GPU memory with one mapped page of program code, a shader cache and a 3D engine whose vertex
+// program (always enabled) is at the start of that page. Native mode is off.
+struct GraphicsProgramFixture {
+    static constexpr GPUVAddr program_region = 0x100000;
+    static constexpr DAddr device_page = 0x200000;
+
+    GraphicsProgramFixture() {
+        memory.BindRasterizer(&rasterizer);
+        system.Initialize();
+        process.emplace(system.Kernel());
+        auto& table = process->GetPageTable().GetImpl();
+        table.Resize(24, 12);
+        table.entries.GetAndFault(0x10).Store(false, Common::PageType::Memory, 1,
+                                             reinterpret_cast<uintptr_t>(page) - 0x10000);
+        process->GetMemory().SetCurrentPageTable(*process);
+        device.BindInterface(&rasterizer);
+        asid = device.RegisterProcess(&process->GetMemory());
+        device.Map(device_page, 0x10000, 0x1000, asid);
+        // The same page across the 1 MiB the cache searches for a program's end, so every read
+        // of that search lands on mapped memory.
+        for (GPUVAddr offset = 0; offset < 0x100000; offset += 0x1000) {
+            memory.Map(program_region + offset, device_page, 0x1000, Tegra::PTEKind::PITCH, false);
+        }
+
+        cache = ShaderCacheTestAccess::Create(device);
+        ShaderCacheTestAccess::SetMemory(*cache, memory);
+        ShaderCacheTestAccess::SetMaxwell3D(*cache, maxwell3d);
+        maxwell3d.regs.program_region.address_high = static_cast<u32>(program_region >> 32);
+        maxwell3d.regs.program_region.address_low = static_cast<u32>(program_region);
+        maxwell3d.regs.pipelines[VertexB].offset = 0;
+    }
+    ~GraphicsProgramFixture() {
+        // The cache first: a rejection it holds watches the device page unmapped below.
+        cache.reset();
+        device.Unmap(device_page, 0x1000);
+        device.UnregisterProcess(asid);
+        system.Kernel().UnregisterKernelObject(&*process);
+    }
+
+    bool Refresh(bool dirty) {
+        if (dirty) {
+            maxwell3d.dirty.flags[VideoCommon::Dirty::Shaders] = true;
+        }
+        return ShaderCacheTestAccess::RefreshStages(*cache);
+    }
+
+    static constexpr std::size_t VertexB =
+        static_cast<std::size_t>(Tegra::Engines::Maxwell3D::Regs::ShaderType::VertexB);
+
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device{physical};
+    Tegra::GPU gpu{system, false, false};
+    Null::RasterizerNull rasterizer{gpu};
+    Tegra::MemoryManager memory{system, device, 32, 1ULL << 31, 16};
+    std::optional<Kernel::KProcess> process;
+    u8* const page = physical.GetPointerFromRaw<u8>(0x10000);
+    Core::Asid asid{};
+    std::unique_ptr<VideoCommon::ShaderCache> cache;
+    Tegra::Engines::Maxwell3D maxwell3d{memory};
+};
+
+} // namespace
+
+TEST_CASE("A remembered graphics program rejection skips draws instead of throwing",
+          "[shader_invalidation]") {
+    GraphicsProgramFixture fixture;
+    REQUIRE_FALSE(fixture.maxwell3d.GetNativeMacroEngine().native_turing);
+    ShaderCacheTestAccess::RejectProgram(*fixture.cache, fixture.device_page,
+                                         fixture.program_region);
+    for (const bool dirty : {true, true, false}) {
+        bool valid = true;
+        CHECK_NOTHROW(valid = fixture.Refresh(dirty));
+        CHECK_FALSE(valid);
+    }
+}
+
+TEST_CASE("A graphics program the recompiler rejects on first sight skips draws",
+          "[shader_invalidation]") {
+    GraphicsProgramFixture fixture;
+    REQUIRE_FALSE(fixture.maxwell3d.GetNativeMacroEngine().native_turing);
+    // No end marker in the page, so the cache analyses the program itself to learn its size, and
+    // the first instruction it meets is one that analysis refuses (PRET) at once.
+    std::memset(fixture.page, 0, 0x1000);
+    constexpr u64 pret = 0xE27000000007000FULL;
+    std::memcpy(fixture.page + 8, &pret, sizeof(pret));
+
+    // First sight: the analysis error is caught, remembered and the draw skipped; then the
+    // remembered rejection; then the fast path without dirty state.
+    for (const bool dirty : {true, true, false}) {
+        bool valid = true;
+        CHECK_NOTHROW(valid = fixture.Refresh(dirty));
+        CHECK_FALSE(valid);
+    }
+    CHECK(ShaderCacheTestAccess::IsRejected(*fixture.cache, fixture.device_page,
+                                            fixture.program_region));
 }

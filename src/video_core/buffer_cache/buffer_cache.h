@@ -1260,12 +1260,13 @@ std::optional<u64> BufferCache<P>::FinishReadDownloads(DAddr device_addr, u64 si
         bool has_tick = false;
         std::shared_ptr<Nx2PendingReadTick<Async_Buffer>> pending;
         const bool finished_only = VideoCore::AsyncReadback::t_finished_reads_only;
+        const bool plays_pending = VideoCore::AsyncReadback::t_plays_read_downloads;
         for (ReadDownload& download : read_downloads) {
             // EDEN_NX2_READ_CHECK: a check alone is waited for too, as its read's download.
             if (download.write_ranges.Intersects(device_addr, size) ||
                 (download.check && download.check->own.Intersects(device_addr, size))) {
                 if (!ResolvePendingReadDownload(download)) {
-                    if (finished_only) {
+                    if (finished_only || plays_pending) {
                         continue;
                     }
                     pending = download.pending;

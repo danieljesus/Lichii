@@ -221,12 +221,15 @@ jobs:
             autoconf g++ gcc git glslang-tools libglu1-mesa-dev libegl-dev \
             libdbus-1-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev \
             libpulse-dev libtool libudev-dev libxkbcommon-x11-0 \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
             mesa-common-dev mold nasm ninja-build pigz \
             libavfilter-dev libavcodec-dev libswscale-dev pkg-config zlib1g-dev \
             libva-dev libvdpau-dev spirv-tools spirv-headers libusb-1.0-0-dev \
             libopus-dev libasound2-dev ccache python3-zstandard \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
-            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libdecor-0-dev libdrm-dev libgbm-dev libgles-dev libibus-1.0-dev \
+            libjack-jackd2-dev libpipewire-0.3-dev libsndio-dev libx11-xcb-dev
           cmake --version
 
       # Only install the Homebrew bottles macOS builds actually link: qtbase + qttools +
@@ -934,6 +937,10 @@ jobs:
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="$arch"
           mkdir -p AppDir/usr/bin AppDir/usr/share/licenses
+          if [ -f build/release/bin/librenhdrum.so ]; then
+            cp build/release/bin/librenhdrum.so AppDir/usr/bin/
+            cp -r build/release/bin/licenses/renhdrum AppDir/usr/share/licenses/
+          fi
           cp build/release/bin/nx2_switches.txt AppDir/usr/bin/
           # The emulator loads fsr4-vk from <exe dir>/../lib (FfxRuntime::PortLibrary).
           fsr4=amd_fidelityfx_upscaler_vk.so

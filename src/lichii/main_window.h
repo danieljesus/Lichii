@@ -556,6 +556,7 @@ private:
     void OpenURL(const QUrl& url);
     void LoadTranslation();
     void OpenPerGameConfiguration(u64 title_id, const std::string& file_name);
+    void OpenGlobalConfiguration(bool profiles);
     bool OpenModStore(QWidget* parent, u64 initial_title_id, const std::string& file_name,
                       QSet<QString>& store_toggled);
     bool CheckFirmwarePresence();
@@ -721,6 +722,8 @@ private:
     HotkeyRegistry hotkey_registry;
 
     QTranslator translator;
+    // Qt's own texts (standard buttons, the macOS application menu), in the same language.
+    QTranslator qt_translator;
 
     // Install progress dialog
     QProgressDialog* install_progress = nullptr;
