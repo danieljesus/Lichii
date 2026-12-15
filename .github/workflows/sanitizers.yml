@@ -95,10 +95,19 @@ jobs:
             -DLICHII_ROOM=OFF \
             -DLICHII_ROOM_STANDALONE=OFF \
             -DLICHII_USE_BUNDLED_SDL3=ON \
+            -DENABLE_RENHDRUM=OFF \
             -DVulkanHeaders_FORCE_BUNDLED=ON \
             -DVulkanUtilityLibraries_FORCE_BUNDLED=ON \
             -DUSE_DISCORD_PRESENCE=OFF \
             -DUSE_CCACHE=ON
+
+      # RenHDrum would turn on by itself where the runner has Rust, building SDL3 from source and
+      # running cargo with the network: kept off so this job uses the prebuilt SDL3, as local
+      # builds without Rust do.
+      - name: Show RenHDrum state
+        run: |
+          grep -E '^(ENABLE_RENHDRUM|RENHDRUM_(RUSTC|CARGO))' build-san/CMakeCache.txt ||
+            echo 'ENABLE_RENHDRUM unset (OFF)'
 
       - name: Build tests and fuzzers
         run: |
