@@ -808,20 +808,38 @@ private:
             last_haptics_open_attempt = now;
         }
 
-        // The haptics audio device is only available over USB. SDL doesn't tell which audio device
-        // belongs to which gamepad, so with more than one wired DualSense use standard rumble.
-        // Gamepads are counted since a second controller's audio device can show up late.
-        // These calls stay outside haptics_mutex: SDL can hold its joystick lock while it sends
-        // the removal event that closes the haptics in SetSDLJoystick.
+        // USB haptics use the controller's 4-channel audio device (limited to one wired
+        // DualSense because SDL does not associate audio endpoints with gamepads). Bluetooth
+        // DualSense controllers use HID output report 0x32 on their own HID path.
+        // SDL gamepad/joystick queries stay outside haptics_mutex: SDL can hold its joystick
+        // lock while it sends the removal event that closes the haptics in SetSDLJoystick.
         SDL_Gamepad* const gamepad = sdl_controller.get();
-        if (gamepad == nullptr || !IsWiredDualSense(gamepad) || CountWiredDualSenses() != 1) {
+        SDL_Joystick* const joystick = sdl_joystick.get();
+        if (gamepad == nullptr || SDL_GetGamepadType(gamepad) != SDL_GAMEPAD_TYPE_PS5) {
             return false;
         }
-        {
+
+        const SDL_JoystickConnectionState connection = SDL_GetGamepadConnectionState(gamepad);
+        if (connection == SDL_JOYSTICK_CONNECTION_WIRED) {
+            if (CountWiredDualSenses() != 1) {
+                return false;
+            }
             std::scoped_lock lock{haptics_mutex};
             if (!haptics.Open()) {
                 return false;
             }
+        } else if (connection == SDL_JOYSTICK_CONNECTION_WIRELESS) {
+            const char* const path = joystick != nullptr ? SDL_GetJoystickPath(joystick) : nullptr;
+            if (path == nullptr || *path == '\0') {
+                return false;
+            }
+            const std::string hid_path{path};
+            std::scoped_lock lock{haptics_mutex};
+            if (!haptics.OpenBluetooth(hid_path)) {
+                return false;
+            }
+        } else {
+            return false;
         }
 
         // Stop any rumble emulation so it doesn't play on top of the haptics stream
@@ -980,6 +998,10 @@ void SDLDriver::InitJoystick(SDL_JoystickID joystick_id) {
         if (guid.uuid[5] == 0x05 && guid.uuid[4] == 0x7e &&
             (guid.uuid[8] == 0x06 || guid.uuid[8] == 0x07)) {
             LOG_WARNING(Input, "Preferring joycon driver for device index {}", joystick_id);
+            {
+                std::scoped_lock lock{joystick_map_mutex};
+                ignored_joysticks.insert(joystick_id);
+            }
             SDL_CloseJoystick(sdl_joystick);
             return;
         }
@@ -988,6 +1010,10 @@ void SDLDriver::InitJoystick(SDL_JoystickID joystick_id) {
     if (Settings::values.enable_procon_driver) {
         if (guid.uuid[5] == 0x05 && guid.uuid[4] == 0x7e && guid.uuid[8] == 0x09) {
             LOG_WARNING(Input, "Preferring joycon driver for device index {}", joystick_id);
+            {
+                std::scoped_lock lock{joystick_map_mutex};
+                ignored_joysticks.insert(joystick_id);
+            }
             SDL_CloseJoystick(sdl_joystick);
             return;
         }
@@ -1088,6 +1114,29 @@ void SDLDriver::PumpEvents() {
     }
 #endif
     const auto now = std::chrono::steady_clock::now();
+    // A pad that appears after start-up can be missed when the event watch is not pumped for a
+    // while, such as a Sunshine virtual gamepad created seconds after the app launches while the
+    // core is still loading. Reconcile with SDL's current joystick list so it is opened anyway.
+    if (now - last_joystick_reconcile >= std::chrono::seconds{1}) {
+        last_joystick_reconcile = now;
+        int joystick_count = 0;
+        if (SDL_JoystickID* joysticks = SDL_GetJoysticks(&joystick_count)) {
+            for (int i = 0; i < joystick_count; ++i) {
+                bool ignored = false;
+                {
+                    std::scoped_lock lock{joystick_map_mutex};
+                    ignored = ignored_joysticks.contains(joysticks[i]);
+                }
+                if (ignored) {
+                    continue;
+                }
+                if (GetSDLJoystickBySDLID(joysticks[i]) == nullptr) {
+                    InitJoystick(joysticks[i]);
+                }
+            }
+            SDL_free(joysticks);
+        }
+    }
     if (now - last_motion_stall_check < std::chrono::milliseconds{250}) {
         return;
     }
@@ -1165,6 +1214,10 @@ void SDLDriver::HandleGameControllerEvent(const SDL_Event& event) {
         break;
     }
     case SDL_EVENT_JOYSTICK_REMOVED:
+        {
+            std::scoped_lock lock{joystick_map_mutex};
+            ignored_joysticks.erase(event.jdevice.which);
+        }
         CloseJoystick(SDL_GetJoystickFromID(event.jdevice.which));
         break;
     case SDL_EVENT_JOYSTICK_ADDED:

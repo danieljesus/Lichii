@@ -278,6 +278,9 @@ static void KeepOnScreen(QWidget* window) {
 // Input //
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
+#include "hid_core/hid_util.h"
+#include "common/param_package.h"
+#include "input_common/main.h"
 #include "input_common/drivers/virtual_amiibo.h"
 
 // Video Core //
@@ -895,7 +898,8 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         }
 
         if (!lp.filepath.empty()) {
-            BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters());
+            BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
+                     StartGameType::Normal, BootScanWait::FullScan);
         } else if (lp.launch_setup) {
             LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
         } else if (!launch_home && lp.launch_hlaunch) {
@@ -1136,6 +1140,9 @@ void MainWindow::SoftwareKeyboardExit() {
     software_keyboard->ExitKeyboard();
 
     software_keyboard = nullptr;
+    if (render_window) {
+        render_window->setFocus();
+    }
 }
 
 void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
@@ -2825,18 +2832,48 @@ bool MainWindow::ConfirmLowRamBoot(const QString& filename,
 }
 
 void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
-                          StartGameType type) {
+                          StartGameType type, BootScanWait scan_wait) {
     if (shutdown_game_in_progress) {
         return;
     }
 
     disconnect(library_launch_connection);
-    if (game_list->IsVerifyingVisibleRows()) {
+    boot_wait_timer.stop();
+    boot_wait_timer.disconnect(this);
+    // A game launched by path (command line, desktop shortcut, Sunshine app) is booted before
+    // the library scan finishes. Updates and DLC only reach the content provider through that
+    // scan (GameListWorker::ScanManualContent), and booting now disables it below, so the game
+    // would start without its update and DLC. FullScan waits for the scan; VisibleRows keeps
+    // the old wait for library selections, whose rows become usable before the scan ends. The
+    // failsafe below boots even when the scan never finishes, and passes None so the wait gate
+    // is not entered again.
+    const bool wait_for_scan =
+        scan_wait == BootScanWait::FullScan
+            ? game_list->IsPopulating()
+            : scan_wait == BootScanWait::VisibleRows && game_list->IsVerifyingVisibleRows();
+    if (wait_for_scan) {
         disconnect(startup_qlaunch_connection);
-        library_launch_connection = connect(
-            game_list, &GameList::PopulatingCompleted, this,
-            [this, filename, params, type] { BootGame(filename, params, type); },
-            Qt::SingleShotConnection);
+        LOG_INFO(Frontend, "Waiting for the game list scan before booting {}",
+                 filename.toStdString());
+        const auto boot_token = std::make_shared<bool>(false);
+        const auto boot_once = [this, filename, params, type, boot_token] {
+            if (*boot_token) {
+                return;
+            }
+            *boot_token = true;
+            boot_wait_timer.stop();
+            disconnect(library_launch_connection);
+            if (game_list->IsPopulating()) {
+                LOG_WARNING(Frontend,
+                            "The game list scan is still running; booting without waiting for "
+                            "its update and DLC entries");
+            }
+            BootGame(filename, params, type, BootScanWait::None);
+        };
+        library_launch_connection = connect(game_list, &GameList::PopulatingCompleted, this,
+                                            boot_once, Qt::SingleShotConnection);
+        connect(&boot_wait_timer, &QTimer::timeout, this, boot_once, Qt::SingleShotConnection);
+        boot_wait_timer.start(30000);
         return;
     }
 
@@ -4770,7 +4807,8 @@ void MainWindow::OnMenuLoadFile() {
     }
 
     UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
-    BootGame(filename, ApplicationAppletParameters());
+    BootGame(filename, ApplicationAppletParameters(), StartGameType::Normal,
+             BootScanWait::FullScan);
 }
 
 void MainWindow::OnMenuLoadFolder() {
@@ -4783,7 +4821,8 @@ void MainWindow::OnMenuLoadFolder() {
 
     const auto main = Core::GetGameFileFromPath(QtCommon::vfs, dir_path.toStdString());
     if (main) {
-        BootGame(QString::fromStdString(main->GetFullPath()), ApplicationAppletParameters());
+        BootGame(QString::fromStdString(main->GetFullPath()), ApplicationAppletParameters(),
+                 StartGameType::Normal, BootScanWait::FullScan);
     } else {
         QMessageBox::warning(this, tr("Invalid Directory Selected"),
                              tr("The directory you have selected does not contain a 'main' file."));
@@ -5052,7 +5091,8 @@ void MainWindow::OnMenuRecentFile() {
 
     const QString filename = action->data().toString();
     if (QFileInfo::exists(filename)) {
-        BootGame(filename, ApplicationAppletParameters());
+        BootGame(filename, ApplicationAppletParameters(), StartGameType::Normal,
+                 BootScanWait::FullScan);
     } else {
         // Display an error message and remove the file from the list.
         QMessageBox::information(this, tr("File not found"),
@@ -5894,7 +5934,10 @@ void MainWindow::OpenGlobalConfiguration(bool profiles) {
     controller_dialog->refreshConfiguration();
     QtCommon::system->ApplySettings();
 
-    if (configure_dialog.ReopenRequested()) {
+    if (configure_dialog.NextAction() == ConfigureDialog::FollowUp::ReviewRecommendedSettings) {
+        OnApplyRecommendedSettings();
+    }
+    if (configure_dialog.NextAction() != ConfigureDialog::FollowUp::Close) {
         QTimer::singleShot(0, this, &MainWindow::OnConfigure);
     }
 }
@@ -6474,7 +6517,8 @@ void MainWindow::OnWhatsNew() {
     const auto build = WhatsNewDialog::ParseBuildTag(Common::g_build_release_tag);
     const auto date = QDate::fromString(QString::fromLatin1(Common::g_build_date).left(10),
                                        Qt::ISODate);
-    whats_new_dialog = new WhatsNewDialog(build, date, LICHII_USE_PENDING_RELEASE_NOTES, this);
+    whats_new_dialog = new WhatsNewDialog(build, date, LICHII_USE_PENDING_RELEASE_NOTES, this,
+                                          QString::fromUtf8(Common::g_build_label));
     whats_new_dialog->setAttribute(Qt::WA_DeleteOnClose);
     ConfigurationShared::FitToScreen(whats_new_dialog, QSize(442, 576));
     whats_new_dialog->show();
@@ -7659,6 +7703,9 @@ void MainWindow::CheckNextendoGameVersion(u64 title_id,
 namespace {
 
 QString RunningBuildName() {
+    if (Common::g_build_label[0]) {
+        return QString::fromUtf8(Common::g_build_label);
+    }
     const std::string_view tag{Common::g_build_release_tag};
     if (tag == UpdateChecker::NightlyTag) {
         return QStringLiteral("nightly %1").arg(QString::fromUtf8(Common::g_scm_rev).left(10));
@@ -7858,8 +7905,9 @@ void MainWindow::UpdateWindowTitle(std::string_view title_name, std::string_view
                                    std::string_view gpu_vendor) {
     static const std::string build_id = std::string{Common::g_build_id};
     static const std::string lichii_title =
-        fmt::format("{} | {} | {}", std::string{Common::g_build_name},
-                    std::string{Common::g_build_version}, std::string{Common::g_compiler_id});
+        Common::g_build_label[0] ? Common::g_build_label
+                                 : fmt::format("{} | {} | {}", Common::g_build_name,
+                                               Common::g_build_version, Common::g_compiler_id);
 
     const auto override_title =
         fmt::format(fmt::runtime(std::string(Common::g_title_bar_format_idle)), build_id);
@@ -8344,6 +8392,145 @@ void MainWindow::UpdateInputDrivers() {
     if (!input_subsystem)
         return;
     input_subsystem->PumpEvents();
+    AutoAssignSingleController();
+}
+
+void MainWindow::AutoAssignSingleController() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_controller_autodetect < std::chrono::seconds{1}) {
+        return;
+    }
+    last_controller_autodetect = now;
+
+    auto& players = Settings::values.players.GetValue();
+    if (players.empty()) {
+        return;
+    }
+
+    // In docked mode the pad the user holds is Player 1, in handheld mode it is the Handheld
+    // entry. Only a connected entry is reconciled, and Player 1 wins if both are connected.
+    const Core::HID::NpadIdType candidates[2]{Core::HID::NpadIdType::Player1,
+                                              Core::HID::NpadIdType::Handheld};
+    Settings::PlayerInput* active{};
+    Core::HID::NpadIdType active_id{};
+    for (const auto id : candidates) {
+        const auto index = Service::HID::NpadIdTypeToIndex(id);
+        if (index >= players.size() || !players[index].connected) {
+            continue;
+        }
+        active = &players[index];
+        active_id = id;
+        break;
+    }
+    if (active == nullptr) {
+        return;
+    }
+    auto& player = *active;
+    const char* const player_name =
+        active_id == Core::HID::NpadIdType::Handheld ? "Handheld" : "Player 1";
+
+    const auto is_controller_engine = [](const std::string& engine) {
+        return engine.empty() || engine == "any" || engine == "sdl" || engine == "joycon" ||
+               engine == "gcpad";
+    };
+
+    // Only take over when the buttons are controller mappings, "any" or nothing at all.
+    // Keyboard, mouse and UDP mappings are explicit choices and are left alone.
+    for (const auto& button : player.buttons) {
+        if (!is_controller_engine(Common::ParamPackage{button}.Get("engine", ""))) {
+            return;
+        }
+    }
+
+    // Leave the choice to the user when more than one controller is connected.
+    std::vector<Common::ParamPackage> controllers;
+    for (const auto& device : input_subsystem->GetInputDevices()) {
+        const auto engine = device.Get("engine", "");
+        if (engine == "sdl" || engine == "joycon" || engine == "gcpad") {
+            controllers.push_back(device);
+        }
+    }
+    if (controllers.size() != 1) {
+        controller_autodetect_key.clear();
+        return;
+    }
+    const auto& device = controllers.front();
+
+    const auto device_engine = device.Get("engine", "");
+    const auto device_guid = device.Get("guid", "");
+    const auto device_port = device.Get("port", -1);
+
+    // Re-evaluate when the pad or the saved mapping changes: a per-game profile can load stale
+    // bindings while the same pad stays connected, and this scan runs every second.
+    std::string mapping_key =
+        device_engine + "|" + device_guid + "|" + std::to_string(device_port) + "|";
+    for (const auto& button : player.buttons) {
+        mapping_key += button;
+    }
+    for (const auto& analog : player.analogs) {
+        mapping_key += analog;
+    }
+    for (const auto& motion : player.motions) {
+        mapping_key += motion;
+    }
+    if (mapping_key == controller_autodetect_key) {
+        return;
+    }
+    controller_autodetect_key = std::move(mapping_key);
+
+    // Already bound to the pad that is connected: nothing to do. A saved mapping for a pad that
+    // is no longer present falls through and is replaced.
+    for (const auto& button : player.buttons) {
+        const Common::ParamPackage param{button};
+        if (param.Get("engine", "") == device_engine && param.Get("guid", "") == device_guid &&
+            param.Get("port", -1) == device_port) {
+            return;
+        }
+    }
+
+    const auto display = device.Get("display", "controller");
+    const auto buttons = input_subsystem->GetButtonMappingForDevice(device);
+    if (buttons.empty()) {
+        return;
+    }
+    auto* controller = QtCommon::system->HIDCore().GetEmulatedController(active_id);
+    if (controller == nullptr) {
+        return;
+    }
+
+    for (const auto& [index, mapping] : buttons) {
+        auto param = mapping;
+        param.Set("display", display);
+        player.buttons[static_cast<std::size_t>(index)] = param.Serialize();
+        controller->SetButtonParam(static_cast<std::size_t>(index), param);
+    }
+    // Sticks and motion keep a non-controller source the user configured on purpose (a keyboard
+    // stick, a cemuhookudp motion server); only controller mappings are replaced.
+    for (const auto& [index, mapping] : input_subsystem->GetAnalogMappingForDevice(device)) {
+        const auto slot = static_cast<std::size_t>(index);
+        if (slot >= player.analogs.size() ||
+            !is_controller_engine(Common::ParamPackage{player.analogs[slot]}.Get("engine", ""))) {
+            continue;
+        }
+        auto param = mapping;
+        param.Set("display", display);
+        player.analogs[slot] = param.Serialize();
+        controller->SetStickParam(slot, param);
+    }
+    for (const auto& [index, mapping] : input_subsystem->GetMotionMappingForDevice(device)) {
+        const auto slot = static_cast<std::size_t>(index);
+        if (slot >= player.motions.size() ||
+            !is_controller_engine(Common::ParamPackage{player.motions[slot]}.Get("engine", ""))) {
+            continue;
+        }
+        auto param = mapping;
+        param.Set("display", display);
+        player.motions[slot] = param.Serialize();
+        controller->SetMotionParam(slot, param);
+    }
+
+    LOG_INFO(Frontend, "Auto-assigned {} to {} (engine={} guid={} port={})", player_name, display,
+             device_engine, device_guid, device_port);
 }
 
 void MainWindow::HideMouseCursor() {
@@ -8601,7 +8788,8 @@ bool MainWindow::DropAction(QDropEvent* event) {
     } else {
         // Game
         if (ConfirmChangeGame()) {
-            BootGame(filename, ApplicationAppletParameters());
+            BootGame(filename, ApplicationAppletParameters(), StartGameType::Normal,
+                     BootScanWait::FullScan);
         }
     }
     return true;

@@ -539,7 +539,7 @@ void ConfigureDialog::reject() {
 void ConfigureDialog::OnLanguageChanged(const QString& locale) {
     emit LanguageChanged(locale);
     ApplyConfiguration();
-    reopen_requested = true;
+    follow_up = FollowUp::Reopen;
     accept();
 }
 
@@ -604,6 +604,25 @@ void ConfigureDialog::BuildSettings() {
             &QAbstractButton::click);
     settings_page->SetProfileWidget(profile_tab->CreateSwitcher([this] { ShowProfiles(); }));
     settings_page->SetBuilder(quick, [this, quick, graphics] {
+        auto* review = new Spotlight::PillButton(tr("Save & review"), {},
+                                                 Spotlight::PillButton::Kind::Accent);
+        review->setProperty("spotlightManageRow", true);
+        review->setEnabled(!system.IsPoweredOn());
+        auto* detail = SettingsPage::AddRow(
+            settings_page->AddSection(quick), tr("Apply recommended settings"),
+            review->isEnabled()
+                ? tr("Saves your edits first. If you apply, all games use these settings instead "
+                     "of their own.")
+                : tr("Stop the game to apply recommended settings."),
+            QStringLiteral("magic-wand"), Tints::Lavender(), review);
+        review->setAccessibleDescription(detail->text());
+        const auto key = QStringLiteral("recommended_settings");
+        SettingsPage::RowOf(detail)->setProperty("settingKey", key);
+        settings_page->SetSearchAliases(key, {tr("best settings")});
+        connect(review, &QAbstractButton::clicked, this, [this] {
+            follow_up = FollowUp::ReviewRecommendedSettings;
+            accept();
+        });
         Spotlight::AddQuickSettings(
             settings_page, quick, graphics_tab.get(), graphics_extensions_tab.get(),
             system_tab.get(), false,

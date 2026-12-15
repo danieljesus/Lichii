@@ -543,11 +543,22 @@ TEST_CASE("Star Fox array gather preserves layer coordinates components and spli
     }
 }
 
+TEST_CASE("Array gather depth comparison takes the reference from the second Rb register",
+          "[video_core][ampere][starfox_test10]") {
+    auto instruction = CapturedGather;
+    SetBits(instruction, 78, 1, 1);
+    const auto lowered = LowerToMaxwell(std::array{instruction, Exit});
+    REQUIRE(lowered);
+    REQUIRE(lowered.instructions.size() >= 5);
+    CHECK(((lowered.instructions[3] >> 20) & 0xff) == CapturedGather.Bits(32, 8) + 1);
+    CHECK(((lowered.instructions[4] >> 50) & 1) == 1);
+}
+
 TEST_CASE("Star Fox array gather rejects unsupported modes and scratch crossings",
           "[video_core][ampere][starfox_test10]") {
     for (const auto change : std::array{
              std::array{60U, 1U, 0U}, std::array{61U, 3U, 7U}, std::array{76U, 2U, 1U},
-             std::array{76U, 2U, 2U}, std::array{78U, 1U, 1U}, std::array{79U, 1U, 1U},
+             std::array{76U, 2U, 2U}, std::array{79U, 1U, 1U},
              std::array{80U, 1U, 1U}, std::array{81U, 3U, 0U}, std::array{72U, 4U, 3U},
              std::array{24U, 8U, 245U}, std::array{32U, 8U, 255U}, std::array{64U, 8U, 245U},
              std::array{64U, 8U, 28U}, std::array{0U, 12U, 0xf63U}}) {

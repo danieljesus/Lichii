@@ -279,3 +279,48 @@ TEST_CASE("AtomicReplaceDataDir preserves read-only mode on external hard links"
     CHECK(SaveDirFixture::ReadFile(external_link) == "shared-hardlink-data");
     CHECK((fs::status(external_link).permissions() & fs::perms::owner_write) == fs::perms::none);
 }
+
+TEST_CASE("AtomicReplaceDataDir preserves symlink resolution before parent-dir traversal",
+          "[frontend_common][data_manager]") {
+    const SaveDirFixture fixture;
+    const fs::path previous_load_dir = Common::FS::GetEdenPath(EdenPath::LoadDir);
+    SCOPE_EXIT {
+        Tests::RestoreEdenPath(EdenPath::LoadDir, previous_load_dir);
+    };
+
+    const fs::path external_child = fixture.Root() / "external" / "child";
+    const fs::path real_mods = fixture.Root() / "external" / "mods";
+    const fs::path unrelated_mods = fixture.Root() / "mods";
+    const fs::path link_path = fixture.Root() / "link";
+
+    REQUIRE(fs::create_directories(external_child));
+    SaveDirFixture::WriteFile(real_mods / "old.txt", "old-real-mod");
+    SaveDirFixture::WriteFile(unrelated_mods / "keep.txt", "untouched-unrelated");
+
+    std::error_code ec;
+    fs::create_directory_symlink(external_child, link_path, ec);
+    if (ec) {
+        // Unprivileged Windows hosts may not allow directory symlinks.
+        return;
+    }
+
+    const fs::path configured = link_path / ".." / "mods";
+    Common::FS::SetEdenPath(EdenPath::LoadDir, configured);
+    const auto res = DM::AtomicReplaceDataDirWithStatus(
+        DM::DataDir::Mods, "", [](const fs::path& staging_dir) {
+            SaveDirFixture::WriteFile(staging_dir / "new.txt", "new-real-mod");
+            return true;
+        });
+
+    REQUIRE(res.succeeded);
+    CHECK(res.retained_backup_dir.empty());
+    // Must replace the same directory normal filesystem reads resolve for the configured path.
+    CHECK(SaveDirFixture::ReadFile(configured / "new.txt") == "new-real-mod");
+#ifndef _WIN32
+    // On POSIX, `link/..` resolves the symlink before traversing `..`; on Win32, `..` is collapsed
+    // lexically before reparse points by the OS itself.
+    CHECK(SaveDirFixture::ReadFile(real_mods / "new.txt") == "new-real-mod");
+    CHECK_FALSE(fs::exists(real_mods / "old.txt"));
+    CHECK(SaveDirFixture::ReadFile(unrelated_mods / "keep.txt") == "untouched-unrelated");
+#endif
+}

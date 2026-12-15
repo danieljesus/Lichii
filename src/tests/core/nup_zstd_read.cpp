@@ -390,12 +390,42 @@ TEST_CASE("A spilled NUP member that would leave the disk too full fails to read
         }
     }
     {
-        // With the margin left over, it reads.
-        const ReportedFreeSpace<Size + NupContainer::SpillFreeSpaceMargin> reported;
+        // With the margin left over, the same container and member succeed on retry.
+        const ReportedFreeSpace<2 * GiB> low_space;
         NupContainer nup{Backing(bytes), 64 << 10, t.path};
         REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        const auto file = nup.OpenFile(0);
+        CHECK(file->Read(buffer.data(), buffer.size(), 0) == 0);
+        if constexpr (CountsSpillBytes) {
+            CHECK(SpillBytesOrZero(t.path) == 0);
+        }
+        const ReportedFreeSpace<Size + NupContainer::SpillFreeSpaceMargin> enough_space;
+        CHECK(file->Read(buffer.data(), buffer.size(), 0) == buffer.size());
         CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
     }
+}
+
+TEST_CASE("Unwritten spill growth of an admitted member counts against the free-space margin",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 MiB = u64{1} << 20;
+    constexpr u64 GiB = u64{1} << 30;
+    constexpr u64 Size = 900 * MiB;
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"},
+                                      {LargeFrame(Size), Size, 1, "B.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(2 * Size <= NupContainer::SpillBudget(bytes.size()));
+    TempDir t;
+    std::vector<u8> buffer(4096);
+    // 2 GiB free: member A (900 MiB + 1 GiB margin) fits, but admitting member B while A still
+    // has ~900 MiB unwritten would breach the 1 GiB margin.
+    const ReportedFreeSpace<2 * GiB> reported;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == 0);
+    // Once enough space is available for B plus A's remaining unwritten growth, B retries cleanly.
+    const ReportedFreeSpace<2 * Size + NupContainer::SpillFreeSpaceMargin> plenty;
+    CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
 }
 
 TEST_CASE("A zstd frame asking for a window over the NUP cap is refused without its window",

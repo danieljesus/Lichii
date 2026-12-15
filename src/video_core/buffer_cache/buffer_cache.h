@@ -2488,11 +2488,28 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
     }
 
     const auto& cbuf = maxwell3d->state.shader_stages[stage].const_buffers[cbuf_index];
-    GPUVAddr ssbo_addr = cbuf.address + cbuf_offset;
+    // A root table (bank 17 unbound) holds the pointer and size words directly. Read them from
+    // the same array the buffer cache streams, instead of cbuf.address + offset.
+    const bool root_table =
+        cbuf_index == 17 && !cbuf.enabled && maxwell3d->root_tables.loaded &&
+        cbuf_offset % 4 == 0 &&
+        cbuf_offset + 2 * sizeof(u64) <= sizeof(maxwell3d->root_tables.tables);
+    u64 root_addr{};
+    u64 root_size{};
+    if (root_table) {
+        const auto* const words =
+            reinterpret_cast<const u8*>(maxwell3d->root_tables.tables.data());
+        std::memcpy(&root_addr, words + cbuf_offset, sizeof(root_addr));
+        std::memcpy(&root_size, words + cbuf_offset + sizeof(u64), sizeof(root_size));
+    }
+    GPUVAddr ssbo_addr = root_table ? root_addr : cbuf.address + cbuf_offset;
     GPUVAddr holder{};
     if (indirect_offset != ~0U) {
         // The pointer is an entry of a table the constant buffer points to.
-        if ((ssbo_addr & 0xfffULL) <= 0xff8ULL) [[likely]] {
+        if (root_table) {
+            // The table pointer itself is the root-table word.
+            holder = root_addr;
+        } else if ((ssbo_addr & 0xfffULL) <= 0xff8ULL) [[likely]] {
             const auto [dev_page, ptr] =
                 ssbo_page_memo.Lookup(*gpu_memory, ssbo_addr & ~GPUVAddr{0xfff});
             if (ptr != nullptr) [[likely]] {
@@ -2526,12 +2543,17 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
     // bytes each: an address and a size (Eglantine #871). Splatoon Raiders' and Mario Kart World's
     // lighting reads run past the 8 MiB bare-pointer cap inside the size those slots declare.
     const u32 nvn_slots = 0x110 + static_cast<u32>(stage) * 0x100;
-    const bool sized = native && !indirect && !is_written && cbuf_index == 0 &&
-                       cbuf_offset >= nvn_slots && cbuf_offset < nvn_slots + 0x100 &&
-                       (cbuf_offset - nvn_slots) % 0x10 == 0 && cbuf.enabled &&
-                       cbuf.size >= cbuf_offset + 2 * sizeof(u64);
-    Binding next = StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native || indirect,
-                                        indirect, false, sized);
+    const bool sized = root_table && !indirect && !is_written
+                           ? true
+                           : native && !indirect && !is_written && cbuf_index == 0 &&
+                                 cbuf_offset >= nvn_slots && cbuf_offset < nvn_slots + 0x100 &&
+                                 (cbuf_offset - nvn_slots) % 0x10 == 0 && cbuf.enabled &&
+                                 cbuf.size >= cbuf_offset + 2 * sizeof(u64);
+    const bool direct_root = root_table && !indirect;
+    Binding next = StorageBufferBinding(
+        ssbo_addr, cbuf_index, is_written, native || indirect, indirect, false, sized,
+        direct_root ? std::optional<u64>{root_addr} : std::nullopt,
+        direct_root ? std::optional<u64>{root_size} : std::nullopt);
     const Binding& prev = channel_state->storage_buffers[stage][ssbo_index];
     if (prev.buffer_id && prev.buffer_id != NULL_BUFFER_ID &&
         prev.device_addr == next.device_addr && prev.size == next.size &&
@@ -6156,12 +6178,23 @@ void BufferCache<P>::TraceTablePointer(bool compute, size_t stage, size_t ssbo_i
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                              bool native_pointer, bool table_pointer,
-                                             bool compute, bool sized) const {
+                                             bool compute, bool sized,
+                                             std::optional<u64> resolved_addr,
+                                             std::optional<u64> resolved_size) const {
     const bool reads_size_word =
         !(table_pointer && !is_written) && (!native_pointer || sized || compute);
     GPUVAddr gpu_addr{};
     u64 next_qword{};
-    if ((ssbo_addr & 0xfffULL) <= 0xff0ULL) [[likely]] {
+    if (resolved_addr) {
+        // The caller already read the pointer (and size) word from a root table.
+        gpu_addr = *resolved_addr;
+        if (gpu_addr == 0) {
+            return NULL_BINDING;
+        }
+        if (reads_size_word) {
+            next_qword = resolved_size.value_or(0);
+        }
+    } else if ((ssbo_addr & 0xfffULL) <= 0xff0ULL) [[likely]] {
         const auto [dev_page, ptr] =
             ssbo_page_memo.Lookup(*gpu_memory, ssbo_addr & ~GPUVAddr{0xfff});
         if (dev_page != 0) [[likely]] {

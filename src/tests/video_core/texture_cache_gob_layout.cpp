@@ -2041,6 +2041,9 @@ TEST_CASE("The Xenoblade GOB selector covers XC2, DE, X and XC3",
     CHECK(VideoCommon::UsesHintedMaxwellGob(VideoCommon::Mp4Ns2eProgramId));
     CHECK_FALSE(VideoCommon::UsesAllFormatHintedMaxwellGob(0x010019A01E2F2000ULL));
     CHECK_FALSE(VideoCommon::UsesHintedMaxwellGob(0x010019A01E2F2000ULL));
+    CHECK(VideoCommon::UsesAllFormatHintedMaxwellGob(VideoCommon::PokemonScarletNs2ProgramId));
+    CHECK(VideoCommon::UsesHintedMaxwellGob(VideoCommon::PokemonScarletNs2ProgramId));
+    CHECK_FALSE(VideoCommon::UsesAllFormatHintedMaxwellGob(0x0100A3D008C5C000ULL));
 }
 
 TEST_CASE("The collector writes its victims back after one GPU wait",

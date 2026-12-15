@@ -101,6 +101,8 @@ jobs:
       actions: read
     outputs:
       build: ${{ steps.nightly.outputs.build || 'true' }}
+      label: ${{ steps.version.outputs.label }}
+      built: ${{ steps.version.outputs.built }}
     steps:
       - name: Skip a nightly run for a commit nx2 already built
         id: nightly
@@ -129,6 +131,22 @@ jobs:
         run: |
           echo "Only nx2 publishes the nightly pre-release; run other branches with publish_release=false"
           exit 1
+
+      - name: Check out the build label script
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: tools/ci
+          persist-credentials: false
+
+      - name: Choose one display label for every package
+        id: version
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ inputs.publish_release && github.ref == 'refs/heads/nx2' && github.token || '' }}
+          NIGHTLY: ${{ inputs.nightly }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+        run: python3 -B tools/ci/build_label.py >> "$GITHUB_OUTPUT"
 
       - name: Prepare release tag
         if: (github.event_name == 'push' || inputs.publish_release) && !inputs.nightly
@@ -160,6 +178,7 @@ jobs:
       LICHII_USE_PENDING_RELEASE_NOTES: ${{ inputs.publish_release && inputs.include_whats_new && !inputs.nightly && 'ON' || 'OFF' }}
       # Baked into the binaries: the update checker compares release tags against it.
       LICHII_BUILD_TAG: ${{ inputs.nightly && 'nightly' || format('build-{0}', github.run_number) }}
+      LICHII_BUILD_LABEL: ${{ needs.prepare-release.outputs.label }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 3000M
       CCACHE_COMPILERCHECK: content
@@ -587,6 +606,7 @@ jobs:
             -DENABLE_UPDATE_CHECKER=ON
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG"
             -DLICHII_UPDATE_REPO=${{ github.repository }}
+            "-DLICHII_BUILD_LABEL=$LICHII_BUILD_LABEL"
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES"
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }}
             -DUSE_DISCORD_PRESENCE=OFF
@@ -718,6 +738,7 @@ jobs:
             -DENABLE_UPDATE_CHECKER=ON \
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
             -DLICHII_UPDATE_REPO=${{ github.repository }} \
+            "-DLICHII_BUILD_LABEL=$LICHII_BUILD_LABEL" \
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES" \
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
@@ -761,6 +782,7 @@ jobs:
             -DENABLE_UPDATE_CHECKER=ON \
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
             -DLICHII_UPDATE_REPO=${{ github.repository }} \
+            "-DLICHII_BUILD_LABEL=$LICHII_BUILD_LABEL" \
             "-DLICHII_USE_PENDING_RELEASE_NOTES=$LICHII_USE_PENDING_RELEASE_NOTES" \
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
@@ -1353,11 +1375,14 @@ jobs:
   # instead, and never makes a build-N tag or release.
   release:
     name: Publish release
-    needs: build
+    needs: [prepare-release, build]
     if: github.event_name == 'push' || inputs.publish_release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      BUILD_LABEL: ${{ needs.prepare-release.outputs.label }}
+      BUILT: ${{ needs.prepare-release.outputs.built }}
     steps:
       - name: Check out the nightly publish script
         if: inputs.nightly
@@ -1407,7 +1432,7 @@ jobs:
           set -euo pipefail
           if [ "$NIGHTLY" = true ]; then
             tag=nightly
-            intro="Nightly build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}, built $(date -u '+%Y-%m-%d %H:%M UTC').
+            intro="Nightly build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}${BUILT:+, built $BUILT}.
 
           **Untested.** A nightly can break games or settings. It is replaced whenever \`${GITHUB_REF_NAME}\` changes (checked every 4 hours); the numbered build-N releases are the stable channel. In Lichii, **Settings › General › General › Updates › Update channel** picks Stable or Nightly."
           else
@@ -1418,6 +1443,14 @@ jobs:
             fi
             tag="build-${GITHUB_RUN_NUMBER}"
             intro="Automatic build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}."
+            if [[ -n "$BUILD_LABEL" && "$GITHUB_RUN_ATTEMPT" -gt 1 ]]; then
+              owner=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                --jq '.[] | select(.name == env.BUILD_LABEL) | .tag_name')
+              if [[ -n "$owner" && "$owner" != "$tag" ]]; then
+                echo "::error::$owner already uses $BUILD_LABEL. Start a new release run."
+                exit 1
+              fi
+            fi
           fi
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
 
@@ -1480,19 +1513,17 @@ jobs:
 
           if [ "$NIGHTLY" = true ]; then
             ci-src/tools/ci/publish-nightly.sh "$GITHUB_SHA" \
-              "Lichii nightly $(date -u +%Y-%m-%d) (${GITHUB_SHA::7})" notes.md dist/*
+              "${BUILD_LABEL:-Lichii nightly (${GITHUB_SHA::7})}" notes.md dist/*
             exit 0
           fi
           gh release create "${tag}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --prerelease \
-            --title "Lichii ${GITHUB_REF_NAME} build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --title "${BUILD_LABEL:-Lichii ${GITHUB_REF_NAME} build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})}" \
             --notes-file notes.md
 
-      # LICHII_BUILD_TAG is baked into every binary as build-<run number>, and the update checker
-      # compares release tags against it. A release whose tag or title names another run would be
-      # skipped or offered wrongly, so fail the run instead of leaving it published.
+      # The updater compares the baked-in build-N tag, not the display title.
       - name: Verify the release tag matches the run number
         if: ${{ !inputs.nightly }}
         shell: bash
@@ -1501,9 +1532,10 @@ jobs:
         run: |
           set -euo pipefail
           expected="build-${GITHUB_RUN_NUMBER}"
+          title="${BUILD_LABEL:-Lichii ${GITHUB_REF_NAME} build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})}"
           published_tag=$(gh release view "$expected" --repo "${GITHUB_REPOSITORY}" --json tagName --jq '.tagName')
           published_title=$(gh release view "$expected" --repo "${GITHUB_REPOSITORY}" --json name --jq '.name')
-          if [ "$published_tag" != "$expected" ] || [[ "$published_title" != *" build ${GITHUB_RUN_NUMBER} ("* ]]; then
-            echo "Release is tagged '$published_tag' and titled '$published_title', expected tag $expected and a title naming build ${GITHUB_RUN_NUMBER}"
+          if [ "$published_tag" != "$expected" ] || [ "$published_title" != "$title" ]; then
+            echo "Release is tagged '$published_tag' and titled '$published_title', expected '$expected' and '$title'"
             exit 1
           fi

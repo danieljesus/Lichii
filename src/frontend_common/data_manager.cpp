@@ -75,6 +75,46 @@ bool RemoveDisposableDir(const fs::path& dir) {
     return false;
 }
 
+fs::path ResolveImportTarget(const fs::path& raw_path) {
+    const auto is_root_or_empty = [](const fs::path& p) {
+        return p.empty() || p == p.root_path() || p == p.parent_path();
+    };
+    if (is_root_or_empty(raw_path)) {
+        return {};
+    }
+    fs::path path = Common::FS::RemoveTrailingSeparators(raw_path);
+    while (!is_root_or_empty(path) && path.filename() == ".") {
+        const fs::path parent = path.parent_path();
+        if (is_root_or_empty(parent)) {
+            return {};
+        }
+        path = Common::FS::RemoveTrailingSeparators(parent);
+    }
+    if (is_root_or_empty(path)) {
+        return {};
+    }
+    std::error_code ec;
+    if (path.filename() == "..") {
+        path = fs::weakly_canonical(path, ec);
+        if (ec || is_root_or_empty(path)) {
+            return {};
+        }
+        path = Common::FS::RemoveTrailingSeparators(path);
+    } else if (path.has_parent_path()) {
+        const fs::path filename = path.filename();
+        const fs::path resolved_parent = fs::weakly_canonical(path.parent_path(), ec);
+        if (ec || resolved_parent.empty()) {
+            return {};
+        }
+        path = resolved_parent / filename;
+    }
+    if (is_root_or_empty(path) || !path.has_filename() || path.filename() == "." ||
+        path.filename() == "..") {
+        return {};
+    }
+    return path;
+}
+
 } // namespace
 
 const fs::path GetDataDir(DataDir dir, const std::string &user_id)
@@ -119,30 +159,24 @@ u64 ClearDir(DataDir dir, const std::string &user_id)
     return result;
 }
 
-bool AtomicReplaceDataDir(
+AtomicReplaceResult AtomicReplaceDataDirWithStatus(
     DataDir dir, const std::string& user_id,
     const std::function<bool(const std::filesystem::path& staging_dir)>& populate_staging) {
+    AtomicReplaceResult result{};
     if (!populate_staging) {
-        return false;
+        return result;
     }
 
-    fs::path target_dir = GetDataDir(dir, user_id).lexically_normal();
-    if (target_dir.empty() || target_dir == target_dir.root_path() ||
-        target_dir == target_dir.parent_path()) {
-        return false;
-    }
-    target_dir = Common::FS::RemoveTrailingSeparators(target_dir);
-    if (target_dir.empty() || !target_dir.has_filename() ||
-        target_dir == target_dir.parent_path() || target_dir.filename() == "." ||
-        target_dir.filename() == "..") {
-        return false;
+    const fs::path target_dir = ResolveImportTarget(GetDataDir(dir, user_id));
+    if (target_dir.empty()) {
+        return result;
     }
 
     const fs::path parent_dir = target_dir.parent_path();
     std::error_code ec;
     fs::create_directories(parent_dir, ec);
     if (ec) {
-        return false;
+        return result;
     }
 
     std::random_device rd;
@@ -154,7 +188,7 @@ bool AtomicReplaceDataDir(
 
     fs::create_directories(staging_dir, ec);
     if (ec) {
-        return false;
+        return result;
     }
 
     bool populated = false;
@@ -165,13 +199,13 @@ bool AtomicReplaceDataDir(
     }
     if (!populated) {
         RemoveDisposableDir(staging_dir);
-        return false;
+        return result;
     }
 
     const auto st = fs::symlink_status(target_dir, ec);
     if (ec && st.type() != fs::file_type::not_found) {
         RemoveDisposableDir(staging_dir);
-        return false;
+        return result;
     }
     const bool had_target = st.type() != fs::file_type::not_found;
 
@@ -179,7 +213,7 @@ bool AtomicReplaceDataDir(
         fs::rename(target_dir, backup_dir, ec);
         if (ec) {
             RemoveDisposableDir(staging_dir);
-            return false;
+            return result;
         }
     }
 
@@ -189,16 +223,30 @@ bool AtomicReplaceDataDir(
         if (had_target) {
             std::error_code restore_ec;
             fs::rename(backup_dir, target_dir, restore_ec);
+            if (restore_ec) {
+                LOG_ERROR(Frontend,
+                          "Failed to restore previous data directory '{}' from backup '{}': {}",
+                          Common::FS::PathToUTF8String(target_dir),
+                          Common::FS::PathToUTF8String(backup_dir), restore_ec.message());
+                result.retained_backup_dir = backup_dir;
+            }
         }
         RemoveDisposableDir(staging_dir);
-        return false;
+        return result;
     }
 
-    if (had_target) {
-        RemoveDisposableDir(backup_dir);
+    result.succeeded = true;
+    if (had_target && !RemoveDisposableDir(backup_dir)) {
+        result.retained_backup_dir = backup_dir;
     }
 
-    return true;
+    return result;
+}
+
+bool AtomicReplaceDataDir(
+    DataDir dir, const std::string& user_id,
+    const std::function<bool(const std::filesystem::path& staging_dir)>& populate_staging) {
+    return AtomicReplaceDataDirWithStatus(dir, user_id, populate_staging).succeeded;
 }
 
 std::string ReadableBytesSize(u64 size) noexcept {

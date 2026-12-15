@@ -306,6 +306,8 @@ struct NupMember {
     std::mutex file_mutex;
     std::filesystem::path path;
     Common::FS::IOFile file;
+    // Reserved spill bytes for this member not yet written to disk (guarded by cache->mutex).
+    u64 spill_unwritten{};
 };
 
 /// Members of one container, shared by all files opened from it. In-memory members are charged
@@ -328,29 +330,56 @@ struct NupDecompressCache {
     std::size_t bytes{};
     std::size_t cap{};
     std::filesystem::path spill_dir;
-    /// NupContainer::SpillBudget of the container, and how much of it spilled members took.
+    /// NupContainer::SpillBudget of the container, how much of it spilled members took, and how
+    /// many of those reserved bytes have not been written to disk yet.
     u64 spill_budget{};
     u64 spill_reserved{};
+    u64 spill_outstanding{};
+
+    enum class SpillReserveStatus {
+        Ok,
+        OverBudget,
+        LowFreeSpace,
+    };
 
     bool Spills(u64 size) const {
         return size > cap / 2;
     }
 
-    /// Takes a spilled member's decoded size from the budget; false, taking nothing, if it would
-    /// go past it or leave less than SpillFreeSpaceMargin free (`available`, when known) on the
-    /// disk. A member takes it once: it keeps its spill file as long as the container. Other
-    /// members' files still growing are not counted against the free space.
-    bool ReserveSpill(u64 size, std::optional<u64> available) {
-        if (available && (*available < NupContainer::SpillFreeSpaceMargin ||
-                          size > *available - NupContainer::SpillFreeSpaceMargin)) {
-            return false;
-        }
+    /// Takes a spilled member's decoded size from the budget; fails, taking nothing, if it would
+    /// go past it or leave less than SpillFreeSpaceMargin free on the disk after accounting for
+    /// previously admitted members' unwritten spill growth.
+    SpillReserveStatus ReserveSpill(NupMember& member, u64 size) {
         std::scoped_lock lock{mutex};
         if (size > spill_budget - spill_reserved) {
-            return false;
+            return SpillReserveStatus::OverBudget;
+        }
+        if (const auto available = FreeSpaceAt(spill_dir)) {
+            if (*available < NupContainer::SpillFreeSpaceMargin) {
+                return SpillReserveStatus::LowFreeSpace;
+            }
+            const u64 usable = *available - NupContainer::SpillFreeSpaceMargin;
+            if (spill_outstanding > usable || size > usable - spill_outstanding) {
+                return SpillReserveStatus::LowFreeSpace;
+            }
         }
         spill_reserved += size;
-        return true;
+        spill_outstanding += size;
+        member.spill_unwritten = size;
+        return SpillReserveStatus::Ok;
+    }
+
+    void RecordSpillWritten(NupMember& member, u64 written) {
+        std::scoped_lock lock{mutex};
+        const u64 delta = std::min(written, member.spill_unwritten);
+        member.spill_unwritten -= delta;
+        spill_outstanding -= delta;
+    }
+
+    void ReleaseSpillOutstanding(NupMember& member) {
+        std::scoped_lock lock{mutex};
+        spill_outstanding -= member.spill_unwritten;
+        member.spill_unwritten = 0;
     }
 
     std::shared_ptr<NupMember> Get(std::size_t file_index, u64 size) {
@@ -498,6 +527,12 @@ public:
     }
 
 private:
+    enum class DecodeStepResult {
+        Ok,
+        RetryableFailure,
+        PermanentFailure,
+    };
+
     /// Decodes the member up to `target` bytes one step at a time, waiting while another thread
     /// holds the decoder. False if fewer than `end` bytes can be decoded.
     bool DecodeTo(NupMember& member, u64 end, u64 target) const {
@@ -512,23 +547,29 @@ private:
             }
             member.decoding = true;
             lock.unlock();
-            const bool ok = DecodeStep(member);
+            const DecodeStepResult step = DecodeStep(member);
             lock.lock();
             member.decoding = false;
-            member.failed = !ok;
+            if (step == DecodeStepResult::PermanentFailure) {
+                member.failed = true;
+            }
             member.progress.notify_all();
+            if (step == DecodeStepResult::RetryableFailure) {
+                return member.decoded.load(std::memory_order_acquire) >= end;
+            }
         }
         return true;
     }
 
     /// Decodes the next input chunk; the caller owns the member's decoder. The last byte is
-    /// published only once the extent has ended exactly at the file size. False on failure.
-    bool DecodeStep(NupMember& member) const {
+    /// published only once the extent has ended exactly at the file size.
+    DecodeStepResult DecodeStep(NupMember& member) const {
         u64 decoded = member.decoded.load(std::memory_order_relaxed);
         const auto finish = [&] {
             member.dctx.reset();
             if (spilled) {
                 cache->RemoveSpillDecoder(member);
+                cache->ReleaseSpillOutstanding(member);
             } else {
                 cache->ReleaseDecoder(cache_index, member);
             }
@@ -537,21 +578,29 @@ private:
             LOG_ERROR(Loader, "NUP zstd decompression of {} failed at byte {}: {}", name,
                       member.produced, reason);
             finish();
-            return false;
+            return DecodeStepResult::PermanentFailure;
         };
         if (!member.dctx) {
             if (!member.started) {
-                member.started = true;
                 if (extent_size > backing->GetSize() ||
                     extent_offset > backing->GetSize() - extent_size) {
+                    member.started = true;
                     return fail("extent out of range");
                 }
                 if (spilled) {
                     std::error_code ec;
                     std::filesystem::create_directories(cache->spill_dir, ec);
-                    if (!cache->ReserveSpill(uncompressed_size, FreeSpaceAt(cache->spill_dir))) {
-                        return fail("its size is past what the container may spill, or the "
-                                    "disk's free space");
+                    const auto reserve_status = cache->ReserveSpill(member, uncompressed_size);
+                    if (reserve_status == NupDecompressCache::SpillReserveStatus::LowFreeSpace) {
+                        LOG_ERROR(Loader,
+                                  "NUP zstd decompression of {} deferred: insufficient free disk "
+                                  "space to spill {} bytes",
+                                  name, uncompressed_size);
+                        return DecodeStepResult::RetryableFailure;
+                    }
+                    member.started = true;
+                    if (reserve_status == NupDecompressCache::SpillReserveStatus::OverBudget) {
+                        return fail("its size is past what the container may spill");
                     }
                     std::random_device random;
                     // The owner's process ID lets a later run remove files a crashed run left.
@@ -571,6 +620,7 @@ private:
                     member.path.clear();
 #endif
                 } else {
+                    member.started = true;
                     member.data = std::make_unique_for_overwrite<u8[]>(
                         static_cast<std::size_t>(uncompressed_size));
                 }
@@ -627,6 +677,7 @@ private:
                         output.data() + (from - member.produced), count}) != count) {
                     return fail("cannot write the temporary file");
                 }
+                cache->RecordSpillWritten(member, count);
             }
             if (produced == 0 && in.pos == in_before) {
                 if (in.pos < in.size) {
@@ -643,7 +694,7 @@ private:
             flush = spilled && out.pos == out.size && member.last_result != 0;
         }
         if (member.consumed < extent_size) {
-            return true;
+            return DecodeStepResult::Ok;
         }
         if (member.produced != uncompressed_size || member.last_result != 0) {
             return fail("the data does not end at the file size");
@@ -665,7 +716,7 @@ private:
         }
         member.decoded.store(uncompressed_size, std::memory_order_release);
         finish();
-        return true;
+        return DecodeStepResult::Ok;
     }
 
     VirtualFile backing;

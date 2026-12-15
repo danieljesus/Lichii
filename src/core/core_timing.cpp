@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -44,6 +45,49 @@ constexpr u32 CpuClockTargetMhz(Settings::CpuClock clock) {
     default:
         return CPU_CLOCK_BASE_MHZ;
     }
+}
+
+s64 GuestNsToHostNs(s64 guest_ns) {
+    if (guest_ns <= 0) {
+        return guest_ns;
+    }
+
+#if defined(HAS_NCE)
+    // Under NCE the patcher scales host CNTVCT by guest_cntfrq_factor only (guest CNTFRQ over
+    // host CNTFRQ): the guest counter runs at real time whatever the CPU clock or speed limit,
+    // so a guest timeout is already 1:1 with the host nanoseconds the kernel wait compares
+    // against. Converting here would scale every wait by target/base (and limit/100 again).
+    return guest_ns;
+#endif
+
+    // The guest controls the value, so the products go through the 128-bit helper instead of a
+    // plain signed multiply. Guard against u64 overflow (and MSVC _udiv128 traps) before dividing.
+    const auto scaled_by = [](s64 value, u64 numerator, u64 denominator) -> s64 {
+        constexpr u64 max_s64 = static_cast<u64>((std::numeric_limits<s64>::max)());
+        if (numerator > denominator &&
+            static_cast<u64>(value) >
+                Common::MultiplyAndDivide64(max_s64, denominator, numerator)) {
+            return (std::numeric_limits<s64>::max)();
+        }
+        const u64 scaled = Common::MultiplyAndDivide64(static_cast<u64>(value), numerator, denominator);
+        return static_cast<s64>((std::min)(scaled, max_s64));
+    };
+
+    // Inverse of the scale GetClockTicks() applies to the counter the guest reads.
+    s64 host_ns = guest_ns;
+    if (const u32 target = CpuClockTargetMhz(Settings::GuestCpuClock());
+        target != CPU_CLOCK_BASE_MHZ) {
+        host_ns = scaled_by(host_ns, CPU_CLOCK_BASE_MHZ, target);
+    }
+    // Core speed sync divides the counter by the limit, so guest nanoseconds are that fraction of
+    // host ones. The setting's range starts at 0, which cannot scale; skipping it keeps the
+    // counter and the timeouts in the same base, as GetClockTicks() does.
+    const u16 limit = Settings::SpeedLimit();
+    if (Settings::SyncCoreSpeedEnabled() && limit > 0) {
+        host_ns = scaled_by(host_ns, limit, 100);
+    }
+    // Never truncate a positive guest timeout to 0 (SVC callers treat non-positive as infinite).
+    return (std::max)(host_ns, s64{1});
 }
 
 #if defined(ARCHITECTURE_x86_64)

@@ -59,6 +59,8 @@
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/dlss_contract.h"
+#include "video_core/dlss_evaluation.h"
+#include "video_core/scarlet_upscale.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #ifdef EGLANTINE_STREAMLINE
 #include "video_core/vulkan_common/streamline.h"
@@ -2273,7 +2275,7 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
                                           ImageView& motion_vectors, ImageView& depth,
                                           std::array<u32, 2> render_size,
                                           std::array<f32, 2> jitter,
-                                          std::array<f32, 2> motion_scale) {
+                                          std::array<f32, 2> motion_scale, bool preserve_native) {
     if (!WantsTemporalUpscaleDepth()) {
         return false;
     }
@@ -2288,11 +2290,11 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
     fsr3_last_evaluation = now;
 #ifdef EGLANTINE_STREAMLINE
     if (UpscaleWithDlss(dst_framebuffer, input_color, motion_vectors, depth, render_size, jitter,
-                        motion_scale, reset)) {
+                        motion_scale, reset, preserve_native)) {
         return true;
     }
 #endif
-    if (fsr3_unsupported) {
+    if (preserve_native || fsr3_unsupported) {
         return false;
     }
     // Reversed D32 depth (Fire Emblem, The Duskbloods) or standard D24 depth (Fast Fusion).
@@ -2407,7 +2409,8 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
                                           ImageView& motion_vectors, ImageView& depth,
                                           std::array<u32, 2> render_size,
                                           std::array<f32, 2> jitter,
-                                          std::array<f32, 2> motion_scale, bool reset) {
+                                          std::array<f32, 2> motion_scale, bool reset,
+                                          bool preserve_native) {
     // EDEN_NX2_DLSS_REPLACEMENT=fsr keeps FSR 3.1 for A/B runs.
     static const bool force_fsr = [] {
         const char* const value = std::getenv("EDEN_NX2_DLSS_REPLACEMENT");
@@ -2426,8 +2429,8 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
             dlss_upscaler =
                 std::make_unique<StreamlineDlssUpscaler>(device, scheduler, memory_allocator);
         } catch (const vk::Exception& exception) {
-            LOG_WARNING(Render_Vulkan, "NVIDIA DLSS unavailable ({}); using FSR 3.1",
-                        exception.what());
+            LOG_WARNING(Render_Vulkan, "NVIDIA DLSS unavailable ({}); {}", exception.what(),
+                        preserve_native ? "retaining native output" : "using FSR 3.1");
             dlss_unsupported = true;
             return false;
         }
@@ -2472,16 +2475,19 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
             .depth_inverted = depth.format == PixelFormat::D32_FLOAT,
         });
     } catch (const vk::Exception& exception) {
-        LOG_WARNING(Render_Vulkan, "NVIDIA DLSS evaluation unavailable ({}); using FSR 3.1",
-                    exception.what());
+        LOG_WARNING(Render_Vulkan, "NVIDIA DLSS evaluation unavailable ({}); {}", exception.what(),
+                    preserve_native ? "retaining native output" : "using FSR 3.1");
     }
-    if (!upscaled) {
+    const auto draw = [&] {
+        DrawUpscaledOutput(dst_framebuffer, dlss_upscaler->OutputView(), dlss_upscaler->OutputImage(),
+                           native_resolution ? dlss_upscaler->LinearSampler()
+                                             : dlss_upscaler->PointSampler());
+    };
+    if (!upscaled || !VideoCommon::CommitDlssOutput(preserve_native, [&] { scheduler.WaitWorker(); },
+                                                   [&] { return dlss_upscaler->Failed(); }, draw)) {
         dlss_unsupported = true;
         return false;
     }
-    DrawUpscaledOutput(dst_framebuffer, dlss_upscaler->OutputView(), dlss_upscaler->OutputImage(),
-                       native_resolution ? dlss_upscaler->LinearSampler()
-                                         : dlss_upscaler->PointSampler());
     static bool logged{};
     if (!logged) {
         logged = true;
@@ -2555,10 +2561,16 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
          !fits(*depth, render_size) || !same_size(*depth))) {
         return false;
     }
-    if (use_history && depth && UpscaleWithFsr3(dst_framebuffer, input_color, motion_vectors, *depth, render_size,
-                                 jitter, motion_scale)) {
+    const bool preserve_native =
+        Settings::GetCurrentProgramID() == VideoCommon::ScarletUpscale::ProgramId;
+    if (use_history && depth &&
+        UpscaleWithFsr3(dst_framebuffer, input_color, motion_vectors, *depth, render_size,
+                        jitter, motion_scale, preserve_native)) {
         report(UsesNvidiaDlss() ? "NVIDIA DLSS" : "FSR 3.1", "all inputs present");
         return true;
+    }
+    if (preserve_native) {
+        return false;
     }
     const VkFormat format =
         MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, dst.format).format;

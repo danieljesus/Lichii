@@ -41,7 +41,13 @@ EmuWindow_SDL3::EmuWindow_SDL3(InputCommon::InputSubsystem* input_subsystem_, Co
     titlebar_timer = SDL_AddTimer(2000, [](void *userdata, SDL_TimerID, Uint32) -> Uint32 {
         auto* this_ = (EmuWindow_SDL3*)userdata;
         auto const results = this_->system.GetAndResetPerfStats();
-        auto* const title = new std::string(fmt::format("{} | {}-{} | FPS: {:.0f} ({:.0f}%)", Common::g_build_fullname, Common::g_scm_branch, Common::g_scm_desc, results.average_game_fps, results.emulation_speed * 100.0f));
+        static const std::string build =
+            Common::g_build_label[0] ? Common::g_build_label
+                                     : fmt::format("{} | {}-{}", Common::g_build_fullname,
+                                                   Common::g_scm_branch, Common::g_scm_desc);
+        auto* const title = new std::string(fmt::format("{} | FPS: {:.0f} ({:.0f}%)", build,
+                                                        results.average_game_fps,
+                                                        results.emulation_speed * 100.0f));
         // Timers run on their own thread and AppKit throws when a title is set off the main
         // thread: ApplyPendingTitle sets it from the main loop.
         delete this_->pending_title.exchange(title);
@@ -196,6 +202,9 @@ void EmuWindow_SDL3::ShowCursor(bool show_cursor) {
 
 SDL_Window* EmuWindow_SDL3::CreateRenderWindow(const char* title, SDL_WindowFlags flags,
                                                int display_index, bool fullscreen) {
+    if (Common::g_build_label[0]) {
+        title = Common::g_build_label;
+    }
     int width = Layout::ScreenUndocked::Width;
     int height = Layout::ScreenUndocked::Height;
     if (display_index < 0) {

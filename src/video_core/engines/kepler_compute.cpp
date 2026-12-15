@@ -25,6 +25,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/dlss_contract.h"
 #include "video_core/fire_emblem_upscale.h"
+#include "video_core/scarlet_upscale.h"
 #include "video_core/front_qmd.h"
 #include "video_core/nx2_compute_writes.h"
 #include "video_core/nx2_profile.h"
@@ -862,6 +863,9 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
         }
     }
     if (dlss_chain.output_pass) {
+        if (Settings::GetCurrentProgramID() == VideoCommon::ScarletUpscale::ProgramId) {
+            return TryScarletUpscale() || dispatched;
+        }
         return FinishDlssEvaluation() || dispatched;
     }
     return dispatched;
@@ -885,6 +889,12 @@ constexpr u32 DLSS_CHECK_MISMATCH_PERCENT = 3;
 /// Track captured network passes and return whether native dispatch should be skipped.
 /// Spatial-only chains still dispatch natively and replace the display output afterward.
 bool KeplerCompute::ProcessGameDlss(u64 program_id, u64 native_key) {
+    if (VideoCommon::ScarletUpscale::Matches(program_id, native_key)) {
+        dlss_chain.output_pass = VideoCommon::ScarletUpscale::Enabled(
+            Settings::values.nvidia_dlss.GetValue(), Settings::values.game_dlss_network.GetValue(),
+            std::getenv("EDEN_NX2_DLSS_REPLACEMENT"));
+        return false;
+    }
     using namespace VideoCommon::FireEmblemUpscale;
     const auto passes = CapturedPasses(program_id);
     if (!passes) {
@@ -1723,6 +1733,70 @@ bool KeplerCompute::ScaleDlssRenderRegion(GPUVAddr constants,
     return done;
 }
 
+static Fermi2D::Surface UpscaleSurface(const Texture::TICEntry& tic, RenderTargetFormat format) {
+    Fermi2D::Surface result{};
+    result.format = format;
+    result.linear = Fermi2D::MemoryLayout::BlockLinear;
+    result.block_width.Assign(tic.block_width);
+    result.block_height.Assign(tic.block_height);
+    result.block_depth.Assign(tic.block_depth);
+    result.depth = 1;
+    result.width = tic.Width();
+    result.height = tic.Height();
+    result.addr_upper = static_cast<u32>(tic.Address() >> 32);
+    result.addr_lower = static_cast<u32>(tic.Address());
+    return result;
+}
+
+bool KeplerCompute::TryScarletUpscale() {
+    namespace Scarlet = VideoCommon::ScarletUpscale;
+    using VideoCore::Surface::PixelFormat;
+    const auto& cb = launch_description.const_buffer_config[0];
+    if (!rasterizer->UsesNvidiaDlss() || !(launch_description.const_buffer_enable_mask & 1) ||
+        cb.size.Value() < Scarlet::OutputOffset + 4 ||
+        !memory_manager.IsFullyMappedRange(cb.Address(), Scarlet::OutputOffset + 4)) {
+        return false;
+    }
+    const auto word = [&](u32 offset) { return memory_manager.Read<u32>(cb.Address() + offset); };
+    const auto jitter = Scarlet::DecodeJitter(
+        word(Scarlet::LastColumnOffset), word(Scarlet::LastRowOffset),
+        word(Scarlet::OutputWidthOffset), word(Scarlet::OutputHeightOffset),
+        std::bit_cast<f32>(word(Scarlet::JitterOffset)),
+        std::bit_cast<f32>(word(Scarlet::JitterOffset + 4)));
+    if (!jitter) {
+        return false;
+    }
+    const auto input = ConstBuffer0Image(Scarlet::ColorOffset);
+    const auto output = ConstBuffer0Image(Scarlet::OutputOffset);
+    const auto motion = ConstBuffer0Image(Scarlet::MotionOffset);
+    const auto depth = ConstBuffer0Image(Scarlet::DepthOffset);
+    const auto valid = [](const std::optional<Texture::TICEntry>& image, PixelFormat format) {
+        return image && VideoCommon::FireEmblemUpscale::PlainImage(*image) &&
+               image->Width() == Scarlet::OutputSize[0] && image->Height() == Scarlet::OutputSize[1] &&
+               VideoCommon::TryPixelFormatFromTextureInfo(
+                   image->format, image->r_type, image->g_type, image->b_type, image->a_type,
+                   image->srgb_conversion != 0) == format;
+    };
+    if (!valid(input, PixelFormat::B10G11R11_FLOAT) ||
+        !valid(output, PixelFormat::B10G11R11_FLOAT) || !valid(motion, PixelFormat::R16G16_FLOAT) ||
+        !valid(depth, PixelFormat::D24_UNORM_S8_UINT) || input->Address() == output->Address() ||
+        motion->Address() == output->Address() || depth->Address() == output->Address()) {
+        return false;
+    }
+    const bool done = rasterizer->AccelerateTemporalUpscale(
+        UpscaleSurface(*input, RenderTargetFormat::B10G11R11_FLOAT),
+        UpscaleSurface(*output, RenderTargetFormat::B10G11R11_FLOAT),
+        UpscaleSurface(*motion, RenderTargetFormat::R16G16_FLOAT), &*depth, *jitter,
+        Scarlet::MotionScale, true, Scarlet::RenderSize);
+    static bool logged{};
+    if (!logged) {
+        LOG_INFO(HW_GPU, "Scarlet temporal upscale: {} 1920x1080 to 2560x1440",
+                 done ? "applied" : "retaining native output");
+        logged = true;
+    }
+    return done;
+}
+
 bool KeplerCompute::TryFireEmblemUpscale(bool allow_history) {
     using namespace VideoCommon::FireEmblemUpscale;
     // Temporal by default: a spatial upscale of the jittered input crawls from frame to frame.
@@ -1779,20 +1853,6 @@ bool KeplerCompute::TryFireEmblemUpscale(bool allow_history) {
     // temporal upscale turns down; never left to the native pass.
     bool use_history = allow_history && !spatial_requested && motion && depth &&
                        dlss_motion_color == input->Address();
-    const auto surface = [](const Texture::TICEntry& tic, Tegra::RenderTargetFormat format) {
-        Fermi2D::Surface result{};
-        result.format = format;
-        result.linear = Fermi2D::MemoryLayout::BlockLinear;
-        result.block_width.Assign(tic.block_width);
-        result.block_height.Assign(tic.block_height);
-        result.block_depth.Assign(tic.block_depth);
-        result.depth = 1;
-        result.width = tic.Width();
-        result.height = tic.Height();
-        result.addr_upper = static_cast<u32>(tic.Address() >> 32);
-        result.addr_lower = static_cast<u32>(tic.Address());
-        return result;
-    };
     const auto input_format =
         !dlss_chain.spatial_only || input->format == Texture::TextureFormat::B10G11R11
             ? Tegra::RenderTargetFormat::B10G11R11_FLOAT
@@ -1801,8 +1861,8 @@ bool KeplerCompute::TryFireEmblemUpscale(bool allow_history) {
                                                       : Tegra::RenderTargetFormat::B10G11R11_FLOAT;
     const auto upscale = [&](bool history) {
         return rasterizer->AccelerateTemporalUpscale(
-            surface(*input, input_format), surface(*output, output_format),
-            history ? surface(*motion, Tegra::RenderTargetFormat::R16G16_FLOAT) : Fermi2D::Surface{},
+            UpscaleSurface(*input, input_format), UpscaleSurface(*output, output_format),
+            history ? UpscaleSurface(*motion, Tegra::RenderTargetFormat::R16G16_FLOAT) : Fermi2D::Surface{},
             history && depth ? &*depth : nullptr, jitter->offset,
             history ? std::array{1.0f, 1.0f} : std::array{0.0f, 0.0f}, history);
     };

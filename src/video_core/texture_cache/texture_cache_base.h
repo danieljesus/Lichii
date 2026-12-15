@@ -508,7 +508,7 @@ public:
 
     /// Find a framebuffer with the currently bound render targets
     /// UpdateRenderTargets should be called before this
-    Framebuffer* GetFramebuffer();
+    Framebuffer* GetFramebuffer(u8 color_slots = 0xff);
 
     [[nodiscard]] u64 RenderTargetsSerial() const noexcept {
         return render_targets_serial;
@@ -942,6 +942,7 @@ private:
     bool feedback_depth_dirty = true;
     FramebufferId last_framebuffer_id{};
     u64 last_framebuffer_serial = 0;
+    u8 last_framebuffer_color_slots{};
 
     struct RenderTargetViewCacheEntry {
         const Tegra::MemoryManager* gpu_memory{};

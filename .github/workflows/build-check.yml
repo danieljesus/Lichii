@@ -80,6 +80,9 @@ jobs:
       - name: Test the nightly check and publish scripts against a fake gh
         run: python3 -B tools/ci/test_nightly.py
 
+      - name: Test release display labels
+        run: python3 -B tools/ci/test_build_label.py
+
       - name: Test CMake feature probe cache extractor
         run: python3 -B tools/ci/test_cmake_probe_cache.py
 

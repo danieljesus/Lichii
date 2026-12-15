@@ -8,6 +8,7 @@ add_executable(tests
     common/atomic_ref.cpp
     common/thread_worker.cpp
     lichii/vibration_strengths.cpp
+    core/guest_ns_to_host_ns.cpp
     lichii_cmd/display_target.cpp
     lichii_cmd/key_script.cpp
     video_core/vulkan_overlay_filter.cpp
@@ -26,6 +27,7 @@ add_executable(tests
     video_core/cdma_pusher_teardown.cpp
     video_core/cdma_pusher_wait_stop.cpp
     video_core/clear_targets.cpp
+    video_core/disabled_color_aliases.cpp
     video_core/host1x_test_process.h
     video_core/vic_geometry.cpp
     video_core/attachmentless_render_area.cpp
@@ -130,6 +132,7 @@ add_executable(tests
     core/builtin_font_glyphs.cpp
     core/parser_regressions.cpp
     core/error_applet_code.cpp
+    core/swkbd_config_140010.cpp
     core/system_test_context.cpp
     core/kernel_start_commits.h
     core/system_test_context.h
@@ -205,6 +208,7 @@ add_executable(tests
     video_core/framebuffer_limits.cpp
     video_core/descriptor_limits.cpp
     video_core/device_buffer_pool.cpp
+    video_core/integrated_vram_cap.cpp
     video_core/texel_view_cache.cpp
     video_core/device_memory_asid.cpp
     video_core/unbacked_fallback.cpp
@@ -761,6 +765,7 @@ target_sources(shader_translation_tests PRIVATE video_core/shared_memory_outside
 target_sources(shader_translation_tests PRIVATE video_core/texture_handle_shift_bound.cpp)
 if (NOT ANDROID)
     target_sources(tests PRIVATE audio_core/sdl_sink_audio_ref.cpp
+                                 input_common/dualsense_haptics.cpp
                                  input_common/joycon_subcommand_response.cpp
                                  input_common/rumble_mapping.cpp
                                  input_common/switch2_protocol.cpp)

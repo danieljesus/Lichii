@@ -227,7 +227,7 @@ private:
     void PrepareDraw(bool is_indexed, Func&&, bool is_indirect = false,
                      std::optional<u32> direct_instances = std::nullopt);
 
-    void CaptureIndirectTrace();
+    void CaptureIndirectTrace(const Framebuffer* framebuffer);
     void CollectIndirectTrace();
     void TraceDrawFailure(std::string_view reason);
     /// Remembers render target 0 of a draw that can hold Ocarina of Time's tonemapped image.

@@ -282,6 +282,10 @@ public:
 
         virtual void DebugLog(u8 id, u64 value) = 0;
         virtual void CommandLog(std::string_view data) = 0;
+        virtual bool IsCommandLogEnabled() const {
+            return false;
+        }
+        virtual void FlushInvalidations() {}
     };
 
     static constexpr std::size_t MaximumProgramOpcodeCount = 0x400;

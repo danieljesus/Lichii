@@ -1467,7 +1467,7 @@ void GpuSplit::FlushStateSlow() {
 
 void GpuSplit::FlushCbDataSlow() {
     const u32 count = std::exchange(cb_count, 0);
-    const u16 slot_mask = std::exchange(cb_slot_mask, 0);
+    const u16 slot_mask = std::exchange(cb_slot_mask, u16{0});
     auto* const engine = cb_engine;
     auto* const memory = cb_memory;
     const GPUVAddr start_addr = cb_start_addr;

@@ -201,7 +201,7 @@ void SleepThread(Core::System& system, s64 ns) {
         // NOTE: Nintendo does not use this conversion logic in WaitSynchronization...
         s64 timeout;
 
-        const s64 offset_tick(ns);
+        const s64 offset_tick(Core::Timing::GuestNsToHostNs(ns));
         if (offset_tick > 0) {
             timeout = kernel.HardwareTimer().GetTick() + offset_tick + 2;
             if (timeout <= 0) {

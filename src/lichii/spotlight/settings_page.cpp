@@ -2433,7 +2433,8 @@ bool SettingsPage::RefreshCategory(int index) {
                 for (auto* parent = row; parent != block.widget; parent = parent->parentWidget()) {
                     terms << parent->property("searchText").toString();
                 }
-                shown = Matches(terms.join(QLatin1Char(' ')), query);
+                shown = (index != quick_category || !key.isEmpty()) &&
+                        Matches(terms.join(QLatin1Char(' ')), query);
             }
             row->setVisible(shown);
             visible |= shown;
@@ -2538,7 +2539,7 @@ void SettingsPage::UpdateSearch() {
             Build(i, true);
         }
         auto& entry = categories[i];
-        const bool shown = i != quick_category && RefreshCategory(i) && filtering;
+        const bool shown = RefreshCategory(i) && filtering;
         entry.panel->setVisible(shown);
         entry.button->setChecked(false);
         any |= shown;

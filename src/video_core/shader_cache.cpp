@@ -27,6 +27,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/fire_emblem_upscale.h"
+#include "video_core/scarlet_upscale.h"
 #include "video_core/nx2_compute_writes.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/memory_manager.h"
@@ -442,7 +443,8 @@ bool ShaderCache::KnownComputeShaderChecks(const ShaderInfo* shader) {
              key == NetworkProgramKey || key == OutputProgramKey ||
              std::ranges::find(BaseOutputPrograms, key, &BaseOutputProgram::key) !=
                  BaseOutputPrograms.end());
-        if (network_pass || DlssContract::IsFastFusionCandidate(program_id, key) ||
+        if (network_pass || ScarletUpscale::Matches(program_id, key) ||
+            DlssContract::IsFastFusionCandidate(program_id, key) ||
             FireEmblemUpscale::CapturedPasses(program_id)) {
             return false;
         }

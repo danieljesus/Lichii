@@ -735,20 +735,25 @@ TopBar::TopBar(GameListSearchField* search, QMenu* multiplayer, QMenu* add, QAct
     row->addStretch();
     row->addWidget(search);
 
-    const auto add_button = [&](QString icon, const QString& description) {
-        auto* button = new CircleButton(std::move(icon), 38, this);
-        button->setToolTip(description);
-        button->setAccessibleName(description);
+    auto* add_game = new CircleButton(QStringLiteral("plus"), 38, this);
+    add_game->setToolTip(tr("Add or load games"));
+    add_game->setAccessibleName(add_game->toolTip());
+    row->addWidget(add_game);
+    link_menu(add_game, add);
+
+    const auto action_button = [this](const QString& text, const QString& icon) {
+        auto* button = new PillButton(text, icon, PillButton::Kind::Control, 40, this);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        button->setAccessibleName(text);
         row->addWidget(button);
         return button;
     };
-    link_menu(add_button(QStringLiteral("plus"), tr("Add or load games")), add);
-    auto* configure = add_button(QStringLiteral("gear-six"), tr("Settings"));
+    auto* configure = action_button(tr("Settings"), QStringLiteral("gear-six"));
     configure->setEnabled(settings->isEnabled());
     connect(settings, &QAction::changed, configure,
             [configure, settings] { configure->setEnabled(settings->isEnabled()); });
     connect(configure, &QAbstractButton::clicked, settings, &QAction::trigger);
-    link_menu(add_button(QStringLiteral("dots-three"), tr("More menus")), more);
+    link_menu(action_button(tr("Tools & help"), QStringLiteral("dots-three")), more);
     AddWindowControls(row);
     wide_minimum = row->minimumSize().width();
     const int multiplayer_width =
