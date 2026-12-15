@@ -601,6 +601,7 @@ jobs:
             -DENABLE_QT_TRANSLATION=ON
             "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
             -DLICHII_USE_BUNDLED_SDL3=ON
+            -DENABLE_RENHDRUM=OFF
             -DVulkanHeaders_FORCE_BUNDLED=ON
             -DVulkanUtilityLibraries_FORCE_BUNDLED=ON
             -DENABLE_UPDATE_CHECKER=ON
@@ -735,6 +736,7 @@ jobs:
             -DENABLE_FLYHIGH=ON \
             -DENABLE_QT_TRANSLATION=ON \
             -DLICHII_USE_BUNDLED_SDL3=ON \
+            -DENABLE_RENHDRUM=OFF \
             -DENABLE_UPDATE_CHECKER=ON \
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
             -DLICHII_UPDATE_REPO=${{ github.repository }} \
@@ -779,6 +781,7 @@ jobs:
             "-DOPENSSL_ROOT_DIR=$(brew --prefix openssl)" \
             -DVulkanHeaders_FORCE_BUNDLED=ON \
             -DVulkanUtilityLibraries_FORCE_BUNDLED=ON \
+            -DENABLE_RENHDRUM=OFF \
             -DENABLE_UPDATE_CHECKER=ON \
             "-DLICHII_BUILD_TAG=$LICHII_BUILD_TAG" \
             -DLICHII_UPDATE_REPO=${{ github.repository }} \
@@ -787,6 +790,15 @@ jobs:
             -DLICHII_BUILD_PLATFORM=${{ matrix.platform }} \
             -DUSE_DISCORD_PRESENCE=OFF \
             -DUSE_CCACHE=ON
+
+      # Release builds keep RenHDrum off: it would turn on by itself on runners with Rust and add a
+      # cargo build that needs the network. The step shows what each job configured.
+      - name: Show RenHDrum state
+        shell: bash
+        working-directory: ${{ startsWith(matrix.platform, 'windows') && env.WINDOWS_SOURCE || github.workspace }}
+        run: |
+          grep -E '^(ENABLE_RENHDRUM|RENHDRUM_(RUSTC|CARGO))' build/release/CMakeCache.txt ||
+            echo 'ENABLE_RENHDRUM unset (OFF)'
 
       - name: Export CMake feature probes
         if: github.ref == 'refs/heads/nx2' && steps.probe-cache.outputs.cache-hit != 'true'
