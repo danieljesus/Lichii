@@ -317,6 +317,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_staging_buffer_pool.cpp
     renderer_vulkan/vk_staging_buffer_entries.h
     renderer_vulkan/vk_staging_buffer_pool.h
+    renderer_vulkan/vk_storage_view.h
     renderer_vulkan/vk_stream_ring.h
     renderer_vulkan/vk_state_tracker.cpp
     renderer_vulkan/vk_state_tracker.h
@@ -425,6 +426,7 @@ add_library(video_core STATIC
     texture_cache/render_targets.h
     texture_cache/samples_helper.h
     texture_cache/stale_pages.h
+    texture_cache/storage_view_format.h
     texture_cache/texture_cache.cpp
     texture_cache/texture_cache.h
     texture_cache/texture_cache_base.h

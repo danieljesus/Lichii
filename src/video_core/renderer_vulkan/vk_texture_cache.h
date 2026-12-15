@@ -25,6 +25,7 @@
 #endif
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+#include "video_core/renderer_vulkan/vk_storage_view.h"
 #include "video_core/texture_cache/depth_image_reuse.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
@@ -709,6 +710,22 @@ public:
         return aspect_mask;
     }
 
+    /// The formats the image was created mutable for: more than one makes it mutable, and with
+    /// VK_KHR_image_format_list they are its view format list.
+    [[nodiscard]] std::span<const VkFormat> ViewFormats() const noexcept {
+        return created_view_formats;
+    }
+
+    /// The format the image was created with (its host format, after any ASTC override).
+    [[nodiscard]] VkFormat CreatedFormat() const noexcept {
+        return created_format;
+    }
+
+    /// The size of a texel (or block) of the image's host format.
+    [[nodiscard]] u32 CreatedTexelBytes() const noexcept {
+        return created_texel_bytes;
+    }
+
     [[nodiscard]] VkImageUsageFlags UsageFlags() const noexcept {
         return (this->*current_image).UsageFlags();
     }
@@ -898,6 +915,9 @@ private:
     std::vector<vk::ImageView> storage_image_views;
     std::vector<vk::ImageView> storage_layer_views; ///< By host level * layers + layer
     VkImageAspectFlags aspect_mask = 0;
+    std::span<const VkFormat> created_view_formats;
+    VkFormat created_format{};
+    u32 created_texel_bytes{};
     bool initialized = false;
 
     std::optional<Framebuffer> scale_framebuffer;
@@ -980,6 +1000,13 @@ public:
         return supports_minmax_filter;
     }
 
+    /// Whether the view's host format is an integer one, which samples only with nearest
+    /// filtering: the guest format's, or the image's where the view was made in the image's
+    /// format (ImageViewFormat).
+    [[nodiscard]] bool IsIntegerView() const noexcept {
+        return integer_view;
+    }
+
     [[nodiscard]] const VkComponentMapping& Swizzle() const noexcept {
         return swizzle_mapping;
     }
@@ -1005,7 +1032,14 @@ private:
         std::array<std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES>,
                    static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1> formats;
         std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> typeless;
+        /// Accesses StorageView refused, which are given the typeless view.
+        std::array<std::array<bool, Shader::NUM_TEXTURE_TYPES>,
+                   static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1>
+            refused{};
     };
+
+    [[nodiscard]] VkFormat TypelessStorageFormat() const;
+    [[nodiscard]] VkImageView TypelessStorageView(Shader::TextureType texture_type);
 
     [[nodiscard]] vk::ImageView MakeView(VkFormat vk_format, VkImageAspectFlags aspect_mask,
                                          std::optional<Shader::TextureType> texture_type = std::nullopt);
@@ -1025,6 +1059,10 @@ private:
     std::unique_ptr<NullImages> null_images;
     mutable std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> image_views;
     std::optional<StorageViews> storage_views;
+    /// The backing image's host format, texel size, view format list and aspect (StorageView).
+    StorageViewImage storage_image;
+    /// The format of typeless storage views, or VK_FORMAT_UNDEFINED to take SurfaceFormat's.
+    VkFormat typeless_storage_format{};
     struct ReadFormatView {
         PixelFormat format;
         Shader::TextureType texture_type;
@@ -1054,6 +1092,7 @@ private:
     bool supports_depth_comparison = false;
     bool requires_border_color_format = false;
     bool supports_minmax_filter = false;
+    bool integer_view = false;
     bool has_identity_swizzle = true;
     /// Bitmask of properties that can require a non-default Sampler variant:
     /// 0: !SupportsAnisotropy, 1: IsPixelFormatInteger, 2: !SupportsMinmaxFilter,

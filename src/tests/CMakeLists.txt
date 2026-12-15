@@ -140,6 +140,8 @@ add_executable(tests
     video_core/native_local_memory.cpp
     video_core/fast_fusion_byte_store.cpp
     video_core/typeless_read_format.cpp
+    video_core/storage_view_format.cpp
+    video_core/vk_storage_view.cpp
     video_core/vk_byte_addressed_shadow.cpp
     video_core/canonical_native_key.cpp
     video_core/global_memory_coherence.cpp
