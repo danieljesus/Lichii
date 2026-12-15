@@ -2984,7 +2984,10 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         QtCommon::system->ApplySettings();
     }
 
-    OfferPrecompiledBuild(title_id, filename.toStdString());
+    // The offer to build precompiled shaders comes when the game ends (OnEmulationStopped), so
+    // the launch never waits on it.
+    play_build_offer_title_id = title_id;
+    play_build_offer_path = filename.toStdString();
     PrepareShaderPrecache(title_id, std::filesystem::path{filename.toStdU16String()});
     speed_limit_before_hotkeys.reset();
     Settings::LogSettings();
@@ -3592,9 +3595,18 @@ void MainWindow::OnEmulationStopped() {
     QtCommon::system->HIDCore().ReloadInputDevices();
     UpdateStatusButtons();
     LOG_INFO(Frontend, "Emulation cleanup completed");
+    const u64 offer_title_id = std::exchange(play_build_offer_title_id, 0);
+    std::string offer_path = std::exchange(play_build_offer_path, {});
     if (close_pending) {
         QTimer::singleShot(0, this, &QWidget::close);
     } else if (!boot_in_progress) {
+        // Back in the library, not closing and not starting another game: offer to build the
+        // ended game's precompiled shaders, if its play has recorded enough.
+        QTimer::singleShot(0, this, [this, offer_title_id, offer_path = std::move(offer_path)] {
+            if (!emulation_running && !boot_in_progress && !close_pending) {
+                OfferPrecompiledBuild(offer_title_id, offer_path);
+            }
+        });
         game_list->SetScanEnabled(true);
         game_list->PopulateAsync(UISettings::values.game_dirs);
         if (startup_whats_new_pending) {
@@ -4318,17 +4330,6 @@ GameShaderRoots OpenGameShaderRoots(const std::string& game_path) {
     return out;
 }
 
-/// What the launch knows of a precompiled file built from the player's own play
-/// (<shader dir>/<title>/precompiled_from_play.fork-v<N>.txt): built from how many recorded
-/// pipelines, or the player declined at how many, or never wants to be asked. A "built" state
-/// also keeps the count a rebuild offer was last declined at (asked), so the next offer waits for
-/// more play than that.
-struct PlayBuildState {
-    enum class Kind { None, Built, Declined, Never } kind{Kind::None};
-    u64 recorded{};
-    u64 asked{};
-};
-
 std::filesystem::path TitleShaderDir(u64 program_id) {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir) /
            fmt::format("{:016x}", program_id);
@@ -4344,47 +4345,21 @@ std::filesystem::path PlayBuildStatePath(u64 program_id) {
                                                     VideoCommon::VulkanPipelineCacheVersion);
 }
 
-PlayBuildState ReadPlayBuildState(u64 program_id) {
+PlayBuildOffer::State ReadPlayBuildState(u64 program_id) {
     std::ifstream file(PlayBuildStatePath(program_id));
-    std::string kind;
-    u64 recorded = 0;
-    u64 asked = 0;
-    if (!(file >> kind)) {
-        return {};
-    }
-    file >> recorded;
-    if (!(file >> asked)) {
-        asked = 0;
-    }
-    if (kind == "built") {
-        return {PlayBuildState::Kind::Built, recorded, asked};
-    }
-    if (kind == "declined") {
-        return {PlayBuildState::Kind::Declined, recorded};
-    }
-    if (kind == "never") {
-        return {PlayBuildState::Kind::Never, recorded};
-    }
-    return {};
+    return PlayBuildOffer::Parse(file);
 }
 
-void WritePlayBuildState(u64 program_id, std::string_view kind, u64 recorded, u64 asked = 0) {
+void WritePlayBuildState(u64 program_id, const std::string& line) {
     std::error_code error;
     std::filesystem::create_directories(TitleShaderDir(program_id), error);
     std::ofstream file(PlayBuildStatePath(program_id), std::ios::trunc);
-    file << kind << ' ' << recorded;
-    if (asked != 0) {
-        file << ' ' << asked;
-    }
-    file << '\n';
+    file << line;
 }
-
-/// Recorded pipelines before the launch offers to build a precompiled file from them.
-constexpr u64 PlayBuildFirstThreshold = 1000;
 } // Anonymous namespace
 
 bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& game_path,
-                                          bool at_launch) {
+                                          bool from_offer) {
     const QString title = tr("Build Precompiled Shaders");
     // A cancelled build's dialog closes before its worker stops, and both would write the file.
     if (is_precompiled_build_active) {
@@ -4407,8 +4382,8 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
         return false;
     }
     std::error_code error;
-    if (!at_launch && std::filesystem::exists(PrecompiledFilePath(program_id), error) &&
-        ReadPlayBuildState(program_id).kind != PlayBuildState::Kind::Built &&
+    if (!from_offer && std::filesystem::exists(PrecompiledFilePath(program_id), error) &&
+        ReadPlayBuildState(program_id).kind != PlayBuildOffer::State::Kind::Built &&
         QMessageBox::question(this, title,
                               tr("This game already has precompiled shaders that were not built "
                                  "here. Replace them with ones built from your own play?"),
@@ -4512,7 +4487,7 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
                                  .arg(QString::fromStdString(failure)));
         return false;
     }
-    WritePlayBuildState(program_id, "built", recorded);
+    WritePlayBuildState(program_id, PlayBuildOffer::Format("built", recorded));
     const double seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     LOG_INFO(Frontend, "Precompiled file built from {} recorded pipelines: {} records in {:.1f} s",
@@ -4549,12 +4524,13 @@ void MainWindow::OnGameListBuildPrecompiledFromPlay(u64 program_id, const std::s
     BuildPrecompiledFromPlay(program_id, game_path, false);
 }
 
-/// Once the player's play has recorded enough of a Switch 2 game's shaders, the launch offers to
-/// build its precompiled file from them, and again when much more has been recorded since. Not
-/// for a game whose precompiled file came from elsewhere (the nx2-precompile tool).
+/// Once the player's play has recorded enough of a Switch 2 game's shaders, the library offers to
+/// build its precompiled file from them when the game ends, and again when much more has been
+/// recorded since. Not for a game whose precompiled file came from elsewhere (the nx2-precompile
+/// tool). The offer never holds anything: the game has already ended, and the box is not modal.
 void MainWindow::OfferPrecompiledBuild(u64 title_id, const std::string& game_path) {
-    if (title_id == 0 || is_precompiled_build_active ||
-        !Settings::values.use_disk_shader_cache.GetValue() ||
+    if (title_id == 0 || is_precompiled_build_active || play_build_offer_box ||
+        play_build_offer_count || !Settings::values.use_disk_shader_cache.GetValue() ||
         Settings::values.precompiled_prepare.GetValue() == Settings::PrecompiledPrepare::Never) {
         return;
     }
@@ -4562,50 +4538,46 @@ void MainWindow::OfferPrecompiledBuild(u64 title_id, const std::string& game_pat
     if (!game_file || !FileSys::NupContainer::IsNupFile(game_file)) {
         return;
     }
-    const PlayBuildState state = ReadPlayBuildState(title_id);
+    const PlayBuildOffer::State state = ReadPlayBuildState(title_id);
     std::error_code error;
     const bool have_file = std::filesystem::exists(PrecompiledFilePath(title_id), error);
-    u64 wanted = PlayBuildFirstThreshold;
-    switch (state.kind) {
-    case PlayBuildState::Kind::Never:
-        return;
-    case PlayBuildState::Kind::None:
-        if (have_file) {
-            return;
-        }
-        break;
-    case PlayBuildState::Kind::Built:
-        // A quarter more, at least 1000; after a declined offer, that much more than when it was
-        // declined, so a game that records shaders fast is not asked at every launch.
-        wanted = state.recorded + std::max<u64>(PlayBuildFirstThreshold, state.recorded / 4);
-        if (state.asked != 0) {
-            wanted = std::max(wanted, state.asked + std::max<u64>(PlayBuildFirstThreshold,
-                                                                  state.asked / 4));
-        }
-        if (!have_file) {
-            wanted = PlayBuildFirstThreshold;
-        }
-        break;
-    case PlayBuildState::Kind::Declined:
-        // A file that appeared after the declined offer came from elsewhere: leave it alone.
-        if (have_file) {
-            return;
-        }
-        wanted = state.recorded + PlayBuildFirstThreshold;
-        break;
-    }
-    u64 recorded = 0;
-    try {
-        recorded = VideoCommon::Nx2Precompile::CountRecordedPipelines(
-            TitleShaderDir(title_id) / "lichii-cache.v2.bin");
-    } catch (const std::exception&) {
+    if (!PlayBuildOffer::Wanted(state, have_file)) {
         return;
     }
-    if (recorded < wanted) {
+    // Counting parses the whole shader cache log, which reaches GB in a long play: off the UI
+    // thread, and the offer shows when the count is ready, if the library is still idle then.
+    auto* const watcher = new QFutureWatcher<std::optional<u64>>(this);
+    play_build_offer_count = watcher;
+    connect(watcher, &QFutureWatcher<std::optional<u64>>::finished, this,
+            [this, watcher, title_id, game_path, state, have_file] {
+                watcher->deleteLater();
+                const std::optional<u64> recorded = watcher->result();
+                if (!recorded || emulation_running || boot_in_progress || close_pending ||
+                    is_precompiled_build_active || play_build_offer_box) {
+                    return;
+                }
+                ShowPrecompiledBuildOffer(title_id, game_path, state,
+                                          PlayBuildOffer::Decide(state, have_file, *recorded),
+                                          *recorded);
+            });
+    watcher->setFuture(QtConcurrent::run(
+        [cache = TitleShaderDir(title_id) / "lichii-cache.v2.bin"]() -> std::optional<u64> {
+            try {
+                return VideoCommon::Nx2Precompile::CountRecordedPipelines(cache);
+            } catch (const std::exception&) {
+                return std::nullopt;
+            }
+        }));
+}
+
+void MainWindow::ShowPrecompiledBuildOffer(u64 title_id, const std::string& game_path,
+                                           const PlayBuildOffer::State& state,
+                                           PlayBuildOffer::Offer offer, u64 recorded) {
+    if (offer == PlayBuildOffer::Offer::None) {
         return;
     }
-    const bool rebuild = state.kind == PlayBuildState::Kind::Built && have_file;
-    QMessageBox box(
+    const bool rebuild = offer == PlayBuildOffer::Offer::Rebuild;
+    auto* const box = new QMessageBox(
         QMessageBox::Question, tr("Build Precompiled Shaders"),
         (rebuild ? tr("Your play has recorded %1 of this game's shaders, %2 more than its "
                       "precompiled shaders were built from. Build them again now?")
@@ -4618,31 +4590,44 @@ void MainWindow::OfferPrecompiledBuild(u64 title_id, const std::string& game_pat
                        .arg(recorded)) +
             QStringLiteral("\n\n") +
             tr("It reads the game's shader files and takes about a minute and a few GB of "
-               "memory; then the game starts. The shaders are then prepared once, in the "
-               "background while you play or on the loading screen, as Prepare precompiled "
-               "shaders in Configure, Graphics, Advanced sets. The game list's \"Build "
-               "Precompiled Shaders from My Play\" does the same at any time."),
+               "memory. The shaders are then prepared once, from the game's next launch, in "
+               "the background while you play or on the loading screen, as Prepare "
+               "precompiled shaders in Configure, Graphics, Advanced sets. The game list's "
+               "\"Build Precompiled Shaders from My Play\" does the same at any time."),
         QMessageBox::NoButton, this);
-    QPushButton* const build = box.addButton(tr("Build now"), QMessageBox::AcceptRole);
-    QPushButton* const later = box.addButton(tr("Not now"), QMessageBox::RejectRole);
-    QPushButton* const never = box.addButton(tr("Don't ask for this game"), QMessageBox::DestructiveRole);
-    box.setDefaultButton(build);
-    box.exec();
-    if (box.clickedButton() == build) {
-        LOG_INFO(Frontend, "Building a precompiled file from {} recorded pipelines", recorded);
-        if (!BuildPrecompiledFromPlay(title_id, game_path, true) && !rebuild) {
-            WritePlayBuildState(title_id, "declined", recorded);
-        }
-    } else if (box.clickedButton() == never) {
-        WritePlayBuildState(title_id, "never", recorded);
-    } else {
-        (void)later;
-        if (rebuild) {
-            WritePlayBuildState(title_id, "built", state.recorded, recorded);
-        } else {
-            WritePlayBuildState(title_id, "declined", recorded);
-        }
-    }
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowModality(Qt::NonModal);
+    QPushButton* const build = box->addButton(tr("Build now"), QMessageBox::AcceptRole);
+    QPushButton* const later = box->addButton(tr("Not now"), QMessageBox::RejectRole);
+    QPushButton* const never =
+        box->addButton(tr("Don't ask for this game"), QMessageBox::DestructiveRole);
+    box->setDefaultButton(build);
+    play_build_offer_box = box;
+    // Only an answer writes the state; Escape and the box's close button answer Not now. A box
+    // closed with the main window leaves the state as it was, so the game is offered again after
+    // its next session.
+    connect(
+        box, &QMessageBox::buttonClicked, this,
+        [this, title_id, game_path, state, offer, recorded, build, later,
+         never](QAbstractButton* clicked) {
+            if (clicked == build) {
+                LOG_INFO(Frontend, "Building a precompiled file from {} recorded pipelines",
+                         recorded);
+                // Queued, so the box is gone before the build's own dialogs show.
+                QTimer::singleShot(0, this, [this, title_id, game_path, state, offer, recorded] {
+                    if (!BuildPrecompiledFromPlay(title_id, game_path, true) &&
+                        offer != PlayBuildOffer::Offer::Rebuild) {
+                        WritePlayBuildState(title_id,
+                                            PlayBuildOffer::AnswerNotNow(state, offer, recorded));
+                    }
+                });
+            } else if (clicked == never) {
+                WritePlayBuildState(title_id, PlayBuildOffer::AnswerNever(recorded));
+            } else if (clicked == later) {
+                WritePlayBuildState(title_id, PlayBuildOffer::AnswerNotNow(state, offer, recorded));
+            }
+        });
+    box->open();
 }
 
 // END

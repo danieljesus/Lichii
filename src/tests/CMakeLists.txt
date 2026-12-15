@@ -7,6 +7,7 @@ add_executable(tests
     common/addon_config.cpp
     common/atomic_ref.cpp
     common/thread_worker.cpp
+    lichii/play_build_offer.cpp
     lichii/vibration_strengths.cpp
     core/guest_ns_to_host_ns.cpp
     lichii_cmd/display_target.cpp

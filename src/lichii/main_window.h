@@ -32,12 +32,13 @@
 #include "core/file_sys/nup_writer.h"
 #include "frontend_common/content_manager.h"
 #include "input_common/drivers/tas_input.h"
+#include "lichii/compatibility_report.h"
+#include "lichii/hotkeys.h"
+#include "lichii/play_build_offer.h"
+#include "lichii/user_data_migration.h"
 #include "qt_common/config/qt_config.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
-#include "lichii/compatibility_report.h"
-#include "lichii/hotkeys.h"
-#include "lichii/user_data_migration.h"
 
 #ifdef Q_OS_WIN
 #include "lichii/spotlight/top_bar.h"
@@ -399,8 +400,11 @@ private slots:
     void PrepareShaderPrecache(u64 title_id, const std::filesystem::path& game_path);
     /// Builds the game's precompiled file from its recorded shader cache and its files, with a
     /// progress window. True when it was built.
-    bool BuildPrecompiledFromPlay(u64 program_id, const std::string& game_path, bool at_launch);
+    bool BuildPrecompiledFromPlay(u64 program_id, const std::string& game_path, bool from_offer);
     void OfferPrecompiledBuild(u64 title_id, const std::string& game_path);
+    void ShowPrecompiledBuildOffer(u64 title_id, const std::string& game_path,
+                                   const PlayBuildOffer::State& state, PlayBuildOffer::Offer offer,
+                                   u64 recorded);
     void OnGameListExtractNup(const std::string& game_path);
     void OnGameListEditNupMetadata(const std::string& game_path);
     void OnGameListCopyTID(u64 program_id);
@@ -785,6 +789,13 @@ private:
 
     // True while a precompiled shader build's worker runs (a cancelled one included)
     bool is_precompiled_build_active{};
+    /// The game the running session booted, for the precompiled build offer when it ends.
+    u64 play_build_offer_title_id{};
+    std::string play_build_offer_path;
+    /// The offer's box while it is open; one at a time.
+    QPointer<QMessageBox> play_build_offer_box;
+    /// The count of recorded pipelines an offer waits for, while it runs.
+    QPointer<QObject> play_build_offer_count;
 
 #ifdef __unix__
     QSocketNotifier* sig_interrupt_notifier;
