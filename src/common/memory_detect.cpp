@@ -11,6 +11,9 @@
 #include <sys/types.h>
 #if defined(__APPLE__) || defined(__FreeBSD__)
 #include <sys/sysctl.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 #elif defined(__linux__)
 #include <sys/sysinfo.h>
 #else
@@ -258,6 +261,25 @@ std::optional<u64> GetAvailablePhysicalMemory() {
         return std::nullopt;
     }
     return *available_kib * 1024;
+#elif defined(__APPLE__)
+    // As Linux's MemAvailable: free pages (with the speculative ones) and what the kernel can drop
+    // without writing it anywhere, the file-backed and the purgeable pages. Anonymous pages the
+    // compressor could take are not counted, nor is kern.memorystatus_level, which counts them.
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    vm_size_t page_size = 0;
+    const mach_port_t host = mach_host_self();
+    const bool have_stats =
+        host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count) ==
+            KERN_SUCCESS &&
+        host_page_size(host, &page_size) == KERN_SUCCESS;
+    mach_port_deallocate(mach_task_self(), host);
+    if (!have_stats) {
+        return std::nullopt;
+    }
+    return (static_cast<u64>(stats.free_count) + stats.external_page_count +
+            stats.purgeable_count) *
+           page_size;
 #else
     return std::nullopt;
 #endif
