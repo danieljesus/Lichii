@@ -404,6 +404,8 @@ private slots:
     void OfferPrecompiledBuild(u64 title_id, const std::string& game_path);
     /// What a build from play costs on a low-memory machine, and how its shaders are prepared.
     QString PrecompiledBuildMemoryNote();
+    /// Closes an unanswered offer to build precompiled shaders without writing an answer.
+    void DismissPrecompiledBuildOffer();
     void ShowPrecompiledBuildOffer(u64 title_id, const std::string& game_path,
                                    const PlayBuildOffer::State& state, PlayBuildOffer::Offer offer,
                                    u64 recorded);

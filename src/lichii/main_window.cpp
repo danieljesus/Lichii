@@ -51,6 +51,7 @@
 #include "lichii/game/game_list.h"
 #include "lichii/mod_store/mod_store_dialog.h"
 #include "lichii/nup_dialogs.h"
+#include "lichii/play_build_offer_box.h"
 #include "lichii/recommended_settings_dialog.h"
 #include "lichii/settings_transfer_dialog.h"
 #include "lichii/util/settings_archive.h"
@@ -2837,6 +2838,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (shutdown_game_in_progress) {
         return;
     }
+    // The offer at the end of the last game never shows over a running one.
+    DismissPrecompiledBuildOffer();
 
     disconnect(library_launch_connection);
     boot_wait_timer.stop();
@@ -4641,7 +4644,6 @@ void MainWindow::ShowPrecompiledBuildOffer(u64 title_id, const std::string& game
                       "any time.")),
         QMessageBox::NoButton, this);
     box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setWindowModality(Qt::NonModal);
     QPushButton* const build = box->addButton(tr("Build now"), QMessageBox::AcceptRole);
     QPushButton* const later = box->addButton(tr("Not now"), QMessageBox::RejectRole);
     QPushButton* const never =
@@ -4672,7 +4674,16 @@ void MainWindow::ShowPrecompiledBuildOffer(u64 title_id, const std::string& game
                 WritePlayBuildState(title_id, PlayBuildOffer::AnswerNotNow(state, offer, recorded));
             }
         });
-    box->open();
+    PlayBuildOffer::ShowWithoutBlocking(box);
+}
+
+void MainWindow::DismissPrecompiledBuildOffer() {
+    // Unanswered: nothing is written, so the game is offered again after its next session.
+    if (play_build_offer_box) {
+        disconnect(play_build_offer_box, nullptr, this, nullptr);
+        play_build_offer_box->hide();
+        play_build_offer_box->deleteLater();
+    }
 }
 
 // END
@@ -8755,6 +8766,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     LOG_INFO(Frontend, "Closing frontend after emulation cleanup");
+    DismissPrecompiledBuildOffer();
 
     UpdateUISettings();
     game_list->SaveInterfaceLayout();

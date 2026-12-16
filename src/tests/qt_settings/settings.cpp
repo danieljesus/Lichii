@@ -9,6 +9,7 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -19,6 +20,7 @@
 #include <QHash>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRawFont>
 #include <QSignalSpy>
@@ -37,6 +39,7 @@
 #include "lichii/configuration/configure_per_game_addons.h"
 #include "lichii/configuration/display_names.h"
 #include "lichii/configuration/shared_widget.h"
+#include "lichii/play_build_offer_box.h"
 #include "lichii/spotlight/fullscreen_hint.h"
 #include "lichii/spotlight/quick_settings.h"
 #include "lichii/spotlight/settings_page.h"
@@ -442,6 +445,33 @@ private slots:
                                             static_cast<u32>(Prepare::BeforeStart),
                                             static_cast<u32>(Prepare::Never)}));
         QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
+    }
+
+    void PlayBuildOfferDoesNotBlockTheLibrary() {
+        QWidget library;
+        library.show();
+        // What QDialog::open() does, which the offer used: the box is window-modal and the
+        // library under it blocked, whatever modality was set before.
+        {
+            auto* const modal = new QMessageBox(QMessageBox::Question, QStringLiteral("Offer"),
+                                                QStringLiteral("Build?"), QMessageBox::NoButton,
+                                                &library);
+            modal->setWindowModality(Qt::NonModal);
+            modal->open();
+            QCOMPARE(modal->windowModality(), Qt::WindowModal);
+            QCOMPARE(QApplication::activeModalWidget(), modal);
+            delete modal;
+        }
+        auto* const box = new QMessageBox(QMessageBox::Question, QStringLiteral("Offer"),
+                                          QStringLiteral("Build?"), QMessageBox::NoButton,
+                                          &library);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        PlayBuildOffer::ShowWithoutBlocking(box);
+        QVERIFY(box->isVisible());
+        QCOMPARE(box->windowModality(), Qt::NonModal);
+        QCOMPARE(QApplication::activeModalWidget(), nullptr);
+        QVERIFY(library.isEnabled());
+        delete box;
     }
 
     void WindowsChineseFallbackFont() {
