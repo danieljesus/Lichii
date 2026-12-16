@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -121,6 +122,9 @@ private:
 class ArenaClock {
 public:
     static constexpr u64 Window = 4096;
+    /// Ticks whose first stamp is kept. A tick can take more than Window stamps (thousands of
+    /// draws in one submission), and then every older stamp looked unfinished.
+    static constexpr u64 EdgeWindow = 4096;
 
     /// The stamp of the commands recorded now, played at the next Map.
     [[nodiscard]] u64 Now() const noexcept {
@@ -139,6 +143,13 @@ public:
     /// The batch `stamp` goes in tick. Batches are mapped in order, and ticks never decrease.
     void Map(u64 stamp, u64 tick) noexcept {
         ticks[stamp % Window].store(tick, std::memory_order_relaxed);
+        if (tick != last_edge_tick) {
+            const u64 edge = edges.load(std::memory_order_relaxed);
+            edge_stamps[edge % EdgeWindow].store(stamp, std::memory_order_relaxed);
+            edge_ticks[edge % EdgeWindow].store(tick, std::memory_order_relaxed);
+            edges.store(edge + 1, std::memory_order_release);
+            last_edge_tick = tick;
+        }
         mapped.store(stamp, std::memory_order_release);
     }
 
@@ -164,7 +175,7 @@ public:
     /// Reads the tick for a stamp known to be <= `last_mapped` (from a prior Mapped() snapshot).
     [[nodiscard]] u64 TickAt(u64 stamp, u64 last_mapped) const noexcept {
         if (last_mapped - stamp > Window - 2) {
-            stamp = last_mapped - (Window - 2);
+            return OldTick(stamp, last_mapped);
         }
         return ticks[stamp % Window].load(std::memory_order_relaxed);
     }
@@ -176,18 +187,44 @@ public:
             return std::nullopt;
         }
         if (last - stamp > Window - 2) {
-            // Older than the window: its tick is at most the oldest one kept.
-            stamp = last - (Window - 2);
+            return OldTick(stamp, last);
         }
         return ticks[stamp % Window].load(std::memory_order_relaxed);
     }
 
 private:
+    /// The tick of a stamp older than the window, or a later one: the tick of the last edge at
+    /// or before it, at most the oldest tick the window keeps.
+    [[nodiscard]] u64 OldTick(u64 stamp, u64 last) const noexcept {
+        const u64 bound = ticks[(last - (Window - 2)) % Window].load(std::memory_order_relaxed);
+        // Only the newer half: the mapping thread may be overwriting the oldest edges.
+        const u64 count = edges.load(std::memory_order_acquire);
+        u64 lo = count > EdgeWindow / 2 ? count - EdgeWindow / 2 : 0;
+        u64 hi = count;
+        if (lo == hi || edge_stamps[lo % EdgeWindow].load(std::memory_order_relaxed) > stamp) {
+            return bound;
+        }
+        while (hi - lo > 1) {
+            const u64 mid = lo + (hi - lo) / 2;
+            if (edge_stamps[mid % EdgeWindow].load(std::memory_order_relaxed) <= stamp) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return (std::min)(bound, edge_ticks[lo % EdgeWindow].load(std::memory_order_relaxed));
+    }
+
     // Separate GPUBack's stamp counter from GPURender's mapped cursor and tick ring to prevent
     // cross-core cache-line bouncing on every draw.
     alignas(64) std::atomic<u64> next{1};
     alignas(64) std::atomic<u64> mapped{};
     alignas(64) std::array<std::atomic<u64>, Window> ticks{};
+    // The first stamp of each tick, in map order; only the mapping thread writes them.
+    alignas(64) std::atomic<u64> edges{};
+    u64 last_edge_tick{};
+    std::array<std::atomic<u64>, EdgeWindow> edge_stamps{};
+    std::array<std::atomic<u64>, EdgeWindow> edge_ticks{};
 };
 
 } // namespace VideoCommon

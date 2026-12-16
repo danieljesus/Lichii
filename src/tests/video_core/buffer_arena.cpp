@@ -89,15 +89,54 @@ TEST_CASE("Arena clock frees a stamp only once its mapped tick is done", "[buffe
     REQUIRE(clock.IsFree(first, done));
     REQUIRE_FALSE(clock.IsFree(clock.Now(), done));
 
-    // A stamp far behind the window answers with the oldest tick kept, which is never older.
+    // A stamp far behind the window still answers with the tick it went in.
     for (u64 i = 0; i < VideoCommon::ArenaClock::Window * 3; ++i) {
         clock.Map(6 + i / 100);
     }
-    done_through = 6;
+    done_through = 4;
     REQUIRE_FALSE(clock.IsFree(first, done));
-    done_through = 1000;
+    done_through = 5;
     REQUIRE(clock.IsFree(first, done));
+    REQUIRE_FALSE(clock.IsFree(clock.Now() - 1, done));
+    done_through = 1000;
     REQUIRE(clock.IsFree(clock.Now() - 1, done));
+}
+
+TEST_CASE("Arena clock frees old stamps when a tick takes more than the window",
+          "[buffer_arena]") {
+    // Tears of the Kingdom's shrine entrance: thousands of draws a submission made every staging
+    // buffer look busy, and each upload created another.
+    VideoCommon::ArenaClock clock;
+    u64 done_through = 0;
+    const auto done = [&](u64 tick) { return tick <= done_through; };
+    const u64 old = clock.Now();
+    clock.Map(10);
+    const u64 previous = clock.Now();
+    for (u64 i = 0; i < VideoCommon::ArenaClock::Window * 2; ++i) {
+        clock.Map(11);
+    }
+    for (u64 i = 0; i < VideoCommon::ArenaClock::Window * 2; ++i) {
+        clock.Map(12);
+    }
+    done_through = 10;
+    REQUIRE(clock.IsFree(old, done));
+    REQUIRE_FALSE(clock.IsFree(previous, done));
+    REQUIRE(clock.TickAt(previous, clock.Now() - 1) == 11U);
+    done_through = 11;
+    REQUIRE(clock.IsFree(previous, done));
+    REQUIRE_FALSE(clock.IsFree(clock.Now() - 1, done));
+}
+
+TEST_CASE("Arena clock never names an earlier tick past its edge window", "[buffer_arena]") {
+    VideoCommon::ArenaClock clock;
+    const u64 first = clock.Now();
+    for (u64 tick = 1; tick <= VideoCommon::ArenaClock::EdgeWindow * 2; ++tick) {
+        clock.Map(tick);
+    }
+    const std::optional<u64> tick = clock.TickOf(first);
+    REQUIRE(tick.has_value());
+    REQUIRE(*tick >= 1U);
+    REQUIRE(*tick <= clock.TickOf(clock.Now() - 1).value());
 }
 
 TEST_CASE("Arena clock names the tick of a closed stamp once its player maps it",
