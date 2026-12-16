@@ -1010,7 +1010,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                                 !device_.DriverCachesPipelines()},
       serialization_thread(1, "VkPipelineSerialization", {}, Common::ThreadPlacement::Background) {
     canonical_native_keys =
-        Common::PrecompiledPrepareInEffect() != Settings::PrecompiledPrepare::Never;
+        Settings::values.precompiled_prepare.GetValue() != Settings::PrecompiledPrepare::Never;
     // A sixty-fourth of the RAM (16 GB: 256 MB), about 25 KB per evicted pipeline
     const u64 ram = Common::GetMemInfo().TotalPhysicalMemory;
     kept_stages = decltype(kept_stages){ram != 0 ? ram / 64 : u64{256} << 20};
@@ -1864,8 +1864,10 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     }
     // Before any key of this game is made, and fixed for the session: a draw's key and the keys
     // of the records the boot builds have to be made the same way.
+    // By the stored value, not by what this machine prepares (common/precompiled_memory.h): a
+    // low-memory machine that prepares nothing keeps the keys its disk records were made with.
     canonical_native_keys =
-        Common::PrecompiledPrepareInEffect() != Settings::PrecompiledPrepare::Never;
+        Settings::values.precompiled_prepare.GetValue() != Settings::PrecompiledPrepare::Never;
     if (!canonical_native_keys) {
         LOG_INFO(Render_Vulkan, "Prepare precompiled shaders is Never: native pipeline keys are "
                                 "not made canonical");
