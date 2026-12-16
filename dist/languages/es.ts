@@ -15947,7 +15947,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     <message>
         <location filename="../../src/lichii/loading_screen.cpp" line="525"/>
         <source>Finishing the shaders already being prepared…</source>
-        <translation>Terminando los sombreadores que ya se están preparando…</translation>
+        <translation>Terminando los que ya se están preparando…</translation>
     </message>
     <message>
         <source>Start the game now. The shaders not precached yet are precached on a later launch.</source>
