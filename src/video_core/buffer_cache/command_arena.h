@@ -144,9 +144,10 @@ public:
     void Map(u64 stamp, u64 tick) noexcept {
         ticks[stamp % Window].store(tick, std::memory_order_relaxed);
         if (tick != last_edge_tick) {
+            // Release: a reader that sees an overwritten edge also sees `edges` past it.
             const u64 edge = edges.load(std::memory_order_relaxed);
-            edge_stamps[edge % EdgeWindow].store(stamp, std::memory_order_relaxed);
-            edge_ticks[edge % EdgeWindow].store(tick, std::memory_order_relaxed);
+            edge_stamps[edge % EdgeWindow].store(stamp, std::memory_order_release);
+            edge_ticks[edge % EdgeWindow].store(tick, std::memory_order_release);
             edges.store(edge + 1, std::memory_order_release);
             last_edge_tick = tick;
         }
@@ -199,20 +200,26 @@ private:
         const u64 bound = ticks[(last - (Window - 2)) % Window].load(std::memory_order_relaxed);
         // Only the newer half: the mapping thread may be overwriting the oldest edges.
         const u64 count = edges.load(std::memory_order_acquire);
-        u64 lo = count > EdgeWindow / 2 ? count - EdgeWindow / 2 : 0;
+        const u64 first = count > EdgeWindow / 2 ? count - EdgeWindow / 2 : 0;
+        u64 lo = first;
         u64 hi = count;
-        if (lo == hi || edge_stamps[lo % EdgeWindow].load(std::memory_order_relaxed) > stamp) {
+        if (lo == hi || edge_stamps[lo % EdgeWindow].load(std::memory_order_acquire) > stamp) {
             return bound;
         }
         while (hi - lo > 1) {
             const u64 mid = lo + (hi - lo) / 2;
-            if (edge_stamps[mid % EdgeWindow].load(std::memory_order_relaxed) <= stamp) {
+            if (edge_stamps[mid % EdgeWindow].load(std::memory_order_acquire) <= stamp) {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
-        return (std::min)(bound, edge_ticks[lo % EdgeWindow].load(std::memory_order_relaxed));
+        const u64 tick = edge_ticks[lo % EdgeWindow].load(std::memory_order_acquire);
+        // The mapping thread reached the searched edges meanwhile: what was read may be mixed.
+        if (edges.load(std::memory_order_acquire) >= first + EdgeWindow) {
+            return bound;
+        }
+        return (std::min)(bound, tick);
     }
 
     // Separate GPUBack's stamp counter from GPURender's mapped cursor and tick ring to prevent

@@ -175,3 +175,27 @@ TEST_CASE("Arena clock stamps map from another thread", "[buffer_arena]") {
     mapper.join();
     REQUIRE(ok);
 }
+
+TEST_CASE("Arena clock answers old stamps while the edges wrap", "[buffer_arena]") {
+    // Every stamp starts a tick, so the edges wrap while old stamps are read.
+    VideoCommon::ArenaClock clock;
+    constexpr u64 Maps = 200000;
+    std::jthread mapper{[&] {
+        for (u64 i = 1; i <= Maps; ++i) {
+            clock.Map(i);
+        }
+    }};
+    bool ok = true;
+    while (clock.Now() <= Maps) {
+        const u64 last = clock.Now() - 1;
+        for (const u64 back : {VideoCommon::ArenaClock::Window, VideoCommon::ArenaClock::Window * 3,
+                               VideoCommon::ArenaClock::EdgeWindow * 2}) {
+            if (last > back) {
+                const std::optional<u64> tick = clock.TickOf(last - back);
+                ok = ok && tick && *tick >= last - back;
+            }
+        }
+    }
+    mapper.join();
+    REQUIRE(ok);
+}
