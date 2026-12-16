@@ -402,6 +402,8 @@ private slots:
     /// progress window. True when it was built.
     bool BuildPrecompiledFromPlay(u64 program_id, const std::string& game_path, bool from_offer);
     void OfferPrecompiledBuild(u64 title_id, const std::string& game_path);
+    /// What a build from play costs on a low-memory machine, and how its shaders are prepared.
+    QString PrecompiledBuildMemoryNote();
     void ShowPrecompiledBuildOffer(u64 title_id, const std::string& game_path,
                                    const PlayBuildOffer::State& state, PlayBuildOffer::Offer offer,
                                    u64 recorded);

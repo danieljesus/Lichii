@@ -104,6 +104,8 @@ add_library(
     param_package.h
     parent_of_member.h
     point.h
+    precompiled_memory.cpp
+    precompiled_memory.h
     range_map.h
     range_mutex.h
     range_sets.h

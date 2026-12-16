@@ -36,6 +36,7 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/memory_detect.h"
+#include "common/precompiled_memory.h"
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -1009,7 +1010,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                                 !device_.DriverCachesPipelines()},
       serialization_thread(1, "VkPipelineSerialization", {}, Common::ThreadPlacement::Background) {
     canonical_native_keys =
-        Settings::values.precompiled_prepare.GetValue() != Settings::PrecompiledPrepare::Never;
+        Common::PrecompiledPrepareInEffect() != Settings::PrecompiledPrepare::Never;
     // A sixty-fourth of the RAM (16 GB: 256 MB), about 25 KB per evicted pipeline
     const u64 ram = Common::GetMemInfo().TotalPhysicalMemory;
     kept_stages = decltype(kept_stages){ram != 0 ? ram / 64 : u64{256} << 20};
@@ -1864,7 +1865,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     // Before any key of this game is made, and fixed for the session: a draw's key and the keys
     // of the records the boot builds have to be made the same way.
     canonical_native_keys =
-        Settings::values.precompiled_prepare.GetValue() != Settings::PrecompiledPrepare::Never;
+        Common::PrecompiledPrepareInEffect() != Settings::PrecompiledPrepare::Never;
     if (!canonical_native_keys) {
         LOG_INFO(Render_Vulkan, "Prepare precompiled shaders is Never: native pipeline keys are "
                                 "not made canonical");
@@ -3126,9 +3127,16 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
     if (enabled && enabled[0] == '0') {
         return;
     }
-    if (Settings::values.precompiled_prepare.GetValue() == Settings::PrecompiledPrepare::Never) {
-        LOG_INFO(Render_Vulkan, "Precompiled pipelines skipped: Prepare precompiled shaders is "
-                                "Never");
+    // Read once for the whole load: a low-memory machine never prepares while the game runs.
+    const bool low_memory = Common::IsHostLowMemoryForPrecompiled();
+    const auto mode = Common::EffectivePrecompiledPrepare(
+        Settings::values.precompiled_prepare.GetValue(), low_memory);
+    if (mode == Settings::PrecompiledPrepare::Never) {
+        LOG_INFO(Render_Vulkan, "Precompiled pipelines skipped: Prepare precompiled shaders is {}",
+                 low_memory && Settings::values.precompiled_prepare.GetValue() !=
+                                   Settings::PrecompiledPrepare::Never
+                     ? "While playing, which a low-memory machine does not do"
+                     : "Never");
         return;
     }
     // The prepared pipelines are kept by the driver's own cache. Without one they would go to the
@@ -3367,8 +3375,7 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
     }
     precompiled_prep = std::move(prep_owner);
 
-    if (Settings::values.precompiled_prepare.GetValue() ==
-        Settings::PrecompiledPrepare::BeforeStart) {
+    if (mode == Settings::PrecompiledPrepare::BeforeStart) {
         // Drops a press left over from a launch that finished preparing first.
         VideoCommon::ShaderWarm::TakeSkipPreparation();
         const auto outcome = RunPrecompiledPrep(prep, stop_loading, true, &callback);
@@ -3388,6 +3395,12 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
         }
         LOG_INFO(Render_Vulkan, "Precompiled pipelines: skipped from the loading screen, the "
                                 "rest are prepared while the game runs");
+    }
+    // The only start of a preparation while the game runs: While playing, or Before the game
+    // starts skipped to the background. Neither reaches here on a low-memory machine.
+    if (low_memory) {
+        StopPrecompiledPrep();
+        return;
     }
     prep.thread = std::jthread([this, &prep](std::stop_token stop) {
         Common::SetCurrentThreadName("PrecompiledPrep");
@@ -3432,7 +3445,11 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
             return false;
         }
         using VideoCommon::ShaderWarm::PrepareSkip;
-        const PrepareSkip skip = VideoCommon::ShaderWarm::TakeSkipPreparation();
+        // A low-memory machine's loading screen offers no background run; a press that asks
+        // for one anyway stops for the session.
+        const PrepareSkip skip =
+            VideoCommon::ShaderWarm::SkipOnMachine(VideoCommon::ShaderWarm::TakeSkipPreparation(),
+                                                   Common::IsHostLowMemoryForPrecompiled());
         if (skip == PrepareSkip::None) {
             return false;
         }

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -339,6 +340,108 @@ private slots:
             QtConfig reloaded_true{"qt-config", Config::ConfigType::GlobalConfig};
             QCOMPARE(UISettings::values.show_library_banner.GetValue(), true);
         }
+    }
+
+    void PrecompiledPrepareKeptOnLowMemory() {
+        QTemporaryDir temp_dir;
+        QVERIFY(temp_dir.isValid());
+        const std::filesystem::path root{temp_dir.path().toStdU16String()};
+        const std::filesystem::path eden_dir = root / "eden";
+        const std::filesystem::path config_dir = root / "config";
+        QVERIFY(std::filesystem::create_directories(eden_dir));
+        QVERIFY(std::filesystem::create_directories(config_dir));
+
+        auto& values = Settings::values;
+        const auto orig_eden = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
+        const auto orig_config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+        const auto orig_memory = values.precompiled_memory.GetValue();
+        const auto orig_prepare = values.precompiled_prepare.GetValue();
+        SCOPE_EXIT {
+            Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, orig_eden);
+            Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, orig_config);
+            values.precompiled_memory.SetValue(orig_memory);
+            values.precompiled_prepare.SetValue(orig_prepare);
+        };
+        Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, eden_dir);
+        Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, config_dir);
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+
+        // The lines of the profile that hold Prepare precompiled shaders.
+        const auto stored_lines = [&config_dir] {
+            QFile file(QString::fromStdU16String((config_dir / "qt-config.ini").u16string()));
+            if (!file.open(QIODevice::ReadOnly)) {
+                return QByteArrayList{};
+            }
+            QByteArrayList lines;
+            for (const QByteArray& line : file.readAll().split('\n')) {
+                if (line.startsWith("precompiled_prepare")) {
+                    lines.push_back(line);
+                }
+            }
+            return lines;
+        };
+        // Opens the setting's widget as Configure builds it and accepts. `pick` chooses an item
+        // as the player would, or none.
+        const auto open_and_accept = [&values](std::optional<Settings::PrecompiledPrepare> pick,
+                                               std::vector<u32>* offered) {
+            QWidget parent;
+            ConfigurationShared::Builder builder(&parent, true);
+            std::vector<std::function<void(bool)>> apply;
+            auto* widget = builder.BuildWidget(&values.precompiled_prepare, apply);
+            QVERIFY(widget && widget->combobox);
+            if (offered) {
+                for (int i = 0; i < widget->combobox->count(); ++i) {
+                    offered->push_back(widget->combobox->itemData(i).toUInt());
+                }
+            }
+            if (pick) {
+                const int index = widget->combobox->findData(static_cast<u32>(*pick));
+                QVERIFY(index != -1);
+                widget->combobox->setCurrentIndex(index);
+                emit widget->combobox->activated(index);
+            }
+            for (const auto& save : apply) {
+                save(false);
+            }
+        };
+        using Prepare = Settings::PrecompiledPrepare;
+        const std::vector<u32> low_items{static_cast<u32>(Prepare::BeforeStart),
+                                         static_cast<u32>(Prepare::Never)};
+
+        for (const Prepare stored : {Prepare::WhilePlaying, Prepare::BeforeStart, Prepare::Never}) {
+            values.precompiled_memory.SetValue(Settings::PrecompiledMemory::Low);
+            {
+                QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+                values.precompiled_prepare.SetValue(stored);
+                config.SaveAllValues();
+            }
+            const QByteArrayList before = stored_lines();
+            QVERIFY(!before.isEmpty());
+            std::vector<u32> offered;
+            open_and_accept(std::nullopt, &offered);
+            QCOMPARE(offered, low_items);
+            QCOMPARE(values.precompiled_prepare.GetValue(), stored);
+            {
+                QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+                config.SaveAllValues();
+            }
+            QCOMPARE(stored_lines(), before);
+        }
+
+        // A change the player makes is stored.
+        values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
+        open_and_accept(Prepare::BeforeStart, nullptr);
+        QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::BeforeStart);
+
+        // Every other machine is offered all three, and keeps what it has.
+        values.precompiled_memory.SetValue(Settings::PrecompiledMemory::Ample);
+        values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
+        std::vector<u32> offered;
+        open_and_accept(std::nullopt, &offered);
+        QCOMPARE(offered, (std::vector<u32>{static_cast<u32>(Prepare::WhilePlaying),
+                                            static_cast<u32>(Prepare::BeforeStart),
+                                            static_cast<u32>(Prepare::Never)}));
+        QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
     }
 
     void WindowsChineseFallbackFont() {

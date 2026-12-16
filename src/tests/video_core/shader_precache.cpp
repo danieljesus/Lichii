@@ -208,6 +208,18 @@ TEST_CASE("ShaderPrecache: the setting decides whether the boot precaches", "[vi
     STATIC_REQUIRE(ShaderWarm::PrecacheBeforeStart(PrecacheShaders::Always, true));
 }
 
+TEST_CASE("ShaderPrecache: a low-memory machine's Skip never continues in the background",
+          "[video_core][precompiled_memory]") {
+    using ShaderWarm::PrepareSkip;
+    using ShaderWarm::SkipOnMachine;
+    STATIC_REQUIRE(SkipOnMachine(PrepareSkip::Background, true) == PrepareSkip::Session);
+    STATIC_REQUIRE(SkipOnMachine(PrepareSkip::Session, true) == PrepareSkip::Session);
+    STATIC_REQUIRE(SkipOnMachine(PrepareSkip::None, true) == PrepareSkip::None);
+    STATIC_REQUIRE(SkipOnMachine(PrepareSkip::Background, false) == PrepareSkip::Background);
+    STATIC_REQUIRE(SkipOnMachine(PrepareSkip::Session, false) == PrepareSkip::Session);
+    STATIC_REQUIRE(SkipOnMachine(PrepareSkip::None, false) == PrepareSkip::None);
+}
+
 TEST_CASE("ShaderPrecache: a game whose shaders were requested precaches with any setting",
           "[video_core]") {
     STATIC_REQUIRE(ShaderWarm::PrecacheBeforeStart(PrecacheShaders::Off, false, true));

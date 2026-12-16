@@ -235,6 +235,7 @@ static void KeepOnScreen(QWidget* window) {
 #include "common/nextendo.h"
 #include "common/nextendo_switch2.h"
 #include "common/npln_patch_catalog.h"
+#include "common/precompiled_memory.h"
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
@@ -4391,6 +4392,24 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
                               QMessageBox::No) != QMessageBox::Yes) {
         return false;
     }
+    // Measured on a Steam Deck: the build peaks at about 5.6 GB. A low-memory machine is told
+    // first, and refused only when it is already short of memory.
+    if (Common::IsHostLowMemoryForPrecompiled()) {
+        if (Common::IsHostLowOnMemory()) {
+            QMessageBox::warning(this, title,
+                                 tr("There is not enough free memory to build them now: the "
+                                    "build needs up to about 6 GB. Close other applications "
+                                    "and try again."));
+            return false;
+        }
+        if (!from_offer && QMessageBox::question(this, title,
+                                                 PrecompiledBuildMemoryNote() +
+                                                     QStringLiteral("\n\n") + tr("Build them now?"),
+                                                 QMessageBox::Yes | QMessageBox::No,
+                                                 QMessageBox::Yes) != QMessageBox::Yes) {
+            return false;
+        }
+    }
     GameShaderRoots game = OpenGameShaderRoots(game_path);
     if (game.roots.empty()) {
         QMessageBox::warning(this, title, tr("The game's files could not be read."));
@@ -4497,14 +4516,19 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
                       "", static_cast<int>(report.records))
                        .arg(recorded);
     text += QStringLiteral("\n\n");
-    switch (Settings::values.precompiled_prepare.GetValue()) {
+    switch (Common::PrecompiledPrepareInEffect()) {
     case Settings::PrecompiledPrepare::BeforeStart:
         text += tr("They are prepared on the loading screen the next time the game starts.");
         break;
     case Settings::PrecompiledPrepare::Never:
-        text += tr("Prepare precompiled shaders is set to Never, so they are not prepared or "
-                   "used. Choose While playing or Before the game starts in Configure, "
-                   "Graphics, Advanced to use them.");
+        text += Common::IsHostLowMemoryForPrecompiled()
+                    ? tr("This machine has too little memory to prepare them while you play, "
+                         "so they are not prepared or used. Choose Before the game starts for "
+                         "Prepare precompiled shaders in Configure, Graphics, Advanced to use "
+                         "them.")
+                    : tr("Prepare precompiled shaders is set to Never, so they are not prepared "
+                         "or used. Choose While playing or Before the game starts in Configure, "
+                         "Graphics, Advanced to use them.");
         break;
     default:
         text += tr("They are prepared in the background while you play, starting with the "
@@ -4520,6 +4544,24 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
     return true;
 }
 
+QString MainWindow::PrecompiledBuildMemoryNote() {
+    QString note = tr("Building reads the game's shader files and takes a few minutes and up to "
+                      "about 6 GB of memory: close other applications first.");
+    note += QLatin1Char(' ');
+    if (Common::PrecompiledPrepareInEffect() == Settings::PrecompiledPrepare::BeforeStart) {
+        note += tr("The shaders are then prepared once, on the loading screen of the game's "
+                   "next launch. The game starts only after they are prepared, which can take "
+                   "tens of minutes for a full set; the loading screen shows how many are left "
+                   "and has a Skip button. This machine has too little memory to prepare them "
+                   "while you play.");
+    } else {
+        note += tr("This machine has too little memory to prepare them while you play: they "
+                   "are used once you choose Before the game starts for Prepare precompiled "
+                   "shaders in Configure, Graphics, Advanced.");
+    }
+    return note;
+}
+
 void MainWindow::OnGameListBuildPrecompiledFromPlay(u64 program_id, const std::string& game_path) {
     BuildPrecompiledFromPlay(program_id, game_path, false);
 }
@@ -4531,7 +4573,7 @@ void MainWindow::OnGameListBuildPrecompiledFromPlay(u64 program_id, const std::s
 void MainWindow::OfferPrecompiledBuild(u64 title_id, const std::string& game_path) {
     if (title_id == 0 || is_precompiled_build_active || play_build_offer_box ||
         play_build_offer_count || !Settings::values.use_disk_shader_cache.GetValue() ||
-        Settings::values.precompiled_prepare.GetValue() == Settings::PrecompiledPrepare::Never) {
+        Common::PrecompiledPrepareInEffect() == Settings::PrecompiledPrepare::Never) {
         return;
     }
     const auto game_file = Core::GetGameFileFromPath(QtCommon::vfs, game_path);
@@ -4589,11 +4631,14 @@ void MainWindow::ShowPrecompiledBuildOffer(u64 title_id, const std::string& game
                       "now?")
                        .arg(recorded)) +
             QStringLiteral("\n\n") +
-            tr("It reads the game's shader files and takes about a minute and a few GB of "
-               "memory. The shaders are then prepared once, from the game's next launch, in "
-               "the background while you play or on the loading screen, as Prepare "
-               "precompiled shaders in Configure, Graphics, Advanced sets. The game list's "
-               "\"Build Precompiled Shaders from My Play\" does the same at any time."),
+            (Common::IsHostLowMemoryForPrecompiled()
+                 ? PrecompiledBuildMemoryNote()
+                 : tr("It reads the game's shader files and takes about a minute and a few GB "
+                      "of memory. The shaders are then prepared once, from the game's next "
+                      "launch, in the background while you play or on the loading screen, as "
+                      "Prepare precompiled shaders in Configure, Graphics, Advanced sets. The "
+                      "game list's \"Build Precompiled Shaders from My Play\" does the same at "
+                      "any time.")),
         QMessageBox::NoButton, this);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setWindowModality(Qt::NonModal);

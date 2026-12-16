@@ -762,6 +762,12 @@ struct Values {
                                                               true,
                                                               true};
 
+    // Whether this machine is low on memory for precompiled shaders (common/precompiled_memory.h):
+    // Auto decides by its RAM. A low-memory one never prepares them while a game runs. Not per
+    // game: it describes the machine.
+    Setting<PrecompiledMemory> precompiled_memory{linkage, PrecompiledMemory::Auto,
+                                                  "precompiled_memory", Category::RendererAdvanced};
+
     SwitchableSetting<bool> enable_compute_pipelines{linkage, false, "enable_compute_pipelines",
                                                      Category::RendererAdvanced};
 

@@ -164,6 +164,12 @@ enum class PrepareSkip : u8 {
 void RequestSkipPreparation(PrepareSkip choice);
 PrepareSkip TakeSkipPreparation();
 
+/// What a Skip choice does on this machine: a low-memory one never prepares while a game runs
+/// (common/precompiled_memory.h), so Background stops for the session there.
+[[nodiscard]] constexpr PrepareSkip SkipOnMachine(PrepareSkip choice, bool low_memory) {
+    return low_memory && choice == PrepareSkip::Background ? PrepareSkip::Session : choice;
+}
+
 /// Progress of the precompiled pipelines' preparation while the game runs, for the status bar:
 /// records done (prepared, failed or skipped) of `total`. Total 0: none is running.
 struct PreparationProgress {

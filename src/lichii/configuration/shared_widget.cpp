@@ -48,6 +48,7 @@
 #include "common/assert.h"
 #include "common/common_types.h"
 #include "common/logging.h"
+#include "common/precompiled_memory.h"
 #include "common/settings.h"
 #include "common/settings_common.h"
 #include "qt_common/config/shared_translation.h"
@@ -174,6 +175,18 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
     combobox = Settings::IsConfiguringGlobal() ? new QComboBox(this) : new GlobalComboBox(this);
     combobox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
+    // A low-memory machine never prepares precompiled shaders while a game runs: While playing
+    // is not offered, and a stored one shows as what it gives there (common/precompiled_memory.h).
+    const bool prepare_low_memory = setting.Id() == Settings::values.precompiled_prepare.Id() &&
+                                    Common::IsHostLowMemoryForPrecompiled();
+    const auto shown = [prepare_low_memory](u32 value) -> u32 {
+        if (!prepare_low_memory) {
+            return value;
+        }
+        return static_cast<u32>(Common::EffectivePrecompiledPrepare(
+            static_cast<Settings::PrecompiledPrepare>(value), true));
+    };
+
     const ComboboxTranslations* enumeration{nullptr};
     if (combobox_enumerations.contains(type)) {
         enumeration = &combobox_enumerations.at(type);
@@ -183,28 +196,28 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
                 setting.Id() != Settings::values.controller_applet_mode.Id()) {
                 continue;
             }
+            if (shown(id) != id) {
+                continue;
+            }
             combobox->addItem(name, id);
         }
     } else {
         return combobox;
     }
 
-    const auto find_index = [=](u32 value) -> int {
-        for (u32 i = 0; i < enumeration->size(); i++) {
-            if (enumeration->at(i).first == value) {
-                return i;
-            }
-        }
-        return -1;
-    };
+    // By value: items left out above move the later ones up.
+    const auto find_index = [this](u32 value) -> int { return combobox->findData(value); };
 
     const u32 setting_value = std::strtoul(setting.ToString().c_str(), nullptr, 0);
-    int index = find_index(setting_value);
+    int index = find_index(shown(setting_value));
     // A value no longer offered (CPU accuracy Debugging, the Null renderer) shows the default and
-    // is saved as it was until the player picks or restores another.
+    // is saved as it was until the player picks or restores another. So is one shown as another
+    // (While playing on a low-memory machine): opening and accepting the dialog keeps it.
     auto kept_value = std::make_shared<std::optional<std::string>>();
-    if (index == -1) {
-        index = find_index(std::strtoul(setting.DefaultToString().c_str(), nullptr, 0));
+    if (index == -1 || shown(setting_value) != setting_value) {
+        if (index == -1) {
+            index = find_index(shown(std::strtoul(setting.DefaultToString().c_str(), nullptr, 0)));
+        }
         *kept_value = setting.ToString();
         combobox->connect(combobox, QOverload<int>::of(&QComboBox::activated),
                           [kept_value] { kept_value->reset(); });
@@ -218,10 +231,10 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
         return std::to_string(combobox->currentData().toUInt());
     };
 
-    restore_func = [this, find_index, kept_value]() {
+    restore_func = [this, find_index, shown, kept_value]() {
         kept_value->reset();
         const u32 global_value = std::strtoul(RelevantDefault(setting).c_str(), nullptr, 0);
-        combobox->setCurrentIndex(find_index(global_value));
+        combobox->setCurrentIndex(find_index(shown(global_value)));
     };
 
     if (!Settings::IsConfiguringGlobal()) {

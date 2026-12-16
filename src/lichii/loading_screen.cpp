@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPushButton>
 
+#include "common/precompiled_memory.h"
 #include "common/settings.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "core/loader/loader.h"
@@ -239,8 +240,11 @@ void LoadingScreen::OnLoadProgress(LoadCallbackStage next, std::size_t value, st
         skip_button->setEnabled(true);
         skip_button->setToolTip(
             stage == LoadCallbackStage::Precompiled
-                ? tr("Start the game now. What is already prepared is kept, and the rest can be "
-                     "prepared in the background while you play.")
+                ? (Common::IsHostLowMemoryForPrecompiled()
+                       ? tr("Start the game now. What is already prepared is kept, and the rest "
+                            "is prepared on the loading screen of a later launch.")
+                       : tr("Start the game now. What is already prepared is kept, and the rest "
+                            "can be prepared in the background while you play."))
                 : tr("Start anyway: starts the game now. Shaders not precached yet are "
                      "precached on a later launch."));
         // Preparation can finish while its confirmation is still open.
@@ -471,19 +475,30 @@ void LoadingScreen::ConfirmSkipPreparation() {
         return;
     }
     using VideoCommon::ShaderWarm::PrepareSkip;
+    // A low-memory machine never prepares while a game runs (common/precompiled_memory.h).
+    const bool low_memory = Common::IsHostLowMemoryForPrecompiled();
     // On the main window: the loading screen's style sheet would otherwise apply to the dialog.
     auto* const box = new QMessageBox(
         QMessageBox::Warning, tr("Skip Shader Preparation?"),
-        tr("The game can start right away. Until all shaders are prepared, expect more "
-           "shader compilation stutter, because shaders that aren't ready are compiled as the "
-           "game first uses them.\n\nCompile in background: the rest is prepared on a few "
-           "shader threads while you play, which can take a long while.\nSkip: nothing more is "
-           "prepared until the next launch.\n\nEither way, what is already prepared is kept, "
-           "and a later launch continues where this one stops. %1")
-            .arg(ConfigurationShared::PrecompiledPrepareRerunCauses()),
+        low_memory
+            ? tr("The game can start right away. Until all shaders are prepared, expect more "
+                 "shader compilation stutter, because shaders that aren't ready are compiled as "
+                 "the game first uses them.\n\nThis machine has too little memory to prepare "
+                 "them while you play, so nothing more is prepared until the next launch.\n\n"
+                 "What is already prepared is kept, and a later launch continues where this one "
+                 "stops. %1")
+                  .arg(ConfigurationShared::PrecompiledPrepareRerunCauses())
+            : tr("The game can start right away. Until all shaders are prepared, expect more "
+                 "shader compilation stutter, because shaders that aren't ready are compiled as "
+                 "the game first uses them.\n\nCompile in background: the rest is prepared on a "
+                 "few shader threads while you play, which can take a long while.\nSkip: "
+                 "nothing more is prepared until the next launch.\n\nEither way, what is "
+                 "already prepared is kept, and a later launch continues where this one stops. "
+                 "%1")
+                  .arg(ConfigurationShared::PrecompiledPrepareRerunCauses()),
         QMessageBox::NoButton, window());
     QPushButton* const background =
-        box->addButton(tr("Compile in background"), QMessageBox::AcceptRole);
+        low_memory ? nullptr : box->addButton(tr("Compile in background"), QMessageBox::AcceptRole);
     QPushButton* const session = box->addButton(tr("Skip"), QMessageBox::DestructiveRole);
     QPushButton* const cancel = box->addButton(QMessageBox::Cancel);
     box->setDefaultButton(cancel);
@@ -494,7 +509,7 @@ void LoadingScreen::ConfirmSkipPreparation() {
                 if (stage != LoadCallbackStage::Precompiled) {
                     return;
                 }
-                if (button == background || button == session) {
+                if ((background && button == background) || button == session) {
                     VideoCommon::ShaderWarm::RequestSkipPreparation(
                         button == background ? PrepareSkip::Background : PrepareSkip::Session);
                     skip_button->setEnabled(false);

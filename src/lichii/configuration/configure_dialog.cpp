@@ -832,6 +832,8 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                  QStringLiteral("precompiled_prepare|%1|%2")
                      .arg(tr("Prepare precompiled shaders"),
                           tr("Only for games with precompiled shaders")),
+                 QStringLiteral("precompiled_memory|%1|%2")
+                     .arg(tr("Memory for precompiled shaders"), tr("Automatic decides by the RAM")),
                  QStringLiteral("native_async_draws|%1")
                      .arg(tr("Switch 2 draws with unbuilt shaders")),
                  QStringLiteral(">native_pipeline_wait_ms|%1").arg(tr("Wait per frame")),

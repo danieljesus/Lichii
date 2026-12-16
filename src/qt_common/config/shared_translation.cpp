@@ -12,6 +12,7 @@
 #include <memory>
 #include <utility>
 #include <QCoreApplication>
+#include "common/precompiled_memory.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/settings_setting.h"
@@ -442,7 +443,26 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "precompiled shaders are neither prepared nor used, and shaders compile the first "
               "time the game uses them, as without precompiled shaders.\nA change applies at "
               "the next launch. ") +
-               PrecompiledPrepareRerunCauses());
+               PrecompiledPrepareRerunCauses() +
+               (Common::IsHostLowMemoryForPrecompiled()
+                    ? QStringLiteral("\n") +
+                          tr("This machine is low on memory for precompiled shaders (Memory for "
+                             "precompiled shaders), so While playing is not offered: preparing "
+                             "while a game runs takes the memory and CPU time the game needs. "
+                             "With Before the game starts, the game starts only after they are "
+                             "prepared, which can take tens of minutes for a full set; the "
+                             "loading screen shows how many are left, and its Skip starts the "
+                             "game without preparing the rest at that launch.")
+                    : QString{}));
+    INSERT(Settings, precompiled_memory, tr("Memory for precompiled shaders:"),
+           tr("Whether this machine is low on memory for precompiled shaders. Automatic decides "
+              "by its RAM: low under %1 GB installed, or under %2 GB the system can use when "
+              "the installed amount is unknown.\nA low-memory machine never prepares "
+              "precompiled shaders while a game runs: While playing is not offered and works "
+              "as Never, and the loading screen's Skip does not continue in the background.\n"
+              "Takes effect the next time Configure opens and at the next launch.")
+               .arg(Common::PrecompiledLowMemoryInstalled >> 30)
+               .arg(Common::PrecompiledLowMemoryManaged >> 30));
     INSERT(Settings, precache_shaders, tr("Precache shaders before game start:"),
            tr("Builds shaders on the loading screen, on every CPU thread, so they don't stutter "
               "the first time the game uses them: the compute shaders found in the game files. "
@@ -954,6 +974,12 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                               PAIR(PrecompiledPrepare, WhilePlaying, tr("While playing")),
                               PAIR(PrecompiledPrepare, BeforeStart, tr("Before the game starts")),
                               PAIR(PrecompiledPrepare, Never, tr("Never")),
+                          }});
+    translations->insert({Settings::EnumMetadata<Settings::PrecompiledMemory>::Index(),
+                          {
+                              PAIR(PrecompiledMemory, Auto, tr("Automatic")),
+                              PAIR(PrecompiledMemory, Low, tr("Low: never while playing")),
+                              PAIR(PrecompiledMemory, Ample, tr("Enough to prepare while playing")),
                           }});
     translations->insert({Settings::EnumMetadata<Settings::PrecacheShaders>::Index(),
                           {
