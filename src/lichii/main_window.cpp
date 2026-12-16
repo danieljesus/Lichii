@@ -4664,7 +4664,7 @@ QString MainWindow::PrecompiledSettingPlace(u64 program_id) const {
         program_id != 0 && Config::ReadGameValue(fmt::format("{:016X}", program_id),
                                                  Settings::values.precompiled_prepare)
                                .has_value();
-    return game_own ? tr("this game's Game settings") : tr("Configure, Graphics, Advanced");
+    return game_own ? tr("this game's Game settings") : tr("Settings › Graphics › Advanced graphics");
 }
 
 void MainWindow::OnGameListBuildPrecompiledFromPlay(u64 program_id, const std::string& game_path) {
@@ -4750,7 +4750,7 @@ void MainWindow::ShowPrecompiledBuildOffer(u64 title_id, const std::string& game
                  : tr("It reads the game's shader files and takes about a minute and a few GB "
                       "of memory. The shaders are then prepared once, from the game's next "
                       "launch, in the background while you play or on the loading screen, as "
-                      "Prepare precompiled shaders in Configure, Graphics, Advanced sets. The "
+                      "Prepare precompiled shaders in Settings › Graphics › Advanced graphics sets. The "
                       "game list's \"Build Precompiled Shaders from My Play\" does the same at "
                       "any time.")),
         QMessageBox::NoButton, this);

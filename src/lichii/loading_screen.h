@@ -65,6 +65,9 @@ private:
     QString title;
     QString version;
     QString estimate;
+    /// Shown in place of the estimate after Skip, while the shaders being prepared finish: no
+    /// later progress report replaces it until the stage changes.
+    QString finishing;
     bool switch2 = false;
     bool precompile_requested = false;
     QAbstractButton* skip_button = nullptr;

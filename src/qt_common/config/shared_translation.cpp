@@ -466,7 +466,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "the installed amount is unknown.\nA low-memory machine never prepares "
               "precompiled shaders while a game runs: While playing is not offered and works "
               "as Never, and the loading screen's Skip does not continue in the background.\n"
-              "Takes effect the next time Configure opens and at the next launch.")
+              "Takes effect the next time Settings opens and at the next launch.")
                .arg(Common::PrecompiledLowMemoryInstalled >> 30)
                .arg(Common::PrecompiledLowMemoryManaged >> 30));
     INSERT(Settings, precache_shaders, tr("Precache shaders before game start:"),
@@ -984,8 +984,8 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
     translations->insert({Settings::EnumMetadata<Settings::PrecompiledMemory>::Index(),
                           {
                               PAIR(PrecompiledMemory, Auto, tr("Automatic")),
-                              PAIR(PrecompiledMemory, Low, tr("Low: never while playing")),
-                              PAIR(PrecompiledMemory, Ample, tr("Enough to prepare while playing")),
+                              PAIR(PrecompiledMemory, Low, tr("Low: not while playing")),
+                              PAIR(PrecompiledMemory, Ample, tr("Enough: also while playing")),
                           }});
     translations->insert({Settings::EnumMetadata<Settings::PrecacheShaders>::Index(),
                           {

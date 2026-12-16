@@ -235,6 +235,7 @@ void LoadingScreen::OnLoadProgress(LoadCallbackStage next, std::size_t value, st
     if (stage_changed) {
         stage = next;
         slow_shader_start = {};
+        finishing.clear();
         skip_button->setVisible(stage == LoadCallbackStage::Warm ||
                                 stage == LoadCallbackStage::Precompiled);
         skip_button->setEnabled(true);
@@ -274,6 +275,10 @@ void LoadingScreen::OnLoadProgress(LoadCallbackStage next, std::size_t value, st
                                .arg(remaining % 60, 2, 10, QLatin1Char('0'));
             }
         }
+    }
+    if (!finishing.isEmpty()) {
+        // A report sent before the skip was taken must not bring back an estimate.
+        estimate = finishing;
     }
     previous_time = now;
     if (stage_changed) {
@@ -513,6 +518,14 @@ void LoadingScreen::ConfirmSkipPreparation() {
                     VideoCommon::ShaderWarm::RequestSkipPreparation(
                         button == background ? PrepareSkip::Background : PrepareSkip::Session);
                     skip_button->setEnabled(false);
+                    if (button == session) {
+                        // Skip waits for the shaders being prepared before the game starts
+                        // (PipelineCache::StopPrecompiledPrep); with a cold driver cache that
+                        // takes a while, with the count still. Compile in background does not wait.
+                        finishing = tr("Finishing the shaders already being prepared…");
+                        estimate = finishing;
+                        update();
+                    }
                 }
             });
     skip_confirm = box;

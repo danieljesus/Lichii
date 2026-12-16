@@ -2183,11 +2183,10 @@ Los cambios se aplican en el siguiente inicio. </translation>
         <translation>Memoria para sombreadores precompilados:</translation>
     </message>
     <message>
-        <location filename="../../src/qt_common/config/shared_translation.cpp" line="464"/>
         <source>Whether this machine is low on memory for precompiled shaders. Automatic decides by its RAM: low under %1 GB installed, or under %2 GB the system can use when the installed amount is unknown.
 A low-memory machine never prepares precompiled shaders while a game runs: While playing is not offered and works as Never, and the loading screen&apos;s Skip does not continue in the background.
 Takes effect the next time Configure opens and at the next launch.</source>
-        <translation>Si este equipo tiene poca memoria para los sombreadores precompilados. Automático lo decide por su RAM: poca por debajo de %1 GB instalados, o de %2 GB que puede usar el sistema cuando no se sabe cuánta hay instalada.
+        <translation type="vanished">Si este equipo tiene poca memoria para los sombreadores precompilados. Automático lo decide por su RAM: poca por debajo de %1 GB instalados, o de %2 GB que puede usar el sistema cuando no se sabe cuánta hay instalada.
 Un equipo con poca memoria nunca prepara sombreadores precompilados mientras se ejecuta un juego: no se ofrece Mientras juegas, que funciona como Nunca, y el botón Omitir de la pantalla de carga no continúa en segundo plano.
 Se aplica la próxima vez que se abre Configurar y en el siguiente inicio.</translation>
     </message>
@@ -2916,6 +2915,15 @@ Nunca: los sombreadores precompilados ni se preparan ni se usan, y los sombreado
 Los cambios se aplican en el siguiente inicio. </translation>
     </message>
     <message>
+        <location filename="../../src/qt_common/config/shared_translation.cpp" line="464"/>
+        <source>Whether this machine is low on memory for precompiled shaders. Automatic decides by its RAM: low under %1 GB installed, or under %2 GB the system can use when the installed amount is unknown.
+A low-memory machine never prepares precompiled shaders while a game runs: While playing is not offered and works as Never, and the loading screen&apos;s Skip does not continue in the background.
+Takes effect the next time Settings opens and at the next launch.</source>
+        <translation>Si este equipo tiene poca memoria para los sombreadores precompilados. Automático lo decide por su RAM: poca por debajo de %1 GB instalados, o de %2 GB que puede usar el sistema cuando no se sabe cuánta hay instalada.
+Un equipo con poca memoria nunca prepara sombreadores precompilados mientras se ejecuta un juego: no se ofrece Mientras juegas, que funciona como Nunca, y el botón Omitir de la pantalla de carga no continúa en segundo plano.
+Se aplica la próxima vez que se abren los Ajustes y en el siguiente inicio.</translation>
+    </message>
+    <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="760"/>
         <source>Unsafe</source>
         <translation>Impreciso</translation>
@@ -3613,13 +3621,13 @@ Los cambios se aplican en el siguiente inicio. </translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="987"/>
-        <source>Low: never while playing</source>
-        <translation>Poca: nunca mientras juegas</translation>
+        <source>Low: not while playing</source>
+        <translation>Poca: nunca al jugar</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="988"/>
-        <source>Enough to prepare while playing</source>
-        <translation>Suficiente para preparar mientras juegas</translation>
+        <source>Enough: also while playing</source>
+        <translation>Suficiente: también al jugar</translation>
     </message>
     <message>
         <location filename="../../src/qt_common/config/shared_translation.cpp" line="1004"/>
@@ -5709,7 +5717,7 @@ Se aplica al reiniciar el juego.</translation>
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="836"/>
         <source>Automatic decides by the RAM</source>
-        <translation>Automático lo decide por la RAM</translation>
+        <translation>Automático: según la RAM</translation>
     </message>
     <message>
         <location filename="../../src/lichii/configuration/configure_dialog.cpp" line="843"/>
@@ -15791,7 +15799,7 @@ o haga clic para buscarlo</translation>
         <translation type="vanished">Preparando sombreadores %1 / %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="246"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="247"/>
         <source>Start the game now. What is already prepared is kept, and the rest can be prepared in the background while you play.</source>
         <translation>Empieza el juego ahora. Lo que ya está preparado se conserva, y el resto se puede preparar en segundo plano mientras juegas.</translation>
     </message>
@@ -15819,87 +15827,87 @@ o haga clic para buscarlo</translation>
         <translation type="vanished">v%1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="244"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="245"/>
         <source>Start the game now. What is already prepared is kept, and the rest is prepared on the loading screen of a later launch.</source>
         <translation>Empieza el juego ahora. Lo que ya está preparado se conserva, y el resto se prepara en la pantalla de carga de un inicio posterior.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="248"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="249"/>
         <source>Start anyway: starts the game now. Shaders not precached yet are precached on a later launch.</source>
         <translation>Empezar igualmente: inicia el juego ahora. Los sombreadores que aún no estén precacheados se precachean en un inicio posterior.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="272"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="273"/>
         <source>Estimated Time %1:%2</source>
         <translation>Tiempo estimado %1:%2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="392"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="397"/>
         <source>Switch 2</source>
         <translation>Switch 2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="392"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="397"/>
         <source>Switch 1</source>
         <translation>Switch 1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="409"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="414"/>
         <source>Loading…</source>
         <translation>Cargando…</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="410"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="415"/>
         <source>Precaching shaders</source>
         <translation>Precacheando sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="411"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="416"/>
         <source>Preparing shaders</source>
         <translation>Preparando sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="412"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="417"/>
         <source>Loading Shaders</source>
         <translation>Cargando sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="413"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="418"/>
         <source>Launching…</source>
         <translation>Iniciando…</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="440"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="445"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="454"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="459"/>
         <source>%1%</source>
         <translation>%1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="460"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="465"/>
         <source>First launch after a driver update takes longer</source>
         <translation>El primer inicio tras actualizar el controlador tarda más</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="462"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="467"/>
         <source>Precompile All Shaders is on for this game · right-click it in the library to turn off</source>
         <translation>Precompilar todos los sombreadores está activado para este juego · haz clic derecho sobre él en la biblioteca para desactivarlo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="464"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="469"/>
         <source>Precache Shaders is on in Graphics settings</source>
         <translation>Precachear sombreadores está activado en los ajustes de Gráficos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="482"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="487"/>
         <source>Skip Shader Preparation?</source>
         <translation>¿Omitir la preparación de sombreadores?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="484"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="489"/>
         <source>The game can start right away. Until all shaders are prepared, expect more shader compilation stutter, because shaders that aren&apos;t ready are compiled as the game first uses them.
 
 This machine has too little memory to prepare them while you play, so nothing more is prepared until the next launch.
@@ -15912,7 +15920,7 @@ Este equipo tiene muy poca memoria para prepararlos mientras juegas, así que no
 Lo que ya está preparado se conserva, y un inicio posterior continúa donde se quede este. %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="491"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="496"/>
         <source>The game can start right away. Until all shaders are prepared, expect more shader compilation stutter, because shaders that aren&apos;t ready are compiled as the game first uses them.
 
 Compile in background: the rest is prepared on a few shader threads while you play, which can take a long while.
@@ -15927,14 +15935,19 @@ Omitir: no se prepara nada más hasta el siguiente inicio.
 En ambos casos, lo que ya está preparado se conserva, y un inicio posterior continúa donde se quede este. %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="501"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="506"/>
         <source>Compile in background</source>
         <translation>Compilar en segundo plano</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="502"/>
+        <location filename="../../src/lichii/loading_screen.cpp" line="507"/>
         <source>Skip</source>
         <translation>Omitir</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/loading_screen.cpp" line="525"/>
+        <source>Finishing the shaders already being prepared…</source>
+        <translation>Terminando los sombreadores que ya se están preparando…</translation>
     </message>
     <message>
         <source>Start the game now. The shaders not precached yet are precached on a later launch.</source>
@@ -17294,9 +17307,8 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
         <translation type="vanished">Este equipo tiene muy poca memoria para prepararlos mientras juegas: se usan cuando eliges Antes de empezar el juego en Preparar sombreadores precompilados, en Configurar, Gráficos, Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4750"/>
         <source>It reads the game&apos;s shader files and takes about a minute and a few GB of memory. The shaders are then prepared once, from the game&apos;s next launch, in the background while you play or on the loading screen, as Prepare precompiled shaders in Configure, Graphics, Advanced sets. The game list&apos;s &quot;Build Precompiled Shaders from My Play&quot; does the same at any time.</source>
-        <translation>Lee los archivos de sombreadores del juego y tarda alrededor de un minuto y usa unos GB de memoria. Luego los sombreadores se preparan una vez, desde el próximo inicio del juego, en segundo plano mientras juegas o en la pantalla de carga, según lo que indique Preparar sombreadores precompilados en Configurar, Gráficos, Avanzado. «Crear sombreadores precompilados a partir de mis partidas», en la lista de juegos, hace lo mismo en cualquier momento.</translation>
+        <translation type="vanished">Lee los archivos de sombreadores del juego y tarda alrededor de un minuto y usa unos GB de memoria. Luego los sombreadores se preparan una vez, desde el próximo inicio del juego, en segundo plano mientras juegas o en la pantalla de carga, según lo que indique Preparar sombreadores precompilados en Configurar, Gráficos, Avanzado. «Crear sombreadores precompilados a partir de mis partidas», en la lista de juegos, hace lo mismo en cualquier momento.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="4853"/>
@@ -18093,6 +18105,16 @@ Build anyway?</source>
         <translation>Ahora no</translation>
     </message>
     <message>
+        <location filename="../../src/lichii/main_window.cpp" line="4667"/>
+        <source>Settings › Graphics › Advanced graphics</source>
+        <translation>Ajustes › Gráficos › Gráficos avanzados</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="4750"/>
+        <source>It reads the game&apos;s shader files and takes about a minute and a few GB of memory. The shaders are then prepared once, from the game&apos;s next launch, in the background while you play or on the loading screen, as Prepare precompiled shaders in Settings › Graphics › Advanced graphics sets. The game list&apos;s &quot;Build Precompiled Shaders from My Play&quot; does the same at any time.</source>
+        <translation>Lee los archivos de sombreadores del juego y tarda alrededor de un minuto y usa unos GB de memoria. Luego los sombreadores se preparan una vez, desde el próximo inicio del juego, en segundo plano mientras juegas o en la pantalla de carga, según lo que indique Preparar sombreadores precompilados en Ajustes › Gráficos › Gráficos avanzados. «Crear sombreadores precompilados a partir de mis partidas», en la lista de juegos, hace lo mismo en cualquier momento.</translation>
+    </message>
+    <message>
         <location filename="../../src/lichii/main_window.cpp" line="4761"/>
         <source>Don&apos;t ask for this game</source>
         <translation>No preguntar para este juego</translation>
@@ -18188,9 +18210,8 @@ Install them anyway?</source>
         <translation>los Ajustes del juego de este título</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4667"/>
         <source>Configure, Graphics, Advanced</source>
-        <translation>Configurar, Gráficos, Avanzado</translation>
+        <translation type="vanished">Configurar, Gráficos, Avanzado</translation>
     </message>
     <message numerus="yes">
         <location filename="../../src/lichii/main_window.cpp" line="5194"/>
