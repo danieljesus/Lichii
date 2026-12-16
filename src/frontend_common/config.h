@@ -56,7 +56,7 @@ public:
     /// A game's own value of a switchable setting, read from its config file without loading it
     /// into the settings; no value when the game uses the global one.
     [[nodiscard]] static std::optional<std::string> ReadGameValue(
-        const std::string& config_name, const Settings::BasicSetting& setting);
+        const std::string& config_name, const Settings::BasicSetting& setting) noexcept;
 
     /// Switchable settings that desktop Game settings has no row for. A desktop game config
     /// ignores the value an older build saved for them and follows the global one.

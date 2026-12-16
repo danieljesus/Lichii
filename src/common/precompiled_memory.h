@@ -18,9 +18,9 @@ inline constexpr u64 PrecompiledLowMemoryInstalled = u64{24} << 30;
 /// Deck's Linux manages 11.5 GiB of its 16.
 inline constexpr u64 PrecompiledLowMemoryManaged = u64{20} << 30;
 
-/// Free memory a build of precompiled shaders from play may need: the Steam Deck's peaked at
-/// 5.6 GB resident. A low-memory machine with less free does not start one.
-inline constexpr u64 PrecompiledBuildMemory = u64{6} << 30;
+/// Available memory a build of precompiled shaders from play may need, 6 GB: the Steam Deck's
+/// peaked at 5.6 GB resident. A low-memory machine with less is warned before it starts one.
+inline constexpr u64 PrecompiledBuildMemory = 6'000'000'000;
 
 /// Whether precompiled shaders are kept off the time a game runs on this machine: preparing them
 /// while playing took the Steam Deck's memory and CPU from the game for hours. `memory` is the
@@ -51,8 +51,5 @@ inline constexpr u64 PrecompiledBuildMemory = u64{6} << 30;
 
 /// IsLowMemoryForPrecompiled for this host and the current precompiled_memory setting.
 [[nodiscard]] bool IsHostLowMemoryForPrecompiled();
-
-/// EffectivePrecompiledPrepare of the current Prepare precompiled shaders value on this host.
-[[nodiscard]] Settings::PrecompiledPrepare PrecompiledPrepareInEffect();
 
 } // namespace Common

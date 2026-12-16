@@ -106,23 +106,6 @@ public:
         WriteToIni();
     }
 
-    std::optional<std::string> Read(const Settings::BasicSetting& setting) {
-        const std::string key = AdjustKey(setting.GetLabel());
-        const std::string default_value = setting.DefaultToString();
-        BeginGroup(Settings::TranslateCategory(setting.GetCategory()));
-        std::optional<std::string> value;
-        // As ReadSettingGeneric reads a game's value.
-        if (!ReadBooleanSetting(std::string(key).append("\\use_global"),
-                                std::make_optional(true))) {
-            value =
-                ReadBooleanSetting(std::string(key).append("\\default"), std::make_optional(true))
-                    ? default_value
-                    : ReadStringSetting(key, default_value);
-        }
-        EndGroup();
-        return value;
-    }
-
 private:
     void ReloadAllValues() override {}
     void SaveAllValues() override {}
@@ -155,14 +138,48 @@ void Config::SaveGameValue(const std::string& config_name, const Settings::Basic
 }
 
 std::optional<std::string> Config::ReadGameValue(const std::string& config_name,
-                                                 const Settings::BasicSetting& setting) {
-    // Opening a config file creates it: a game without one uses the global values.
-    std::error_code error;
-    if (!std::filesystem::exists(FS::ToU8String(GameConfigPath(fmt::format("{}.ini", config_name))),
-                                 error)) {
+                                                 const Settings::BasicSetting& setting) noexcept {
+    // Read only, as Config::ReadSettingGeneric reads a game's value: opening the file through a
+    // Config could create or empty it, and runs the legacy profile check, which can throw.
+    try {
+        const std::string path = GameConfigPath(fmt::format("{}.ini", config_name));
+#ifdef _WIN32
+        FILE* const file = _wfopen(Common::UTF8ToUTF16W(path).data(), L"rb, ccs=UTF-8");
+#else
+        FILE* const file = std::fopen(path.c_str(), "rb");
+#endif
+        if (file == nullptr) {
+            return std::nullopt;
+        }
+        CSimpleIniA ini;
+        ini.SetUnicode(true);
+        const SI_Error loaded = ini.LoadFile(file);
+        std::fclose(file);
+        if (loaded < 0) {
+            return std::nullopt;
+        }
+        const std::string section = AdjustKey(Settings::TranslateCategory(setting.GetCategory()));
+        const std::string key = AdjustKey(setting.GetLabel());
+        const auto flag = [&](const char* suffix) {
+            return ini.GetBoolValue(section.c_str(),
+                                    AdjustKey(std::string(key).append(suffix)).c_str(), true);
+        };
+        if (flag("\\use_global")) {
+            return std::nullopt;
+        }
+        const std::string default_value = setting.DefaultToString();
+        if (flag("\\default")) {
+            return default_value;
+        }
+        // As ReadStringSetting reads it.
+        std::string value{
+            ini.GetValue(section.c_str(), AdjustKey(key).c_str(), default_value.c_str())};
+        boost::replace_all(value, "\"", "");
+        boost::replace_all(value, "//", "/");
+        return value;
+    } catch (...) {
         return std::nullopt;
     }
-    return GameConfigWriter{config_name}.Read(setting);
 }
 
 bool Config::WriteToIni() const {

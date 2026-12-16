@@ -449,8 +449,8 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
                      "change applies at the next launch. ")
                 : tr("Only for games with precompiled shaders (built from your play in the game "
                      "list). Preparing compiles every shader in them once, so new areas don't "
-                     "stutter, and takes a while (about 10 minutes for Ocarina of Time on every "
-                     "CPU thread).\nWhile playing: the game starts right away and a few shader "
+                     "stutter, and takes a while.\nWhile playing: the game starts right away and "
+                     "a few shader "
                      "threads prepare in the background, the shaders most likely to be needed "
                      "first; the status bar shows the progress.\nBefore the game starts: the "
                      "loading screen prepares on every CPU thread first, with a Skip button that "

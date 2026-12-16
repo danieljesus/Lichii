@@ -408,6 +408,8 @@ private slots:
     void OfferPrecompiledBuild(u64 title_id, const std::string& game_path);
     /// What a build from play costs on a low-memory machine, and how its shaders are prepared.
     QString PrecompiledBuildMemoryNote(u64 program_id);
+    /// Where the Prepare precompiled shaders value that applies to the game is set, for texts.
+    QString PrecompiledSettingPlace(u64 program_id) const;
     /// Closes an unanswered offer to build precompiled shaders without writing an answer.
     void DismissPrecompiledBuildOffer();
     void ShowPrecompiledBuildOffer(u64 title_id, const std::string& game_path,

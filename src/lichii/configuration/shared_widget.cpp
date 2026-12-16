@@ -178,6 +178,22 @@ u32 ShownComboValue(const Settings::BasicSetting& setting, u32 value) {
     return value;
 }
 
+u32 StoredComboValue(const Settings::BasicSetting& setting, u32 selected, u32 value_at_open) {
+    // On a low-memory machine Never and While playing work alike, and the Never item stands for
+    // both. It stores While playing, the default, unless the value was an explicit Never when the
+    // dialog opened: an explicit Never also makes native pipeline keys raw (vk_pipeline_cache.cpp),
+    // and a pick that switched the key form would cost the game's shader cache its records.
+    // However the player got there, the same selection stores the same value.
+    using Settings::PrecompiledPrepare;
+    if (setting.Id() == Settings::values.precompiled_prepare.Id() &&
+        Common::IsHostLowMemoryForPrecompiled() &&
+        selected == static_cast<u32>(PrecompiledPrepare::Never) &&
+        value_at_open != static_cast<u32>(PrecompiledPrepare::Never)) {
+        return static_cast<u32>(PrecompiledPrepare::WhilePlaying);
+    }
+    return selected;
+}
+
 QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
                                 std::function<void()>& restore_func,
                                 const std::function<void()>& touch) {
@@ -214,32 +230,25 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
     // A value no longer offered (CPU accuracy Debugging, the Null renderer) shows the default and
     // is saved as it was until the player picks or restores another.
     auto kept_value = std::make_shared<std::optional<std::string>>();
-    // A value shown as another (While playing on a low-memory machine) is saved as it was while
-    // the item it is shown as is selected when the dialog is accepted, however the player got
-    // there: Qt reports a pick of the same item as a change too.
-    auto kept_shown = std::make_shared<std::optional<u32>>();
     if (index == -1) {
         index = find_index(shown(std::strtoul(setting.DefaultToString().c_str(), nullptr, 0)));
         *kept_value = setting.ToString();
         combobox->connect(combobox, QOverload<int>::of(&QComboBox::activated),
                           [kept_value] { kept_value->reset(); });
-    } else if (shown(setting_value) != setting_value) {
-        *kept_value = setting.ToString();
-        *kept_shown = shown(setting_value);
     }
     combobox->setCurrentIndex(index);
 
-    serializer = [this, kept_value, kept_shown]() {
-        const u32 selected = combobox->currentData().toUInt();
-        if (kept_value->has_value() && (!kept_shown->has_value() || selected == **kept_shown)) {
+    // Decided when the dialog is accepted, from the selection then (StoredComboValue).
+    serializer = [this, kept_value, setting_value]() {
+        if (kept_value->has_value()) {
             return **kept_value;
         }
-        return std::to_string(selected);
+        return std::to_string(
+            StoredComboValue(setting, combobox->currentData().toUInt(), setting_value));
     };
 
-    restore_func = [this, find_index, shown, kept_value, kept_shown]() {
+    restore_func = [this, find_index, shown, kept_value]() {
         kept_value->reset();
-        kept_shown->reset();
         const u32 global_value = std::strtoul(RelevantDefault(setting).c_str(), nullptr, 0);
         combobox->setCurrentIndex(find_index(shown(global_value)));
     };

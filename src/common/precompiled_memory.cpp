@@ -12,9 +12,4 @@ bool IsHostLowMemoryForPrecompiled() {
     return IsLowMemoryForPrecompiled(ram, Settings::values.precompiled_memory.GetValue());
 }
 
-Settings::PrecompiledPrepare PrecompiledPrepareInEffect() {
-    return EffectivePrecompiledPrepare(Settings::values.precompiled_prepare.GetValue(),
-                                       IsHostLowMemoryForPrecompiled());
-}
-
 } // namespace Common

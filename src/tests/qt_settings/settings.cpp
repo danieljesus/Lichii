@@ -372,25 +372,16 @@ private slots:
         Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, config_dir);
         Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
 
-        // The lines of the profile that hold Prepare precompiled shaders.
-        const auto stored_lines = [&config_dir] {
+        // The whole profile, as written.
+        const auto stored_file = [&config_dir] {
             QFile file(QString::fromStdU16String((config_dir / "qt-config.ini").u16string()));
-            if (!file.open(QIODevice::ReadOnly)) {
-                return QByteArrayList{};
-            }
-            QByteArrayList lines;
-            for (const QByteArray& line : file.readAll().split('\n')) {
-                if (line.startsWith("precompiled_prepare")) {
-                    lines.push_back(line);
-                }
-            }
-            return lines;
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
         };
         using Prepare = Settings::PrecompiledPrepare;
         // Opens the setting's widget as Configure builds it, picks the items in `picks` as the
         // player would (Qt reports each pick, the same item's too), and accepts.
-        const auto open_and_accept = [&values](std::initializer_list<Prepare> picks,
-                                               std::vector<u32>* offered) {
+        const auto open_and_accept = [&](std::initializer_list<Prepare> picks,
+                                         std::vector<u32>* offered) {
             QWidget parent;
             ConfigurationShared::Builder builder(&parent, true);
             std::vector<std::function<void(bool)>> apply;
@@ -421,14 +412,14 @@ private slots:
             values.precompiled_memory.SetValue(Settings::PrecompiledMemory::Low);
             values.precompiled_prepare.SetValue(stored);
             config.SaveAllValues();
-            const QByteArrayList before = stored_lines();
-            QVERIFY(!before.isEmpty());
+            const QByteArray before = stored_file();
+            QVERIFY(before.contains("precompiled_prepare"));
             std::vector<u32> offered;
             open_and_accept(picks, &offered);
             QCOMPARE(offered, low_items);
             QCOMPARE(values.precompiled_prepare.GetValue(), stored);
             config.SaveAllValues();
-            QCOMPARE(stored_lines(), before);
+            QCOMPARE(stored_file(), before);
         };
         // Opened and accepted with no change, While playing (the default) among them.
         for (const Prepare stored : {Prepare::WhilePlaying, Prepare::BeforeStart, Prepare::Never}) {
@@ -438,10 +429,27 @@ private slots:
         check_kept(Prepare::WhilePlaying, {Prepare::BeforeStart, Prepare::Never});
         check_kept(Prepare::WhilePlaying, {Prepare::Never});
 
+        check_kept(Prepare::Never, {Prepare::BeforeStart, Prepare::Never});
+
         // A change the player makes is stored.
         values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
         open_and_accept({Prepare::BeforeStart}, nullptr);
         QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::BeforeStart);
+        // Never picked over Before the game starts stores While playing, which works alike
+        // there and keeps the key form an explicit Never would change; in any order of dialogs.
+        open_and_accept({Prepare::Never}, nullptr);
+        QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
+        open_and_accept({Prepare::BeforeStart}, nullptr);
+        open_and_accept({Prepare::Never}, nullptr);
+        QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
+        QCOMPARE(ConfigurationShared::StoredComboValue(values.precompiled_prepare,
+                                                       static_cast<u32>(Prepare::Never),
+                                                       static_cast<u32>(Prepare::BeforeStart)),
+                 static_cast<u32>(Prepare::WhilePlaying));
+        QCOMPARE(ConfigurationShared::StoredComboValue(values.precompiled_prepare,
+                                                       static_cast<u32>(Prepare::Never),
+                                                       static_cast<u32>(Prepare::Never)),
+                 static_cast<u32>(Prepare::Never));
 
         // A game's own While playing is kept the same way, and so is its use of the global value.
         Settings::SetConfiguringGlobal(false);
@@ -454,6 +462,11 @@ private slots:
         QVERIFY(!values.precompiled_prepare.UsingGlobal());
         QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
         QCOMPARE(values.precompiled_prepare.GetValue(true), Prepare::BeforeStart);
+        // The same rule for a game's own Before the game starts.
+        values.precompiled_prepare.SetValue(Prepare::BeforeStart);
+        open_and_accept({Prepare::Never}, nullptr);
+        QVERIFY(!values.precompiled_prepare.UsingGlobal());
+        QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
         values.precompiled_prepare.SetGlobal(true);
         open_and_accept({}, nullptr);
         QVERIFY(values.precompiled_prepare.UsingGlobal());
@@ -474,14 +487,20 @@ private slots:
     void GameValueReadWithoutLoading() {
         QTemporaryDir temp_dir;
         QVERIFY(temp_dir.isValid());
-        const std::filesystem::path config_dir =
-            std::filesystem::path{temp_dir.path().toStdU16String()} / "config";
+        const std::filesystem::path root{temp_dir.path().toStdU16String()};
+        const std::filesystem::path eden_dir = root / "eden";
+        const std::filesystem::path config_dir = root / "config";
+        QVERIFY(std::filesystem::create_directories(eden_dir));
         QVERIFY(std::filesystem::create_directories(config_dir / "custom"));
+        const auto orig_eden = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
         const auto orig_config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
         SCOPE_EXIT {
+            Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, orig_eden);
             Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, orig_config);
         };
+        Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, eden_dir);
         Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, config_dir);
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
         auto& setting = Settings::values.precompiled_prepare;
         const auto global = setting.GetValue(true);
 
@@ -492,8 +511,16 @@ private slots:
         Config::SaveGameValue(
             "0100000000001000", setting,
             std::to_string(static_cast<u32>(Settings::PrecompiledPrepare::BeforeStart)));
+        const auto game_file = config_dir / "custom" / "0100000000001000.ini";
+        const auto bytes = [&game_file] {
+            QFile file(QString::fromStdU16String(game_file.u16string()));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        const QByteArray written = bytes();
         const auto game = Config::ReadGameValue("0100000000001000", setting);
         QVERIFY(game.has_value());
+        // Read only: the file is as it was.
+        QCOMPARE(bytes(), written);
         QCOMPARE(*game,
                  std::to_string(static_cast<u32>(Settings::PrecompiledPrepare::BeforeStart)));
         // The game's own value is not loaded into the settings.

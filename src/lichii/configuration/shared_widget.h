@@ -56,6 +56,12 @@ static const QString default_suffix = QString();
 /// playing on a low-memory machine shows as Never).
 [[nodiscard]] u32 ShownComboValue(const Settings::BasicSetting& setting, u32 value);
 
+/// The value a combobox stores for its `selected` item, given the setting's value when the dialog
+/// opened: the item itself, except Never for Prepare precompiled shaders on a low-memory machine,
+/// which stores While playing unless the value was already an explicit Never.
+[[nodiscard]] u32 StoredComboValue(const Settings::BasicSetting& setting, u32 selected,
+                                   u32 value_at_open);
+
 class Widget : public QWidget {
     Q_OBJECT
 

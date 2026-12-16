@@ -86,19 +86,23 @@ TEST_CASE("Precompiled memory: the host reads the setting and keeps the stored v
         values.precompiled_memory.SetValue(memory);
         values.precompiled_prepare.SetValue(prepare);
     };
+    const auto in_effect = [&] {
+        return EffectivePrecompiledPrepare(values.precompiled_prepare.GetValue(),
+                                           Common::IsHostLowMemoryForPrecompiled());
+    };
     values.precompiled_memory.SetValue(Memory::Low);
     CHECK(Common::IsHostLowMemoryForPrecompiled());
     values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
-    CHECK(Common::PrecompiledPrepareInEffect() == Prepare::Never);
+    CHECK(in_effect() == Prepare::Never);
     // Read, never rewritten: the profile keeps While playing for a machine with more memory.
     CHECK(values.precompiled_prepare.GetValue() == Prepare::WhilePlaying);
     values.precompiled_prepare.SetValue(Prepare::BeforeStart);
-    CHECK(Common::PrecompiledPrepareInEffect() == Prepare::BeforeStart);
+    CHECK(in_effect() == Prepare::BeforeStart);
 
     values.precompiled_memory.SetValue(Memory::Ample);
     CHECK_FALSE(Common::IsHostLowMemoryForPrecompiled());
     values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
-    CHECK(Common::PrecompiledPrepareInEffect() == Prepare::WhilePlaying);
+    CHECK(in_effect() == Prepare::WhilePlaying);
 }
 
 TEST_CASE("Precompiled memory: Auto by default, and global only", "[precompiled_memory]") {
