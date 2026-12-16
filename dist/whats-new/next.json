@@ -1,35 +1,40 @@
 {
-  "summary": "The render thread on by default, GPU thread pinning off by default, a fix for a GPU-thread crash, and Lichii nx2 up to nightly 650.",
+  "summary": "The new Settings layout from Lichii nx2, precompiled shaders offered when a game ends and kept off while playing on machines with less memory, GPU thread pinning on again, and fixes.",
   "changes": [
     {
-      "icon": "cpu",
-      "title": "The render thread is on",
-      "body": "Vulkan work is now recorded on a thread of its own by default. If you had Render thread turned off, this build turns it on once; if you turn it off again, it stays off."
-    },
-    {
-      "icon": "cpu",
-      "title": "GPU thread pinning is off",
-      "body": "Pinning the GPU threads to their own cores is now off by default, because it left too few cores for the emulated CPU and caused long slowdowns in CPU-heavy scenes. You can turn it on again in Settings › Graphics › Extras, in the Hacks group."
+      "icon": "apps",
+      "title": "The new Settings",
+      "body": "Settings and a game's own settings open on Quick settings: resolution, frame rate limit, game speed, frame generation and shader options on one page. A rail on the left holds the sections, and a scope menu switches between the global settings and a game's. Your settings and profiles carry over as they were. From Lichii nx2."
     },
     {
       "icon": "clock",
-      "title": "A slower first session, once",
-      "body": "After updating, the first session prepares every precompiled shader again, and the graphics driver compiles them anew, so it hitches more and can run slower until that finishes. It happens once: the next start has nothing left to prepare."
+      "title": "The first launches are slower",
+      "body": "After updating, the first launches of each game rebuild the shaders your play recorded for this version, and the graphics driver compiles them again. The game's shader cache file grows until you close the game, when it is compacted, so keep about as much free disk space as its size. Precompiled shaders are prepared again once."
+    },
+    {
+      "icon": "cpu",
+      "title": "Precompiled shaders and memory",
+      "body": "On machines with less than 24 GB of RAM, such as the Steam Deck, precompiled shaders are never prepared while a game runs: they are off by default, or prepared on the loading screen if you choose Before the game starts. Memory for precompiled shaders, in Settings › Graphics › Advanced graphics, changes how the machine is judged."
+    },
+    {
+      "icon": "sparkles",
+      "title": "The offer comes after the game",
+      "body": "Once your play has recorded enough of a game's shaders, the offer to build its precompiled shaders appears when you are back in the library, in a window that doesn't block it. The game always starts at once."
+    },
+    {
+      "icon": "cpu",
+      "title": "GPU thread pinning is on again",
+      "body": "Pinning the GPU threads to their own cores is on by default again, as in Lichii nx2. If you turned it off yourself, it stays off."
     },
     {
       "icon": "sparkles",
       "title": "Fixes",
-      "body": "A crash of the GPU thread when a shader uses a constant buffer the game never binds, precompiled compute shaders matched by their real use of local memory, and this branch's fixes for shaders the emulator cannot translate, damaged game files, audio devices that go away and shutting games down."
-    },
-    {
-      "icon": "apps",
-      "title": "From Lichii nx2",
-      "body": "Faster Ocarina of Time and Mario Kart World, better Switch 2 Editions of Tears of the Kingdom, Breath of the Wild, Metroid Prime 4 and Xenoblade 3, settings export and import in one file, updates and DLC installed from XCI files, and Joy-Con 2 as mice."
+      "body": "Meshes stretched into spikes on NVIDIA and AMD GPUs when only their vertex size changed, a quieter shader cache after updating, shaders that use an input their stage can't have refused instead of misbehaving, and image views kept within their image."
     },
     {
       "icon": "download",
       "title": "Optimization profiles",
-      "body": "The Linux and Windows PGO builds use profiles trained again on this build's code. As in Lichii nx2, they now apply to the emulator's own code only."
+      "body": "The Linux and Windows PGO builds use profiles trained again on this build's code."
     },
     {
       "icon": "sparkles",
