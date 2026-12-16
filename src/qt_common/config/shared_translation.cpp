@@ -432,28 +432,34 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "time significantly in cases where the Vulkan driver does not store pipeline cache "
               "files internally."));
     INSERT(Settings, precompiled_prepare, tr("Prepare precompiled shaders:"),
-           tr("Only for games with precompiled shaders (built from your play in the game list). "
-              "Preparing compiles every shader in them once, so new areas don't stutter, and "
-              "takes a while (about 10 minutes for Ocarina of Time on every CPU thread).\nWhile "
-              "playing: the game starts right away and a few shader threads prepare in the "
-              "background, the shaders most likely to be needed first; the status bar shows the "
-              "progress.\nBefore the game starts: the loading screen prepares on every CPU "
-              "thread first, with a Skip button that continues in the background.\nEither way, "
-              "work done is kept: closing the game continues it at the next launch.\nNever: "
-              "precompiled shaders are neither prepared nor used, and shaders compile the first "
-              "time the game uses them, as without precompiled shaders.\nA change applies at "
-              "the next launch. ") +
-               PrecompiledPrepareRerunCauses() +
-               (Common::IsHostLowMemoryForPrecompiled()
-                    ? QStringLiteral("\n") +
-                          tr("This machine is low on memory for precompiled shaders (Memory for "
-                             "precompiled shaders), so While playing is not offered: preparing "
-                             "while a game runs takes the memory and CPU time the game needs. "
-                             "With Before the game starts, the game starts only after they are "
-                             "prepared, which can take tens of minutes for a full set; the "
-                             "loading screen shows how many are left, and its Skip starts the "
-                             "game without preparing the rest at that launch.")
-                    : QString{}));
+           (Common::IsHostLowMemoryForPrecompiled()
+                ? tr("Only for games with precompiled shaders (built from your play in the game "
+                     "list). Preparing compiles every shader in them once, so new areas don't "
+                     "stutter, and takes a while.\nThis machine is low on memory for precompiled "
+                     "shaders (Memory for precompiled shaders), so they are never prepared while "
+                     "a game runs: that takes the memory and CPU time the game needs.\nBefore "
+                     "the game starts: the loading screen prepares on every CPU thread, and the "
+                     "game starts only after they are prepared, which can take tens of minutes "
+                     "for a full set. The loading screen shows how many are left; its Skip button "
+                     "starts the game without preparing the rest at that launch.\nWork done is "
+                     "kept: closing the game continues it at the next launch.\nNever: "
+                     "precompiled shaders are neither prepared nor used, and shaders compile the "
+                     "first time the game uses them, as without precompiled shaders. While "
+                     "playing, the default on machines with more memory, works as Never here.\nA "
+                     "change applies at the next launch. ")
+                : tr("Only for games with precompiled shaders (built from your play in the game "
+                     "list). Preparing compiles every shader in them once, so new areas don't "
+                     "stutter, and takes a while (about 10 minutes for Ocarina of Time on every "
+                     "CPU thread).\nWhile playing: the game starts right away and a few shader "
+                     "threads prepare in the background, the shaders most likely to be needed "
+                     "first; the status bar shows the progress.\nBefore the game starts: the "
+                     "loading screen prepares on every CPU thread first, with a Skip button that "
+                     "continues in the background.\nEither way, work done is kept: closing the "
+                     "game continues it at the next launch.\nNever: precompiled shaders are "
+                     "neither prepared nor used, and shaders compile the first time the game uses "
+                     "them, as without precompiled shaders.\nA change applies at the next "
+                     "launch. ")) +
+               PrecompiledPrepareRerunCauses());
     INSERT(Settings, precompiled_memory, tr("Memory for precompiled shaders:"),
            tr("Whether this machine is low on memory for precompiled shaders. Automatic decides "
               "by its RAM: low under %1 GB installed, or under %2 GB the system can use when "

@@ -4362,8 +4362,24 @@ void WritePlayBuildState(u64 program_id, const std::string& line) {
 }
 } // Anonymous namespace
 
+Settings::PrecompiledPrepare MainWindow::StoredPrecompiledPrepare(u64 program_id) const {
+    // In the library the loaded settings are the global ones: a game's own value is in its
+    // config file.
+    auto stored = Settings::values.precompiled_prepare.GetValue(true);
+    if (program_id != 0) {
+        if (const auto value = Config::ReadGameValue(fmt::format("{:016X}", program_id),
+                                                     Settings::values.precompiled_prepare)) {
+            const auto game = std::strtoul(value->c_str(), nullptr, 0);
+            if (game <= static_cast<unsigned long>(Settings::PrecompiledPrepare::Never)) {
+                stored = static_cast<Settings::PrecompiledPrepare>(game);
+            }
+        }
+    }
+    return stored;
+}
+
 bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& game_path,
-                                          bool from_offer) {
+                                          bool from_offer, bool* refused) {
     const QString title = tr("Build Precompiled Shaders");
     // A cancelled build's dialog closes before its worker stops, and both would write the file.
     if (is_precompiled_build_active) {
@@ -4396,17 +4412,24 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
         return false;
     }
     // Measured on a Steam Deck: the build peaks at about 5.6 GB. A low-memory machine is told
-    // first, and refused only when it is already short of memory.
+    // first, and refused when less than that is free. macOS reports no free memory figure
+    // (Common::GetAvailablePhysicalMemory), so there only the note warns.
     if (Common::IsHostLowMemoryForPrecompiled()) {
-        if (Common::IsHostLowOnMemory()) {
-            QMessageBox::warning(this, title,
-                                 tr("There is not enough free memory to build them now: the "
-                                    "build needs up to about 6 GB. Close other applications "
-                                    "and try again."));
+        if (const auto available = Common::GetAvailablePhysicalMemory();
+            available && *available < Common::PrecompiledBuildMemory) {
+            QMessageBox::warning(
+                this, title,
+                tr("Only %1 GB of memory is free, and building needs up to about 6 GB. Close "
+                   "other applications and try again.")
+                    .arg(static_cast<double>(*available) / static_cast<double>(1ULL << 30), 0, 'f',
+                         1));
+            if (refused) {
+                *refused = true;
+            }
             return false;
         }
         if (!from_offer && QMessageBox::question(this, title,
-                                                 PrecompiledBuildMemoryNote() +
+                                                 PrecompiledBuildMemoryNote(program_id) +
                                                      QStringLiteral("\n\n") + tr("Build them now?"),
                                                  QMessageBox::Yes | QMessageBox::No,
                                                  QMessageBox::Yes) != QMessageBox::Yes) {
@@ -4519,16 +4542,22 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
                       "", static_cast<int>(report.records))
                        .arg(recorded);
     text += QStringLiteral("\n\n");
-    switch (Common::PrecompiledPrepareInEffect()) {
+    const auto stored = StoredPrecompiledPrepare(program_id);
+    const bool low_memory = Common::IsHostLowMemoryForPrecompiled();
+    switch (Common::EffectivePrecompiledPrepare(stored, low_memory)) {
     case Settings::PrecompiledPrepare::BeforeStart:
         text += tr("They are prepared on the loading screen the next time the game starts.");
         break;
     case Settings::PrecompiledPrepare::Never:
-        text += Common::IsHostLowMemoryForPrecompiled()
+        text += low_memory && stored != Settings::PrecompiledPrepare::Never
                     ? tr("This machine has too little memory to prepare them while you play, "
                          "so they are not prepared or used. Choose Before the game starts for "
                          "Prepare precompiled shaders in Configure, Graphics, Advanced to use "
                          "them.")
+                : low_memory
+                    ? tr("Prepare precompiled shaders is set to Never, so they are not prepared "
+                         "or used. Choose Before the game starts in Configure, Graphics, "
+                         "Advanced to use them.")
                     : tr("Prepare precompiled shaders is set to Never, so they are not prepared "
                          "or used. Choose While playing or Before the game starts in Configure, "
                          "Graphics, Advanced to use them.");
@@ -4547,11 +4576,12 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
     return true;
 }
 
-QString MainWindow::PrecompiledBuildMemoryNote() {
+QString MainWindow::PrecompiledBuildMemoryNote(u64 program_id) {
     QString note = tr("Building reads the game's shader files and takes a few minutes and up to "
                       "about 6 GB of memory: close other applications first.");
     note += QLatin1Char(' ');
-    if (Common::PrecompiledPrepareInEffect() == Settings::PrecompiledPrepare::BeforeStart) {
+    if (Common::EffectivePrecompiledPrepare(StoredPrecompiledPrepare(program_id), true) ==
+        Settings::PrecompiledPrepare::BeforeStart) {
         note += tr("The shaders are then prepared once, on the loading screen of the game's "
                    "next launch. The game starts only after they are prepared, which can take "
                    "tens of minutes for a full set; the loading screen shows how many are left "
@@ -4576,7 +4606,9 @@ void MainWindow::OnGameListBuildPrecompiledFromPlay(u64 program_id, const std::s
 void MainWindow::OfferPrecompiledBuild(u64 title_id, const std::string& game_path) {
     if (title_id == 0 || is_precompiled_build_active || play_build_offer_box ||
         play_build_offer_count || !Settings::values.use_disk_shader_cache.GetValue() ||
-        Common::PrecompiledPrepareInEffect() == Settings::PrecompiledPrepare::Never) {
+        Common::EffectivePrecompiledPrepare(StoredPrecompiledPrepare(title_id),
+                                            Common::IsHostLowMemoryForPrecompiled()) ==
+            Settings::PrecompiledPrepare::Never) {
         return;
     }
     const auto game_file = Core::GetGameFileFromPath(QtCommon::vfs, game_path);
@@ -4635,7 +4667,7 @@ void MainWindow::ShowPrecompiledBuildOffer(u64 title_id, const std::string& game
                        .arg(recorded)) +
             QStringLiteral("\n\n") +
             (Common::IsHostLowMemoryForPrecompiled()
-                 ? PrecompiledBuildMemoryNote()
+                 ? PrecompiledBuildMemoryNote(title_id)
                  : tr("It reads the game's shader files and takes about a minute and a few GB "
                       "of memory. The shaders are then prepared once, from the game's next "
                       "launch, in the background while you play or on the loading screen, as "
@@ -4662,8 +4694,11 @@ void MainWindow::ShowPrecompiledBuildOffer(u64 title_id, const std::string& game
                          recorded);
                 // Queued, so the box is gone before the build's own dialogs show.
                 QTimer::singleShot(0, this, [this, title_id, game_path, state, offer, recorded] {
-                    if (!BuildPrecompiledFromPlay(title_id, game_path, true) &&
-                        offer != PlayBuildOffer::Offer::Rebuild) {
+                    // A build refused for want of memory is not the player's answer: the game is
+                    // offered again after its next session.
+                    bool refused = false;
+                    if (!BuildPrecompiledFromPlay(title_id, game_path, true, &refused) &&
+                        !refused && offer != PlayBuildOffer::Offer::Rebuild) {
                         WritePlayBuildState(title_id,
                                             PlayBuildOffer::AnswerNotNow(state, offer, recorded));
                     }

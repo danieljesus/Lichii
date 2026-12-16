@@ -25,9 +25,11 @@ consteval std::size_t AggregateFieldCount() {
 }
 } // namespace Detail
 
-/// The number of direct members of an aggregate without base classes, on every compiler and ABI:
-/// how many initializers its braced initialization takes. A member that is itself an aggregate
-/// counts once. Unlike sizeof, a member added in padding changes it.
+/// The number of direct members of an aggregate, on every compiler and ABI: how many initializers
+/// its braced initialization takes. Unlike sizeof, a member added in padding changes it. A member
+/// that is itself an aggregate counts once. Limits, none of which the structs it checks have: a
+/// C-array member counts its elements (brace elision), a base class counts as one more, and a
+/// reference member stops the count.
 template <typename T>
     requires(std::is_aggregate_v<T> && !std::is_array_v<T>)
 inline constexpr std::size_t AggregateFieldCount = Detail::AggregateFieldCount<T>();

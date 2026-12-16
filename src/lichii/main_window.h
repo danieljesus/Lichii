@@ -400,10 +400,14 @@ private slots:
     void PrepareShaderPrecache(u64 title_id, const std::filesystem::path& game_path);
     /// Builds the game's precompiled file from its recorded shader cache and its files, with a
     /// progress window. True when it was built.
-    bool BuildPrecompiledFromPlay(u64 program_id, const std::string& game_path, bool from_offer);
+    /// `refused`: set when a low-memory machine had too little free memory to start.
+    bool BuildPrecompiledFromPlay(u64 program_id, const std::string& game_path, bool from_offer,
+                                  bool* refused = nullptr);
+    /// The game's own Prepare precompiled shaders value, or the global one.
+    Settings::PrecompiledPrepare StoredPrecompiledPrepare(u64 program_id) const;
     void OfferPrecompiledBuild(u64 title_id, const std::string& game_path);
     /// What a build from play costs on a low-memory machine, and how its shaders are prepared.
-    QString PrecompiledBuildMemoryNote();
+    QString PrecompiledBuildMemoryNote(u64 program_id);
     /// Closes an unanswered offer to build precompiled shaders without writing an answer.
     void DismissPrecompiledBuildOffer();
     void ShowPrecompiledBuildOffer(u64 title_id, const std::string& game_path,

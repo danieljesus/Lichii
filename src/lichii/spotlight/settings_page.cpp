@@ -1171,7 +1171,9 @@ QString GlobalValue(const ConfigurationShared::Widget* editor) {
     if (auto* combo = editor->combobox) {
         bool numeric = false;
         const auto id = value.toUInt(&numeric);
-        const int index = numeric ? combo->findData(id) : combo->findData(value);
+        const int index = numeric
+                              ? combo->findData(ConfigurationShared::ShownComboValue(*setting, id))
+                              : combo->findData(value);
         return index >= 0 ? SettingsPage::ClosedSettingLabel(combo, setting->Id(), index)
                           : QString{};
     }

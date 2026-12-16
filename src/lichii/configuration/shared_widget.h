@@ -51,6 +51,11 @@ constexpr float default_multiplier{1.f};
 constexpr float default_float_multiplier{100.f};
 static const QString default_suffix = QString();
 
+/// The value a combobox shows for a stored `value` of `setting`: the value itself, or the one it
+/// works as on this machine where that one is not offered (Prepare precompiled shaders' While
+/// playing on a low-memory machine shows as Never).
+[[nodiscard]] u32 ShownComboValue(const Settings::BasicSetting& setting, u32 value);
+
 class Widget : public QWidget {
     Q_OBJECT
 

@@ -7,7 +7,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "common/literals.h"
 #include "common/precompiled_memory.h"
-#include "common/recommended_settings.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 
@@ -102,14 +101,11 @@ TEST_CASE("Precompiled memory: the host reads the setting and keeps the stored v
     CHECK(Common::PrecompiledPrepareInEffect() == Prepare::WhilePlaying);
 }
 
-TEST_CASE("Precompiled memory: Auto by default, and Recommended settings leave it",
-          "[precompiled_memory]") {
+TEST_CASE("Precompiled memory: Auto by default, and global only", "[precompiled_memory]") {
     const auto settings = std::make_unique<Settings::Values>();
     CHECK(settings->precompiled_memory.GetValue() == Memory::Auto);
     CHECK(settings->precompiled_prepare.GetValue() == Prepare::WhilePlaying);
-    bool listed = false;
-    Settings::ForEachRecommendedSetting(*settings, [&](auto& setting, const auto&) {
-        listed |= setting.Id() == settings->precompiled_memory.Id();
-    });
-    CHECK_FALSE(listed);
+    // Not switchable, so neither a game's config nor Use recommended settings
+    // (ForEachRecommendedSetting takes switchable settings only) can change it.
+    CHECK_FALSE(settings->precompiled_memory.Switchable());
 }

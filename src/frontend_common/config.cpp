@@ -106,6 +106,23 @@ public:
         WriteToIni();
     }
 
+    std::optional<std::string> Read(const Settings::BasicSetting& setting) {
+        const std::string key = AdjustKey(setting.GetLabel());
+        const std::string default_value = setting.DefaultToString();
+        BeginGroup(Settings::TranslateCategory(setting.GetCategory()));
+        std::optional<std::string> value;
+        // As ReadSettingGeneric reads a game's value.
+        if (!ReadBooleanSetting(std::string(key).append("\\use_global"),
+                                std::make_optional(true))) {
+            value =
+                ReadBooleanSetting(std::string(key).append("\\default"), std::make_optional(true))
+                    ? default_value
+                    : ReadStringSetting(key, default_value);
+        }
+        EndGroup();
+        return value;
+    }
+
 private:
     void ReloadAllValues() override {}
     void SaveAllValues() override {}
@@ -135,6 +152,17 @@ private:
 void Config::SaveGameValue(const std::string& config_name, const Settings::BasicSetting& setting,
                            const std::string& value) {
     GameConfigWriter{config_name}.Save(setting, value);
+}
+
+std::optional<std::string> Config::ReadGameValue(const std::string& config_name,
+                                                 const Settings::BasicSetting& setting) {
+    // Opening a config file creates it: a game without one uses the global values.
+    std::error_code error;
+    if (!std::filesystem::exists(FS::ToU8String(GameConfigPath(fmt::format("{}.ini", config_name))),
+                                 error)) {
+        return std::nullopt;
+    }
+    return GameConfigWriter{config_name}.Read(setting);
 }
 
 bool Config::WriteToIni() const {

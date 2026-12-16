@@ -167,6 +167,17 @@ QWidget* Widget::CreateCheckBox(Settings::BasicSetting* bool_setting, const QStr
     return checkbox;
 }
 
+u32 ShownComboValue(const Settings::BasicSetting& setting, u32 value) {
+    // A low-memory machine never prepares precompiled shaders while a game runs: While playing is
+    // not offered, and a stored one shows as what it gives there (common/precompiled_memory.h).
+    if (setting.Id() == Settings::values.precompiled_prepare.Id() &&
+        Common::IsHostLowMemoryForPrecompiled()) {
+        return static_cast<u32>(Common::EffectivePrecompiledPrepare(
+            static_cast<Settings::PrecompiledPrepare>(value), true));
+    }
+    return value;
+}
+
 QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
                                 std::function<void()>& restore_func,
                                 const std::function<void()>& touch) {
@@ -175,17 +186,7 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
     combobox = Settings::IsConfiguringGlobal() ? new QComboBox(this) : new GlobalComboBox(this);
     combobox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
-    // A low-memory machine never prepares precompiled shaders while a game runs: While playing
-    // is not offered, and a stored one shows as what it gives there (common/precompiled_memory.h).
-    const bool prepare_low_memory = setting.Id() == Settings::values.precompiled_prepare.Id() &&
-                                    Common::IsHostLowMemoryForPrecompiled();
-    const auto shown = [prepare_low_memory](u32 value) -> u32 {
-        if (!prepare_low_memory) {
-            return value;
-        }
-        return static_cast<u32>(Common::EffectivePrecompiledPrepare(
-            static_cast<Settings::PrecompiledPrepare>(value), true));
-    };
+    const auto shown = [this](u32 value) { return ShownComboValue(setting, value); };
 
     const ComboboxTranslations* enumeration{nullptr};
     if (combobox_enumerations.contains(type)) {
@@ -211,28 +212,34 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
     const u32 setting_value = std::strtoul(setting.ToString().c_str(), nullptr, 0);
     int index = find_index(shown(setting_value));
     // A value no longer offered (CPU accuracy Debugging, the Null renderer) shows the default and
-    // is saved as it was until the player picks or restores another. So is one shown as another
-    // (While playing on a low-memory machine): opening and accepting the dialog keeps it.
+    // is saved as it was until the player picks or restores another.
     auto kept_value = std::make_shared<std::optional<std::string>>();
-    if (index == -1 || shown(setting_value) != setting_value) {
-        if (index == -1) {
-            index = find_index(shown(std::strtoul(setting.DefaultToString().c_str(), nullptr, 0)));
-        }
+    // A value shown as another (While playing on a low-memory machine) is saved as it was while
+    // the item it is shown as is selected when the dialog is accepted, however the player got
+    // there: Qt reports a pick of the same item as a change too.
+    auto kept_shown = std::make_shared<std::optional<u32>>();
+    if (index == -1) {
+        index = find_index(shown(std::strtoul(setting.DefaultToString().c_str(), nullptr, 0)));
         *kept_value = setting.ToString();
         combobox->connect(combobox, QOverload<int>::of(&QComboBox::activated),
                           [kept_value] { kept_value->reset(); });
+    } else if (shown(setting_value) != setting_value) {
+        *kept_value = setting.ToString();
+        *kept_shown = shown(setting_value);
     }
     combobox->setCurrentIndex(index);
 
-    serializer = [this, kept_value]() {
-        if (kept_value->has_value()) {
+    serializer = [this, kept_value, kept_shown]() {
+        const u32 selected = combobox->currentData().toUInt();
+        if (kept_value->has_value() && (!kept_shown->has_value() || selected == **kept_shown)) {
             return **kept_value;
         }
-        return std::to_string(combobox->currentData().toUInt());
+        return std::to_string(selected);
     };
 
-    restore_func = [this, find_index, shown, kept_value]() {
+    restore_func = [this, find_index, shown, kept_value, kept_shown]() {
         kept_value->reset();
+        kept_shown->reset();
         const u32 global_value = std::strtoul(RelevantDefault(setting).c_str(), nullptr, 0);
         combobox->setCurrentIndex(find_index(shown(global_value)));
     };

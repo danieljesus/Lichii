@@ -35,7 +35,10 @@ not stall while the driver compiles them.
    cache already holds last; each pipeline becomes drawable from kept infos as soon as it is done.
    **Before the game starts** prepares on the loading screen with every CPU thread; its Skip
    button continues in the background. Either way a later launch continues where one stopped
-   (closed, skipped or crashed). Ocarina of Time on an RX 9070 XT (RADV, Ryzen 7 9800X3D): about
+   (closed, skipped or crashed). A machine low on memory (under 24 GiB installed, or 20 GiB the
+   OS manages when the installed amount is unknown; `precompiled_memory` overrides it, see
+   `src/common/precompiled_memory.h`) never prepares while a game runs: While playing works there
+   as Never, the default, and Skip starts the game without preparing the rest at that launch. Ocarina of Time on an RX 9070 XT (RADV, Ryzen 7 9800X3D): about
    21 pipelines a second per job with a cold driver cache (~26 min for 133,822 with 4 jobs), about
    1,000 a second with 4 jobs when Mesa's cache already holds them (a new emulator build), 50 s on
    the loading screen then.

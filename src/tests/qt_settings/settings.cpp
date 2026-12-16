@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -358,8 +359,10 @@ private slots:
         const auto orig_eden = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
         const auto orig_config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
         const auto orig_memory = values.precompiled_memory.GetValue();
-        const auto orig_prepare = values.precompiled_prepare.GetValue();
+        const auto orig_prepare = values.precompiled_prepare.GetValue(true);
         SCOPE_EXIT {
+            Settings::SetConfiguringGlobal(true);
+            values.precompiled_prepare.SetGlobal(true);
             Common::FS::SetEdenPath(Common::FS::EdenPath::EdenDir, orig_eden);
             Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, orig_config);
             values.precompiled_memory.SetValue(orig_memory);
@@ -383,9 +386,10 @@ private slots:
             }
             return lines;
         };
-        // Opens the setting's widget as Configure builds it and accepts. `pick` chooses an item
-        // as the player would, or none.
-        const auto open_and_accept = [&values](std::optional<Settings::PrecompiledPrepare> pick,
+        using Prepare = Settings::PrecompiledPrepare;
+        // Opens the setting's widget as Configure builds it, picks the items in `picks` as the
+        // player would (Qt reports each pick, the same item's too), and accepts.
+        const auto open_and_accept = [&values](std::initializer_list<Prepare> picks,
                                                std::vector<u32>* offered) {
             QWidget parent;
             ConfigurationShared::Builder builder(&parent, true);
@@ -397,8 +401,8 @@ private slots:
                     offered->push_back(widget->combobox->itemData(i).toUInt());
                 }
             }
-            if (pick) {
-                const int index = widget->combobox->findData(static_cast<u32>(*pick));
+            for (const Prepare pick : picks) {
+                const int index = widget->combobox->findData(static_cast<u32>(pick));
                 QVERIFY(index != -1);
                 widget->combobox->setCurrentIndex(index);
                 emit widget->combobox->activated(index);
@@ -407,44 +411,94 @@ private slots:
                 save(false);
             }
         };
-        using Prepare = Settings::PrecompiledPrepare;
         const std::vector<u32> low_items{static_cast<u32>(Prepare::BeforeStart),
                                          static_cast<u32>(Prepare::Never)};
 
-        for (const Prepare stored : {Prepare::WhilePlaying, Prepare::BeforeStart, Prepare::Never}) {
+        // One config throughout: constructing another would load the file into the settings,
+        // the override among them, and saving through it would write back what it read.
+        QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+        const auto check_kept = [&](Prepare stored, std::initializer_list<Prepare> picks) {
             values.precompiled_memory.SetValue(Settings::PrecompiledMemory::Low);
-            {
-                QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
-                values.precompiled_prepare.SetValue(stored);
-                config.SaveAllValues();
-            }
+            values.precompiled_prepare.SetValue(stored);
+            config.SaveAllValues();
             const QByteArrayList before = stored_lines();
             QVERIFY(!before.isEmpty());
             std::vector<u32> offered;
-            open_and_accept(std::nullopt, &offered);
+            open_and_accept(picks, &offered);
             QCOMPARE(offered, low_items);
             QCOMPARE(values.precompiled_prepare.GetValue(), stored);
-            {
-                QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
-                config.SaveAllValues();
-            }
+            config.SaveAllValues();
             QCOMPARE(stored_lines(), before);
+        };
+        // Opened and accepted with no change, While playing (the default) among them.
+        for (const Prepare stored : {Prepare::WhilePlaying, Prepare::BeforeStart, Prepare::Never}) {
+            check_kept(stored, {});
         }
+        // Another item picked and then the one it was shown as again.
+        check_kept(Prepare::WhilePlaying, {Prepare::BeforeStart, Prepare::Never});
+        check_kept(Prepare::WhilePlaying, {Prepare::Never});
 
         // A change the player makes is stored.
         values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
-        open_and_accept(Prepare::BeforeStart, nullptr);
+        open_and_accept({Prepare::BeforeStart}, nullptr);
         QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::BeforeStart);
+
+        // A game's own While playing is kept the same way, and so is its use of the global value.
+        Settings::SetConfiguringGlobal(false);
+        values.precompiled_prepare.SetValue(Prepare::BeforeStart);
+        values.precompiled_prepare.SetGlobal(false);
+        values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
+        std::vector<u32> offered;
+        open_and_accept({}, &offered);
+        QCOMPARE(offered, low_items);
+        QVERIFY(!values.precompiled_prepare.UsingGlobal());
+        QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
+        QCOMPARE(values.precompiled_prepare.GetValue(true), Prepare::BeforeStart);
+        values.precompiled_prepare.SetGlobal(true);
+        open_and_accept({}, nullptr);
+        QVERIFY(values.precompiled_prepare.UsingGlobal());
+        QCOMPARE(values.precompiled_prepare.GetValue(true), Prepare::BeforeStart);
+        Settings::SetConfiguringGlobal(true);
 
         // Every other machine is offered all three, and keeps what it has.
         values.precompiled_memory.SetValue(Settings::PrecompiledMemory::Ample);
         values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
-        std::vector<u32> offered;
-        open_and_accept(std::nullopt, &offered);
+        offered.clear();
+        open_and_accept({}, &offered);
         QCOMPARE(offered, (std::vector<u32>{static_cast<u32>(Prepare::WhilePlaying),
                                             static_cast<u32>(Prepare::BeforeStart),
                                             static_cast<u32>(Prepare::Never)}));
         QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
+    }
+
+    void GameValueReadWithoutLoading() {
+        QTemporaryDir temp_dir;
+        QVERIFY(temp_dir.isValid());
+        const std::filesystem::path config_dir =
+            std::filesystem::path{temp_dir.path().toStdU16String()} / "config";
+        QVERIFY(std::filesystem::create_directories(config_dir / "custom"));
+        const auto orig_config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+        SCOPE_EXIT {
+            Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, orig_config);
+        };
+        Common::FS::SetEdenPath(Common::FS::EdenPath::ConfigDir, config_dir);
+        auto& setting = Settings::values.precompiled_prepare;
+        const auto global = setting.GetValue(true);
+
+        // A game without a config file uses the global value, and reading creates none.
+        QVERIFY(!Config::ReadGameValue("0100000000001000", setting).has_value());
+        QVERIFY(!std::filesystem::exists(config_dir / "custom" / "0100000000001000.ini"));
+
+        Config::SaveGameValue(
+            "0100000000001000", setting,
+            std::to_string(static_cast<u32>(Settings::PrecompiledPrepare::BeforeStart)));
+        const auto game = Config::ReadGameValue("0100000000001000", setting);
+        QVERIFY(game.has_value());
+        QCOMPARE(*game,
+                 std::to_string(static_cast<u32>(Settings::PrecompiledPrepare::BeforeStart)));
+        // The game's own value is not loaded into the settings.
+        QCOMPARE(setting.GetValue(true), global);
+        QVERIFY(setting.UsingGlobal());
     }
 
     void PlayBuildOfferDoesNotBlockTheLibrary() {

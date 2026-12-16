@@ -7,6 +7,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include "common/settings.h"
@@ -52,6 +53,10 @@ public:
     /// leaving the rest of that file and the loaded settings as they are.
     static void SaveGameValue(const std::string& config_name, const Settings::BasicSetting& setting,
                               const std::string& value);
+    /// A game's own value of a switchable setting, read from its config file without loading it
+    /// into the settings; no value when the game uses the global one.
+    [[nodiscard]] static std::optional<std::string> ReadGameValue(
+        const std::string& config_name, const Settings::BasicSetting& setting);
 
     /// Switchable settings that desktop Game settings has no row for. A desktop game config
     /// ignores the value an older build saved for them and follows the global one.
