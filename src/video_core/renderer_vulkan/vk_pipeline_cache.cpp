@@ -466,6 +466,8 @@ void CountPrecompiledReason(const char* reason) {
     ++precompiled_reasons[reason];
 }
 
+// NX2INFO10: infos keep indexed_stores (nx2 90d448a737), the outputs an indexed attribute store
+// may write, which NX2INFO9 files dropped: their infos are not those a translation gives.
 // NX2INFO9: infos no longer keep requires_full_guest_warps: the HMMA paths are upstream's again
 // (#2772, #2779), which ask for full subgroups through uses_cooperative_matrix, and the kept
 // SPIR-V of older files may use the 8x8x8 or staged paths this build no longer has.
@@ -481,7 +483,7 @@ void CountPrecompiledReason(const char* reason) {
 // demoted_conditional_barrier, uses_barrier_vote and binds_unmapped_pointer_word (NX2INFO3:
 // storage buffer descriptors keep their write extent). A file of another version is prepared
 // again.
-constexpr std::string_view PrecompiledInfosMagic{"NX2INFO9"};
+constexpr std::string_view PrecompiledInfosMagic{"NX2INFO10"};
 
 /// EDEN_NX2_PRECOMPILED_FAST=0: precompiled pipelines are translated on the GPU thread like the
 /// others (their kept infos and SPIR-V unused), to compare.

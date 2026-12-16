@@ -8,15 +8,36 @@
 #include <stdexcept>
 #include <type_traits>
 
+#include "common/aggregate_field_count.h"
+
 namespace Shader {
 namespace {
 
-// Every field of Info is listed in VisitInfo below. An info that grows a field has to be listed
-// there too: this size check fails the build until it is (update the size with it).
-// A field that fits in padding leaves the size as it was (position_on_far_plane did, and went
-// unlisted), so compare the lists with the structs by hand as well.
+// Every field of Info and of the structs it holds is listed in the Visit functions below. A
+// struct that grows a field has to list it there too, and bump PrecompiledInfosMagic
+// (vk_pipeline_cache.cpp): these member counts fail the build on every compiler until the count
+// is updated, and CountVisitedInfoFields lets a test check that each Visit function lists that
+// many fields. A count misses a field replaced by another of the same count: compare the lists
+// with the structs then too.
+static_assert(Common::AggregateFieldCount<Info> == 94,
+              "Shader::Info changed: list the new fields in VisitInfo, then update this count");
+static_assert(Common::AggregateFieldCount<ConstantBufferDescriptor> == 2 &&
+                  Common::AggregateFieldCount<StorageBufferDescriptor> == 6 &&
+                  Common::AggregateFieldCount<TextureBufferDescriptor> == 10 &&
+                  Common::AggregateFieldCount<ImageBufferDescriptor> == 9 &&
+                  Common::AggregateFieldCount<TextureDescriptor> == 16 &&
+                  Common::AggregateFieldCount<ImageDescriptor> == 12,
+              "A Shader::Info descriptor changed: list the new fields in its Visit function below, "
+              "then update these counts");
+static_assert(Common::AggregateFieldCount<StorageWriteExtent> == 8,
+              "StorageWriteExtent changed: list the new fields in VisitWriteExtent below");
+static_assert(Common::AggregateFieldCount<VaryingState> == 1,
+              "VaryingState changed: write and read the new fields with its mask below");
+
+// The sizes on 64-bit MSVC, which the counts above replace as the check (kept: a size that
+// changes with the same count is a member whose type changed).
 #if defined(_MSC_VER) && defined(_WIN64)
-static_assert(sizeof(Info) == 7024,
+static_assert(sizeof(Info) == 7088,
               "Shader::Info changed: list the new fields in VisitInfo, then update this size");
 // The descriptors are held in vectors, so a field they grow does not change sizeof(Info).
 static_assert(sizeof(ConstantBufferDescriptor) == 8 && sizeof(StorageBufferDescriptor) == 80 &&
@@ -318,6 +339,7 @@ void VisitInfo(Io& io, I& info) {
     io(info.interpolation);
     io(info.loads);
     io(info.stores);
+    io(info.indexed_stores);
     io(info.passthrough);
     io(info.legacy_stores_mapping);
     io(info.loads_indexed_attributes);
@@ -403,6 +425,47 @@ void VisitInfo(Io& io, I& info) {
 void SerializeInfo(const Info& info, std::vector<u8>& out) {
     Writer writer{out};
     VisitInfo(writer, info);
+}
+
+namespace {
+/// Counts the fields a Visit function lists, without reading or writing them.
+struct FieldCounter {
+    size_t count = 0;
+    template <typename T>
+    void operator()(const T&) {
+        ++count;
+    }
+};
+
+template <typename T, typename Visit>
+size_t CountVisited(Visit&& visit) {
+    T value{};
+    FieldCounter counter;
+    visit(counter, value);
+    return counter.count;
+}
+} // Anonymous namespace
+
+VisitedInfoFields CountVisitedInfoFields() {
+    VisitedInfoFields fields;
+    fields.info = CountVisited<Info>([](FieldCounter& io, auto& v) { VisitInfo(io, v); });
+    fields.constant_buffer = CountVisited<ConstantBufferDescriptor>(
+        [](FieldCounter& io, auto& v) { VisitConstantBuffer(io, v); });
+    fields.write_extent = CountVisited<StorageWriteExtent>(
+        [](FieldCounter& io, auto& v) { VisitWriteExtent(io, v); });
+    // The write extent counts as one field of its descriptor, as AggregateFieldCount counts it.
+    fields.storage_buffer = CountVisited<StorageBufferDescriptor>(
+                                [](FieldCounter& io, auto& v) { VisitStorageBuffer(io, v); }) -
+                            fields.write_extent + 1;
+    fields.texture_buffer = CountVisited<TextureBufferDescriptor>(
+        [](FieldCounter& io, auto& v) { VisitTextureBuffer(io, v); });
+    fields.image_buffer = CountVisited<ImageBufferDescriptor>(
+        [](FieldCounter& io, auto& v) { VisitImageBuffer(io, v); });
+    fields.texture =
+        CountVisited<TextureDescriptor>([](FieldCounter& io, auto& v) { VisitTexture(io, v); });
+    fields.image =
+        CountVisited<ImageDescriptor>([](FieldCounter& io, auto& v) { VisitImage(io, v); });
+    return fields;
 }
 
 bool DeserializeInfo(std::span<const u8>& in, Info& info) {

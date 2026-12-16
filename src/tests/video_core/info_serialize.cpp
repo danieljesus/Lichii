@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/aggregate_field_count.h"
 #include "common/common_types.h"
 #include "shader_recompiler/info_serialize.h"
 #include "shader_recompiler/shader_info.h"
@@ -110,4 +111,51 @@ TEST_CASE("Shader info: position_on_far_plane survives serialization", "[video_c
     REQUIRE(sky_read.position_on_far_plane);
     REQUIRE(plain_bytes.size() == sky_bytes.size());
     REQUIRE(plain_bytes != sky_bytes);
+}
+
+// The outputs an indexed attribute store may write (nx2 90d448a737): the SPIR-V backend's
+// indexed store function switches over them. Kept infos dropped them, so the infos a precompiled
+// pipeline is created with had none, and the checks that compare kept infos with a translation
+// could not tell.
+TEST_CASE("Shader info: indexed_stores survives serialization", "[video_core]") {
+    using Shader::IR::Attribute;
+    Shader::Info info{};
+    info.stores.Set(Attribute::PositionX, true);
+    info.stores.Set(Attribute::Generic0X, true);
+    info.stores.Set(Attribute::Generic3W, true);
+    info.indexed_stores.Set(Attribute::PositionX, true);
+    info.indexed_stores.Set(Attribute::Generic3W, true);
+    info.indexed_stores.Set(Attribute::ClipDistance5, true);
+
+    std::vector<u8> bytes;
+    Shader::SerializeInfo(info, bytes);
+    std::span<const u8> in{bytes};
+    Shader::Info read{};
+    REQUIRE(Shader::DeserializeInfo(in, read));
+    REQUIRE(in.empty());
+    CHECK(read.indexed_stores.mask == info.indexed_stores.mask);
+    CHECK(read.stores.mask == info.stores.mask);
+    CHECK(read == info);
+
+    // An info without them gives other bytes.
+    Shader::Info plain = info;
+    plain.indexed_stores = {};
+    std::vector<u8> plain_bytes;
+    Shader::SerializeInfo(plain, plain_bytes);
+    CHECK(plain_bytes != bytes);
+}
+
+// On every compiler, unlike the sizeof checks that only 64-bit MSVC made: a member added to a
+// struct the serializer keeps, and not listed in its Visit function, fails here.
+TEST_CASE("Shader info: the serializer lists every member of the structs it keeps",
+          "[video_core]") {
+    const Shader::VisitedInfoFields visited = Shader::CountVisitedInfoFields();
+    CHECK(visited.info == Common::AggregateFieldCount<Shader::Info>);
+    CHECK(visited.constant_buffer == Common::AggregateFieldCount<Shader::ConstantBufferDescriptor>);
+    CHECK(visited.storage_buffer == Common::AggregateFieldCount<Shader::StorageBufferDescriptor>);
+    CHECK(visited.write_extent == Common::AggregateFieldCount<Shader::StorageWriteExtent>);
+    CHECK(visited.texture_buffer == Common::AggregateFieldCount<Shader::TextureBufferDescriptor>);
+    CHECK(visited.image_buffer == Common::AggregateFieldCount<Shader::ImageBufferDescriptor>);
+    CHECK(visited.texture == Common::AggregateFieldCount<Shader::TextureDescriptor>);
+    CHECK(visited.image == Common::AggregateFieldCount<Shader::ImageDescriptor>);
 }

@@ -22,6 +22,7 @@ add_library(
     common STATIC
     address_space.cpp
     address_space.h
+    aggregate_field_count.h
     algorithm.h
     alignment.h
     announce_multiplayer_room.h
