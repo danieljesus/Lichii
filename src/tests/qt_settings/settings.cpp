@@ -442,14 +442,37 @@ private slots:
         open_and_accept({Prepare::BeforeStart}, nullptr);
         open_and_accept({Prepare::Never}, nullptr);
         QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
-        QCOMPARE(ConfigurationShared::StoredComboValue(values.precompiled_prepare,
-                                                       static_cast<u32>(Prepare::Never),
-                                                       static_cast<u32>(Prepare::BeforeStart)),
+        QCOMPARE(ConfigurationShared::StoredComboValue(
+                     values.precompiled_prepare, static_cast<u32>(Prepare::Never),
+                     static_cast<u32>(Prepare::BeforeStart), true),
                  static_cast<u32>(Prepare::WhilePlaying));
         QCOMPARE(ConfigurationShared::StoredComboValue(values.precompiled_prepare,
                                                        static_cast<u32>(Prepare::Never),
-                                                       static_cast<u32>(Prepare::Never)),
+                                                       static_cast<u32>(Prepare::Never), true),
                  static_cast<u32>(Prepare::Never));
+        QCOMPARE(ConfigurationShared::StoredComboValue(
+                     values.precompiled_prepare, static_cast<u32>(Prepare::Never),
+                     static_cast<u32>(Prepare::BeforeStart), false),
+                 static_cast<u32>(Prepare::Never));
+
+        // A dialog applied twice (a language change applies and then accepts) after its memory
+        // override changed stores what the items it showed mean: the machine it was built for.
+        {
+            values.precompiled_prepare.SetValue(Prepare::WhilePlaying);
+            QWidget parent;
+            ConfigurationShared::Builder builder(&parent, true);
+            std::vector<std::function<void(bool)>> apply;
+            auto* widget = builder.BuildWidget(&values.precompiled_prepare, apply);
+            QVERIFY(widget && widget->combobox);
+            values.precompiled_memory.SetValue(Settings::PrecompiledMemory::Ample);
+            for (int pass = 0; pass < 2; ++pass) {
+                for (const auto& save : apply) {
+                    save(false);
+                }
+                QCOMPARE(values.precompiled_prepare.GetValue(), Prepare::WhilePlaying);
+            }
+            values.precompiled_memory.SetValue(Settings::PrecompiledMemory::Low);
+        }
 
         // A game's own While playing is kept the same way, and so is its use of the global value.
         Settings::SetConfiguringGlobal(false);

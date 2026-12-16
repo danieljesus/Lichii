@@ -178,15 +178,15 @@ u32 ShownComboValue(const Settings::BasicSetting& setting, u32 value) {
     return value;
 }
 
-u32 StoredComboValue(const Settings::BasicSetting& setting, u32 selected, u32 value_at_open) {
+u32 StoredComboValue(const Settings::BasicSetting& setting, u32 selected, u32 value_at_open,
+                     bool low_memory) {
     // On a low-memory machine Never and While playing work alike, and the Never item stands for
     // both. It stores While playing, the default, unless the value was an explicit Never when the
     // dialog opened: an explicit Never also makes native pipeline keys raw (vk_pipeline_cache.cpp),
     // and a pick that switched the key form would cost the game's shader cache its records.
     // However the player got there, the same selection stores the same value.
     using Settings::PrecompiledPrepare;
-    if (setting.Id() == Settings::values.precompiled_prepare.Id() &&
-        Common::IsHostLowMemoryForPrecompiled() &&
+    if (setting.Id() == Settings::values.precompiled_prepare.Id() && low_memory &&
         selected == static_cast<u32>(PrecompiledPrepare::Never) &&
         value_at_open != static_cast<u32>(PrecompiledPrepare::Never)) {
         return static_cast<u32>(PrecompiledPrepare::WhilePlaying);
@@ -238,13 +238,16 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
     }
     combobox->setCurrentIndex(index);
 
-    // Decided when the dialog is accepted, from the selection then (StoredComboValue).
-    serializer = [this, kept_value, setting_value]() {
+    // Decided when the dialog is accepted, from the selection then (StoredComboValue), for the
+    // machine the items were made for: a dialog can apply twice (a language change applies and
+    // accepts) after its memory override changed.
+    const bool low_memory = Common::IsHostLowMemoryForPrecompiled();
+    serializer = [this, kept_value, setting_value, low_memory]() {
         if (kept_value->has_value()) {
             return **kept_value;
         }
         return std::to_string(
-            StoredComboValue(setting, combobox->currentData().toUInt(), setting_value));
+            StoredComboValue(setting, combobox->currentData().toUInt(), setting_value, low_memory));
     };
 
     restore_func = [this, find_index, shown, kept_value]() {

@@ -143,19 +143,25 @@ std::optional<std::string> Config::ReadGameValue(const std::string& config_name,
     // Config could create or empty it, and runs the legacy profile check, which can throw.
     try {
         const std::string path = GameConfigPath(fmt::format("{}.ini", config_name));
+        // Closed on every way out, an exception from the parser included.
+        struct Close {
+            void operator()(FILE* opened) const {
+                std::fclose(opened);
+            }
+        };
+        const std::unique_ptr<FILE, Close> file{
 #ifdef _WIN32
-        FILE* const file = _wfopen(Common::UTF8ToUTF16W(path).data(), L"rb, ccs=UTF-8");
+            _wfopen(Common::UTF8ToUTF16W(path).data(), L"rb, ccs=UTF-8")
 #else
-        FILE* const file = std::fopen(path.c_str(), "rb");
+            std::fopen(path.c_str(), "rb")
 #endif
-        if (file == nullptr) {
+        };
+        if (!file) {
             return std::nullopt;
         }
         CSimpleIniA ini;
         ini.SetUnicode(true);
-        const SI_Error loaded = ini.LoadFile(file);
-        std::fclose(file);
-        if (loaded < 0) {
+        if (ini.LoadFile(file.get()) < 0) {
             return std::nullopt;
         }
         const std::string section = AdjustKey(Settings::TranslateCategory(setting.GetCategory()));

@@ -16356,7 +16356,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="533"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8122"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8148"/>
         <source>&amp;Start</source>
         <translation>&amp;Iniciar</translation>
     </message>
@@ -16367,7 +16367,7 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
     </message>
     <message>
         <location filename="../../src/lichii/main.ui" line="549"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8123"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8149"/>
         <source>R&amp;ecord</source>
         <translation>&amp;Grabar</translation>
     </message>
@@ -16639,7 +16639,7 @@ Remove and sign out those sign-ins? Keep them if the profiles are in another NAN
         <translation type="vanished">La cantidad de sombreadores que se están construyendo ahora</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8217"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8243"/>
         <source>Precompiled shaders being prepared in the background. Until this finishes, new areas can still stutter; what is done is kept for the next launch.</source>
         <translation>Se están preparando sombreadores precompilados en segundo plano. Hasta que termine, las zonas nuevas aún pueden dar tirones; lo que ya está hecho se conserva para el siguiente inicio.</translation>
     </message>
@@ -16664,13 +16664,13 @@ Remove and sign out those sign-ins? Keep them if the profiles are in another NAN
         <translation type="vanished">Tiempo empleado en emular un fotograma de la Switch, sin contar la limitación de fotogramas ni la sincronización vertical. Para una emulación a máxima velocidad, debería ser de 16,67 ms como máximo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8498"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8524"/>
         <source>Unmute</source>
         <translation>Desilenciar</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="1619"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8498"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8524"/>
         <source>Mute</source>
         <translation>Silenciar</translation>
     </message>
@@ -16774,9 +16774,9 @@ Esta configuración no es compatible, así que no abras incidencias ni pidas ayu
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="2905"/>
-        <location filename="../../src/lichii/main_window.cpp" line="6920"/>
-        <location filename="../../src/lichii/main_window.cpp" line="6949"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7605"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6946"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6975"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7631"/>
         <source>NX Archive</source>
         <translation>Archivo NX</translation>
     </message>
@@ -16792,19 +16792,19 @@ Esta configuración no es compatible, así que no abras incidencias ni pidas ayu
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3289"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8027"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8053"/>
         <source>(64-bit)</source>
         <translation>(64-bit)</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3289"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8027"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8053"/>
         <source>(32-bit)</source>
         <translation>(32-bit)</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3290"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8029"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8055"/>
         <source>%1 %2</source>
         <comment>%1 is the title name. %2 indicates if the title is 64-bit or 32-bit</comment>
         <translation>%1 %2</translation>
@@ -16830,7 +16830,7 @@ Esta configuración no es compatible, así que no abras incidencias ni pidas ayu
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="3781"/>
-        <location filename="../../src/lichii/main_window.cpp" line="4828"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4854"/>
         <source>Folder does not exist!</source>
         <translation>¡La carpeta no existe!</translation>
     </message>
@@ -16952,8 +16952,8 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="2824"/>
         <location filename="../../src/lichii/main_window.cpp" line="4254"/>
-        <location filename="../../src/lichii/main_window.cpp" line="4481"/>
-        <location filename="../../src/lichii/main_window.cpp" line="5092"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4499"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5118"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
@@ -17090,7 +17090,7 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="1665"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8776"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8802"/>
         <source>Firmware not installed</source>
         <translation>Firmware no instalado</translation>
     </message>
@@ -17152,7 +17152,7 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="2666"/>
-        <location filename="../../src/lichii/main_window.cpp" line="5419"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5445"/>
         <source>The next game starts when this finishes</source>
         <translation>El siguiente juego empieza cuando esto termine</translation>
     </message>
@@ -17271,7 +17271,7 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
         <translation type="vanished">No hay suficiente memoria libre para crearlos ahora: hacen falta hasta unos 6 GB. Cierra otras aplicaciones y vuelve a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4469"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4487"/>
         <source>Build them now?</source>
         <translation>¿Crearlos ahora?</translation>
     </message>
@@ -17280,12 +17280,12 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
         <translation type="vanished">Este equipo tiene muy poca memoria para prepararlos mientras juegas, así que ni se preparan ni se usan. Elige Antes de empezar el juego en Preparar sombreadores precompilados, en Configurar, Gráficos, Avanzado, para usarlos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4617"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4638"/>
         <source>Building reads the game&apos;s shader files and takes a few minutes and up to about 6 GB of memory: close other applications first.</source>
         <translation>Crearlos lee los archivos de sombreadores del juego y lleva unos minutos y hasta unos 6 GB de memoria: cierra antes otras aplicaciones.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4622"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4643"/>
         <source>The shaders are then prepared once, on the loading screen of the game&apos;s next launch. The game starts only after they are prepared, which can take tens of minutes for a full set; the loading screen shows how many are left and has a Skip button. This machine has too little memory to prepare them while you play.</source>
         <translation>Después los sombreadores se preparan una vez, en la pantalla de carga del siguiente inicio del juego. El juego empieza solo cuando están preparados, lo que puede llevar decenas de minutos para un conjunto completo; la pantalla de carga muestra cuántos quedan y tiene un botón Omitir. Este equipo tiene muy poca memoria para prepararlos mientras juegas.</translation>
     </message>
@@ -17294,53 +17294,53 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
         <translation type="vanished">Este equipo tiene muy poca memoria para prepararlos mientras juegas: se usan cuando eliges Antes de empezar el juego en Preparar sombreadores precompilados, en Configurar, Gráficos, Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4724"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4750"/>
         <source>It reads the game&apos;s shader files and takes about a minute and a few GB of memory. The shaders are then prepared once, from the game&apos;s next launch, in the background while you play or on the loading screen, as Prepare precompiled shaders in Configure, Graphics, Advanced sets. The game list&apos;s &quot;Build Precompiled Shaders from My Play&quot; does the same at any time.</source>
         <translation>Lee los archivos de sombreadores del juego y tarda alrededor de un minuto y usa unos GB de memoria. Luego los sombreadores se preparan una vez, desde el próximo inicio del juego, en segundo plano mientras juegas o en la pantalla de carga, según lo que indique Preparar sombreadores precompilados en Configurar, Gráficos, Avanzado. «Crear sombreadores precompilados a partir de mis partidas», en la lista de juegos, hace lo mismo en cualquier momento.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4827"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4853"/>
         <source>Error Opening %1</source>
         <translation>Error al abrir %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4836"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4862"/>
         <source>Select Directory</source>
         <translation>Seleccionar directorio</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4864"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4890"/>
         <source>Properties</source>
         <translation>Propiedades</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4865"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4891"/>
         <source>The game properties could not be loaded.</source>
         <translation>No se pudieron cargar las propiedades del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4940"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4966"/>
         <source>Switch Executable (%1);;All Files (*.*)</source>
         <comment>%1 is an identifier for the Switch executable file extensions.</comment>
         <translation>Ejecutable de Switch (%1);;Todos los archivos (*.*)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4944"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4970"/>
         <source>Load File</source>
         <translation>Cargar archivo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4958"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4984"/>
         <source>Open Extracted ROM Directory</source>
         <translation>Abrir directorio de la ROM extraída</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4969"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4995"/>
         <source>Invalid Directory Selected</source>
         <translation>Seleccionado directorio inválido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4970"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4996"/>
         <source>The directory you have selected does not contain a &apos;main&apos; file.</source>
         <translation>El directorio seleccionado no contiene un archivo &apos;main&apos;.</translation>
     </message>
@@ -17349,7 +17349,7 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
         <translation type="vanished">Archivo de Switch instalable (*.nca *.nsp *.xci);;Archivo de contenido de Nintendo (*.nca);;Paquete de envío de Nintendo (*.nsp);;Imagen de cartucho NX (*.xci)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5027"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5053"/>
         <source>Install Files</source>
         <translation>Instalar archivos</translation>
     </message>
@@ -17365,12 +17365,12 @@ Los sombreadores precompilados del juego se vuelven a preparar en su siguiente i
         <translation type="vanished">Instalando el archivo &quot;%1&quot;...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5161"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5187"/>
         <source>Install Results</source>
         <translation>Resultados de la instalación</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5162"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5188"/>
         <source>To avoid possible conflicts, we discourage users from installing base games to the NAND.
 Please, only use this feature to install updates and DLC.</source>
         <translation>Para evitar posibles conflictos, desaconsejamos instalar juegos base en la NAND.
@@ -17407,47 +17407,47 @@ Por favor, use solo esta función para instalar actualizaciones y contenido desc
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5192"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5218"/>
         <source>System Application</source>
         <translation>Aplicación del sistema</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5193"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5219"/>
         <source>System Archive</source>
         <translation>Archivo del sistema</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5194"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5220"/>
         <source>System Application Update</source>
         <translation>Actualización de la aplicación del sistema</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5195"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5221"/>
         <source>Firmware Package (Type A)</source>
         <translation>Paquete de firmware (Tipo A)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5196"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5222"/>
         <source>Firmware Package (Type B)</source>
         <translation>Paquete de firmware (Tipo B)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5197"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5223"/>
         <source>Game</source>
         <translation>Juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5198"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5224"/>
         <source>Game Update</source>
         <translation>Actualización del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5199"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5225"/>
         <source>Game DLC</source>
         <translation>Contenido descargable del juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5200"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5226"/>
         <source>Delta Title</source>
         <translation>Título Delta</translation>
     </message>
@@ -17462,142 +17462,142 @@ Por favor, use solo esta función para instalar actualizaciones y contenido desc
 (En la mayoría de los casos, la opción predeterminada &quot;Juego&quot; es suficiente).</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5203"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5229"/>
         <source>Failed to Install</source>
         <translation>Fallo al instalar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5204"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5230"/>
         <source>The title type you selected for the NCA is invalid.</source>
         <translation>El tipo de título que ha seleccionado para el NCA es inválido.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5240"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5266"/>
         <source>File not found</source>
         <translation>Archivo no encontrado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5241"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5267"/>
         <source>File &quot;%1&quot; not found</source>
         <translation>Archivo &quot;%1&quot; no encontrado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5271"/>
-        <location filename="../../src/lichii/main_window.cpp" line="5360"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5297"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5386"/>
         <source>%1 starts again when this finishes</source>
         <translation>%1 vuelve a empezar cuando esto termine</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5302"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5328"/>
         <source>Returning to the library</source>
         <translation>Volviendo a la biblioteca</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5442"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5468"/>
         <source>OK</source>
         <translation>Aceptar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5460"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5486"/>
         <source>Function Disabled</source>
         <translation>Función desactivada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5461"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5487"/>
         <source>Compatibility list reporting is currently disabled. Check back later!</source>
         <translation>Los informes de la lista de compatibilidad están deshabilitados. ¡Vuelva más tarde!</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5503"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5529"/>
         <source>Error opening URL</source>
         <translation>Error abriendo URL</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5504"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5530"/>
         <source>Unable to open the URL &quot;%1&quot;.</source>
         <translation>No se pudo abrir URL &quot;%1&quot;.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5904"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5930"/>
         <source>Running game</source>
         <translation>Juego en curso</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6132"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6158"/>
         <source>TAS Recording</source>
         <translation>Grabación TAS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6132"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6158"/>
         <source>Overwrite file of player 1?</source>
         <translation>¿Sobrescribir el archivo del jugador 1?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6156"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6182"/>
         <source>Invalid config detected</source>
         <translation>Detectada configuración inválida</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6157"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6183"/>
         <source>Handheld controller can&apos;t be used on docked mode. Pro controller will be selected.</source>
         <translation>El mando del modo portátil no puede usarse en el modo sobremesa. El mando pro será seleccionado en su lugar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6283"/>
-        <location filename="../../src/lichii/main_window.cpp" line="6289"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6309"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6315"/>
         <source>Mod Store</source>
         <translation>Tienda de mods</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6284"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6310"/>
         <source>Wait for the NX metadata edit to finish before browsing mods.</source>
         <translation>Espera a que termine la edición de los metadatos NX antes de explorar mods.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6289"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6315"/>
         <source>Wait for the game library to finish loading before browsing mods.</source>
         <translation>Espera a que termine de cargarse la biblioteca de juegos antes de explorar mods.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6497"/>
-        <location filename="../../src/lichii/main_window.cpp" line="6548"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6523"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6574"/>
         <source>Amiibo</source>
         <translation>Amiibo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6497"/>
-        <location filename="../../src/lichii/main_window.cpp" line="6548"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6523"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6574"/>
         <source>The current amiibo has been removed</source>
         <translation>El amiibo actual fue borrado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6502"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6528"/>
         <source>Error</source>
         <translation>Error</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6502"/>
-        <location filename="../../src/lichii/main_window.cpp" line="6560"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6528"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6586"/>
         <source>The current game is not looking for amiibos</source>
         <translation>El juego actual no está buscando amiibos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6508"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6534"/>
         <source>Amiibo File (%1);; All Files (*.*)</source>
         <translation>Archivo Amiibo (%1);; Todos los archivos (*.*)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6509"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6535"/>
         <source>Load Amiibo</source>
         <translation>Cargar Amiibo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6544"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6570"/>
         <source>Error loading Amiibo data</source>
         <translation>Error al cargar los datos del Amiibo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6554"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6580"/>
         <source>The selected file is not a valid amiibo</source>
         <translation>El archivo seleccionado no es un amiibo válido</translation>
     </message>
@@ -17606,104 +17606,104 @@ Por favor, use solo esta función para instalar actualizaciones y contenido desc
         <translation type="vanished">El archivo seleccionado se encuentra en uso</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6563"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6589"/>
         <source>An unknown error occurred</source>
         <translation>Ha ocurrido un error desconocido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6921"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6947"/>
         <source>Stop emulation before editing NX metadata.</source>
         <translation>Detén la emulación antes de editar los metadatos NX.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6950"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6976"/>
         <source>Stop the game before changing its NX archive.</source>
         <translation>Detén el juego antes de cambiar su archivo NX.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7042"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7068"/>
         <source>Resume conversion</source>
         <translation>Reanudar la conversión</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7043"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7069"/>
         <source>An earlier conversion of this game was interrupted. Pick up where it stopped?</source>
         <translation>Una conversión anterior de este juego se interrumpió. ¿Continuar donde se quedó?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7045"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7071"/>
         <source>Resume</source>
         <translation>Reanudar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7082"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7202"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7108"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7228"/>
         <source>Base game</source>
         <translation>Juego base</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7082"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7108"/>
         <source>ExeFS and RomFS of the dump</source>
         <translation>ExeFS y RomFS del volcado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7091"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7210"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7117"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7236"/>
         <source>Update %1</source>
         <translation>Actualización %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7092"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7118"/>
         <source>Stored next to the base, kept as dumped</source>
         <translation>Se guarda junto a la base, tal como se volcó</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7101"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7127"/>
         <source>DLC %1</source>
         <translation>DLC %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7103"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7129"/>
         <source>Add-on content</source>
         <translation>Contenido adicional</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7175"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7201"/>
         <source>This game cannot be read.</source>
         <translation>Este juego no se puede leer.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7186"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7212"/>
         <source>This game cannot be converted: %1</source>
         <translation>Este juego no se puede convertir: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7210"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7236"/>
         <source>Update</source>
         <translation>Actualización</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7211"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7237"/>
         <source>v%1 · only the files it changes are stored</source>
         <translation>v%1 · solo se guardan los archivos que cambia</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7216"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7242"/>
         <source>DLC</source>
         <translation>DLC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7255"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7281"/>
         <source>Step 1 of 2 · Reading the game</source>
         <translation>Paso 1 de 2 · Leyendo el juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7256"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7282"/>
         <source>Step 2 of 2 · Packing the NUP</source>
         <translation>Paso 2 de 2 · Empaquetando el NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7265"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7291"/>
         <source>The NUP was created:
 %1
 
@@ -17714,12 +17714,12 @@ The original files are untouched; delete them if you no longer need them.</sourc
 Los archivos originales no se han tocado; bórralos si ya no los necesitas.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7337"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7363"/>
         <source>Precompile All Shaders</source>
         <translation>Precompilar todos los sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7338"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7364"/>
         <source>The setting could not be saved in the shader folder.</source>
         <translation>No se ha podido guardar el ajuste en la carpeta de sombreadores.</translation>
     </message>
@@ -17736,45 +17736,45 @@ El juego empieza cuando terminen. La primera vez se leen los archivos del juego 
 Puedes cambiarlo en Configurar, Gráficos, Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7492"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7518"/>
         <source>Stop the game before changing its file.</source>
         <translation>Detén el juego antes de cambiar su archivo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7499"/>
         <location filename="../../src/lichii/main_window.cpp" line="7525"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7590"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7591"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7551"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7616"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7617"/>
         <source>Edit title and icon</source>
         <translation>Editar título e icono</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7526"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7552"/>
         <source>Saving into the NUP writes a new copy of it next to the old one first: %1 MB is needed and %2 MB is free on its drive.</source>
         <translation>Guardar en el NUP escribe primero una copia nueva junto a la antigua: hacen falta %1 MB y hay %2 MB libres en su unidad.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7537"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7563"/>
         <source>Saving into the NUP</source>
         <translation>Guardando en el NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7560"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7586"/>
         <source>Saved into the NUP</source>
         <translation>Guardado en el NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7561"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7587"/>
         <source>The new details were written into the NUP file, so they show on every PC that opens it.</source>
         <translation>Los nuevos datos se han escrito en el archivo NUP, así que se ven en cualquier PC que lo abra.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7570"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7596"/>
         <source>Saving into the NUP failed</source>
         <translation>No se ha podido guardar en el NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7571"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7597"/>
         <source>%1
 
 The NUP was not changed.</source>
@@ -17783,103 +17783,103 @@ The NUP was not changed.</source>
 El NUP no ha cambiado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7585"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7611"/>
         <source>Another archive job is running. Pick the icon again when it finishes.</source>
         <translation>Hay otra tarea de archivo en curso. Vuelve a elegir el icono cuando termine.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7638"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7664"/>
         <source>No firmware available</source>
         <translation>No hay firmware disponible</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7642"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7668"/>
         <source>Firmware Corrupted</source>
         <translation>Firmware corrompido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7708"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7734"/>
         <source>Unknown applet</source>
         <translation>Applet desconocido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7709"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7735"/>
         <source>Applet doesn&apos;t map to a known value.</source>
         <translation>Applet no asigna a un valor conocido.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7712"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7738"/>
         <source>Record not found</source>
         <translation>Grabación no encontrada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7713"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7739"/>
         <source>Applet not found. Please reinstall firmware.</source>
         <translation>No se ha encontrado el applet. Vuelve a instalar el firmware.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7745"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7771"/>
         <source>Capture Screenshot</source>
         <translation>Captura de pantalla</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7746"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7772"/>
         <source>PNG Image (*.png)</source>
         <translation>Imagen PNG (*.png)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7902"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7950"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7928"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7976"/>
         <source>Check for Updates</source>
         <translation>Buscar actualizaciones</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8802"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8828"/>
         <source>Speed locked to 100% for online play</source>
         <translation>Velocidad fijada al 100 % para el juego en línea</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8840"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8866"/>
         <source>Close Lichii?</source>
         <translation>¿Cerrar Lichii?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8841"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8867"/>
         <source>The game is still running. Any unsaved progress will be lost.</source>
         <translation>El juego sigue en marcha. Se perderá el progreso sin guardar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8842"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8868"/>
         <source>Close</source>
         <translation>Cerrar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8957"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8983"/>
         <source>Stop the game?</source>
         <translation>¿Detener el juego?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8957"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8983"/>
         <source>Any unsaved progress will be lost.</source>
         <translation>Se perderá el progreso sin guardar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8958"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8984"/>
         <source>Stop</source>
         <translation>Detener</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8965"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8991"/>
         <source>Exit anyway?</source>
         <translation>¿Salir de todos modos?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8966"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8992"/>
         <source>The running game asked Lichii not to exit. Any unsaved progress will be lost.</source>
         <translation>El juego en curso ha pedido a Lichii que no se cierre. Se perderá el progreso sin guardar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8968"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8994"/>
         <source>Exit anyway</source>
         <translation>Salir de todos modos</translation>
     </message>
@@ -17896,42 +17896,42 @@ El NUP no ha cambiado.</translation>
         <translation type="vanished">GitHub ha respondido con el error HTTP %1. Vuelve a intentarlo más tarde.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7929"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7955"/>
         <source>Could not reach GitHub. Check your internet connection and try again.</source>
         <translation>No se ha podido contactar con GitHub. Comprueba tu conexión a Internet y vuelve a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7951"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7977"/>
         <source>You&apos;re on the latest build (%1).</source>
         <translation>Tienes la última compilación (%1).</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8098"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8124"/>
         <source>TAS state: Running %1/%2</source>
         <translation>Estado de TAS: Ejecutando %1/%2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8102"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8128"/>
         <source>TAS state: Recording %1</source>
         <translation>Estado de TAS: Grabando %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8104"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8130"/>
         <source>TAS state: Idle %1/%2</source>
         <translation>Estado de TAS: Inactivo %1/%2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8108"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8134"/>
         <source>TAS State: Invalid</source>
         <translation>Estado de TAS: Inválido</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8122"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8148"/>
         <source>&amp;Stop Running</source>
         <translation>&amp;Parar de ejecutarse</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8123"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8149"/>
         <source>Stop R&amp;ecording</source>
         <translation>Parar &amp;grabación</translation>
     </message>
@@ -17950,12 +17950,12 @@ El NUP no ha cambiado.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8214"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8240"/>
         <source>Preparing shaders: %1%</source>
         <translation>Preparando sombreadores: %1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8233"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8259"/>
         <source> + %1 generated</source>
         <translation> + %1 generados</translation>
     </message>
@@ -17967,32 +17967,32 @@ El NUP no ha cambiado.</translation>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="2847"/>
         <location filename="../../src/lichii/main_window.cpp" line="4392"/>
-        <location filename="../../src/lichii/main_window.cpp" line="4711"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4737"/>
         <source>Build Precompiled Shaders</source>
         <translation>Crear sombreadores precompilados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4400"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4418"/>
         <source>A precompiled shader build is still running. Try again once it has finished.</source>
         <translation>Aún se está creando un conjunto de sombreadores precompilados. Vuelve a intentarlo cuando termine.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4413"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4431"/>
         <source>Lichii has not recorded any shaders of this game yet. Play it for a while first: the shaders it draws are what the precompiled shaders are predicted from.</source>
         <translation>Lichii aún no ha registrado ningún sombreador de este juego. Juega un rato primero: los sombreadores precompilados se predicen a partir de los sombreadores que dibuja.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4421"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4439"/>
         <source>This game already has precompiled shaders that were not built here. Replace them with ones built from your own play?</source>
         <translation>Este juego ya tiene sombreadores precompilados que no se crearon aquí. ¿Sustituirlos por unos creados a partir de tus propias partidas?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4447"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4465"/>
         <source>The system is short of memory right now: %1 GB is available. Close other applications and try again.</source>
         <translation>Ahora mismo el sistema va justo de memoria: hay %1 GB disponibles. Cierra otras aplicaciones y vuelve a intentarlo.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4454"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4472"/>
         <source>%1 GB of memory is available, and building can need up to about 6 GB. With less, the system may slow down or close applications while it builds.
 
 Build anyway?</source>
@@ -18001,47 +18001,47 @@ Build anyway?</source>
 ¿Crearlos de todos modos?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4459"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4477"/>
         <source>Build anyway</source>
         <translation>Crear de todos modos</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4477"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4495"/>
         <source>The game&apos;s files could not be read.</source>
         <translation>No se han podido leer los archivos del juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4481"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4499"/>
         <source>Finding the game&apos;s shaders...</source>
         <translation>Buscando los sombreadores del juego...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4533"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4554"/>
         <source>Reading the shaders your play recorded...</source>
         <translation>Leyendo los sombreadores que han registrado tus partidas...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4537"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4558"/>
         <source>Translating the game&apos;s shaders...</source>
         <translation>Traduciendo los sombreadores del juego...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4541"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4562"/>
         <source>Translating the game&apos;s mesh shaders...</source>
         <translation>Traduciendo los sombreadores de malla del juego...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4545"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4566"/>
         <source>Predicting the shaders and writing them...</source>
         <translation>Prediciendo los sombreadores y escribiéndolos...</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4567"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4588"/>
         <source>The precompiled shaders could not be built: %1</source>
         <translation>No se han podido crear los sombreadores precompilados: %1</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/main_window.cpp" line="4576"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4597"/>
         <source>%n shader(s) were predicted from the %1 your play recorded and the game&apos;s own shader files.</source>
         <translation>
             <numerusform>Se ha predicho %n sombreador a partir de los %1 que han registrado tus partidas y de los propios archivos de sombreadores del juego.</numerusform>
@@ -18049,7 +18049,7 @@ Build anyway?</source>
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4585"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4606"/>
         <source>They are prepared on the loading screen the next time the game starts.</source>
         <translation>Se preparan en la pantalla de carga la próxima vez que empiece el juego.</translation>
     </message>
@@ -18058,22 +18058,22 @@ Build anyway?</source>
         <translation type="vanished">Preparar sombreadores precompilados está en Nunca, así que no se preparan ni se usan. Elige Mientras juegas o Antes de empezar el juego en Configurar, Gráficos, Avanzado para usarlos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4603"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4624"/>
         <source>They are prepared in the background while you play, starting with the next launch; the status bar shows the progress.</source>
         <translation>Se preparan en segundo plano mientras juegas, a partir del siguiente inicio; la barra de estado muestra el progreso.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4608"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4629"/>
         <source>Raise your graphics driver&apos;s shader cache size, or the driver keeps only part of them: on NVIDIA, set Shader Cache Size to Unlimited in the NVIDIA Control Panel; on Linux with Mesa (AMD, Intel), set MESA_SHADER_CACHE_MAX_SIZE, for example to 10G.</source>
         <translation>Aumenta el tamaño de la caché de sombreadores de tu controlador gráfico, o el controlador solo guardará una parte: en NVIDIA, pon Tamaño de caché del sombreador en Ilimitado en el Panel de control de NVIDIA; en Linux con Mesa (AMD, Intel), define MESA_SHADER_CACHE_MAX_SIZE, por ejemplo a 10G.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4712"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4738"/>
         <source>Your play has recorded %1 of this game&apos;s shaders, %2 more than its precompiled shaders were built from. Build them again now?</source>
         <translation>Tus partidas han registrado %1 de los sombreadores de este juego, %2 más que los que se usaron para crear sus sombreadores precompilados. ¿Volver a crearlos ahora?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4716"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4742"/>
         <source>Your play has recorded %1 of this game&apos;s shaders. That is enough for Lichii to predict the shaders of the places you have not been yet, so they don&apos;t stutter the first time either. Build precompiled shaders now?</source>
         <translation>Tus partidas han registrado %1 de los sombreadores de este juego. Es suficiente para que Lichii prediga los sombreadores de los lugares en los que aún no has estado, para que tampoco den tirones la primera vez. ¿Crear sombreadores precompilados ahora?</translation>
     </message>
@@ -18082,43 +18082,43 @@ Build anyway?</source>
         <translation type="vanished">Lee los archivos de sombreadores del juego y tarda alrededor de un minuto y usa unos GB de memoria; después empieza el juego. Luego los sombreadores se preparan una vez, en segundo plano mientras juegas o en la pantalla de carga, según lo que indique Preparar sombreadores precompilados en Configurar, Gráficos, Avanzado. «Crear sombreadores precompilados a partir de mis partidas», en la lista de juegos, hace lo mismo en cualquier momento.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4732"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4758"/>
         <source>Build now</source>
         <translation>Crear ahora</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4460"/>
-        <location filename="../../src/lichii/main_window.cpp" line="4733"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4478"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4759"/>
         <source>Not now</source>
         <translation>Ahora no</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4735"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4761"/>
         <source>Don&apos;t ask for this game</source>
         <translation>No preguntar para este juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4875"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4901"/>
         <source>Stop emulation before linking saves</source>
         <translation>Detén la emulación antes de vincular partidas guardadas</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4876"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4902"/>
         <source>Close the running game before changing Ryujinx save links.</source>
         <translation>Cierra el juego en curso antes de cambiar los vínculos de partidas guardadas de Ryujinx.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5027"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5053"/>
         <source>Install Update or DLC</source>
         <translation>Instalar actualización o DLC</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5060"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5086"/>
         <source>Different Game</source>
         <translation>Otro juego</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5061"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5087"/>
         <source>These files belong to a different game and install for that game:
 
 %1
@@ -18131,12 +18131,12 @@ Install them anyway?</source>
 ¿Instalarlos de todos modos?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5100"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5126"/>
         <source>Installing %1 of %2</source>
         <translation>Instalando %1 de %2</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/main_window.cpp" line="5171"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5197"/>
         <source>%n partly installed</source>
         <translation>
             <numerusform>%n instalado en parte</numerusform>
@@ -18144,12 +18144,12 @@ Install them anyway?</source>
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5176"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5202"/>
         <source>Nothing was installed</source>
         <translation>No se ha instalado nada</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/main_window.cpp" line="5175"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5201"/>
         <source>Installed %n file(s)</source>
         <translation>
             <numerusform>%n archivo instalado</numerusform>
@@ -18157,38 +18157,43 @@ Install them anyway?</source>
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4589"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4405"/>
+        <source>A game is running or starting. Build precompiled shaders once it has ended.</source>
+        <translation>Hay un juego en marcha o arrancando. Crea los sombreadores precompilados cuando termine.</translation>
+    </message>
+    <message>
+        <location filename="../../src/lichii/main_window.cpp" line="4610"/>
         <source>This machine has too little memory to prepare them while you play, so they are not prepared or used. Choose Before the game starts for Prepare precompiled shaders in %1 to use them.</source>
         <translation>Este equipo tiene muy poca memoria para prepararlos mientras juegas, así que ni se preparan ni se usan. Elige Antes de empezar el juego en Preparar sombreadores precompilados, en %1, para usarlos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4594"/>
-        <location filename="../../src/lichii/main_window.cpp" line="4628"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4615"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4649"/>
         <source>Prepare precompiled shaders is set to Never, so they are not prepared or used. Choose Before the game starts in %1 to use them.</source>
         <translation>Preparar sombreadores precompilados está en Nunca, así que no se preparan ni se usan. Elige Antes de empezar el juego en %1 para usarlos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4597"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4618"/>
         <source>Prepare precompiled shaders is set to Never, so they are not prepared or used. Choose While playing or Before the game starts in %1 to use them.</source>
         <translation>Preparar sombreadores precompilados está en Nunca, así que no se preparan ni se usan. Elige Mientras juegas o Antes de empezar el juego en %1 para usarlos.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4632"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4653"/>
         <source>This machine has too little memory to prepare them while you play: they are used once you choose Before the game starts for Prepare precompiled shaders in %1.</source>
         <translation>Este equipo tiene muy poca memoria para prepararlos mientras juegas: se usan cuando eliges Antes de empezar el juego en Preparar sombreadores precompilados, en %1.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4646"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4667"/>
         <source>this game&apos;s Game settings</source>
         <translation>los Ajustes del juego de este título</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="4646"/>
+        <location filename="../../src/lichii/main_window.cpp" line="4667"/>
         <source>Configure, Graphics, Advanced</source>
         <translation>Configurar, Gráficos, Avanzado</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/main_window.cpp" line="5168"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5194"/>
         <source>%n new</source>
         <translation>
             <numerusform>%n nuevo</numerusform>
@@ -18196,7 +18201,7 @@ Install them anyway?</source>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/main_window.cpp" line="5169"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5195"/>
         <source>%n replaced</source>
         <translation>
             <numerusform>%n sustituido</numerusform>
@@ -18204,7 +18209,7 @@ Install them anyway?</source>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/main_window.cpp" line="5173"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5199"/>
         <source>%n failed</source>
         <translation>
             <numerusform>%n fallido</numerusform>
@@ -18212,47 +18217,47 @@ Install them anyway?</source>
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5180"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5206"/>
         <source>Done</source>
         <translation>Hecho</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7907"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7933"/>
         <source>This test or development build (%1) has no published release tag. Download a release from GitHub to get updates.</source>
         <translation>Esta es una compilación de prueba o de desarrollo (%1) sin etiqueta de versión publicada. Descarga una versión de GitHub para recibir actualizaciones.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7918"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7944"/>
         <source>GitHub is limiting requests from your network right now. Try again later.</source>
         <translation>GitHub está limitando las solicitudes desde tu red en este momento. Vuelve a intentarlo más tarde.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7923"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7949"/>
         <source>GitHub answered with HTTP error %1. Try again later.</source>
         <translation>GitHub ha respondido con el error HTTP %1. Vuelve a intentarlo más tarde.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8239"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8265"/>
         <source>Scale: %1×</source>
         <translation>Escala: %1×</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8245"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8271"/>
         <source>Speed: %1% / %2%</source>
         <translation>Velocidad: %1% / %2%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8246"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8272"/>
         <source>Speed: %1%</source>
         <translation>Velocidad: %1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8220"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8246"/>
         <source>Game: %1 FPS</source>
         <translation>Juego: %1 FPS</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8238"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8264"/>
         <source>Frame: %1 ms</source>
         <translation>Fotograma: %1 ms</translation>
     </message>
@@ -18278,17 +18283,17 @@ Install them anyway?</source>
         <translation type="vanished">VOLUMEN: %1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8709"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8735"/>
         <source>Derivation Components Missing</source>
         <translation>Componentes de derivación ausentes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8710"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8736"/>
         <source>Decryption keys are missing. Install them now?</source>
         <translation>Las claves de desencriptado están ausentes. ¿Desea instalarlas ahora?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8742"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8768"/>
         <source>Wayland Detected!</source>
         <translation>¡Wayland detectado!</translation>
     </message>
@@ -18303,47 +18308,47 @@ Se recomienda usar X11 en su lugar.
 ¿Le gustaría forzar a usarlo en futuras ejecuciones?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8746"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8772"/>
         <source>Use X11</source>
         <translation>Usar X11</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8745"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8771"/>
         <source>Continue with Wayland</source>
         <translation>Continuar con Wayland</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8470"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8496"/>
         <source> FlyHigh can&apos;t run yet (its model is not downloaded, or the log says why), so Lichii Optical Flow runs instead. Use the gear next to FlyHigh to open its settings.</source>
         <translation> FlyHigh aún no puede funcionar (su modelo no está descargado, o el registro explica por qué), así que funciona Lichii Optical Flow en su lugar. Usa el engranaje junto a FlyHigh para abrir sus ajustes.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8485"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8511"/>
         <source>%1 (idle)</source>
         <translation>%1 (inactivo)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8711"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8737"/>
         <source>No</source>
         <translation>No</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8712"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8738"/>
         <source>Yes</source>
         <translation>Sí</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8743"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8769"/>
         <source>Wayland can cause performance problems. Use X11 for future launches?</source>
         <translation>Wayland puede causar problemas de rendimiento. ¿Usar X11 en los próximos inicios?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8744"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8770"/>
         <source>Don&apos;t show again</source>
         <translation>No mostrar de nuevo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8757"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8783"/>
         <source>Restart Required</source>
         <translation>Reinicio requerido</translation>
     </message>
@@ -18353,23 +18358,23 @@ Se recomienda usar X11 en su lugar.
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="1646"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8819"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8845"/>
         <source>Slow</source>
         <translation>Lento</translation>
     </message>
     <message>
         <location filename="../../src/lichii/main_window.cpp" line="1639"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8822"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8848"/>
         <source>Turbo</source>
         <translation>Turbo</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8789"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8815"/>
         <source>Firmware: %1</source>
         <translation>Firmware: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8826"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8852"/>
         <source>Unlocked</source>
         <translation>Desbloqueado</translation>
     </message>
@@ -18566,15 +18571,15 @@ Would you like to bypass this and exit anyway?</source>
         <translation>SGSR EdgeDir</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8347"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8359"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8373"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8385"/>
         <location filename="../../src/qt_common/config/shared_translation.h" line="120"/>
         <source>Docked</source>
         <translation>Anclado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8347"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8359"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8373"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8385"/>
         <location filename="../../src/qt_common/config/shared_translation.h" line="121"/>
         <source>Handheld</source>
         <translation>Portátil</translation>
@@ -18731,13 +18736,13 @@ Se aplica a Mario Kart World hasta que cierre Lichii. Su configuración guardada
         <translation>Falló la preparación del juego. Consulte el registro para más detalles.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="5022"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5048"/>
         <source>Installable Switch File (*.nca *.nsp *.nsz *.xci *.xcz);;Nintendo Content Archive (*.nca);;Nintendo Submission Package (*.nsp *.nsz);;NX Cartridge Image (*.xci *.xcz)</source>
         <translation>Archivo de Switch instalable (*.nca *.nsp *.nsz *.xci *.xcz);;Archivo de contenido de Nintendo (*.nca);;Paquete de envío de Nintendo (*.nsp *.nsz);;Imagen de cartucho NX (*.xci *.xcz)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7034"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7169"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7060"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7195"/>
         <source>Convert to NUP</source>
         <translation>Convertir a NUP</translation>
     </message>
@@ -18756,57 +18761,57 @@ Se aplica a Mario Kart World hasta que cierre Lichii. Su configuración guardada
         <translation type="vanished">¿Desea reanudar la conversión interrumpida?</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7128"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7246"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7154"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7272"/>
         <source>Converting to NUP</source>
         <translation>Convirtiendo a NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7141"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7264"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7167"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7290"/>
         <source>Conversion Complete</source>
         <translation>Conversión completada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7142"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7168"/>
         <source>The NUP was created and the loose folder was removed.</source>
         <translation>Se creó el NUP y se eliminó la carpeta suelta.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7144"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7170"/>
         <source>The NUP was created. You can delete the loose folder if you no longer need it.</source>
         <translation>Se creó el NUP. Puede eliminar la carpeta suelta si ya no la necesita.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7152"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7178"/>
         <source>Conversion Cancelled</source>
         <translation>Conversión cancelada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7153"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7179"/>
         <source>The conversion can be resumed by choosing Convert to NUP again.</source>
         <translation>Puede reanudar la conversión eligiendo de nuevo Convertir a NUP.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7159"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7275"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7185"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7301"/>
         <source>Conversion Failed</source>
         <translation>Falló la conversión</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7309"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7314"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7376"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7335"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7340"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7402"/>
         <source>Precache Shaders</source>
         <translation>Precompilar sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7310"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7336"/>
         <source>Close the running game first.</source>
         <translation>Cierre primero el juego en ejecución.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7315"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7341"/>
         <source>This game is being converted. Try again when it is done.</source>
         <translation>Este juego se está convirtiendo. Inténtelo de nuevo cuando termine.</translation>
     </message>
@@ -18823,34 +18828,34 @@ El juego empieza cuando terminen. La primera vez se leen los archivos del juego 
 Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7385"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7411"/>
         <source>Precache now</source>
         <translation>Precompilar ahora</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7386"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7412"/>
         <source>Start without</source>
         <translation>Iniciar sin precompilar</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7420"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7426"/>
-        <location filename="../../src/lichii/main_window.cpp" line="7434"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7446"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7452"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7460"/>
         <source>Delete Shader Precache</source>
         <translation>Eliminar la precompilación de sombreadores</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7421"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7447"/>
         <source>Shaders are being precached. Try again when it is done.</source>
         <translation>Se están precompilando sombreadores. Inténtelo de nuevo cuando termine.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7427"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7453"/>
         <source>Delete the shader precache files of this game? They are built again the next time the game is precached.</source>
         <translation>¿Desea eliminar los archivos de precompilación de sombreadores de este juego? Se volverán a crear la próxima vez que se precompile el juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7435"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7461"/>
         <source>The files could not be deleted: %1</source>
         <translation>No se pudieron eliminar los archivos: %1</translation>
     </message>
@@ -18865,22 +18870,22 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
 %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7456"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7482"/>
         <source>Extracting NUP</source>
         <translation>Extrayendo NUP</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7468"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7494"/>
         <source>Extraction Complete</source>
         <translation>Extracción completada</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7469"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7495"/>
         <source>The NUP was extracted. You can delete the NUP file if you no longer need it.</source>
         <translation>Se extrajo el NUP. Puede eliminar el archivo NUP si ya no lo necesita.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7478"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7504"/>
         <source>Extraction Failed</source>
         <translation>Falló la extracción</translation>
     </message>
@@ -18901,12 +18906,12 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">Falló la edición</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7936"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7962"/>
         <source>Could not check for updates: GitHub rate limit reached. Lichii will try again at the next start.</source>
         <translation>No se pudo buscar actualizaciones: se alcanzó el límite de consultas de GitHub. Lichii lo intentará de nuevo en el próximo inicio.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7943"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7969"/>
         <source>Could not check for updates: GitHub answered with HTTP %1.</source>
         <translation>No se pudo buscar actualizaciones: GitHub respondió con HTTP %1.</translation>
     </message>
@@ -18915,7 +18920,7 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">SIN FG</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8391"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8417"/>
         <source>Frame generation is off.</source>
         <translation>La generación de fotogramas está desactivada.</translation>
     </message>
@@ -18928,22 +18933,22 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">FG %1 AUTO</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8417"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8443"/>
         <source> It adds up to %1 frames per game frame to reach %2 FPS.</source>
         <translation> Agrega hasta %1 fotogramas por cada fotograma del juego para llegar a %2 FPS.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8424"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8450"/>
         <source>Frame generation is on.%1 Whether it runs shows here once a game starts.</source>
         <translation>La generación de fotogramas está activada.%1 Aquí se mostrará si funciona una vez que empiece un juego.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8435"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8461"/>
         <source>Frame generation needs the Vulkan renderer.</source>
         <translation>La generación de fotogramas necesita el renderizador Vulkan.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8438"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8464"/>
         <source>This build was compiled without frame generation.</source>
         <translation>Esta compilación se hizo sin generación de fotogramas.</translation>
     </message>
@@ -18952,12 +18957,12 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">Esta GPU no tiene las funciones de Vulkan que necesita LSFG (modelo de memoria de Vulkan, descriptores nulos y números de coma flotante de 16 bits). El tipo Flujo óptico podría funcionar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8445"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8471"/>
         <source>This GPU can&apos;t write to the window&apos;s swapchain format from a shader, so generated frames can&apos;t be presented.</source>
         <translation>Esta GPU no puede escribir desde un sombreador en el formato de la cadena de intercambio (swapchain) de la ventana, así que no se pueden presentar los fotogramas generados.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8449"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8475"/>
         <source>LSFG needs Lossless.dll from Lossless Scaling in the &quot;lossless&quot; folder of the user directory. It is missing or could not be loaded.</source>
         <translation>LSFG necesita Lossless.dll de Lossless Scaling en la carpeta &quot;lossless&quot; del directorio de usuario. Falta o no se pudo cargar.</translation>
     </message>
@@ -18966,7 +18971,7 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">FG NO DISPONIBLE</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8462"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8488"/>
         <source>Frame generation is on but not running. %1</source>
         <translation>La generación de fotogramas está activada, pero no está funcionando. %1</translation>
     </message>
@@ -18975,7 +18980,7 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">La generación de fotogramas está funcionando.%1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8484"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8510"/>
         <source> It also pauses while the game already reaches %1 FPS.</source>
         <translation> También se pausa mientras el juego ya llega a %1 FPS.</translation>
     </message>
@@ -18988,12 +18993,12 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">La generación de fotogramas está activada, pero no generó ningún fotograma en el último medio segundo. Se pausa mientras se prepara, durante un segundo después de un fotograma que tarde más de 100 ms y mientras los fotogramas llegan en ráfagas.%1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8477"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8503"/>
         <source>Frame generation is running.%1%2</source>
         <translation>La generación de fotogramas está funcionando.%1%2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8175"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8201"/>
         <source>DLSS %1 %2</source>
         <comment>NVIDIA DLSS mode and model preset, e.g. DLSS DLAA M</comment>
         <translation>DLSS %1 %2</translation>
@@ -19007,7 +19012,7 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         <translation type="vanished">Preparar sombreadores precompilados está en Nunca, así que no se preparan ni se usan. Elige Antes de empezar el juego en Configurar, Gráficos, Avanzado para usarlos.</translation>
     </message>
     <message numerus="yes">
-        <location filename="../../src/lichii/main_window.cpp" line="5177"/>
+        <location filename="../../src/lichii/main_window.cpp" line="5203"/>
         <source>Installed part of %n file(s)</source>
         <translation>
             <numerusform>Instalada una parte de %n archivo</numerusform>
@@ -19015,32 +19020,32 @@ Puede cambiar esto en Configurar, Gráficos, Avanzado.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6557"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6583"/>
         <source>The selected file could not be opened</source>
         <translation>No se ha podido abrir el archivo seleccionado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6753"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6779"/>
         <source>Export Settings</source>
         <translation>Exportar ajustes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6754"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6780"/>
         <source>Lichii settings (*.%1)</source>
         <translation>Ajustes de Lichii (*.%1)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6775"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6801"/>
         <source>Import Settings</source>
         <translation>Importar ajustes</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="6777"/>
+        <location filename="../../src/lichii/main_window.cpp" line="6803"/>
         <source>Lichii settings (*.%1);;All files (*)</source>
         <translation>Ajustes de Lichii (*.%1);;Todos los archivos (*)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7377"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7403"/>
         <source>The shaders of this game are not precached yet. Precache them now?
 
 The game starts when they are done. The first time, the game files are read and their compute shaders are built on every CPU thread, which takes a few minutes. Later launches only build what is new, until the GPU driver changes. The loading screen has a Skip button.
@@ -19053,114 +19058,114 @@ El juego empieza cuando terminen. La primera vez se leen los archivos del juego 
 Puedes cambiarlo en Ajustes › Gráficos › Avanzado › Sombreadores.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="7913"/>
+        <location filename="../../src/lichii/main_window.cpp" line="7939"/>
         <source>No nightly build is published yet. Try again later, or switch the update channel back to Stable.</source>
         <translation>Aún no hay ninguna compilación nightly publicada. Vuelve a intentarlo más tarde o cambia el canal de actualizaciones a Estable.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8064"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8090"/>
         <source>%1 · %2</source>
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8183"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8209"/>
         <source> (%1 DOESN&apos;T FIT)</source>
         <comment>The DLSS mode the user chose</comment>
         <translation> (%1 NO CABE)</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8225"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8251"/>
         <source>DLSS FG</source>
         <translation>DLSS FG</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8226"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8252"/>
         <source>DLSS FG paused</source>
         <translation>DLSS FG en pausa</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8253"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8279"/>
         <source>Speed unlocked</source>
         <translation>Velocidad sin límite</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8254"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8280"/>
         <source>Speed %1%</source>
         <translation>Velocidad %1%</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8290"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8316"/>
         <source>%1h %2m played</source>
         <translation>%1 h %2 min jugados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8291"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8317"/>
         <source>%1m played</source>
         <translation>%1 min jugados</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8303"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8329"/>
         <source>On</source>
         <translation>Activado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8303"/>
-        <location filename="../../src/lichii/main_window.cpp" line="8390"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8329"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8416"/>
         <source>Off</source>
         <translation>Desactivado</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8323"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8349"/>
         <source>%1×</source>
         <translation>%1×</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8342"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8368"/>
         <source>GPU accuracy: %1</source>
         <translation>Precisión de la GPU: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8348"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8374"/>
         <source>Console mode: %1</source>
         <translation>Modo de la consola: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8357"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8383"/>
         <source>Renderer: %1</source>
         <translation>Renderizador: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8366"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8392"/>
         <source>Scaling filter: %1</source>
         <translation>Filtro de escalado: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8373"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8399"/>
         <source>Anti-aliasing: %1</source>
         <translation>Suavizado de bordes: %1</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8413"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8439"/>
         <source>%1 ×%2</source>
         <translation>%1 ×%2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8414"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8440"/>
         <source>%1 Auto</source>
         <translation>%1 automático</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8441"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8467"/>
         <source>This GPU lacks Vulkan features LSFG needs (Vulkan memory model and null descriptors). Lichii Optical Flow Frame Generation may still work.</source>
         <translation>Esta GPU no tiene las funciones de Vulkan que necesita LSFG (modelo de memoria de Vulkan y descriptores nulos). La generación de fotogramas por flujo óptico de Lichii podría funcionar.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8460"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8486"/>
         <source>Unavailable</source>
         <translation>No disponible</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8467"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8493"/>
         <source> NVIDIA DLSS Frame Generation can&apos;t run for this game or setup, so Lichii Optical Flow Frame Generation runs instead; the log says why.</source>
         <translation> NVIDIA DLSS Frame Generation no puede funcionar con este juego o esta configuración, así que se usa la generación de fotogramas por flujo óptico de Lichii; el registro explica por qué.</translation>
     </message>
@@ -19169,12 +19174,12 @@ Puedes cambiarlo en Ajustes › Gráficos › Avanzado › Sombreadores.</transl
         <translation type="vanished"> FlyHigh aún no puede funcionar (su modelo no está descargado, o el registro explica por qué), así que se usa el flujo óptico de Lichii. Haga clic derecho en FlyHigh para abrir su configuración.</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8487"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8513"/>
         <source>Frame generation is on but generated no frames in the last half second. It pauses while it warms up, for a second after a frame takes longer than 100 ms, and while frames arrive in bursts.%1%2</source>
         <translation>La generación de fotogramas está activada, pero no generó ningún fotograma en el último medio segundo. Se pausa mientras se prepara, durante un segundo después de un fotograma que tarde más de 100 ms y mientras los fotogramas llegan en ráfagas.%1%2</translation>
     </message>
     <message>
-        <location filename="../../src/lichii/main_window.cpp" line="8758"/>
+        <location filename="../../src/lichii/main_window.cpp" line="8784"/>
         <source>Restart Lichii to apply the X11 backend.</source>
         <translation>Reinicie Lichii para aplicar el backend X11.</translation>
     </message>

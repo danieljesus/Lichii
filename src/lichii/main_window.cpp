@@ -4394,6 +4394,24 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
         // An open offer would answer for the state this build writes.
         DismissPrecompiledBuildOffer();
     }
+    // Never beside a game: the build takes up to about 6 GB and every CPU thread but one. Asked
+    // here and again just before it starts, since its dialogs run event loops in which a boot
+    // waiting for the library scan can start.
+    const auto game_active = [this, &title, refused] {
+        if (!emulation_running && !boot_in_progress && !boot_wait_timer.isActive()) {
+            return false;
+        }
+        QMessageBox::information(this, title,
+                                 tr("A game is running or starting. Build precompiled shaders "
+                                    "once it has ended."));
+        if (refused) {
+            *refused = true;
+        }
+        return true;
+    };
+    if (game_active()) {
+        return false;
+    }
     // A cancelled build's dialog closes before its worker stops, and both would write the file.
     if (is_precompiled_build_active) {
         QMessageBox::information(this, title,
@@ -4492,6 +4510,9 @@ bool MainWindow::BuildPrecompiledFromPlay(u64 program_id, const std::string& gam
     std::atomic<bool> building{false};
     const auto out = PrecompiledFilePath(program_id);
     const auto begin = std::chrono::steady_clock::now();
+    if (game_active()) {
+        return false;
+    }
     // Declared before the job, so it clears only once the job's future has waited for the worker.
     is_precompiled_build_active = true;
     SCOPE_EXIT {
@@ -4677,7 +4698,7 @@ void MainWindow::OfferPrecompiledBuild(u64 title_id, const std::string& game_pat
     auto* const watcher = new QFutureWatcher<std::optional<u64>>(this);
     play_build_offer_count = watcher;
     connect(watcher, &QFutureWatcher<std::optional<u64>>::finished, this,
-            [this, watcher, title_id, game_path, state, have_file] {
+            [this, watcher, title_id, game_path] {
                 watcher->deleteLater();
                 const std::optional<u64> recorded = watcher->result();
                 // A boot waiting for the library scan is a boot already.
@@ -4686,8 +4707,13 @@ void MainWindow::OfferPrecompiledBuild(u64 title_id, const std::string& game_pat
                     play_build_offer_box) {
                     return;
                 }
-                ShowPrecompiledBuildOffer(title_id, game_path, state,
-                                          PlayBuildOffer::Decide(state, have_file, *recorded),
+                // Read again: a build from the game list may have run while counting.
+                const PlayBuildOffer::State now = ReadPlayBuildState(title_id);
+                std::error_code exists_error;
+                const bool have_now =
+                    std::filesystem::exists(PrecompiledFilePath(title_id), exists_error);
+                ShowPrecompiledBuildOffer(title_id, game_path, now,
+                                          PlayBuildOffer::Decide(now, have_now, *recorded),
                                           *recorded);
             });
     watcher->setFuture(QtConcurrent::run(
