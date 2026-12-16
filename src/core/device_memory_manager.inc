@@ -265,8 +265,9 @@ template <typename Traits>
 void DeviceMemoryManager<Traits>::HintCold(DAddr address, size_t size) {
     // The hint takes the pages out of the working set at once (VirtualUnlock), whether or not
     // the host needs the RAM, and an image made again over them faults them all back in during
-    // its upload (Ocarina of Time: 1% lows). Only when RAM is short.
-    if (!Common::IsHostLowOnMemory()) {
+    // its upload (Ocarina of Time: 1% lows). Only when RAM is short, and only where the host can
+    // take a hint.
+    if (!Common::HostMemory::CanHintCold() || !Common::IsHostLowOnMemory()) {
         return;
     }
     struct Run {

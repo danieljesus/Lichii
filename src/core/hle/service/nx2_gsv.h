@@ -1721,9 +1721,10 @@ private:
     // writes it once (texture uploads by 2D blits: title 1 fills 2-4 GB of texture pools) and it
     // is read again only when the texture cache builds an image over it, so the OS may compress or
     // page it out before anything else. Only while the host is short of RAM, as for uploads
-    // (DeviceMemoryManager::HintCold). Last member: stops before the regions are destroyed.
+    // (DeviceMemoryManager::HintCold), and only where the host can take a hint. Last member: stops
+    // before the regions are destroyed.
     void HintColdBacking() {
-        if (!Common::IsHostLowOnMemory()) {
+        if (!Common::HostMemory::CanHintCold() || !Common::IsHostLowOnMemory()) {
             return;
         }
         struct Range {

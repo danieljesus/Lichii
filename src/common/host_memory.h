@@ -10,6 +10,9 @@
 #include <optional>
 #include <stop_token>
 #include <utility>
+#if defined(__linux__)
+#include <sys/mman.h> // MADV_COLD, for CanHintCold
+#endif
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 
@@ -69,6 +72,16 @@ public:
     /// it needs RAM. The contents stay; using the pages brings them back.
     void HintCold(size_t physical_offset, size_t length,
                   std::optional<size_t> virtual_offset) const;
+    /// Whether HintCold does anything on this host: Windows (VirtualUnlock) and Linux with
+    /// MADV_COLD. Elsewhere, macOS among them, it returns at once, so finding the pages to hint
+    /// is work for nothing.
+    static constexpr bool CanHintCold() noexcept {
+#if defined(_WIN32) || (defined(__linux__) && defined(MADV_COLD))
+        return true;
+#else
+        return false;
+#endif
+    }
     /// Windows: resident pages of guest memory (backing and its views) that hold only zeros leave
     /// the working set, like HintCold. Returns {resident bytes looked at, bytes trimmed}.
     std::pair<size_t, size_t> TrimZeroPages(std::stop_token stop = {}) const;
