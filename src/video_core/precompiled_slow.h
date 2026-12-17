@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -10,7 +11,8 @@
 #include <mutex>
 #include <string_view>
 #include <tuple>
-#include <unordered_set>
+#include <unordered_map>
+#include <vector>
 
 #include "common/common_types.h"
 
@@ -25,41 +27,90 @@ inline constexpr std::chrono::seconds PrecompiledSlowDriverStage{10};
     return duration > PrecompiledSlowDriverStage;
 }
 
-/// Where a pending record goes in a preparation's order: slow records after every other, then the
-/// order the preparation gives (its group and rank).
-struct PrecompiledOrderKey {
-    bool slow{};
-    u8 group{};
-    u32 rank{};
-
-    [[nodiscard]] friend constexpr bool operator<(const PrecompiledOrderKey& a,
-                                                  const PrecompiledOrderKey& b) {
-        return std::tie(a.slow, a.group, a.rank) < std::tie(b.slow, b.group, b.rank);
-    }
+/// Which queue a pending record goes to. Slow compute records go first: a compute pipeline a
+/// dispatch needs and doesn't have stalls the game until it is built, for as long as its driver
+/// compile takes. Slow graphics records go last: most of their draws can wait or be skipped.
+enum class PrecompiledQueue : u8 {
+    SlowCompute,  ///< In one lane, before every other record, shortest recorded time first
+    Normal,       ///< The preparation's own order
+    SlowGraphics, ///< In one lane, after every other record
 };
 
-/// Whether the preparation may start its next record now. A slow record waits while another slow
-/// one is in flight, so the other workers keep going through the rest, and a Skip waits for one
-/// slow driver stage at most.
-[[nodiscard]] constexpr bool MayStartPrecompiled(bool next_is_slow, size_t slow_in_flight) {
-    return !next_is_slow || slow_in_flight == 0;
+[[nodiscard]] constexpr PrecompiledQueue QueueOf(bool slow, bool compute) {
+    return !slow     ? PrecompiledQueue::Normal
+           : compute ? PrecompiledQueue::SlowCompute
+                     : PrecompiledQueue::SlowGraphics;
 }
 
-/// The records a title's preparations found slow, by pipeline key hash. A file of its own next to
-/// the kept store (precompiled_slow.fork-v<N>.bin), so the store's format is unchanged and a build
-/// that doesn't know this file never reads it. The kept store starts over when its stamp changes
-/// (driver, build, settings); these marks don't, since that is when they matter: a driver cache
-/// made cold again makes the same records slow again. A record that later compiles fast keeps its
-/// mark for the same reason.
+/// What the preparation submits next.
+enum class PrecompiledPick : u8 {
+    SlowCompute,
+    Normal,
+    SlowGraphics,
+    Wait, ///< Only slow records are left and one is in flight
+    Done,
+};
+
+static_assert(static_cast<u8>(PrecompiledPick::SlowCompute) ==
+                  static_cast<u8>(PrecompiledQueue::SlowCompute) &&
+              static_cast<u8>(PrecompiledPick::Normal) ==
+                  static_cast<u8>(PrecompiledQueue::Normal) &&
+              static_cast<u8>(PrecompiledPick::SlowGraphics) ==
+                  static_cast<u8>(PrecompiledQueue::SlowGraphics));
+
+/// One slow record in flight at most, so the other workers keep going through the rest and a Skip
+/// waits for one slow driver stage at most. Slow compute records take the slow lane whenever it is
+/// free, normal records fill the other lanes, and slow graphics records take the lane once the
+/// rest are all submitted.
+[[nodiscard]] constexpr PrecompiledPick PickPrecompiled(bool slow_compute_left, bool normal_left,
+                                                        bool slow_graphics_left,
+                                                        size_t slow_in_flight) {
+    if (slow_compute_left && slow_in_flight == 0) {
+        return PrecompiledPick::SlowCompute;
+    }
+    if (normal_left) {
+        return PrecompiledPick::Normal;
+    }
+    if (slow_graphics_left && slow_in_flight == 0) {
+        return PrecompiledPick::SlowGraphics;
+    }
+    return slow_compute_left || slow_graphics_left ? PrecompiledPick::Wait : PrecompiledPick::Done;
+}
+
+/// A slow compute record waiting for the slow lane: its position in the preparation's own order
+/// and the driver time last noted for it.
+struct SlowComputeRecord {
+    u32 index{};
+    u32 milliseconds{};
+};
+
+/// The slow compute queue's order: the shortest recorded driver time first, so a Skip early on
+/// the loading screen finds a short one in flight, and the longest at the queue's end; equal times
+/// keep the preparation's own order.
+inline void OrderSlowCompute(std::vector<SlowComputeRecord>& records) {
+    std::ranges::stable_sort(records, {}, &SlowComputeRecord::milliseconds);
+}
+
+/// The records a title's preparations found slow, by pipeline key hash, with the driver time last
+/// measured for each (only stages over PrecompiledSlowDriverStage are noted). A file of its own
+/// next to the kept store (precompiled_slow.fork-v<N>.bin), so the store's format is unchanged and
+/// a build that doesn't know this file never reads it. The kept store starts over when its stamp
+/// changes (driver, build, settings); these marks don't, since that is when they matter: a driver
+/// cache made cold again makes the same records slow again. A record that later compiles fast
+/// keeps its mark and its last slow time for the same reason.
 ///
-/// The file: the magic, a u32 version, then one u64 key hash per mark, appended. A torn last
-/// entry is dropped; another magic or version starts the file again on the next mark.
+/// The file: the magic, a u32 version, then 16-byte entries (u64 key hash, u32 milliseconds, u32
+/// zero), appended; a later entry for a key replaces its time. A torn last entry is dropped;
+/// another magic or version (version 1 had 8-byte entries without a time) starts the file again
+/// on the next mark.
 class PrecompiledSlowRecords {
 public:
     static constexpr std::string_view Magic{"NX2PSLW1"};
-    static constexpr u32 Version = 1;
-    /// Marks kept at most; past it no more are added
+    static constexpr u32 Version = 2;
+    /// Records marked at most; past it no more are added
     static constexpr size_t MaxEntries = 4096;
+    /// Entries read at most (a record's time can be noted again)
+    static constexpr size_t MaxFileEntries = 4 * MaxEntries;
 
     PrecompiledSlowRecords() = default;
     PrecompiledSlowRecords(const PrecompiledSlowRecords&) = delete;
@@ -71,16 +122,20 @@ public:
     /// Thread safe from here on.
 
     [[nodiscard]] bool Contains(u64 key_hash) const;
+    /// The driver time last noted for a marked record, in milliseconds (0 when not marked)
+    [[nodiscard]] u32 Milliseconds(u64 key_hash) const;
     [[nodiscard]] size_t Count() const;
 
-    /// Adds a mark and appends it to the file. False when it was there, the cap is reached, or the
-    /// file can't be written (the mark then still holds for this session).
-    bool Note(u64 key_hash);
+    /// Marks a record slow with the driver time it took, and appends that to the file. False when
+    /// the mark and time were there already, the cap is reached, or the file can't be written (the
+    /// mark then still holds for this session).
+    bool Note(u64 key_hash, u32 milliseconds);
 
 private:
     mutable std::mutex mutex;
     std::filesystem::path path;
-    std::unordered_set<u64> keys;
+    std::unordered_map<u64, u32> keys;
+    size_t file_entries{};
     bool valid_file{}; ///< The file holds this format: marks are appended to it
 };
 

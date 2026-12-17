@@ -833,6 +833,10 @@ struct PipelineCache::PrecompiledPrep {
     VideoCommon::PrecompiledSlowRecords slow;
     std::vector<u8> slow_record;
     size_t slow_in_flight{};
+    /// `order` split by PrecompiledQueue (slow compute, the rest, slow graphics), each with the
+    /// count of its records submitted; `next` counts all of them.
+    std::array<std::vector<u32>, 3> queues;
+    std::array<size_t, 3> queue_next{};
 
     std::mutex mutex;
     std::condition_variable_any cv;
@@ -3368,13 +3372,16 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
             rank[index] = rank[index - 1] + 1;
         }
     }
-    // Records earlier preparations found slow in the driver go last (precompiled_slow.h).
+    // Records earlier preparations found slow in the driver: compute first, graphics last, each
+    // one at a time (precompiled_slow.h).
     prep.slow.Load(base_dir / fmt::format("precompiled_slow.fork-v{}.bin", CACHE_VERSION));
     prep.slow_record.assign(total, 0);
     struct Ordered {
         u32 index;
-        VideoCommon::PrecompiledOrderKey key;
+        u8 group;
+        u32 rank;
     };
+    std::vector<VideoCommon::SlowComputeRecord> slow_compute;
     std::vector<Ordered> ordered;
     ordered.reserve(total);
     size_t done_before = 0;
@@ -3394,17 +3401,32 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
         const u8 group = record.compute ? 0
                          : disk_pipelines.contains(record.graphics_key.Hash()) ? 2
                                                                                : 1;
-        const bool slow = prep.slow.Contains(prep.StoreRecord(index).key_hash);
+        const u64 key_hash = prep.StoreRecord(index).key_hash;
+        const bool slow = prep.slow.Contains(key_hash);
         prep.slow_record[index] = slow ? 1 : 0;
         slow_pending += slow ? 1 : 0;
-        ordered.push_back({index, {slow, group, record.compute ? 0 : rank[index]}});
+        if (slow && record.compute) {
+            slow_compute.push_back({index, prep.slow.Milliseconds(key_hash)});
+            continue;
+        }
+        ordered.push_back({index, group, record.compute ? 0 : rank[index]});
     }
     std::ranges::stable_sort(ordered, [](const Ordered& a, const Ordered& b) {
-        return a.key < b.key;
+        return std::tie(a.group, a.rank) < std::tie(b.group, b.rank);
     });
-    prep.order.reserve(ordered.size());
+    VideoCommon::OrderSlowCompute(slow_compute);
+    using Queue = VideoCommon::PrecompiledQueue;
+    auto& queues = prep.queues;
+    for (const auto& entry : slow_compute) {
+        queues[static_cast<size_t>(Queue::SlowCompute)].push_back(entry.index);
+    }
     for (const auto& entry : ordered) {
-        prep.order.push_back(entry.index);
+        const bool slow = prep.slow_record[entry.index] != 0;
+        queues[static_cast<size_t>(VideoCommon::QueueOf(slow, false))].push_back(entry.index);
+    }
+    prep.order.reserve(slow_compute.size() + ordered.size());
+    for (const auto& queue : queues) {
+        prep.order.insert(prep.order.end(), queue.begin(), queue.end());
     }
     prep.done = done_before + not_for_device;
     LOG_INFO(Render_Vulkan,
@@ -3417,9 +3439,9 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
                  : std::string{});
     if (slow_pending != 0) {
         LOG_INFO(Render_Vulkan,
-                 "Precompiled pipelines: {} of them were slow in the driver before; they are "
-                 "prepared last, one at a time",
-                 slow_pending);
+                 "Precompiled pipelines: {} of them were slow in the driver before: {} compute "
+                 "pipelines first, the rest last, one at a time",
+                 slow_pending, slow_compute.size());
     }
     if (MostRecordsNotForDevice(not_for_device, total)) {
         LOG_WARNING(Render_Vulkan,
@@ -3543,13 +3565,20 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
             }
             // Stopping cancels the jobs, so the slots would never free up. The wait wakes now
             // and then for a Skip or a failed store while every slot is taken.
-            while (!prep.cv.wait_for(lock, stop, std::chrono::milliseconds{100},
-                                     [&] {
-                                         return prep.in_flight < max_in_flight &&
-                                                VideoCommon::MayStartPrecompiled(
-                                                    prep.slow_record[prep.order[prep.next]] != 0,
-                                                    prep.slow_in_flight);
-                                     })) {
+            const auto pick = [&prep] {
+                const auto left = [&prep](VideoCommon::PrecompiledQueue queue) {
+                    const auto at = static_cast<size_t>(queue);
+                    return prep.queue_next[at] < prep.queues[at].size();
+                };
+                return VideoCommon::PickPrecompiled(
+                    left(VideoCommon::PrecompiledQueue::SlowCompute),
+                    left(VideoCommon::PrecompiledQueue::Normal),
+                    left(VideoCommon::PrecompiledQueue::SlowGraphics), prep.slow_in_flight);
+            };
+            while (!prep.cv.wait_for(lock, stop, std::chrono::milliseconds{100}, [&] {
+                return prep.in_flight < max_in_flight &&
+                       pick() != VideoCommon::PrecompiledPick::Wait;
+            })) {
                 if (stop.stop_requested()) {
                     outcome = PrecompiledPrepOutcome::Stopped;
                     interrupted = true;
@@ -3565,7 +3594,14 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
             if (interrupted) {
                 break;
             }
-            index = prep.order[prep.next++];
+            const auto chosen = pick();
+            if (chosen == VideoCommon::PrecompiledPick::Done) {
+                break;
+            }
+            // PrecompiledPick's first three values are the queues'.
+            const auto queue = static_cast<size_t>(chosen);
+            index = prep.queues[queue][prep.queue_next[queue]++];
+            ++prep.next;
             ++prep.in_flight;
             if (prep.slow_record[index] != 0) {
                 ++prep.slow_in_flight;
@@ -3667,12 +3703,16 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
                          LOG_DEBUG(Render_Vulkan, "Precompiled pipeline failed: {}", e.what());
                      }
                      const auto driver_time = std::chrono::steady_clock::now() - driver_begin;
+                     const auto driver_ms = static_cast<u32>(std::min<s64>(
+                         std::chrono::duration_cast<std::chrono::milliseconds>(driver_time).count(),
+                         std::numeric_limits<u32>::max()));
                      if (VideoCommon::IsSlowDriverStage(driver_time) &&
-                         prep.slow.Note(prep.StoreRecord(index).key_hash)) {
+                         prep.slow.Note(prep.StoreRecord(index).key_hash, driver_ms)) {
                          LOG_INFO(Render_Vulkan,
                                   "Precompiled pipelines: record {} took {:.1f} s in the driver; "
-                                  "later preparations take it last",
-                                  index, std::chrono::duration<double>(driver_time).count());
+                                  "later preparations take it {}, one at a time",
+                                  index, std::chrono::duration<double>(driver_time).count(),
+                                  prep.records[index].compute ? "first" : "last");
                      }
                      if (!ok) {
                          prep.NoteFailed(index);
