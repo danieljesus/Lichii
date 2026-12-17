@@ -24,6 +24,13 @@ void DeadCodeEliminationPass(IR::Program& program);
 void GeometryCompactionPass(IR::Program& program, const HostTranslateInfo& host_info);
 void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                      const HostTranslateInfo& host_info);
+/// The instructions the last GlobalMemoryToStorageBufferPass on this thread visited while looking
+/// for the constant buffer words summed into addresses (for tests)
+[[nodiscard]] u64 LastSummedWordVisits();
+/// Sets how many instructions an address walk of GlobalMemoryToStorageBufferPass visits in a
+/// program on this thread before it builds the set of what can reach its targets; 0 builds it at
+/// once (for tests, which restore the default, 1 << 18)
+void SetAddressWalkVisitsBeforeReach(u64 visits);
 /// How many storage buffers a program may bind: MAX_SSBOS, or fewer if the device's per-stage or
 /// descriptor set limit is lower
 size_t StorageBufferLimit(const HostTranslateInfo& host_info);

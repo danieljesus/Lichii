@@ -807,10 +807,144 @@ struct TrackingConditions {
     }
 };
 
-/// Visits the constant buffer words summed into a value, nearest first, looking through phis
+/// Instructions ForEachSummedWord visits, for tests
+thread_local u64 g_summed_word_visits{};
+
+/// Instructions an address walk visits in a program before it builds the set of what can reach its
+/// targets (see Reach). Most programs' walks visit far fewer, and building the set costs about as
+/// much as visiting each of the program's instructions a few times.
+constexpr u64 VisitsBeforeReach{u64{1} << 18};
+/// VisitsBeforeReach, unless a test lowers it
+thread_local u64 g_visits_before_reach{VisitsBeforeReach};
+
+/// The instructions from which a walk over the program's IR reaches one of its targets: a target,
+/// or an instruction whose followed arguments reach one. A walk can skip the rest without changing
+/// what it finds. Where no target is reachable, that ends a walk at once: an address that reaches
+/// none otherwise walked everything it could reach, for every access, so a program whose addresses
+/// go back through every earlier copy of an inlined function (the loop phis of an atomic that
+/// overwrites its own address) took time quadratic in its blocks. A walk that does reach a target
+/// through a long chain still walks it.
+/// The instructions considered are those of program.post_order_blocks and every instruction their
+/// arguments refer to, wherever it is: a phi can take a value from a block the program no longer
+/// lists (SSA leaves operandless phis in a block RemoveUnreachableBlocks took out).
+/// Built from the program as it is: valid while the IR does not change, which holds until the
+/// accesses are replaced at the end of the pass. Adding, removing or rewriting instructions or
+/// their arguments before the last walk would leave it stale and make walks miss what they look
+/// for.
+class Reach {
+public:
+    /// `first_arg(inst)` is the first argument the walk follows from the instruction (it follows
+    /// every one after it too), or none.
+    template <typename IsTarget, typename FirstArg>
+    Reach(const IR::Program& program, IsTarget&& is_target, FirstArg&& first_arg) {
+        std::unordered_set<const IR::Inst*> seen;
+        for (const IR::Block* const block : program.post_order_blocks) {
+            for (const IR::Inst& inst : block->Instructions()) {
+                if (seen.insert(&inst).second) {
+                    instructions.push_back(&inst);
+                }
+            }
+        }
+        std::unordered_map<const IR::Inst*, std::vector<const IR::Inst*>> users;
+        std::vector<const IR::Inst*> pending;
+        for (size_t next = 0; next < instructions.size(); ++next) {
+            const IR::Inst* const inst{instructions[next]};
+            for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                if (!inst->Arg(arg).IsImmediate() &&
+                    seen.insert(inst->Arg(arg).InstRecursive()).second) {
+                    instructions.push_back(inst->Arg(arg).InstRecursive());
+                }
+            }
+            if (is_target(*inst)) {
+                reaching.insert(inst);
+                pending.push_back(inst);
+                continue;
+            }
+            const std::optional<size_t> first{first_arg(*inst)};
+            if (!first) {
+                continue;
+            }
+            for (size_t arg = *first; arg < inst->NumArgs(); ++arg) {
+                if (!inst->Arg(arg).IsImmediate()) {
+                    users[inst->Arg(arg).InstRecursive()].push_back(inst);
+                }
+            }
+        }
+        while (!pending.empty()) {
+            const IR::Inst* const inst{pending.back()};
+            pending.pop_back();
+            const auto found{users.find(inst)};
+            if (found == users.end()) {
+                continue;
+            }
+            for (const IR::Inst* const user : found->second) {
+                if (reaching.insert(user).second) {
+                    pending.push_back(user);
+                }
+            }
+        }
+    }
+
+    [[nodiscard]] bool Contains(const IR::Inst* inst) const {
+        return reaching.contains(inst);
+    }
+
+    /// Every instruction considered, each once
+    [[nodiscard]] const std::vector<const IR::Inst*>& Instructions() const {
+        return instructions;
+    }
+
+private:
+    std::vector<const IR::Inst*> instructions;
+    std::unordered_set<const IR::Inst*> reaching;
+};
+
+/// A Reach built once its walk has visited g_visits_before_reach instructions in the program: none
+/// for a program whose walks stay small. Skipping changes no result, so the walks can start using
+/// it at any point of the pass.
+class LazyReach {
+public:
+    LazyReach(const IR::Program& program_, Reach (*make_)(const IR::Program&), const u64& visits_)
+        : program{program_}, make{make_}, visits{visits_} {}
+
+    [[nodiscard]] const Reach* Get() {
+        if (!reach && visits >= g_visits_before_reach) {
+            reach.emplace(make(program));
+        }
+        return reach ? &*reach : nullptr;
+    }
+
+private:
+    const IR::Program& program;
+    Reach (*make)(const IR::Program&);
+    const u64& visits;
+    std::optional<Reach> reach;
+};
+
+/// What ForEachSummedWord can reach a constant buffer word from, over the edges it follows: the
+/// arguments of an IAdd32 or a phi, and the two values of a SelectU32
+Reach WordReach(const IR::Program& program) {
+    return Reach{program, [](const IR::Inst& inst) { return CbufWord(&inst).has_value(); },
+                 [](const IR::Inst& inst) -> std::optional<size_t> {
+                     switch (inst.GetOpcode()) {
+                     case IR::Opcode::IAdd32:
+                     case IR::Opcode::Phi:
+                         return 0;
+                     case IR::Opcode::SelectU32:
+                         return 1;
+                     default:
+                         return std::nullopt;
+                     }
+                 }};
+}
+
+/// Visits the constant buffer words summed into a value, nearest first, looking through phis.
+/// Once the program's word reach is built, skips what reaches no word: that changes neither the
+/// words found nor their depths or order.
 template <typename Func>
-void ForEachSummedWord(const IR::Value& value, Func&& func,
+void ForEachSummedWord(const IR::Value& value, Func&& func, LazyReach& word_reach,
                        const TrackingConditions* conditions = nullptr) {
+    const Reach* const reach{word_reach.Get()};
     std::deque<std::tuple<IR::Value, u32, bool>> queue{{value, 0, true}};
     std::array<std::unordered_set<const IR::Inst*>, 2> visited;
     while (!queue.empty()) {
@@ -820,9 +954,10 @@ void ForEachSummedWord(const IR::Value& value, Func&& func,
             continue;
         }
         const IR::Inst* const inst{term.InstRecursive()};
-        if (!visited[same_iteration].insert(inst).second) {
+        if ((reach && !reach->Contains(inst)) || !visited[same_iteration].insert(inst).second) {
             continue;
         }
+        ++g_summed_word_visits;
         if (const auto word{CbufWord(inst)}) {
             func(*word, depth);
             continue;
@@ -885,7 +1020,7 @@ bool SumWords(const IR::Value& value, const IR::Inst* loop, WordSum& sum) {
 /// Finds the constant buffer words that step strided iterators (CUTLASS-style kernel parameters):
 /// words added to a loop-carried value on its back edge, and words summed with two or more other
 /// words into an offset table. A base pointer is neither.
-StorageBufferSet CollectIteratorWords(IR::Program& program) {
+StorageBufferSet CollectIteratorWords(IR::Program& program, LazyReach& reach) {
     StorageBufferSet result;
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
@@ -975,7 +1110,8 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
                     if (!term.IsImmediate() && members.contains(term.InstRecursive())) {
                         continue;
                     }
-                    ForEachSummedWord(term, [&](StorageBufferAddr word, u32) { result.insert(word); });
+                    ForEachSummedWord(
+                        term, [&](StorageBufferAddr word, u32) { result.insert(word); }, reach);
                 }
             }
         }
@@ -1019,7 +1155,7 @@ bool ReadsCbufWord(const IR::Value& condition, StorageBufferAddr word) {
 /// address apart from an immediate offset, or a 64-bit sum whose high half adds the pointer's high
 /// word and the carry out of its low word. An atomic has no global fallback, so such a pointer is a
 /// buffer even while it is unmapped. A 32-bit scalar added to a pointer carries nothing.
-StorageBufferSet CollectAtomicPointers(IR::Program& program) {
+StorageBufferSet CollectAtomicPointers(IR::Program& program, LazyReach& reach) {
     const auto word = [](const IR::U32& value) {
         return value.IsImmediate() ? std::nullopt : CbufWord(value.InstRecursive());
     };
@@ -1074,15 +1210,19 @@ StorageBufferSet CollectAtomicPointers(IR::Program& program) {
             if (carries.empty()) {
                 continue;
             }
-            ForEachSummedWord(addr->value, [&](StorageBufferAddr pointer, u32) {
-                if (Common::IsAligned(pointer.offset, 8) &&
-                    high_words.contains({.index = pointer.index, .offset = pointer.offset + 4}) &&
-                    std::ranges::any_of(carries, [&](const IR::Value& carry) {
-                        return ReadsCbufWord(carry, pointer);
-                    })) {
-                    result.insert(pointer);
-                }
-            });
+            ForEachSummedWord(
+                addr->value,
+                [&](StorageBufferAddr pointer, u32) {
+                    if (Common::IsAligned(pointer.offset, 8) &&
+                        high_words.contains(
+                            {.index = pointer.index, .offset = pointer.offset + 4}) &&
+                        std::ranges::any_of(carries, [&](const IR::Value& carry) {
+                            return ReadsCbufWord(carry, pointer);
+                        })) {
+                        result.insert(pointer);
+                    }
+                },
+                reach);
         }
     }
     return result;
@@ -1094,10 +1234,11 @@ StorageBufferSet CollectAtomicPointers(IR::Program& program) {
 std::optional<StorageBufferAddr> TrackPointerAddend(const LowAddrInfo& addr,
                                                     const StorageBufferSet& iterator_words,
                                                     const TrackingConditions& conditions,
-                                                    bool legacy_nearest = false) {
+                                                    LazyReach& reach, bool legacy_nearest = false) {
     StorageBufferSet high_words;
     ForEachSummedWord(
-        addr.high, [&](StorageBufferAddr word, u32) { high_words.insert(word); }, &conditions);
+        addr.high, [&](StorageBufferAddr word, u32) { high_words.insert(word); }, reach,
+        &conditions);
     std::optional<StorageBufferAddr> result;
     u32 result_depth{};
     bool tied{};
@@ -1118,7 +1259,7 @@ std::optional<StorageBufferAddr> TrackPointerAddend(const LowAddrInfo& addr,
                 tied = true;
             }
         },
-        &conditions);
+        reach, &conditions);
     return tied || (!legacy_nearest && candidates.size() != 1) ? std::nullopt : result;
 }
 
@@ -1545,7 +1686,7 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
 /// Collects the storage buffer used by a global memory instruction and the instruction itself.
 /// Returns false when the access stays global without a buffer.
 bool CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, Environment& env,
-                           const TrackingConditions& conditions) {
+                           const TrackingConditions& conditions, LazyReach& reach) {
     // NVN puts storage buffers in a specific range, we have to bias towards these addresses to
     // avoid getting false positives
     static constexpr Bias nvn_bias{
@@ -1563,7 +1704,7 @@ bool CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
     // First try to find storage buffers in the NVN address
     const IR::U32 low_addr{low_addr_info->value};
     const std::optional<StorageBufferAddr> paired_pointer{
-        TrackPointerAddend(*low_addr_info, info.iterator_words, conditions)};
+        TrackPointerAddend(*low_addr_info, info.iterator_words, conditions, reach)};
     std::optional<StorageBufferAddr> storage_buffer{paired_pointer};
     const bool native = env.IsNativeProgram();
     if (native && storage_buffer &&
@@ -1686,7 +1827,8 @@ bool CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         return result;
     };
     if (!storage_buffer) {
-        storage_buffer = TrackPointerAddend(*low_addr_info, info.iterator_words, conditions, true);
+        storage_buffer =
+            TrackPointerAddend(*low_addr_info, info.iterator_words, conditions, reach, true);
     }
     if (!storage_buffer) {
         storage_buffer = TrackAddend(low_addr);
@@ -2310,6 +2452,7 @@ void Replace(IR::Block& block, IR::Inst& inst, const IR::U32& storage_index,
 
 void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                      const HostTranslateInfo& host_info) {
+    g_summed_word_visits = 0;
     const bool has_global_memory =
         std::ranges::any_of(program.post_order_blocks, [](const auto* block) {
             return std::ranges::any_of(block->Instructions(), IsGlobalMemory);
@@ -2319,11 +2462,12 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
     }
     const size_t max_ssbos{StorageBufferLimit(host_info)};
     TrackingConditions conditions{program};
+    LazyReach word_reach{program, WordReach, g_summed_word_visits};
     StorageInfo info;
     // Without 64-bit integers the backend cannot route global accesses among bound buffers.
     info.bind_competing_loaded = host_info.support_int64;
-    info.iterator_words = CollectIteratorWords(program);
-    info.atomic_pointers = CollectAtomicPointers(program);
+    info.iterator_words = CollectIteratorWords(program, word_reach);
+    info.atomic_pointers = CollectAtomicPointers(program, word_reach);
     const auto collect = [&] {
         for (IR::Block* const block : program.post_order_blocks) {
             for (IR::Inst& inst : block->Instructions()) {
@@ -2331,7 +2475,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                     continue;
                 }
                 conditions.current = block;
-                const bool bound{CollectStorageBuffers(*block, inst, info, env, conditions)};
+                const bool bound{
+                    CollectStorageBuffers(*block, inst, info, env, conditions, word_reach)};
                 info.untracked_writes |= !bound && IsGlobalMemoryWrite(inst);
             }
         }
@@ -2445,6 +2590,14 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
             StorageOffset(*block, *inst, storage_buffer, u32(host_info.min_ssbo_alignment))};
         Replace(*block, *inst, index, offset);
     }
+}
+
+u64 LastSummedWordVisits() {
+    return g_summed_word_visits;
+}
+
+void SetAddressWalkVisitsBeforeReach(u64 visits) {
+    g_visits_before_reach = visits;
 }
 
 size_t StorageBufferLimit(const HostTranslateInfo& host_info) {
