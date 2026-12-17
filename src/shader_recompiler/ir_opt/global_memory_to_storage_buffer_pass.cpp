@@ -811,6 +811,8 @@ struct TrackingConditions {
 thread_local u64 g_summed_word_visits{};
 /// Instructions the walk of an atomic's high address half visits (CollectAtomicPointers), for tests
 thread_local u64 g_atomic_high_visits{};
+/// Instructions NativePointerCandidates' walks visit, for tests
+thread_local u64 g_native_candidate_visits{};
 
 /// Instructions an address walk visits in a program before it builds the set of what can reach its
 /// targets (see Reach). Most programs' walks visit far fewer, and building the set costs about as
@@ -1363,14 +1365,166 @@ bool CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u3
     }
 }
 
+/// Whether every path of an instruction's value reaches a pointer, from its inputs' answers: the
+/// pointer is in one input of an addition (the others are offsets), in every input of a phi or
+/// select. `source()` answers for any other instruction.
+template <typename IsComplete, typename Source>
+bool CombinedComplete(const IR::Inst& inst, IsComplete&& is_complete, Source&& source) {
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::IAdd32:
+        return is_complete(inst.Arg(0)) || is_complete(inst.Arg(1));
+    case IR::Opcode::Phi: {
+        bool value{true};
+        for (size_t arg = 0; arg < inst.NumArgs(); ++arg) {
+            value &= is_complete(inst.Arg(arg));
+        }
+        return value;
+    }
+    case IR::Opcode::SelectU32:
+        return is_complete(inst.Arg(1)) && is_complete(inst.Arg(2));
+    case IR::Opcode::ShuffleIndex:
+        return is_complete(inst.Arg(0));
+    case IR::Opcode::CompositeExtractU32x2:
+        return inst.Arg(1).IsImmediate() && inst.Arg(1).U32() == 0 && is_complete(inst.Arg(0));
+    default:
+        return source();
+    }
+}
+
+/// Native programs: what NativePointerCandidates can reach a pointer source from (a constant
+/// buffer read or a pointer loaded from memory) over the edges its walks follow, and, for every
+/// other instruction, whether all its paths reach a pointer. That answer involves no source, so it
+/// is the same for every access: the walks skip those instructions and take it. Without it each
+/// walk went through all it reached (see Reach, whose instructions it considers: an operandless phi
+/// SSA left in a block the translator dropped is complete, as the walk's fixed point makes it).
+class NativeReach {
+public:
+    explicit NativeReach(const IR::Program& program)
+        : reach{program,
+                [](const IR::Inst& inst) {
+                    const IR::Opcode op{inst.GetOpcode()};
+                    return op == IR::Opcode::GetCbufU32 || op == IR::Opcode::GetCbufU32x2 ||
+                           op == IR::Opcode::LoadGlobal64;
+                },
+                // Every argument of a shuffle or an extract too: more edges only skip less.
+                [](const IR::Inst& inst) -> std::optional<size_t> {
+                    switch (inst.GetOpcode()) {
+                    case IR::Opcode::IAdd32:
+                    case IR::Opcode::Phi:
+                    case IR::Opcode::ShuffleIndex:
+                    case IR::Opcode::CompositeExtractU32x2:
+                        return 0;
+                    case IR::Opcode::SelectU32:
+                        return 1;
+                    default:
+                        return std::nullopt;
+                    }
+                }} {
+        // The greatest fixed point, as the walk computes it: every instruction starts complete
+        // and is cleared once its inputs say otherwise. A phi cycle with no other input stays
+        // complete. The instructions that reach no source only have inputs that reach none. Only
+        // those CombinedComplete combines are kept: any other instruction is a leaf, never
+        // complete.
+        const auto combined = [](const IR::Inst& inst) {
+            switch (inst.GetOpcode()) {
+            case IR::Opcode::IAdd32:
+            case IR::Opcode::Phi:
+            case IR::Opcode::SelectU32:
+            case IR::Opcode::ShuffleIndex:
+            case IR::Opcode::CompositeExtractU32x2:
+                return true;
+            default:
+                return false;
+            }
+        };
+        std::vector<const IR::Inst*> pending;
+        for (const IR::Inst* const inst : reach.Instructions()) {
+            if (combined(*inst) && !reach.Contains(inst)) {
+                pending.push_back(inst);
+            }
+        }
+        std::unordered_map<const IR::Inst*, std::vector<const IR::Inst*>> users;
+        users.reserve(pending.size());
+        complete.reserve(pending.size());
+        for (const IR::Inst* const inst : pending) {
+            complete.emplace(inst, true);
+            for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                if (!inst->Arg(arg).IsImmediate()) {
+                    users[inst->Arg(arg).InstRecursive()].push_back(inst);
+                }
+            }
+        }
+        const auto is_complete = [this](const IR::Value& value) {
+            return !value.IsImmediate() && Complete(value.InstRecursive());
+        };
+        while (!pending.empty()) {
+            const IR::Inst* const inst{pending.back()};
+            pending.pop_back();
+            const auto entry{complete.find(inst)};
+            if (!entry->second || CombinedComplete(*inst, is_complete, [] { return false; })) {
+                continue;
+            }
+            entry->second = false;
+            const auto found{users.find(inst)};
+            if (found == users.end()) {
+                continue;
+            }
+            for (const IR::Inst* const user : found->second) {
+                if (complete.at(user)) {
+                    pending.push_back(user);
+                }
+            }
+        }
+    }
+
+    [[nodiscard]] bool Contains(const IR::Inst* inst) const {
+        return reach.Contains(inst);
+    }
+
+    /// For an instruction that reaches no source: whether every path of its value reaches a
+    /// pointer
+    [[nodiscard]] bool Complete(const IR::Inst* inst) const {
+        const auto found{complete.find(inst)};
+        return found != complete.end() && found->second;
+    }
+
+private:
+    Reach reach;
+    std::unordered_map<const IR::Inst*, bool> complete;
+};
+
+/// NativeReach, built once the native candidate searches have visited g_visits_before_reach
+/// instructions in the program (see LazyReach)
+class LazyNativeReach {
+public:
+    explicit LazyNativeReach(const IR::Program& program_) : program{program_} {}
+
+    [[nodiscard]] const NativeReach* Get() {
+        if (!reach && g_native_candidate_visits >= g_visits_before_reach) {
+            reach.emplace(program);
+        }
+        return reach ? &*reach : nullptr;
+    }
+
+private:
+    const IR::Program& program;
+    std::optional<NativeReach> reach;
+};
+
 /// Native programs: every constant buffer pointer the low address can come from, following only
 /// additions, selects and phis. A predicated address assignment becomes a phi whose other input
 /// can point into a different buffer, so the search does not stop at the first pointer. A pointer
 /// read from an array at a dynamic offset contributes every mapped slot of the array.
 NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& env, bool& dynamic,
-                                         StorageInfo& info, const TrackingConditions& conditions) {
+                                         StorageInfo& info, const TrackingConditions& conditions,
+                                         const NativeReach* native_reach) {
     NativeCandidates result;
     auto& candidates{result.pointers};
+    if (native_reach && !native_reach->Contains(low_addr.InstRecursive())) {
+        // No pointer source: nothing to find, and the answer for completeness is the program's.
+        result.complete = native_reach->Complete(low_addr.InstRecursive());
+        return result;
+    }
     // Whether each pointer source the search reached (a constant buffer read or a table load)
     // gave its pointers: a missing entry is one that did not.
     std::unordered_map<const IR::Inst*, bool> sources;
@@ -1383,9 +1537,12 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
         while (!queue.empty()) {
             const auto [inst, foreign] = queue.front();
             queue.pop_front();
-            if (!seen[foreign].insert(inst).second) {
+            // What reaches no source reaches no table load either.
+            if ((native_reach && !native_reach->Contains(inst)) ||
+                !seen[foreign].insert(inst).second) {
                 continue;
             }
+            ++g_native_candidate_visits;
             const auto follow = [&](const IR::Value& value, bool next_foreign) {
                 if (!value.IsImmediate()) {
                     queue.emplace_back(value.InstRecursive(), next_foreign);
@@ -1424,12 +1581,15 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
     small_vector<const IR::Inst*, 16> pending{low_addr.InstRecursive()};
     std::unordered_set<const IR::Inst*> visited{pending.front()};
     const auto enqueue = [&](const IR::Value& value) {
-        if (!value.IsImmediate() && visited.insert(value.InstRecursive()).second) {
+        if (!value.IsImmediate() &&
+            (!native_reach || native_reach->Contains(value.InstRecursive())) &&
+            visited.insert(value.InstRecursive()).second) {
             pending.push_back(value.InstRecursive());
         }
     };
     for (size_t next = 0; next < pending.size(); ++next) {
         const IR::Inst* const inst{pending[next]};
+        ++g_native_candidate_visits;
         switch (inst->GetOpcode()) {
         case IR::Opcode::GetCbufU32:
         case IR::Opcode::GetCbufU32x2: {
@@ -1668,38 +1828,20 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
         complete.emplace(inst, true);
     }
     const auto is_complete = [&](const IR::Value& value) {
-        return !value.IsImmediate() && complete.at(value.InstRecursive());
+        if (value.IsImmediate()) {
+            return false;
+        }
+        const IR::Inst* const inst{value.InstRecursive()};
+        return !native_reach || native_reach->Contains(inst) ? complete.at(inst)
+                                                             : native_reach->Complete(inst);
     };
     for (bool changed{true}; changed;) {
         changed = false;
         for (const IR::Inst* const inst : pending) {
-            bool value{};
-            switch (inst->GetOpcode()) {
-            case IR::Opcode::IAdd32:
-                value = is_complete(inst->Arg(0)) || is_complete(inst->Arg(1));
-                break;
-            case IR::Opcode::Phi:
-                value = true;
-                for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-                    value &= is_complete(inst->Arg(arg));
-                }
-                break;
-            case IR::Opcode::SelectU32:
-                value = is_complete(inst->Arg(1)) && is_complete(inst->Arg(2));
-                break;
-            case IR::Opcode::ShuffleIndex:
-                value = is_complete(inst->Arg(0));
-                break;
-            case IR::Opcode::CompositeExtractU32x2:
-                value = inst->Arg(1).IsImmediate() && inst->Arg(1).U32() == 0 &&
-                        is_complete(inst->Arg(0));
-                break;
-            default: {
+            const bool value{CombinedComplete(*inst, is_complete, [&] {
                 const auto source{sources.find(inst)};
-                value = source != sources.end() && source->second;
-                break;
-            }
-            }
+                return source != sources.end() && source->second;
+            })};
             if (value != complete[inst]) {
                 complete[inst] = value;
                 changed = true;
@@ -1713,7 +1855,8 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
 /// Collects the storage buffer used by a global memory instruction and the instruction itself.
 /// Returns false when the access stays global without a buffer.
 bool CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, Environment& env,
-                           const TrackingConditions& conditions, LazyReach& reach) {
+                           const TrackingConditions& conditions, LazyReach& reach,
+                           LazyNativeReach& native_reach) {
     // NVN puts storage buffers in a specific range, we have to bias towards these addresses to
     // avoid getting false positives
     static constexpr Bias nvn_bias{
@@ -1755,8 +1898,8 @@ bool CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         if (it == info.native_candidates.end()) {
             bool dynamic{};
             it = info.native_candidates
-                     .emplace(start,
-                              NativePointerCandidates(low_addr, env, dynamic, info, conditions))
+                     .emplace(start, NativePointerCandidates(low_addr, env, dynamic, info,
+                                                             conditions, native_reach.Get()))
                      .first;
             if (dynamic) {
                 info.native_dynamic.insert(start);
@@ -2481,6 +2624,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                      const HostTranslateInfo& host_info) {
     g_summed_word_visits = 0;
     g_atomic_high_visits = 0;
+    g_native_candidate_visits = 0;
     const bool has_global_memory =
         std::ranges::any_of(program.post_order_blocks, [](const auto* block) {
             return std::ranges::any_of(block->Instructions(), IsGlobalMemory);
@@ -2491,6 +2635,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
     const size_t max_ssbos{StorageBufferLimit(host_info)};
     TrackingConditions conditions{program};
     LazyReach word_reach{program, WordReach, g_summed_word_visits};
+    LazyNativeReach native_reach{program};
     StorageInfo info;
     // Without 64-bit integers the backend cannot route global accesses among bound buffers.
     info.bind_competing_loaded = host_info.support_int64;
@@ -2503,8 +2648,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                     continue;
                 }
                 conditions.current = block;
-                const bool bound{
-                    CollectStorageBuffers(*block, inst, info, env, conditions, word_reach)};
+                const bool bound{CollectStorageBuffers(*block, inst, info, env, conditions,
+                                                       word_reach, native_reach)};
                 info.untracked_writes |= !bound && IsGlobalMemoryWrite(inst);
             }
         }
@@ -2630,6 +2775,10 @@ void SetAddressWalkVisitsBeforeReach(u64 visits) {
 
 u64 LastAtomicHighVisits() {
     return g_atomic_high_visits;
+}
+
+u64 LastNativeCandidateVisits() {
+    return g_native_candidate_visits;
 }
 
 size_t StorageBufferLimit(const HostTranslateInfo& host_info) {

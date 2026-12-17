@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
@@ -72,9 +73,14 @@ std::vector<u64> LoopTail(std::vector<u64> head, std::size_t calls) {
 
 class HandWrittenEnvironment final : public Shader::Environment {
 public:
-    explicit HandWrittenEnvironment(std::vector<u64> code_) : code{std::move(code_)} {
+    explicit HandWrittenEnvironment(std::vector<u64> code_, bool native_)
+        : code{std::move(code_)}, native{native_} {
         stage = Shader::Stage::Compute;
         start_address = 0;
+    }
+
+    bool IsNativeProgram() const override {
+        return native;
     }
 
     u64 ReadInstruction(u32 address) override {
@@ -118,6 +124,7 @@ public:
 
 private:
     std::vector<u64> code;
+    bool native;
 };
 
 struct Translated {
@@ -125,10 +132,11 @@ struct Translated {
     std::size_t blocks{};
     u64 visits{};
     u64 atomic_high_visits{};
+    u64 native_visits{};
 };
 
-Translated Translate(std::vector<u64> words) {
-    HandWrittenEnvironment env{std::move(words)};
+Translated Translate(std::vector<u64> words, bool native) {
+    HandWrittenEnvironment env{std::move(words), native};
     Shader::ObjectPool<Shader::IR::Inst> inst_pool{8192};
     Shader::ObjectPool<Shader::IR::Block> block_pool{32};
     Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool{32};
@@ -140,7 +148,8 @@ Translated Translate(std::vector<u64> words) {
         Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host)};
     Translated result{.blocks = program.blocks.size(),
                       .visits = Shader::Optimization::LastSummedWordVisits(),
-                      .atomic_high_visits = Shader::Optimization::LastAtomicHighVisits()};
+                      .atomic_high_visits = Shader::Optimization::LastAtomicHighVisits(),
+                      .native_visits = Shader::Optimization::LastNativeCandidateVisits()};
     for (const auto& descriptor : program.info.storage_buffers_descriptors) {
         result.storage_buffer_offsets.push_back(descriptor.cbuf_offset);
     }
@@ -166,24 +175,28 @@ TEST_CASE("Address walks skip what reaches no constant buffer word",
           "[shader][storage_buffer][storage_buffer_word_reach]") {
     // 8 calls: 256 copies of the loop, each atomic's address carried through the loop phis of
     // every copy before it. Walking them all visits each earlier phi again for every atomic.
+    const bool native{GENERATE(false, true)};
     SECTION("skipping from the start") {
         const SkipFromTheStart skip;
-        const Translated translated{Translate(LoopTail({}, 8))};
-        CAPTURE(translated.blocks);
+        const Translated translated{Translate(LoopTail({}, 8), native)};
+        CAPTURE(native, translated.blocks);
         CHECK(translated.blocks > 1000);
         // No address reaches a constant buffer word, nor a high half a word or a carry, so the
         // walks visit nothing.
         CHECK(translated.visits == 0);
         CHECK(translated.atomic_high_visits == 0);
+        // Nor a pointer source, for a native program's candidates.
+        CHECK(translated.native_visits == 0);
         CHECK(translated.storage_buffer_offsets.empty());
     }
     SECTION("skipping once the walks have visited many instructions") {
-        // They build the set after 1 << 18 visits, then visit nothing more.
-        const Translated translated{Translate(LoopTail({}, 8))};
-        CAPTURE(translated.visits, translated.atomic_high_visits);
+        // They build the sets after 1 << 18 visits, then visit nothing more.
+        const Translated translated{Translate(LoopTail({}, 8), native)};
+        CAPTURE(native, translated.visits, translated.atomic_high_visits, translated.native_visits);
         CHECK(translated.visits >= u64{1} << 18);
         CHECK(translated.visits < u64{1} << 19);
         CHECK(translated.atomic_high_visits < u64{1} << 19);
+        CHECK(translated.native_visits < u64{1} << 19);
         CHECK(translated.storage_buffer_offsets.empty());
     }
 }
@@ -192,12 +205,15 @@ TEST_CASE("Address walks still find the constant buffer pointer through the same
           "[shader][storage_buffer][storage_buffer_word_reach]") {
     // The same shape with the atomic's first address loaded from c0[0x110] (low) and c0[0x114]
     // (high): every copy's address reaches that pointer through the loop phis.
-    const Translated walked{Translate(LoopTail({LoadLow, LoadHigh}, 4))};
+    const bool native{GENERATE(false, true)};
+    const Translated walked{Translate(LoopTail({LoadLow, LoadHigh}, 4), native)};
     const SkipFromTheStart skip;
-    const Translated translated{Translate(LoopTail({LoadLow, LoadHigh}, 4))};
-    CAPTURE(translated.blocks, translated.visits, translated.atomic_high_visits);
+    const Translated translated{Translate(LoopTail({LoadLow, LoadHigh}, 4), native)};
+    CAPTURE(native, translated.blocks, translated.visits, translated.atomic_high_visits,
+            translated.native_visits);
     CHECK(translated.visits > 0);
     CHECK(translated.atomic_high_visits > 0);
+    CHECK((translated.native_visits > 0) == native);
     CHECK(translated.storage_buffer_offsets == std::vector<u32>{0x110});
     CHECK(walked.storage_buffer_offsets == translated.storage_buffer_offsets);
 }
@@ -227,7 +243,7 @@ std::vector<u32> PostOrderOnlyKernelStore() {
     Shader::HostTranslateInfo host{};
     host.min_ssbo_alignment = 16;
     host.support_int64 = true;
-    HandWrittenEnvironment env{{}};
+    HandWrittenEnvironment env{{}, false};
     Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
     std::vector<u32> offsets;
     for (const auto& descriptor : program.info.storage_buffers_descriptors) {
@@ -246,4 +262,284 @@ TEST_CASE("Address walks see the instructions of the post-order blocks",
     CAPTURE(walked, skipping);
     CHECK(walked == std::vector<u32>{0x178});
     CHECK(skipping == walked);
+}
+
+namespace {
+
+class NativeEnvironment final : public Shader::Environment {
+public:
+    NativeEnvironment() {
+        stage = Shader::Stage::Compute;
+    }
+    bool IsNativeProgram() const override {
+        return true;
+    }
+    bool IsCbufStorageBufferPointer(u32, u32 offset) override {
+        return offset < 0x200;
+    }
+    u64 ReadInstruction(u32) override {
+        return 0;
+    }
+    u32 ReadCbufValue(u32, u32) override {
+        return 0;
+    }
+    Shader::TextureType ReadTextureType(u32) override {
+        return {};
+    }
+    Shader::TexturePixelFormat ReadTexturePixelFormat(u32) override {
+        return {};
+    }
+    bool IsTexturePixelFormatInteger(u32) override {
+        return false;
+    }
+    u32 ReadViewportTransformState() override {
+        return 0;
+    }
+    u32 TextureBoundBuffer() const override {
+        return 0;
+    }
+    u32 LocalMemorySize() const override {
+        return 0;
+    }
+    u32 SharedMemorySize() const override {
+        return 0;
+    }
+    std::array<u32, 3> WorkgroupSize() const override {
+        return {1, 1, 1};
+    }
+    bool HasHLEMacroState() const override {
+        return false;
+    }
+    std::optional<Shader::ReplaceConstant> GetReplaceConstBuffer(u32, u32) override {
+        return std::nullopt;
+    }
+    void Dump(u64, u64) override {}
+};
+
+/// A native program of one block whose first global store takes the low address `make(ir, cycle)`
+/// builds; `cycle` is a phi at the top of the block whose only input is itself. A second store
+/// binds c0[0x110].
+struct NativeStore {
+    Shader::ObjectPool<Shader::IR::Inst> pool;
+    Shader::IR::Block block{pool};
+    Shader::IR::Program program;
+    Shader::IR::Inst* store{};
+    std::vector<u32> bound;  ///< Bound constant buffer offsets, in binding order
+    std::vector<u32> routed; ///< The store's route, as constant buffer offsets; empty if none
+    u64 visits{};
+
+    template <typename Make>
+    explicit NativeStore(Make&& make) {
+        namespace IR = Shader::IR;
+        block.AppendNewInst(IR::Opcode::Phi, {});
+        IR::Inst* const cycle{&block.back()};
+        cycle->SetFlags(IR::Type::U32);
+        cycle->AddPhiOperand(&block, IR::Value{cycle});
+        IR::IREmitter ir{block};
+        const IR::U32 low{make(ir, IR::U32{IR::Value{cycle}})};
+        // A high word no low candidate pairs with: the candidates decide.
+        const IR::U32 high{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x300))};
+        ir.WriteGlobal32(IR::U64{ir.PackUint2x32(ir.CompositeConstruct(low, high))}, ir.Imm32(1));
+        store = &block.Instructions().back();
+        // A store through c0[0x110] alone binds a buffer the first store's route leaves out.
+        ir.WriteGlobal32(IR::U64{ir.PackUint2x32(
+                             ir.CompositeConstruct(ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110)),
+                                                   ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x114))))},
+                         ir.Imm32(2));
+        program.stage = Shader::Stage::Compute;
+        program.workgroup_size = {1, 1, 1};
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                               {{}, IR::AbstractSyntaxNode::Type::Return}};
+        Shader::HostTranslateInfo host{};
+        host.min_ssbo_alignment = 16;
+        host.support_int64 = true;
+        NativeEnvironment env;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        visits = Shader::Optimization::LastNativeCandidateVisits();
+        for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+            bound.push_back(descriptor.cbuf_offset);
+        }
+        if (program.global_memory_route.contains(store)) {
+            for (const u32 index :
+                 program.global_memory_routes.at(program.global_memory_route.at(store))) {
+                routed.push_back(program.info.storage_buffers_descriptors[index].cbuf_offset);
+            }
+        }
+    }
+};
+
+Shader::IR::U32 Word(Shader::IR::IREmitter& ir, u32 offset) {
+    return ir.GetCbuf(ir.Imm32(0), ir.Imm32(offset));
+}
+
+Shader::IR::U1 Flag(Shader::IR::IREmitter& ir, u32 offset) {
+    return ir.INotEqual(Word(ir, offset), ir.Imm32(0));
+}
+
+} // Anonymous namespace
+
+namespace {
+
+/// A native program with a block the translator dropped from its lists, holding an operandless phi
+/// as SSA leaves one there. The first store's address is a phi of c0[0x100] or c0[0x108] (on the
+/// path from the entry) and of that operandless phi; a second store goes through c0[0x110].
+struct DroppedBlockNativeStore {
+    Shader::ObjectPool<Shader::IR::Inst> pool;
+    Shader::IR::Block entry{pool};
+    Shader::IR::Block dropped{pool};
+    Shader::IR::Block merge{pool};
+    Shader::IR::Program program;
+    Shader::IR::Inst* store{};
+
+    DroppedBlockNativeStore() {
+        namespace IR = Shader::IR;
+        entry.SetOrder(0);
+        dropped.SetOrder(1);
+        merge.SetOrder(2);
+        dropped.AppendNewInst(IR::Opcode::Phi, {});
+        IR::Inst* const undefined{&dropped.back()};
+        undefined->SetFlags(IR::Type::U32);
+        IR::IREmitter head{entry};
+        const IR::U32 both{head.Select(Flag(head, 0x200), Word(head, 0x100), Word(head, 0x108))};
+        merge.AppendNewInst(IR::Opcode::Phi, {});
+        IR::Inst* const address{&merge.back()};
+        address->SetFlags(IR::Type::U32);
+        address->AddPhiOperand(&entry, both);
+        address->AddPhiOperand(&dropped, IR::Value{undefined});
+        IR::IREmitter ir{merge};
+        ir.WriteGlobal32(IR::U64{ir.PackUint2x32(
+                             ir.CompositeConstruct(IR::U32{IR::Value{address}}, Word(ir, 0x300)))},
+                         ir.Imm32(1));
+        store = &merge.Instructions().back();
+        ir.WriteGlobal32(
+            IR::U64{ir.PackUint2x32(ir.CompositeConstruct(Word(ir, 0x110), Word(ir, 0x114)))},
+            ir.Imm32(2));
+        program.stage = Shader::Stage::Compute;
+        program.workgroup_size = {1, 1, 1};
+        program.blocks = {&entry, &merge};
+        program.post_order_blocks = {&merge, &entry};
+        program.syntax_list = {{{.block = &entry}, IR::AbstractSyntaxNode::Type::Block},
+                               {{.block = &merge}, IR::AbstractSyntaxNode::Type::Block},
+                               {{}, IR::AbstractSyntaxNode::Type::Return}};
+        Shader::HostTranslateInfo host{};
+        host.min_ssbo_alignment = 16;
+        host.support_int64 = true;
+        NativeEnvironment env;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+    }
+
+    std::vector<u32> Bound() const {
+        std::vector<u32> offsets;
+        for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+            offsets.push_back(descriptor.cbuf_offset);
+        }
+        return offsets;
+    }
+
+    std::vector<u32> Routed() const {
+        std::vector<u32> offsets;
+        if (program.global_memory_route.contains(store)) {
+            for (const u32 index :
+                 program.global_memory_routes.at(program.global_memory_route.at(store))) {
+                offsets.push_back(program.info.storage_buffers_descriptors[index].cbuf_offset);
+            }
+        }
+        return offsets;
+    }
+};
+
+/// Builds the program twice, with the walks as they were (these programs are far too small for the
+/// pass to build its sets) and skipping from the start, and expects the same bound buffers and
+/// route from both
+template <typename Make>
+void CheckBothWays(const Make& make, const std::vector<u32>& bound,
+                   const std::vector<u32>& routed) {
+    {
+        const NativeStore walked{make};
+        CHECK(walked.bound == bound);
+        CHECK(walked.routed == routed);
+    }
+    const SkipFromTheStart skip;
+    const NativeStore skipping{make};
+    CHECK(skipping.visits > 0);
+    CHECK(skipping.bound == bound);
+    CHECK(skipping.routed == routed);
+}
+
+} // Anonymous namespace
+
+// What reaches no pointer source takes the program's answer instead of being walked; each case
+// expects the answer the walk gives without skipping.
+
+TEST_CASE("A native address through a value that reaches no pointer is not complete",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // A multiplication is not followed: every path through it is one the search cannot see.
+    CheckBothWays(
+        [](Shader::IR::IREmitter& ir, const Shader::IR::U32&) {
+            const Shader::IR::U32 both{
+                ir.Select(Flag(ir, 0x200), Word(ir, 0x100), Word(ir, 0x108))};
+            return Shader::IR::U32{
+                ir.Select(Flag(ir, 0x204), both, ir.IMul(Word(ir, 0x208), ir.Imm32(3)))};
+        },
+        {0x100, 0x108, 0x110}, {});
+}
+
+TEST_CASE("A native address through a phi cycle with no other input is complete",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // The cycle reaches no pointer source, and as the walk's greatest fixed point it is complete:
+    // the store is routed among its two pointers alone.
+    CheckBothWays(
+        [](Shader::IR::IREmitter& ir, const Shader::IR::U32& cycle) {
+            const Shader::IR::U32 both{
+                ir.Select(Flag(ir, 0x200), Word(ir, 0x100), Word(ir, 0x108))};
+            return Shader::IR::U32{ir.Select(Flag(ir, 0x204), both, cycle)};
+        },
+        {0x100, 0x108, 0x110}, {0x100, 0x108});
+}
+
+TEST_CASE("Native candidates on both sides of what reaches no pointer are bound and routed",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // c0[0x118] is found before the offsets that reach no pointer, c0[0x100] and c0[0x108] after.
+    // (The bound buffers and routes are sorted sets: they do not show the order of the search.)
+    CheckBothWays(
+        [](Shader::IR::IREmitter& ir, const Shader::IR::U32&) {
+            const Shader::IR::U32 lane{ir.LocalInvocationIdX()};
+            const Shader::IR::U32 first{ir.IAdd(Word(ir, 0x118), ir.IMul(lane, ir.Imm32(4)))};
+            const Shader::IR::U32 later{
+                ir.Select(Flag(ir, 0x204), ir.IAdd(ir.IMul(lane, ir.Imm32(8)), Word(ir, 0x100)),
+                          Word(ir, 0x108))};
+            return Shader::IR::U32{ir.Select(Flag(ir, 0x200), first, later)};
+        },
+        {0x100, 0x108, 0x110, 0x118}, {0x100, 0x108, 0x118});
+}
+
+TEST_CASE("A native value that reaches no pointer through two additions is not complete",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // Neither addition reaches a pointer source: with the sets, their answer is the program's,
+    // where the outer addition is checked before the inner one is cleared.
+    CheckBothWays(
+        [](Shader::IR::IREmitter& ir, const Shader::IR::U32&) {
+            const Shader::IR::U32 both{
+                ir.Select(Flag(ir, 0x200), Word(ir, 0x100), Word(ir, 0x108))};
+            const Shader::IR::U32 inner{ir.IAdd(ir.IMul(ir.LocalInvocationIdX(), ir.Imm32(3)),
+                                                ir.Imm32(8))};
+            return Shader::IR::U32{ir.Select(Flag(ir, 0x204), both, ir.IAdd(inner, ir.Imm32(8)))};
+        },
+        {0x100, 0x108, 0x110}, {});
+}
+
+TEST_CASE("A native address through an operandless phi of a dropped block is complete",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // The operandless phi is in neither program.blocks nor post_order_blocks. As the walk's
+    // greatest fixed point it is complete (no input says otherwise), so the first store is routed
+    // among c0[0x100] and c0[0x108] alone.
+    const DroppedBlockNativeStore walked;
+    CHECK(walked.Bound() == std::vector<u32>{0x100, 0x108, 0x110});
+    CHECK(walked.Routed() == std::vector<u32>{0x100, 0x108});
+    const SkipFromTheStart skip;
+    const DroppedBlockNativeStore skipping;
+    CHECK(skipping.Bound() == walked.Bound());
+    CHECK(skipping.Routed() == walked.Routed());
 }
