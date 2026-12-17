@@ -1,6 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <QDebug>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
@@ -19,7 +25,52 @@ private slots:
     void navigateAndDismiss();
     void onlyShowSelectedNotes();
     void currentLabelDoesNotRenameArchivedNotes();
+    void shippedNotesAreWellFormed();
 };
+
+namespace {
+
+QJsonDocument ReadShipped(const QString& name) {
+    QFile file(QStringLiteral(":/shipped-whats-new/") + name);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qWarning().noquote() << name << "is missing";
+        return {};
+    }
+    QJsonParseError error{};
+    auto document = QJsonDocument::fromJson(file.readAll(), &error);
+    if (error.error != QJsonParseError::NoError) {
+        qWarning().noquote() << name << "at offset" << error.offset << ":" << error.errorString();
+        return {};
+    }
+    return document;
+}
+
+// The dialog drops a change without a title or a body, and a file that doesn't parse, without
+// saying so.
+bool NotesAreWellFormed(const QJsonObject& notes, const QString& where) {
+    const auto summary = notes.value(QStringLiteral("summary"));
+    const auto changes = notes.value(QStringLiteral("changes"));
+    if (!summary.isString() || !changes.isArray()) {
+        qWarning().noquote() << where << "needs a summary string and a changes array";
+        return false;
+    }
+    bool ok = true;
+    qsizetype index = 0;
+    for (const auto& item : changes.toArray()) {
+        const auto change = item.toObject();
+        for (const auto& key :
+             {QStringLiteral("icon"), QStringLiteral("title"), QStringLiteral("body")}) {
+            if (change.value(key).toString().trimmed().isEmpty()) {
+                qWarning().noquote() << where << "change" << index << "has no" << key;
+                ok = false;
+            }
+        }
+        ++index;
+    }
+    return ok;
+}
+
+} // namespace
 
 void WhatsNewTest::startup() {
     using Action = WhatsNewDialog::StartupAction;
@@ -118,6 +169,28 @@ void WhatsNewTest::currentLabelDoesNotRenameArchivedNotes() {
     QVERIFY(metadata->text().startsWith(QStringLiteral("Lichii build ")));
     dialog.findChild<QToolButton*>(QStringLiteral("WhatsNewNext"))->click();
     QVERIFY(metadata->text().startsWith(label));
+}
+
+void WhatsNewTest::shippedNotesAreWellFormed() {
+    // The tests above use their own notes; these are the files a release ships.
+    const auto next = ReadShipped(QStringLiteral("next.json"));
+    QVERIFY(next.isObject());
+    QVERIFY(NotesAreWellFormed(next.object(), QStringLiteral("next.json")));
+
+    const auto releases = ReadShipped(QStringLiteral("releases.json"));
+    QVERIFY(releases.isArray());
+    QVERIFY(!releases.array().isEmpty());
+    for (const auto& item : releases.array()) {
+        const auto release = item.toObject();
+        const auto build = release.value(QStringLiteral("build")).toInt();
+        const auto where = QStringLiteral("releases.json build %1").arg(build);
+        QVERIFY2(build > 0, qPrintable(where));
+        QVERIFY2(QDate::fromString(release.value(QStringLiteral("date")).toString(), Qt::ISODate)
+                     .isValid(),
+                 qPrintable(where));
+        QVERIFY(NotesAreWellFormed(release, where));
+        QVERIFY2(!release.value(QStringLiteral("changes")).toArray().isEmpty(), qPrintable(where));
+    }
 }
 
 QTEST_MAIN(WhatsNewTest)
