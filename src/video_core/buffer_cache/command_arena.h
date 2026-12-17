@@ -149,7 +149,8 @@ public:
         }
         max_tick = tick;
         ticks[stamp % Window].store(tick, std::memory_order_relaxed);
-        if (stamp == edge_max_stamp + 1) [[likely]] {
+        // stamp != 0: stamps start at 1, and edge_max_stamp + 1 wraps to 0 past the last one.
+        if (stamp == edge_max_stamp + 1 && stamp != 0) [[likely]] {
             edge_max_stamp = stamp;
             if (tick != last_edge_tick) {
                 AddEdge(stamp, tick);
@@ -260,11 +261,11 @@ private:
     [[nodiscard]] LICHII_NO_INLINE u64 OldTick(u64 stamp, u64 last) const noexcept {
         const u64 bound = ticks[(last - (Window - 2)) % Window].load(std::memory_order_relaxed);
         const u64 count = edges.load(std::memory_order_acquire);
-        const u64 floor = edge_floor.load(std::memory_order_acquire);
+        const u64 kept_from = edge_floor.load(std::memory_order_acquire);
         // All but the oldest EdgeSlack edges: the mapping thread overwrites the oldest ones
         // first, and the check below sees it if it reached any edge that was searched.
         const u64 depth = EdgeWindow - EdgeSlack;
-        const u64 first = (std::max)(count > depth ? count - depth : 0, floor);
+        const u64 first = (std::max)(count > depth ? count - depth : 0, kept_from);
         u64 lo = first;
         u64 hi = count;
         if (lo >= hi || edge_stamps[lo % EdgeWindow].load(std::memory_order_acquire) > stamp) {
@@ -282,7 +283,7 @@ private:
         // The mapping thread reached the searched edges, or dropped them, meanwhile: what was
         // read may be mixed.
         if (edges.load(std::memory_order_acquire) >= first + EdgeWindow ||
-            edge_floor.load(std::memory_order_acquire) != floor) {
+            edge_floor.load(std::memory_order_acquire) != kept_from) {
             return bound;
         }
         return (std::min)(bound, tick);
@@ -292,9 +293,9 @@ private:
     // cross-core cache-line bouncing on every draw.
     alignas(64) std::atomic<u64> next{1};
     alignas(64) std::atomic<u64> mapped{};
-    // Written by the mapping thread (edge_max_stamp and max_tick on every Map, as `mapped`):
-    // kept on its line.
-    u64 last_edge_tick{NoEdgeTick};
+    // Only the mapping thread touches these (out_of_order_maps is read at shutdown): on a line
+    // of their own, so a reader polling `mapped` does not take it from the mapper on every Map.
+    alignas(64) u64 last_edge_tick{NoEdgeTick};
     u64 edge_max_stamp{};
     u64 max_tick{};
     std::atomic<u64> out_of_order_maps{};

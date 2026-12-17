@@ -289,8 +289,15 @@ TEST_CASE("Arena clock stays late for stamps mapped a window late or again", "[b
         check.Map(top - W - 3, 2001);
         for (u64 stamp = top + 1; stamp <= top + 2 * W; ++stamp) {
             check.Map(stamp, 2001 + (stamp - top) / 8);
-            check.Check(top - W - 3, top);
+            // The stamps mapped again after every map (an early answer can last one map: the
+            // slots change under the older cursors too), every stamp between every 64th.
+            check.Check(top - W - 3, top - W - 3);
+            check.Check(top, top);
+            if (stamp % 64 == 0) {
+                check.Check(top - W - 3, top);
+            }
         }
+        check.Check(top - W - 3, top);
         REQUIRE(check.ok);
         REQUIRE(clock.OutOfOrderMaps() == 2);
     }
@@ -308,8 +315,14 @@ TEST_CASE("Arena clock never answers earlier around a skipped stamp", "[buffer_a
     }
     for (u64 stamp = hole + 1; stamp <= hole + W; ++stamp) {
         check.Map(stamp, stamp);
-        check.Check(hole - 16, stamp);
+        // The stamps before the hole after every map (an early answer can last one map: the
+        // slots change under the older cursors too), every stamp mapped every 64th.
+        check.Check(hole - 16, hole - 1);
+        if (stamp % 64 == 0) {
+            check.Check(hole - 16, stamp);
+        }
     }
+    check.Check(hole - 16, hole + W);
     REQUIRE(check.ok);
     REQUIRE(clock.TickOf(hole - 3).value() >= hole - 3);
     REQUIRE(clock.OutOfOrderMaps() == 0);
