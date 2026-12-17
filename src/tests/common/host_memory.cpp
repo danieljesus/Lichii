@@ -14,6 +14,7 @@
 #ifdef __linux__
 #include <fstream>
 #include <string>
+#include <sys/mman.h>
 #endif
 
 #include <catch2/catch_test_macros.hpp>
@@ -54,6 +55,16 @@ TEST_CASE("HostMemory: Initialize and deinitialize", "[common]") {
         HostMemory mem(BACKING_SIZE, VIRTUAL_SIZE);
         REQUIRE(mem.BackingBasePointer() != nullptr);
     }
+}
+
+TEST_CASE("HostMemory: CanHintCold where HintCold has a hint", "[common]") {
+    // Windows unlocks the pages; Linux deactivates them with MADV_COLD. Elsewhere the hint is a
+    // no-op, and the walks that gather its ranges are skipped.
+#if defined(_WIN32) || (defined(__linux__) && defined(MADV_COLD))
+    REQUIRE(Common::HostMemory::CanHintCold());
+#else
+    REQUIRE_FALSE(Common::HostMemory::CanHintCold());
+#endif
 }
 
 TEST_CASE("HostMemory: Simple map", "[common]") {
