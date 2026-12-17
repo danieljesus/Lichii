@@ -74,6 +74,7 @@
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 #include "video_core/renderer_vulkan/pipeline_shader_emission.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
+#include "video_core/renderer_vulkan/precompiled_progress_log.h"
 #include "video_core/renderer_vulkan/vertex_repack.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_cooperative_hmma_test.h"
@@ -859,15 +860,19 @@ struct PipelineCache::PrecompiledPrep {
         ++(ok ? built : failed);
         ++done;
         Report();
-        // While the game runs, a line every 30 s.
+        // A line now and then (PrecompiledProgressLogDue), also on the loading screen, which can
+        // prepare for many minutes with nothing else logged.
         const auto now = std::chrono::steady_clock::now();
-        if (!callback && now - last_log >= std::chrono::seconds{30}) {
+        const auto since_last_log =
+            last_log == std::chrono::steady_clock::time_point{} ? now - begin : now - last_log;
+        if (PrecompiledProgressLogDue(now - begin, since_last_log, callback != nullptr)) {
             const double seconds = std::chrono::duration<double>(now - begin).count();
             LOG_INFO(Render_Vulkan,
                      "Precompiled pipelines: {} of {} done ({} prepared, {} failed this run, "
-                     "{:.1f}/s)",
+                     "{:.1f}/s, {:.0f} s since the preparation began{})",
                      done, records.size(), built, failed,
-                     seconds > 0 ? static_cast<double>(built + failed) / seconds : 0.0);
+                     seconds > 0 ? static_cast<double>(built + failed) / seconds : 0.0, seconds,
+                     callback ? ", loading screen" : "");
             last_log = now;
         }
         cv.notify_all();
