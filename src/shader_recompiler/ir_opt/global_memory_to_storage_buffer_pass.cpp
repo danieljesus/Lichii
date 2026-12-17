@@ -809,6 +809,8 @@ struct TrackingConditions {
 
 /// Instructions ForEachSummedWord visits, for tests
 thread_local u64 g_summed_word_visits{};
+/// Instructions the walk of an atomic's high address half visits (CollectAtomicPointers), for tests
+thread_local u64 g_atomic_high_visits{};
 
 /// Instructions an address walk visits in a program before it builds the set of what can reach its
 /// targets (see Reach). Most programs' walks visit far fewer, and building the set costs about as
@@ -1151,6 +1153,24 @@ bool ReadsCbufWord(const IR::Value& condition, StorageBufferAddr word) {
     return false;
 }
 
+/// What CollectAtomicPointers' walk of an atomic's high address half can reach a high word or a
+/// carry (a SelectU32 of two immediates) from, over the edges it follows: IAdd32 and phi arguments
+/// (it stops at a SelectU32)
+Reach AtomicHighReach(const IR::Program& program) {
+    return Reach{program,
+                 [](const IR::Inst& target) {
+                     return CbufWord(&target).has_value() ||
+                            (target.GetOpcode() == IR::Opcode::SelectU32 &&
+                             target.Arg(1).IsImmediate() && target.Arg(2).IsImmediate());
+                 },
+                 [](const IR::Inst& from) -> std::optional<size_t> {
+                     const IR::Opcode op{from.GetOpcode()};
+                     return op == IR::Opcode::IAdd32 || op == IR::Opcode::Phi
+                                ? std::optional<size_t>{0}
+                                : std::nullopt;
+                 }};
+}
+
 /// Finds the 64-bit constant buffer pointers a global atomic's address is based on: the whole
 /// address apart from an immediate offset, or a 64-bit sum whose high half adds the pointer's high
 /// word and the carry out of its low word. An atomic has no global fallback, so such a pointer is a
@@ -1160,6 +1180,8 @@ StorageBufferSet CollectAtomicPointers(IR::Program& program, LazyReach& reach) {
         return value.IsImmediate() ? std::nullopt : CbufWord(value.InstRecursive());
     };
     StorageBufferSet result;
+    // Built once the walks of the high halves below have visited many instructions
+    LazyReach high_reach{program, AtomicHighReach, g_atomic_high_visits};
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
             if (!IsGlobalMemoryWrite(inst) || inst.Type() == IR::Type::Void) {
@@ -1176,6 +1198,7 @@ StorageBufferSet CollectAtomicPointers(IR::Program& program, LazyReach& reach) {
                 result.insert(*low);
                 continue;
             }
+            const Reach* const skip_unless{high_reach.Get()};
             StorageBufferSet high_words;
             small_vector<IR::Value, 2> carries;
             std::vector<IR::Value> pending{addr->high};
@@ -1183,9 +1206,13 @@ StorageBufferSet CollectAtomicPointers(IR::Program& program, LazyReach& reach) {
             while (!pending.empty()) {
                 const IR::Value term{pending.back()};
                 pending.pop_back();
-                if (term.IsImmediate() || !visited.insert(term.InstRecursive()).second) {
+                // What reaches neither a high word nor a carry adds nothing to either.
+                if (term.IsImmediate() ||
+                    (skip_unless && !skip_unless->Contains(term.InstRecursive())) ||
+                    !visited.insert(term.InstRecursive()).second) {
                     continue;
                 }
+                ++g_atomic_high_visits;
                 const IR::Inst* const term_inst{term.InstRecursive()};
                 if (const auto high_word{CbufWord(term_inst)}) {
                     high_words.insert(*high_word);
@@ -2453,6 +2480,7 @@ void Replace(IR::Block& block, IR::Inst& inst, const IR::U32& storage_index,
 void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                      const HostTranslateInfo& host_info) {
     g_summed_word_visits = 0;
+    g_atomic_high_visits = 0;
     const bool has_global_memory =
         std::ranges::any_of(program.post_order_blocks, [](const auto* block) {
             return std::ranges::any_of(block->Instructions(), IsGlobalMemory);
@@ -2598,6 +2626,10 @@ u64 LastSummedWordVisits() {
 
 void SetAddressWalkVisitsBeforeReach(u64 visits) {
     g_visits_before_reach = visits;
+}
+
+u64 LastAtomicHighVisits() {
+    return g_atomic_high_visits;
 }
 
 size_t StorageBufferLimit(const HostTranslateInfo& host_info) {

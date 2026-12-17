@@ -31,6 +31,9 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
 /// program on this thread before it builds the set of what can reach its targets; 0 builds it at
 /// once (for tests, which restore the default, 1 << 18)
 void SetAddressWalkVisitsBeforeReach(u64 visits);
+/// The instructions the last GlobalMemoryToStorageBufferPass on this thread visited while looking
+/// for the high words and carries of global atomics' addresses (for tests)
+[[nodiscard]] u64 LastAtomicHighVisits();
 /// How many storage buffers a program may bind: MAX_SSBOS, or fewer if the device's per-stage or
 /// descriptor set limit is lower
 size_t StorageBufferLimit(const HostTranslateInfo& host_info);

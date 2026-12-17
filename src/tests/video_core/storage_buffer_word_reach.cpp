@@ -124,6 +124,7 @@ struct Translated {
     std::vector<u32> storage_buffer_offsets;
     std::size_t blocks{};
     u64 visits{};
+    u64 atomic_high_visits{};
 };
 
 Translated Translate(std::vector<u64> words) {
@@ -138,7 +139,8 @@ Translated Translate(std::vector<u64> words) {
     const Shader::IR::Program program{
         Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host)};
     Translated result{.blocks = program.blocks.size(),
-                      .visits = Shader::Optimization::LastSummedWordVisits()};
+                      .visits = Shader::Optimization::LastSummedWordVisits(),
+                      .atomic_high_visits = Shader::Optimization::LastAtomicHighVisits()};
     for (const auto& descriptor : program.info.storage_buffers_descriptors) {
         result.storage_buffer_offsets.push_back(descriptor.cbuf_offset);
     }
@@ -169,16 +171,19 @@ TEST_CASE("Address walks skip what reaches no constant buffer word",
         const Translated translated{Translate(LoopTail({}, 8))};
         CAPTURE(translated.blocks);
         CHECK(translated.blocks > 1000);
-        // No address reaches a constant buffer word, so the walks visit nothing.
+        // No address reaches a constant buffer word, nor a high half a word or a carry, so the
+        // walks visit nothing.
         CHECK(translated.visits == 0);
+        CHECK(translated.atomic_high_visits == 0);
         CHECK(translated.storage_buffer_offsets.empty());
     }
     SECTION("skipping once the walks have visited many instructions") {
         // They build the set after 1 << 18 visits, then visit nothing more.
         const Translated translated{Translate(LoopTail({}, 8))};
-        CAPTURE(translated.visits);
+        CAPTURE(translated.visits, translated.atomic_high_visits);
         CHECK(translated.visits >= u64{1} << 18);
         CHECK(translated.visits < u64{1} << 19);
+        CHECK(translated.atomic_high_visits < u64{1} << 19);
         CHECK(translated.storage_buffer_offsets.empty());
     }
 }
@@ -190,8 +195,9 @@ TEST_CASE("Address walks still find the constant buffer pointer through the same
     const Translated walked{Translate(LoopTail({LoadLow, LoadHigh}, 4))};
     const SkipFromTheStart skip;
     const Translated translated{Translate(LoopTail({LoadLow, LoadHigh}, 4))};
-    CAPTURE(translated.blocks, translated.visits);
+    CAPTURE(translated.blocks, translated.visits, translated.atomic_high_visits);
     CHECK(translated.visits > 0);
+    CHECK(translated.atomic_high_visits > 0);
     CHECK(translated.storage_buffer_offsets == std::vector<u32>{0x110});
     CHECK(walked.storage_buffer_offsets == translated.storage_buffer_offsets);
 }
