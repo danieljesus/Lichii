@@ -144,37 +144,18 @@ public:
     void Map(u64 stamp, u64 tick) noexcept {
         // A tick below one mapped before would let a stamp answer earlier than it went in: map
         // it at the highest tick seen instead, which is never earlier.
-        tick = (std::max)(tick, max_tick);
+        if (tick < max_tick) [[unlikely]] {
+            tick = max_tick;
+        }
         max_tick = tick;
         ticks[stamp % Window].store(tick, std::memory_order_relaxed);
-        if (stamp <= edge_max_stamp) [[unlikely]] {
-            // Out of order: a repeat, or a stamp skipped by an earlier map (must not happen:
-            // batches are played in the order they were closed). Counted, and kept late for
-            // readers that see this map: the slot a stamp past the window answers from depends
-            // on the reader's `mapped` snapshot, so every slot below this tick is raised, and
-            // every edge kept so far (sorted by stamp, they would name an earlier tick) is
-            // dropped.
-            out_of_order_maps.store(out_of_order_maps.load(std::memory_order_relaxed) + 1,
-                                    std::memory_order_relaxed);
-            RaiseSlots(0, Window, tick);
-            edge_floor.store(edges.load(std::memory_order_relaxed), std::memory_order_release);
-            last_edge_tick = NoEdgeTick;
-        } else {
-            if (stamp != edge_max_stamp + 1) [[unlikely]] {
-                // Stamps skipped here read as mapped from now on, and their slots can answer for
-                // older stamps: give them this tick, which is never earlier than theirs.
-                const u64 skipped = (std::min)(stamp - edge_max_stamp - 1, Window - 1);
-                RaiseSlots(stamp - skipped, skipped, tick);
-            }
+        if (stamp == edge_max_stamp + 1) [[likely]] {
             edge_max_stamp = stamp;
             if (tick != last_edge_tick) {
-                // Release: a reader that sees an overwritten edge also sees `edges` past it.
-                const u64 edge = edges.load(std::memory_order_relaxed);
-                edge_stamps[edge % EdgeWindow].store(stamp, std::memory_order_release);
-                edge_ticks[edge % EdgeWindow].store(tick, std::memory_order_release);
-                edges.store(edge + 1, std::memory_order_release);
-                last_edge_tick = tick;
+                AddEdge(stamp, tick);
             }
+        } else {
+            MapOffOrder(stamp, tick);
         }
         mapped.store(stamp, std::memory_order_release);
     }
@@ -226,8 +207,43 @@ public:
 private:
     static constexpr u64 NoEdgeTick = ~u64{0};
 
+    void AddEdge(u64 stamp, u64 tick) noexcept {
+        // Release: a reader that sees an overwritten edge also sees `edges` past it.
+        const u64 edge = edges.load(std::memory_order_relaxed);
+        edge_stamps[edge % EdgeWindow].store(stamp, std::memory_order_release);
+        edge_ticks[edge % EdgeWindow].store(tick, std::memory_order_release);
+        edges.store(edge + 1, std::memory_order_release);
+        last_edge_tick = tick;
+    }
+
+    /// Map's rare cases, out of line to keep the in-order path small.
+    LICHII_NO_INLINE void MapOffOrder(u64 stamp, u64 tick) noexcept {
+        if (stamp <= edge_max_stamp) {
+            // Out of order: a repeat, or a stamp skipped by an earlier map (must not happen:
+            // batches are played in the order they were closed). Counted, and kept late for
+            // readers that see this map: the slot a stamp past the window answers from depends
+            // on the reader's `mapped` snapshot, so every slot below this tick is raised, and
+            // every edge kept so far (sorted by stamp, they would name an earlier tick) is
+            // dropped.
+            out_of_order_maps.store(out_of_order_maps.load(std::memory_order_relaxed) + 1,
+                                    std::memory_order_relaxed);
+            RaiseSlots(0, Window, tick);
+            edge_floor.store(edges.load(std::memory_order_relaxed), std::memory_order_release);
+            last_edge_tick = NoEdgeTick;
+            return;
+        }
+        // Stamps skipped here read as mapped from now on, and their slots can answer for older
+        // stamps: give them this tick, which is never earlier than theirs.
+        const u64 skipped = (std::min)(stamp - edge_max_stamp - 1, Window - 1);
+        RaiseSlots(stamp - skipped, skipped, tick);
+        edge_max_stamp = stamp;
+        if (tick != last_edge_tick) {
+            AddEdge(stamp, tick);
+        }
+    }
+
     /// Raises the slots of `count` stamps from `first` to at least `tick`; never lowers one.
-    LICHII_NO_INLINE void RaiseSlots(u64 first, u64 count, u64 tick) noexcept {
+    void RaiseSlots(u64 first, u64 count, u64 tick) noexcept {
         for (u64 stamp = first; stamp < first + count; ++stamp) {
             auto& slot = ticks[stamp % Window];
             if (slot.load(std::memory_order_relaxed) < tick) {
