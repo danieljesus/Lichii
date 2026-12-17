@@ -15944,10 +15944,13 @@ En ambos casos, lo que ya está preparado se conserva, y un inicio posterior con
         <source>Skip</source>
         <translation>Omitir</translation>
     </message>
-    <message>
-        <location filename="../../src/lichii/loading_screen.cpp" line="525"/>
-        <source>Finishing the shaders already being prepared…</source>
-        <translation>Terminando los que ya se están preparando…</translation>
+    <message numerus="yes">
+        <location filename="../../src/lichii/loading_screen.cpp" line="252"/>
+        <source>Finishing %n shader(s) already being prepared…</source>
+        <translation>
+            <numerusform>Terminando %n sombreador que ya se está preparando…</numerusform>
+            <numerusform>Terminando %n sombreadores que ya se están preparando…</numerusform>
+        </translation>
     </message>
     <message>
         <source>Start the game now. The shaders not precached yet are precached on a later launch.</source>

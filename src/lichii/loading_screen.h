@@ -47,6 +47,8 @@ protected:
 private:
     QRect ContentRect() const;
     void LayoutButtons();
+    void StartFinishing();
+    QString FinishingText() const;
     void UpdateBackdrop();
     /// Precompiled shader preparation: asks how to go on before skipping it (three choices).
     void ConfirmSkipPreparation();
@@ -65,9 +67,15 @@ private:
     QString title;
     QString version;
     QString estimate;
-    /// Shown in place of the estimate after Skip, while the shaders being prepared finish: no
-    /// later progress report replaces it until the stage changes.
-    QString finishing;
+    /// Set once a Skip waits for the shaders already being prepared, or the core reports such a
+    /// wait (LoadCallbackStage::PrecompiledFinishing, also after Cancel): from then until the
+    /// stage changes, the count of those still running takes the estimate's place
+    /// (FinishingText), once the wait has lasted LoadingFinishing::ShowAfter.
+    bool finishing = false;
+    std::chrono::steady_clock::time_point finishing_since;
+    std::size_t finishing_running = 0;
+    /// Shows the count when the wait reaches LoadingFinishing::ShowAfter
+    QTimer finishing_reveal;
     bool switch2 = false;
     bool precompile_requested = false;
     QAbstractButton* skip_button = nullptr;

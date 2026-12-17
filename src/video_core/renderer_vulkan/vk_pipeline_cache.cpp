@@ -839,6 +839,10 @@ struct PipelineCache::PrecompiledPrep {
     std::vector<VideoCommon::ShaderJobBatch> batches;
     /// The loading screen's progress, while it prepares (under mutex)
     const VideoCore::DiskResourceLoadCallback* callback{};
+    /// The loading screen, while a Skip or a stop waits for the stages already running, and how
+    /// many ran when it began (under mutex)
+    const VideoCore::DiskResourceLoadCallback* finishing{};
+    size_t finishing_total{};
     std::chrono::steady_clock::time_point begin;
     std::chrono::steady_clock::time_point last_log;
     std::jthread thread;
@@ -854,9 +858,18 @@ struct PipelineCache::PrecompiledPrep {
         }
     }
 
+    /// Under mutex.
+    void ReportFinishing() {
+        if (finishing) {
+            (*finishing)(VideoCore::LoadCallbackStage::PrecompiledFinishing, in_flight,
+                         finishing_total);
+        }
+    }
+
     void Finish(bool ok) {
         std::scoped_lock lock{mutex};
         --in_flight;
+        ReportFinishing();
         ++(ok ? built : failed);
         ++done;
         Report();
@@ -883,6 +896,7 @@ struct PipelineCache::PrecompiledPrep {
     void Release() {
         std::scoped_lock lock{mutex};
         --in_flight;
+        ReportFinishing();
         cv.notify_all();
     }
 
@@ -3047,7 +3061,7 @@ bool PreparesIntoDriverCache(const Device& device) {
 }
 } // Anonymous namespace
 
-void PipelineCache::StopPrecompiledPrep() {
+void PipelineCache::StopPrecompiledPrep(const VideoCore::DiskResourceLoadCallback* finishing) {
     if (!precompiled_prep) {
         return;
     }
@@ -3064,8 +3078,20 @@ void PipelineCache::StopPrecompiledPrep() {
     for (const auto& batch : batches) {
         shader_jobs->Cancel(batch);
     }
+    // The queued jobs went with the cancel (their slots are released): what is in flight now are
+    // the stages already running, which the waits below are for.
+    if (finishing != nullptr) {
+        std::scoped_lock lock{prep.mutex};
+        prep.finishing = finishing;
+        prep.finishing_total = prep.in_flight;
+        prep.ReportFinishing();
+    }
     for (const auto& batch : batches) {
         batch.Wait();
+    }
+    if (finishing != nullptr) {
+        std::scoped_lock lock{prep.mutex};
+        prep.finishing = nullptr;
     }
     prep.store.Close();
     prep.store_lock.reset();
@@ -3389,14 +3415,14 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
         if (outcome == PrecompiledPrepOutcome::SkippedForSession) {
             // The jobs not started are dropped and the running ones finish; what they prepared
             // still serves draws (TakePrecompiledPublished), and the next launch continues.
-            StopPrecompiledPrep();
+            StopPrecompiledPrep(&callback);
             LOG_INFO(Render_Vulkan, "Precompiled pipelines: skipped from the loading screen, "
                                     "none prepared while the game runs this session");
             return;
         }
         if (outcome != PrecompiledPrepOutcome::Skipped) {
             if (outcome == PrecompiledPrepOutcome::Stopped) {
-                StopPrecompiledPrep();
+                StopPrecompiledPrep(&callback);
             }
             return;
         }

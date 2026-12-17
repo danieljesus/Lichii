@@ -517,6 +517,10 @@ Common::Android::SoftwareKeyboard::AndroidKeyboard* EmulationSession::SoftwareKe
 
 void EmulationSession::LoadDiskCacheProgress(VideoCore::LoadCallbackStage stage, int progress,
                                              int max) {
+    // The app's stages are the first three: it doesn't show the stages a Skip waits for.
+    if (stage == VideoCore::LoadCallbackStage::PrecompiledFinishing) {
+        return;
+    }
     // The app has no precache stage: it shows as shader building.
     if (stage == VideoCore::LoadCallbackStage::Warm ||
         stage == VideoCore::LoadCallbackStage::Precompiled) {

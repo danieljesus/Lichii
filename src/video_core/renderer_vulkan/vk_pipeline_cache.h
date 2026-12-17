@@ -472,7 +472,10 @@ private:
                                               const VideoCore::DiskResourceLoadCallback* callback);
 
     /// Stops the background preparation and waits for its jobs. What it kept stays.
-    void StopPrecompiledPrep();
+    /// Cancels the preparation's queued jobs and waits for the stages already running. With
+    /// `finishing`, reports how many still run as each ends
+    /// (LoadCallbackStage::PrecompiledFinishing).
+    void StopPrecompiledPrep(const VideoCore::DiskResourceLoadCallback* finishing = nullptr);
 
     /// Whether the background preparation runs, so its builds may be in flight.
     bool PrecompiledPrepRunning() const;

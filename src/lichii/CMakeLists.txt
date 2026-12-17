@@ -212,6 +212,7 @@ add_executable(lichii
     hotkeys.h
     install_dialog.cpp
     install_dialog.h
+    loading_finishing.h
     loading_screen.cpp
     loading_screen.h
 

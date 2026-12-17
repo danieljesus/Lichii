@@ -48,6 +48,10 @@ enum class LoadCallbackStage {
     Warm,
     /// The precompiled pipelines being prepared for this driver and build (pipelines done / total).
     Precompiled,
+    /// After a Skip or a stop of that preparation, while its stages already running finish:
+    /// stages still running / stages running when it stopped. Reported as each one ends, down to
+    /// 0. A frontend that doesn't show it ignores it.
+    PrecompiledFinishing,
 };
 using DiskResourceLoadCallback = std::function<void(LoadCallbackStage, std::size_t, std::size_t)>;
 

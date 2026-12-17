@@ -17,6 +17,7 @@
 #include "common/settings.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "core/loader/loader.h"
+#include "lichii/loading_finishing.h"
 #include "lichii/spotlight/dither.h"
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
@@ -108,6 +109,11 @@ LoadingScreen::LoadingScreen(QWidget* parent) : QWidget(parent), stage(LoadCallb
     repaint.setSingleShot(true);
     repaint.setInterval(33);
     connect(&repaint, &QTimer::timeout, this, qOverload<>(&QWidget::update));
+    finishing_reveal.setSingleShot(true);
+    connect(&finishing_reveal, &QTimer::timeout, this, [this] {
+        estimate = FinishingText();
+        update();
+    });
     backdrop_settle.setSingleShot(true);
     backdrop_settle.setInterval(DitheredBackdrop::SettleDelay);
     connect(&backdrop_settle, &QTimer::timeout, this, [this] {
@@ -228,14 +234,44 @@ void LoadingScreen::OnLoadComplete() {
     fade.start();
 }
 
+void LoadingScreen::StartFinishing() {
+    if (finishing) {
+        return;
+    }
+    finishing = true;
+    finishing_since = std::chrono::steady_clock::now();
+    finishing_reveal.start(LoadingFinishing::ShowAfter);
+}
+
+QString LoadingScreen::FinishingText() const {
+    const std::size_t shown = LoadingFinishing::Shown(
+        finishing, finishing_running, std::chrono::steady_clock::now() - finishing_since);
+    if (shown == 0) {
+        return {};
+    }
+    return tr("Finishing %n shader(s) already being prepared…", nullptr, static_cast<int>(shown));
+}
+
 void LoadingScreen::OnLoadProgress(LoadCallbackStage next, std::size_t value, std::size_t target) {
     using namespace std::chrono;
+    if (next == LoadCallbackStage::PrecompiledFinishing) {
+        // The stages a Skip or a stop waits for: counted in the estimate's place; the stage, the
+        // count of prepared pipelines and the bar stay as they were.
+        static_cast<void>(target);
+        StartFinishing();
+        finishing_running = value;
+        estimate = FinishingText();
+        update();
+        return;
+    }
     const auto now = steady_clock::now();
     const bool stage_changed = next != stage;
     if (stage_changed) {
         stage = next;
         slow_shader_start = {};
-        finishing.clear();
+        finishing = false;
+        finishing_running = 0;
+        finishing_reveal.stop();
         skip_button->setVisible(stage == LoadCallbackStage::Warm ||
                                 stage == LoadCallbackStage::Precompiled);
         skip_button->setEnabled(true);
@@ -276,9 +312,9 @@ void LoadingScreen::OnLoadProgress(LoadCallbackStage next, std::size_t value, st
             }
         }
     }
-    if (!finishing.isEmpty()) {
+    if (finishing) {
         // A report sent before the skip was taken must not bring back an estimate.
-        estimate = finishing;
+        estimate = FinishingText();
     }
     previous_time = now;
     if (stage_changed) {
@@ -520,10 +556,11 @@ void LoadingScreen::ConfirmSkipPreparation() {
                     skip_button->setEnabled(false);
                     if (button == session) {
                         // Skip waits for the shaders being prepared before the game starts
-                        // (PipelineCache::StopPrecompiledPrep); with a cold driver cache that
-                        // takes a while, with the count still. Compile in background does not wait.
-                        finishing = tr("Finishing the shaders already being prepared…");
-                        estimate = finishing;
+                        // (PipelineCache::StopPrecompiledPrep): the estimate goes, and once the
+                        // wait lasts a second, the count of those still running shows (the core
+                        // reports it as each ends). Compile in background does not wait.
+                        StartFinishing();
+                        estimate = FinishingText();
                         update();
                     }
                 }
