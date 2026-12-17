@@ -5,11 +5,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -100,9 +103,10 @@ inline void OrderSlowCompute(std::vector<SlowComputeRecord>& records) {
 /// keeps its mark and its last slow time for the same reason.
 ///
 /// The file: the magic, a u32 version, then 16-byte entries (u64 key hash, u32 milliseconds, u32
-/// zero), appended; a later entry for a key replaces its time. A torn last entry is dropped;
-/// another magic or version (version 1 had 8-byte entries without a time) starts the file again
-/// on the next mark.
+/// zero), appended; a later entry for a key replaces its time (an entry written while the stage
+/// still ran holds the bound, NoteRunning, until its end writes the full time). A torn last entry
+/// is dropped; another magic or version (version 1 had 8-byte entries without a time) starts the
+/// file again on the next mark.
 class PrecompiledSlowRecords {
 public:
     static constexpr std::string_view Magic{"NX2PSLW1"};
@@ -131,12 +135,55 @@ public:
     /// mark then still holds for this session).
     bool Note(u64 key_hash, u32 milliseconds);
 
+    /// Marks a record whose driver stage is still running and has passed the slow bound, with
+    /// that time so far: a stage the process doesn't survive (killed, crashed, powered off) keeps
+    /// its mark. Nothing for a record marked already, whose last full time says more. Note() with
+    /// the time it took replaces it once the stage ends.
+    bool NoteRunning(u64 key_hash, u32 milliseconds);
+
 private:
     mutable std::mutex mutex;
     std::filesystem::path path;
     std::unordered_map<u64, u32> keys;
     size_t file_entries{};
     bool valid_file{}; ///< The file holds this format: marks are appended to it
+};
+
+/// Calls `on_slow` once for each driver stage still running `bound` after it began, from a thread
+/// of its own (the stage's own thread is inside the driver until it ends). The thread starts with
+/// the first stage and sleeps while no stage is running.
+class SlowStageWatch {
+public:
+    /// key hash, record index, milliseconds so far (the bound)
+    using OnSlow = std::function<void(u64, u32, u32)>;
+
+    SlowStageWatch(std::chrono::steady_clock::duration bound, OnSlow on_slow);
+    ~SlowStageWatch();
+    SlowStageWatch(const SlowStageWatch&) = delete;
+    SlowStageWatch& operator=(const SlowStageWatch&) = delete;
+
+    /// A driver stage begins; returns its ticket for End()
+    [[nodiscard]] u64 Begin(u64 key_hash, u32 index);
+    /// The stage ended. True when `on_slow` was called for it (or is being called).
+    bool End(u64 ticket);
+
+private:
+    struct Stage {
+        u64 key_hash{};
+        u32 index{};
+        std::chrono::steady_clock::time_point deadline;
+        bool noted{};
+    };
+
+    void Run(std::stop_token stop);
+
+    const std::chrono::steady_clock::duration bound;
+    const OnSlow on_slow;
+    std::mutex mutex;
+    std::condition_variable_any cv;
+    std::unordered_map<u64, Stage> stages;
+    u64 next_ticket{};
+    std::jthread thread; ///< Last: stopped and joined before the rest goes
 };
 
 } // namespace VideoCommon

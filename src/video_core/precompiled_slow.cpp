@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <system_error>
@@ -98,6 +99,83 @@ bool PrecompiledSlowRecords::Note(u64 key_hash, u32 milliseconds) {
     }
     ++file_entries;
     return true;
+}
+
+bool PrecompiledSlowRecords::NoteRunning(u64 key_hash, u32 milliseconds) {
+    {
+        std::scoped_lock lock{mutex};
+        if (keys.contains(key_hash)) {
+            return false;
+        }
+    }
+    // Another thread can mark it in between; Note() then keeps the later time, as it would for
+    // two stages ending one after the other.
+    return Note(key_hash, milliseconds);
+}
+
+SlowStageWatch::SlowStageWatch(std::chrono::steady_clock::duration bound_, OnSlow on_slow_)
+    : bound{bound_}, on_slow{std::move(on_slow_)} {}
+
+SlowStageWatch::~SlowStageWatch() = default;
+
+u64 SlowStageWatch::Begin(u64 key_hash, u32 index) {
+    std::scoped_lock lock{mutex};
+    const u64 ticket = next_ticket++;
+    stages.emplace(ticket, Stage{key_hash, index, std::chrono::steady_clock::now() + bound, false});
+    if (!thread.joinable()) {
+        thread = std::jthread{[this](std::stop_token stop) { Run(stop); }};
+    }
+    cv.notify_all();
+    return ticket;
+}
+
+bool SlowStageWatch::End(u64 ticket) {
+    std::scoped_lock lock{mutex};
+    const auto it = stages.find(ticket);
+    if (it == stages.end()) {
+        return false;
+    }
+    const bool noted = it->second.noted;
+    stages.erase(it);
+    return noted;
+}
+
+void SlowStageWatch::Run(std::stop_token stop) {
+    std::unique_lock lock{mutex};
+    while (!stop.stop_requested()) {
+        auto next = std::chrono::steady_clock::time_point::max();
+        for (const auto& [ticket, stage] : stages) {
+            if (!stage.noted) {
+                next = std::min(next, stage.deadline);
+            }
+        }
+        if (next == std::chrono::steady_clock::time_point::max()) {
+            cv.wait(lock, stop, [&] {
+                return std::ranges::any_of(stages,
+                                           [](const auto& entry) { return !entry.second.noted; });
+            });
+            continue;
+        }
+        if (std::chrono::steady_clock::now() < next) {
+            cv.wait_until(lock, stop, next, [] { return false; });
+            continue;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        std::vector<Stage> due;
+        for (auto& [ticket, stage] : stages) {
+            if (!stage.noted && stage.deadline <= now) {
+                stage.noted = true;
+                due.push_back(stage);
+            }
+        }
+        const auto ms =
+            static_cast<u32>(std::chrono::duration_cast<std::chrono::milliseconds>(bound).count());
+        lock.unlock();
+        for (const Stage& stage : due) {
+            on_slow(stage.key_hash, stage.index, ms);
+        }
+        lock.lock();
+    }
 }
 
 } // namespace VideoCommon

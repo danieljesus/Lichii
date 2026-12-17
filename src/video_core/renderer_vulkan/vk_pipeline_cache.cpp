@@ -833,6 +833,19 @@ struct PipelineCache::PrecompiledPrep {
     VideoCommon::PrecompiledSlowRecords slow;
     std::vector<u8> slow_record;
     size_t slow_in_flight{};
+    /// Marks a record slow while its driver stage still runs, once it passes the bound, so a
+    /// process that doesn't survive the stage keeps the mark (its time then is the bound; the
+    /// stage's end replaces it). Its callback reads only the members above; it is destroyed after
+    /// the ones below, the jobs' batches and thread among them.
+    VideoCommon::SlowStageWatch slow_watch{
+        VideoCommon::PrecompiledSlowDriverStage, [this](u64 key_hash, u32 index, u32 ms) {
+            if (slow.NoteRunning(key_hash, ms)) {
+                LOG_INFO(Render_Vulkan,
+                         "Precompiled pipelines: record {} has been in the driver for {} s; "
+                         "marked slow now, its time noted when it ends",
+                         index, ms / 1000);
+            }
+        }};
     /// `order` split by PrecompiledQueue (slow compute, the rest, slow graphics), each with the
     /// count of its records submitted; `next` counts all of them.
     std::array<std::vector<u32>, 3> queues;
@@ -3696,6 +3709,8 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
                          unless_ran = std::move(driver_unless_ran)]() mutable {
                      unless_ran.Disarm();
                      bool ok = false;
+                     const u64 key_hash = prep.StoreRecord(index).key_hash;
+                     const u64 watch = prep.slow_watch.Begin(key_hash, index);
                      const auto driver_begin = std::chrono::steady_clock::now();
                      try {
                          ok = build();
@@ -3703,11 +3718,14 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
                          LOG_DEBUG(Render_Vulkan, "Precompiled pipeline failed: {}", e.what());
                      }
                      const auto driver_time = std::chrono::steady_clock::now() - driver_begin;
+                     const bool noted_running = prep.slow_watch.End(watch);
                      const auto driver_ms = static_cast<u32>(std::min<s64>(
                          std::chrono::duration_cast<std::chrono::milliseconds>(driver_time).count(),
                          std::numeric_limits<u32>::max()));
-                     if (VideoCommon::IsSlowDriverStage(driver_time) &&
-                         prep.slow.Note(prep.StoreRecord(index).key_hash, driver_ms)) {
+                     // A stage marked while it ran gets its full time even when the watch's
+                     // clock and this one disagree by a little at the bound.
+                     if ((noted_running || VideoCommon::IsSlowDriverStage(driver_time)) &&
+                         prep.slow.Note(key_hash, driver_ms)) {
                          LOG_INFO(Render_Vulkan,
                                   "Precompiled pipelines: record {} took {:.1f} s in the driver; "
                                   "later preparations take it {}, one at a time",

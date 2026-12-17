@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -19,6 +21,7 @@ namespace {
 using VideoCommon::PrecompiledPick;
 using VideoCommon::PrecompiledQueue;
 using VideoCommon::PrecompiledSlowRecords;
+using VideoCommon::SlowStageWatch;
 using namespace std::chrono_literals;
 
 struct TempDir {
@@ -256,4 +259,74 @@ TEST_CASE("Slow precompiled marks leave the kept store's files as they are",
     REQUIRE(store.Open(data, index, "stamp\n", 4, loaded));
     REQUIRE(loaded.resumed);
     REQUIRE(loaded.states[1] == VideoCommon::PrecompiledStore::RecordState::Prepared);
+}
+
+TEST_CASE("A driver stage still running past the bound is marked while it runs, and keeps the "
+          "mark through a kill until its end replaces the time",
+          "[video_core][precompiled][precompiled_slow_running]") {
+    TempDir dir;
+    PrecompiledSlowRecords slow;
+    slow.Load(dir.Slow());
+    std::atomic<int> calls{};
+    std::atomic<u32> called_index{};
+    SlowStageWatch watch{50ms, [&](u64 key_hash, u32 index, u32 ms) {
+                             slow.NoteRunning(key_hash, ms);
+                             called_index = index;
+                             ++calls;
+                         }};
+    const u64 ticket = watch.Begin(0x4242, 7);
+    const auto give_up = std::chrono::steady_clock::now() + 10s;
+    while (calls == 0 && std::chrono::steady_clock::now() < give_up) {
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(calls == 1);
+    REQUIRE(called_index == 7);
+    // Marked while the stage still runs, with the bound as its time so far
+    REQUIRE(slow.Contains(0x4242));
+    REQUIRE(slow.Milliseconds(0x4242) == 50);
+    {
+        // The process dies here: the next launch reads the mark from the file.
+        PrecompiledSlowRecords next_launch;
+        next_launch.Load(dir.Slow());
+        REQUIRE(next_launch.Contains(0x4242));
+        REQUIRE(next_launch.Milliseconds(0x4242) == 50);
+    }
+    // Once only, however long it runs
+    std::this_thread::sleep_for(150ms);
+    REQUIRE(calls == 1);
+    // The stage ends: its full time replaces the bound.
+    REQUIRE(watch.End(ticket));
+    REQUIRE(slow.Note(0x4242, 182400));
+    PrecompiledSlowRecords next_launch;
+    next_launch.Load(dir.Slow());
+    REQUIRE(next_launch.Milliseconds(0x4242) == 182400);
+}
+
+TEST_CASE("A driver stage that ends within the bound is not marked",
+          "[video_core][precompiled][precompiled_slow_running]") {
+    std::atomic<int> calls{};
+    SlowStageWatch watch{100ms, [&](u64, u32, u32) { ++calls; }};
+    const u64 first = watch.Begin(1, 1);
+    const u64 second = watch.Begin(2, 2);
+    REQUIRE_FALSE(watch.End(first));
+    REQUIRE_FALSE(watch.End(second));
+    REQUIRE_FALSE(watch.End(second)); // ended already
+    std::this_thread::sleep_for(300ms);
+    REQUIRE(calls == 0);
+}
+
+TEST_CASE("A running stage doesn't replace a marked record's last full time",
+          "[video_core][precompiled][precompiled_slow_running]") {
+    TempDir dir;
+    PrecompiledSlowRecords slow;
+    slow.Load(dir.Slow());
+    REQUIRE(slow.Note(0x77, 27100));
+    REQUIRE_FALSE(slow.NoteRunning(0x77, 10000));
+    REQUIRE(slow.Milliseconds(0x77) == 27100);
+    REQUIRE(slow.NoteRunning(0x78, 10000));
+    REQUIRE(slow.Milliseconds(0x78) == 10000);
+    PrecompiledSlowRecords next_launch;
+    next_launch.Load(dir.Slow());
+    REQUIRE(next_launch.Milliseconds(0x77) == 27100);
+    REQUIRE(next_launch.Milliseconds(0x78) == 10000);
 }
