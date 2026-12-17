@@ -893,7 +893,7 @@ TEST_CASE("Verifying a NUP accepts a frame with a large window exactly when read
             std::vector<u8> scratch(16);
             ZSTD_outBuffer out{scratch.data(), scratch.size(), 0};
             ZSTD_inBuffer in{frame.data(), frame.size(), 0};
-            REQUIRE(ZSTD_isError(ZSTD_decompressStream(dctx.get(), &out, &in)) ==
+            REQUIRE((ZSTD_isError(ZSTD_decompressStream(dctx.get(), &out, &in)) != 0) ==
                     (window_log > 27));
         }
         const Member sound{frame, content.size(), 1, {}, Sha256(content)};
