@@ -1,40 +1,25 @@
 {
-  "summary": "The new Settings layout from Lichii nx2, precompiled shaders offered when a game ends and kept off while playing on machines with less memory, GPU thread pinning on again, and fixes.",
+  "summary": "A count of the shaders still finishing when you skip their preparation, a fix for busy scenes that slowed to a crawl, free memory read on a Mac, and Get Started from Lichii nx2.",
   "changes": [
     {
-      "icon": "apps",
-      "title": "The new Settings",
-      "body": "Settings and a game's own settings open on Quick settings: resolution, frame rate limit, game speed, frame generation and shader options on one page. A rail on the left holds the sections, and a scope menu switches between the global settings and a game's. Your settings and profiles carry over as they were. From Lichii nx2."
-    },
-    {
       "icon": "clock",
-      "title": "The first launches are slower",
-      "body": "After updating, the first launches of each game rebuild the shaders your play recorded for this version, and the graphics driver compiles them again. The game's shader cache file grows until you close the game, when it is compacted, so keep about as much free disk space as its size. Precompiled shaders are prepared again once."
-    },
-    {
-      "icon": "cpu",
-      "title": "Precompiled shaders and memory",
-      "body": "On machines with less than 24 GB of RAM, such as the Steam Deck, precompiled shaders are never prepared while a game runs: they are off by default, or prepared on the loading screen if you choose Before the game starts. Memory for precompiled shaders, in Settings › Graphics › Advanced graphics, changes how the machine is judged."
+      "title": "Skipping preparation shows what's left",
+      "body": "When you skip shader preparation on the loading screen and the game waits for the shaders already being prepared, the screen now counts them down instead of showing a line that doesn't change."
     },
     {
       "icon": "sparkles",
-      "title": "The offer comes after the game",
-      "body": "Once your play has recorded enough of a game's shaders, the offer to build its precompiled shaders appears when you are back in the library, in a window that doesn't block it. The game always starts at once."
+      "title": "Busy scenes no longer slow to a crawl",
+      "body": "With the render thread on, a scene that draws a great many things at once could make Lichii treat the memory it uploads through as still in use, and the game slowed down more and more. The fix is Wangdage666's change to upstream Lichii (#3578), with a follow-up of ours."
     },
     {
       "icon": "cpu",
-      "title": "GPU thread pinning is on again",
-      "body": "Pinning the GPU threads to their own cores is on by default again, as in Lichii nx2. If you turned it off yourself, it stays off."
+      "title": "Free memory on a Mac",
+      "body": "On a Mac, Lichii now reads how much memory is free, so building precompiled shaders warns you before it starts when memory is low, as it already did on Windows and Linux."
     },
     {
-      "icon": "sparkles",
-      "title": "Fixes",
-      "body": "Meshes stretched into spikes on NVIDIA and AMD GPUs when only their vertex size changed, a quieter shader cache after updating, shaders that use an input their stage can't have refused instead of misbehaving, and image views kept within their image."
-    },
-    {
-      "icon": "download",
-      "title": "Optimization profiles",
-      "body": "The Linux and Windows PGO builds use profiles trained again on this build's code."
+      "icon": "apps",
+      "title": "From Lichii nx2",
+      "body": "The Get Started guide opens by itself the first time you start Lichii, and two fixes for how frames are shown on screen."
     },
     {
       "icon": "sparkles",
