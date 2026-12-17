@@ -85,6 +85,8 @@ public:
 
     void ApplyConfiguration();
     void ShowProfiles();
+    /// Runs the Get Started wizard; returns true if the user asked to map Player 1's buttons.
+    bool RunGetStarted(QWidget* wizard_parent = nullptr);
     void SetGameScope(const QString& title, std::function<void()> open);
 
     /// Drop the controller edits that were not applied; the Controls tab changes them live.
@@ -147,7 +149,8 @@ private:
     void RebuildGameFolders();
     QString GameFolderSummary() const;
     void AddGameFolder();
-    void OpenGetStarted(int controls, const QList<Spotlight::PresetCard*>& presets);
+    bool OpenGetStarted(int controls, const QList<Spotlight::PresetCard*>& presets,
+                        QWidget* wizard_parent = nullptr);
 
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
@@ -160,6 +163,9 @@ private:
     InputCommon::InputSubsystem* input_subsystem;
     int mapping_page = -1;
     int system_category = -1;
+    int controls_category = -1;
+    int general_category = -1;
+    QList<Spotlight::PresetCard*> get_started_presets;
     QVBoxLayout* profile_rows = nullptr;
     QAbstractButton* add_profile = nullptr;
     bool input_initialized = false;

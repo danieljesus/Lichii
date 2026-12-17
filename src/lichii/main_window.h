@@ -455,6 +455,7 @@ private slots:
     void OnInstallFirmware();
     void OnInstallFirmwareFromZIP();
     void OnInstallDecryptionKeys();
+    void MaybeShowStartupGetStarted();
     void MaybeShowStartupWhatsNew();
     void OnWhatsNew();
     void OnAbout();
@@ -589,7 +590,7 @@ private:
     void OpenURL(const QUrl& url);
     void LoadTranslation();
     void OpenPerGameConfiguration(u64 title_id, const std::string& file_name);
-    void OpenGlobalConfiguration(bool profiles);
+    void OpenGlobalConfiguration(bool profiles, bool get_started = false);
     bool OpenModStore(QWidget* parent, u64 initial_title_id, const std::string& file_name,
                       QSet<QString>& store_toggled);
     bool CheckFirmwarePresence();
@@ -770,6 +771,7 @@ private:
     bool nup_running{};
     QPointer<ShaderWarmDialog> shader_warm_dialog;
     QPointer<WhatsNewDialog> whats_new_dialog;
+    bool startup_get_started_pending{};
     bool startup_whats_new_pending{};
     NxTools* nx_tools = nullptr;
     bool nx_metadata_write_in_progress = false;

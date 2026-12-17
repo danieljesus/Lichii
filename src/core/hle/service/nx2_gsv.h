@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/adpf.h"
 #include "common/alignment.h"
 #include "common/display_hdr.h"
 #include "common/div_ceil.h"
@@ -2432,7 +2433,13 @@ private:
                 ++m_stats.ran_ahead;
             }
             if (m_stats.last_present != std::chrono::steady_clock::time_point{}) {
-                const long long frame = to_us(entered - m_stats.last_present);
+                const auto elapsed = entered - m_stats.last_present;
+                if (pacing && !pacing->capped) {
+                    Common::ADPF::ReportFrameInterval(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed),
+                        pacing->interval);
+                }
+                const long long frame = to_us(elapsed);
                 m_stats.frame_us += frame;
                 m_stats.max_frame_us = (std::max)(m_stats.max_frame_us, frame);
                 m_stats.hitches += frame > 100'000 ? 1 : 0;

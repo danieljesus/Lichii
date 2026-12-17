@@ -916,6 +916,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         }
     }
 
+    if (first_start && !launching_content) {
+        startup_get_started_pending = true;
+        QTimer::singleShot(0, this, &MainWindow::MaybeShowStartupGetStarted);
+    }
     if (whats_new_action == WhatsNewDialog::StartupAction::Show) {
         startup_whats_new_pending = true;
         QTimer::singleShot(0, this, &MainWindow::MaybeShowStartupWhatsNew);
@@ -5901,7 +5905,7 @@ void MainWindow::OnConfigure() {
     OpenGlobalConfiguration(false);
 }
 
-void MainWindow::OpenGlobalConfiguration(bool profiles) {
+void MainWindow::OpenGlobalConfiguration(bool profiles, bool get_started) {
     const auto old_theme = UISettings::values.theme;
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_library = CaptureGameListScanSettings();
@@ -5961,7 +5965,16 @@ void MainWindow::OpenGlobalConfiguration(bool profiles) {
         return Spotlight::BackgroundTone() != themed_tone;
     };
 
-    const auto result = configure_dialog.exec();
+    int result = QDialog::Rejected;
+    if (get_started) {
+        if (configure_dialog.RunGetStarted(this)) {
+            result = configure_dialog.exec();
+        } else {
+            result = QDialog::Accepted;
+        }
+    } else {
+        result = configure_dialog.exec();
+    }
     if (result != QDialog::Accepted && !UISettings::values.configuration_applied &&
         !UISettings::values.reset_to_defaults) {
         // Runs if the user hit Cancel or closed the window, and did not ever press the Apply button
@@ -6647,6 +6660,26 @@ void MainWindow::OnInstallDecryptionKeys() {
         game_list->RefreshContent(true);
     }
     OnCheckFirmwareDecryption();
+}
+
+void MainWindow::MaybeShowStartupGetStarted() {
+    if (!startup_get_started_pending || !isVisible() || boot_in_progress || emulation_running ||
+        close_pending) {
+        return;
+    }
+    constexpr auto retry_connection = Qt::ConnectionType(Qt::QueuedConnection |
+                                                         Qt::SingleShotConnection |
+                                                         Qt::UniqueConnection);
+    if (auto* const modal = QApplication::activeModalWidget()) {
+        if (auto* const dialog = qobject_cast<QDialog*>(modal)) {
+            connect(dialog, &QDialog::finished, this, &MainWindow::MaybeShowStartupGetStarted,
+                    retry_connection);
+        }
+        return;
+    }
+    startup_get_started_pending = false;
+    UISettings::values.first_start = false;
+    OpenGlobalConfiguration(false, true);
 }
 
 void MainWindow::MaybeShowStartupWhatsNew() {
