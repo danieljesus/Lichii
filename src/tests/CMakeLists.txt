@@ -766,6 +766,7 @@ if (ENABLE_OPENGL)
     # The GLASM backend is built into shader_recompiler only with OpenGL.
     target_sources(shader_translation_tests PRIVATE video_core/glasm_f2i_double_select.cpp)
     target_sources(shader_translation_tests PRIVATE video_core/glasm_texture_gradient_3d.cpp)
+    target_sources(shader_translation_tests PRIVATE video_core/glasm_indexed_attribute_load.cpp)
     # The GLSL backend is built into shader_recompiler only with OpenGL.
     target_sources(shader_translation_tests PRIVATE video_core/glsl_texture_gradient.cpp)
 endif()

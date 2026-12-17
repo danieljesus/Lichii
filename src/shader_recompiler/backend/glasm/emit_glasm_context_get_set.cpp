@@ -272,9 +272,9 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, ScalarF32 value,
 }
 
 void EmitGetAttributeIndexed(EmitContext& ctx, IR::Inst& inst, ScalarS32 offset, ScalarU32 vertex) {
-    // RC.x = base_index
-    // RC.y = masked_index
-    // RC.z = compare_index
+    // RC.x = base_index (the attribute)
+    // RC.y = masked_index (its component)
+    // RC.z = compare_index (its vec4 slot, as the GLSL and SPIR-V backends switch on)
     ctx.Add("SHR.S RC.x,{},2;"
             "AND.S RC.y,RC.x,3;"
             "SHR.S RC.z,{},4;",
@@ -315,19 +315,23 @@ void EmitGetAttributeIndexed(EmitContext& ctx, IR::Inst& inst, ScalarS32 offset,
         read(compare_index, values);
     }};
     if (ctx.info.loads.AnyComponent(IR::Attribute::PositionX)) {
-        const u32 index{static_cast<u32>(IR::Attribute::PositionX)};
+        const u32 slot{static_cast<u32>(IR::Attribute::PositionX) >> 2};
         if (IsInputArray(ctx.stage)) {
-            read_swizzled(index, fmt::format("vertex_position{}", VertexIndex(ctx, vertex)));
+            read_swizzled(slot, fmt::format("vertex_position{}", VertexIndex(ctx, vertex)));
         } else {
-            read_swizzled(index, fmt::format("{}.position", ctx.attrib_name));
+            read_swizzled(slot, fmt::format("{}.position", ctx.attrib_name));
         }
     }
+    const u32 generic_slot{static_cast<u32>(IR::Attribute::Generic0X) >> 2};
     for (u32 index = 0; index < static_cast<u32>(IR::NUM_GENERICS); ++index) {
         if (!ctx.info.loads.Generic(index)) {
             continue;
         }
-        read_swizzled(index, fmt::format("in_attr{}{}[0]", index, VertexIndex(ctx, vertex)));
+        read_swizzled(generic_slot + index,
+                      fmt::format("in_attr{}{}[0]", index, VertexIndex(ctx, vertex)));
     }
+    // An attribute none of the above reads gives 0, as in the GLSL and SPIR-V backends.
+    ctx.Add("MOV.F {}.x,0;", ret);
     for (u32 i = 0; i < num_endifs; ++i) {
         ctx.Add("ENDIF;");
     }
