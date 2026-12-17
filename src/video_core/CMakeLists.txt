@@ -377,6 +377,8 @@ add_library(video_core STATIC
     nx2_precompile.h
     nx2_precompile_build.cpp
     nx2_precompile_build.h
+    precompiled_slow.cpp
+    precompiled_slow.h
     precompiled_store.cpp
     precompiled_store.h
     shader_environment.cpp

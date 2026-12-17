@@ -62,6 +62,7 @@
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/pipeline_cache_files.h"
+#include "video_core/precompiled_slow.h"
 #include "video_core/precompiled_store.h"
 #include "video_core/renderer_vulkan/async_draw_policy.h"
 #include "shader_recompiler/info_serialize.h"
@@ -827,6 +828,11 @@ struct PipelineCache::PrecompiledPrep {
     /// Held while the store is open: one emulator at a time writes this title's store
     std::optional<Common::FS::FileLock> store_lock;
     VideoCommon::PrecompiledStore store;
+    /// Records earlier preparations found slow in the driver (precompiled_slow.h), and which of
+    /// this run's are (by record); `slow_in_flight` counts those submitted and not ended.
+    VideoCommon::PrecompiledSlowRecords slow;
+    std::vector<u8> slow_record;
+    size_t slow_in_flight{};
 
     std::mutex mutex;
     std::condition_variable_any cv;
@@ -866,9 +872,10 @@ struct PipelineCache::PrecompiledPrep {
         }
     }
 
-    void Finish(bool ok) {
+    void Finish(u32 index, bool ok) {
         std::scoped_lock lock{mutex};
         --in_flight;
+        EndSlowLocked(index);
         ReportFinishing();
         ++(ok ? built : failed);
         ++done;
@@ -893,9 +900,10 @@ struct PipelineCache::PrecompiledPrep {
 
     /// A job a stop cancelled before it built: its slot is freed, but it is not done, so a
     /// later run prepares it.
-    void Release() {
+    void Release(u32 index) {
         std::scoped_lock lock{mutex};
         --in_flight;
+        EndSlowLocked(index);
         ReportFinishing();
         cv.notify_all();
     }
@@ -912,6 +920,13 @@ struct PipelineCache::PrecompiledPrep {
                                 FileEnvironment::RecordSource::Precompiled);
         }
         return envs;
+    }
+
+    /// Under mutex.
+    void EndSlowLocked(u32 index) {
+        if (index < slow_record.size() && slow_record[index] != 0) {
+            --slow_in_flight;
+        }
     }
 
     VideoCommon::PrecompiledStore::Record StoreRecord(u32 index) const {
@@ -3353,15 +3368,18 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
             rank[index] = rank[index - 1] + 1;
         }
     }
+    // Records earlier preparations found slow in the driver go last (precompiled_slow.h).
+    prep.slow.Load(base_dir / fmt::format("precompiled_slow.fork-v{}.bin", CACHE_VERSION));
+    prep.slow_record.assign(total, 0);
     struct Ordered {
         u32 index;
-        u8 group;
-        u32 rank;
+        VideoCommon::PrecompiledOrderKey key;
     };
     std::vector<Ordered> ordered;
     ordered.reserve(total);
     size_t done_before = 0;
     size_t not_for_device = 0;
+    size_t slow_pending = 0;
     for (u32 index = 0; index < total; ++index) {
         auto& record = records[index];
         if (loaded.states[index] != Store::RecordState::Pending) {
@@ -3376,10 +3394,13 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
         const u8 group = record.compute ? 0
                          : disk_pipelines.contains(record.graphics_key.Hash()) ? 2
                                                                                : 1;
-        ordered.push_back({index, group, record.compute ? 0 : rank[index]});
+        const bool slow = prep.slow.Contains(prep.StoreRecord(index).key_hash);
+        prep.slow_record[index] = slow ? 1 : 0;
+        slow_pending += slow ? 1 : 0;
+        ordered.push_back({index, {slow, group, record.compute ? 0 : rank[index]}});
     }
     std::ranges::stable_sort(ordered, [](const Ordered& a, const Ordered& b) {
-        return std::tie(a.group, a.rank) < std::tie(b.group, b.rank);
+        return a.key < b.key;
     });
     prep.order.reserve(ordered.size());
     for (const auto& entry : ordered) {
@@ -3394,6 +3415,12 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
              loaded.interrupted != 0
                  ? fmt::format(", {} interrupted by an earlier run", loaded.interrupted)
                  : std::string{});
+    if (slow_pending != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "Precompiled pipelines: {} of them were slow in the driver before; they are "
+                 "prepared last, one at a time",
+                 slow_pending);
+    }
     if (MostRecordsNotForDevice(not_for_device, total)) {
         LOG_WARNING(Render_Vulkan,
                     "Precompiled pipelines: {} of {} records were made on a device with other "
@@ -3517,7 +3544,12 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
             // Stopping cancels the jobs, so the slots would never free up. The wait wakes now
             // and then for a Skip or a failed store while every slot is taken.
             while (!prep.cv.wait_for(lock, stop, std::chrono::milliseconds{100},
-                                     [&] { return prep.in_flight < max_in_flight; })) {
+                                     [&] {
+                                         return prep.in_flight < max_in_flight &&
+                                                VideoCommon::MayStartPrecompiled(
+                                                    prep.slow_record[prep.order[prep.next]] != 0,
+                                                    prep.slow_in_flight);
+                                     })) {
                 if (stop.stop_requested()) {
                     outcome = PrecompiledPrepOutcome::Stopped;
                     interrupted = true;
@@ -3535,12 +3567,15 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
             }
             index = prep.order[prep.next++];
             ++prep.in_flight;
+            if (prep.slow_record[index] != 0) {
+                ++prep.slow_in_flight;
+            }
         }
         u64 env_bytes = 0;
         for (const u32 id : prep.records[index].envs) {
             env_bytes += prep.env_index[id].second;
         }
-        UnlessRan cpu_unless_ran{[&prep] { prep.Release(); }};
+        UnlessRan cpu_unless_ran{[&prep, index] { prep.Release(index); }};
         shader_jobs->Submit(
             {.priority = priority,
              .cpu_bytes = TranslationBytes(env_bytes),
@@ -3550,14 +3585,14 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
                  -> VideoCommon::ShaderDriverStage {
                  unless_ran.Disarm();
                  if (context.StopRequested()) {
-                     prep.Release();
+                     prep.Release(index);
                      return {};
                  }
                  const auto& record = prep.records[index];
                  if (!prep.store.MarkStarted(index)) {
                      // A build with no marker on disk could crash unnoted; the store failed or
                      // closed, so the run stops (store_failed).
-                     prep.Release();
+                     prep.Release(index);
                      return {};
                  }
                  Common::UniqueFunction<bool> build;
@@ -3613,27 +3648,36 @@ PipelineCache::PrecompiledPrepOutcome PipelineCache::RunPrecompiledPrep(
                  }
                  if (!build) {
                      prep.NoteFailed(index);
-                     prep.Finish(false);
+                     prep.Finish(index, false);
                      return {};
                  }
                  // A driver stage a stop drops: not finished, and not a crash either.
                  UnlessRan driver_unless_ran{[&prep, index] {
                      prep.store.MarkAbandoned(index);
-                     prep.Release();
+                     prep.Release(index);
                  }};
                  return [index, &prep, build = std::move(build),
                          unless_ran = std::move(driver_unless_ran)]() mutable {
                      unless_ran.Disarm();
                      bool ok = false;
+                     const auto driver_begin = std::chrono::steady_clock::now();
                      try {
                          ok = build();
                      } catch (const std::exception& e) {
                          LOG_DEBUG(Render_Vulkan, "Precompiled pipeline failed: {}", e.what());
                      }
+                     const auto driver_time = std::chrono::steady_clock::now() - driver_begin;
+                     if (VideoCommon::IsSlowDriverStage(driver_time) &&
+                         prep.slow.Note(prep.StoreRecord(index).key_hash)) {
+                         LOG_INFO(Render_Vulkan,
+                                  "Precompiled pipelines: record {} took {:.1f} s in the driver; "
+                                  "later preparations take it last",
+                                  index, std::chrono::duration<double>(driver_time).count());
+                     }
                      if (!ok) {
                          prep.NoteFailed(index);
                      }
-                     prep.Finish(ok);
+                     prep.Finish(index, ok);
                  };
              }},
             &batch);
