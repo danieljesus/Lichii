@@ -105,7 +105,7 @@ TEST_CASE("StreamRing: ExtendTick protects regions across mid-configure flushes"
     const auto is_free = [&](u64 tick) { return gpu_done >= tick; };
 
     // Allocate across regions 0..3 at tick 1.
-    REQUIRE(ring.Allocate(RegionSize, 1, is_free) == 0);
+    REQUIRE(ring.Allocate(RegionSize, 1, is_free) == 0U);
     REQUIRE(ring.Allocate(RegionSize, 1, is_free) == RegionSize);
     REQUIRE(ring.Allocate(RegionSize, 1, is_free) == RegionSize * 2);
     REQUIRE(ring.Allocate(RegionSize - 256, 1, is_free) == RegionSize * 3);
@@ -120,5 +120,5 @@ TEST_CASE("StreamRing: ExtendTick protects regions across mid-configure flushes"
     // Once GPU finishes tick 2, wrapping into region 0 succeeds.
     gpu_done = 2;
     const auto wrapped = ring.Allocate(RegionSize - 256, 3, is_free);
-    REQUIRE(wrapped == 0);
+    REQUIRE(wrapped == 0U);
 }
