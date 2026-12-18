@@ -1059,9 +1059,10 @@ private:
                    static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1> formats;
         std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> typeless;
         /// Accesses StorageView refused, which are given the typeless view.
+        // No initializer: emplace() zeroes it, and one makes Clang + libstdc++ reject emplace().
         std::array<std::array<bool, Shader::NUM_TEXTURE_TYPES>,
                    static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1>
-            refused{};
+            refused;
     };
 
     [[nodiscard]] VkFormat TypelessStorageFormat() const;
