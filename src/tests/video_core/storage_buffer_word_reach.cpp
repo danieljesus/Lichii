@@ -271,6 +271,58 @@ std::vector<u32> PostOrderOnlyKernelStore() {
 
 } // Anonymous namespace
 
+namespace {
+
+/// A store through the pointer at c0[0x110] (high word c0[0x114]) whose low word goes through a
+/// chain of `length` Identity instructions, as ConstantPropagation leaves a select of selects whose
+/// conditions it folded. Returns the bound constant buffer offsets and the Identity instructions
+/// the universe's build looked through.
+std::pair<std::vector<u32>, u64> IdentityChainStore(u32 length) {
+    namespace IR = Shader::IR;
+    Shader::ObjectPool<IR::Inst> pool{length + 64};
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    IR::Value low{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110))};
+    for (u32 i = 0; i < length; ++i) {
+        block.AppendNewInst(IR::Opcode::Identity, {low});
+        low = IR::Value{&block.back()};
+    }
+    ir.WriteGlobal32(IR::U64{ir.PackUint2x32(ir.CompositeConstruct(
+                         IR::U32{low}, ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x114))))},
+                     ir.Imm32(1));
+    IR::Program program;
+    program.stage = Shader::Stage::Compute;
+    program.workgroup_size = {1, 1, 1};
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                           {{}, IR::AbstractSyntaxNode::Type::Return}};
+    Shader::HostTranslateInfo host{};
+    host.min_ssbo_alignment = 16;
+    host.support_int64 = true;
+    HandWrittenEnvironment env{{}, false};
+    Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+    std::vector<u32> offsets;
+    for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+        offsets.push_back(descriptor.cbuf_offset);
+    }
+    return {offsets, Shader::Optimization::LastIdentitySteps()};
+}
+
+} // Anonymous namespace
+
+TEST_CASE("The address walks' universe looks through each Identity once",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // Following each argument's chain to its end would take about length^2 / 2 steps.
+    constexpr u32 length{4096};
+    const SkipAfter skip{0};
+    const auto [offsets, steps] = IdentityChainStore(length);
+    CAPTURE(steps);
+    CHECK(offsets == std::vector<u32>{0x110});
+    CHECK(steps > 0);
+    CHECK(steps <= length);
+}
+
 TEST_CASE("Address walks see the instructions of the post-order blocks",
           "[shader][storage_buffer][storage_buffer_word_reach]") {
     const std::vector<u32> walked{PostOrderOnlyKernelStore()};
@@ -575,4 +627,190 @@ TEST_CASE("A native address through an operandless phi of a dropped block is com
     const DroppedBlockNativeStore skipping;
     CHECK(skipping.Bound() == walked.Bound());
     CHECK(skipping.Routed() == walked.Routed());
+}
+
+TEST_CASE("A native address through an addition over identities reaches its pointer",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // The addition's argument is the end of a chain whose earlier links are already resolved when
+    // the universe reaches it. A native program has no other search to fall back on: if the chain
+    // lost the pointer, the store would stay unbound.
+    const auto bound = [] {
+        namespace IR = Shader::IR;
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        IR::Value low{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110))};
+        for (u32 i = 0; i < 8; ++i) {
+            block.AppendNewInst(IR::Opcode::Identity, {low});
+            low = IR::Value{&block.back()};
+        }
+        const IR::U32 address{ir.IAdd(IR::U32{low}, ir.Imm32(16))};
+        ir.WriteGlobal32(IR::U64{ir.PackUint2x32(ir.CompositeConstruct(
+                             address, ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x114))))},
+                         ir.Imm32(1));
+        IR::Program program;
+        program.stage = Shader::Stage::Compute;
+        program.workgroup_size = {1, 1, 1};
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                               {{}, IR::AbstractSyntaxNode::Type::Return}};
+        Shader::HostTranslateInfo host{};
+        host.min_ssbo_alignment = 16;
+        host.support_int64 = true;
+        NativeEnvironment env;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        std::vector<u32> offsets;
+        for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+            offsets.push_back(descriptor.cbuf_offset);
+        }
+        return offsets;
+    };
+    const std::vector<u32> walked{bound()};
+    const SkipAfter skip{0};
+    const std::vector<u32> skipping{bound()};
+    CHECK(walked == std::vector<u32>{0x110});
+    CHECK(skipping == walked);
+}
+
+namespace {
+
+/// A chain of `length` Identity instructions over an immediate, and for each link a select under a
+/// condition that is no immediate and a constant buffer read at that offset; then a store through
+/// c0[0x110] + 8 (and, if `atomic`, a global atomic through c0[0x110] + 16, whose high half adds
+/// zero, so that the atomic high half's set is built). Returns the Identity instructions the pass
+/// looked through with the sets built at once, and the bound offsets. The chain is made from its
+/// far end, so building it does not follow it.
+std::pair<u64, std::vector<u32>> SelectsAtDepth(u32 length, bool native, bool atomic) {
+    namespace IR = Shader::IR;
+    Shader::ObjectPool<IR::Inst> pool{length * 3 + 64};
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const IR::U32 pointer_low{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110))};
+    const IR::U32 pointer_high{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x114))};
+    const IR::U1 condition{ir.INotEqual(ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x300)), ir.Imm32(0))};
+    std::vector<IR::Inst*> links;
+    for (u32 i = 0; i < length; ++i) {
+        block.AppendNewInst(IR::Opcode::UndefU32, {});
+        links.push_back(&block.back());
+    }
+    for (IR::Inst* const link : links) {
+        block.AppendNewInst(IR::Opcode::SelectU32, {condition, IR::Value{link}, ir.Imm32(0)});
+        block.AppendNewInst(IR::Opcode::GetCbufU32, {ir.Imm32(1), IR::Value{link}});
+    }
+    for (u32 i = length; i-- > 0;) {
+        links[i]->ReplaceUsesWith(i == 0 ? IR::Value{u32{0x40}} : IR::Value{links[i - 1]});
+    }
+    if (atomic) {
+        const IR::U32 low{ir.IAdd(pointer_low, ir.Imm32(16))};
+        const IR::U32 high{ir.IAdd(pointer_high, ir.Imm32(0))};
+        static_cast<void>(ir.GlobalAtomicIAdd(
+            IR::U64{ir.PackUint2x32(ir.CompositeConstruct(low, high))}, ir.Imm32(1)));
+    }
+    ir.WriteGlobal32(IR::U64{ir.PackUint2x32(
+                         ir.CompositeConstruct(ir.IAdd(pointer_low, ir.Imm32(8)), pointer_high))},
+                     ir.Imm32(1));
+    IR::Program program;
+    program.stage = Shader::Stage::Compute;
+    program.workgroup_size = {1, 1, 1};
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                           {{}, IR::AbstractSyntaxNode::Type::Return}};
+    Shader::HostTranslateInfo host{};
+    host.min_ssbo_alignment = 16;
+    host.support_int64 = true;
+    NativeEnvironment native_env;
+    HandWrittenEnvironment env{{}, false};
+    Shader::Optimization::GlobalMemoryToStorageBufferPass(
+        native ? static_cast<Shader::Environment&>(native_env) : env, program, host);
+    std::vector<u32> offsets;
+    for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+        offsets.push_back(descriptor.cbuf_offset);
+    }
+    return {Shader::Optimization::LastIdentitySteps(), offsets};
+}
+
+} // Anonymous namespace
+
+TEST_CASE("The address walks' sets read each select of an Identity chain once",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // The word sets ask whether each constant buffer read's offset is an immediate, the atomic high
+    // half's set whether each select's values are, and a native program's set combines each
+    // select's inputs. Asking the instructions' own arguments again would look through each link's
+    // chain to its end: about length^2 / 2 steps, against one per link for the universe's build.
+    constexpr u32 length{32768};
+    const bool native{GENERATE(false, true)};
+    const SkipAfter skip{0};
+    const auto [steps, offsets] = SelectsAtDepth(length, native, !native);
+    CAPTURE(native, steps);
+    CHECK(offsets == std::vector<u32>{0x110});
+    CHECK(steps <= length);
+}
+
+namespace {
+
+/// The constant buffer offsets a one-block program binds, translated with the sets built at once
+template <typename Make>
+std::vector<u32> BoundWithSetsAtOnce(bool native, Make&& make) {
+    namespace IR = Shader::IR;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    make(ir);
+    IR::Program program;
+    program.stage = Shader::Stage::Compute;
+    program.workgroup_size = {1, 1, 1};
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                           {{}, IR::AbstractSyntaxNode::Type::Return}};
+    Shader::HostTranslateInfo host{};
+    host.min_ssbo_alignment = 16;
+    host.support_int64 = true;
+    NativeEnvironment native_env;
+    HandWrittenEnvironment env{{}, false};
+    const SkipAfter skip{0};
+    Shader::Optimization::GlobalMemoryToStorageBufferPass(
+        native ? static_cast<Shader::Environment&>(native_env) : env, program, host);
+    std::vector<u32> offsets;
+    for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+        offsets.push_back(descriptor.cbuf_offset);
+    }
+    return offsets;
+}
+
+} // Anonymous namespace
+
+TEST_CASE("The atomic high half's set takes a carry as a target",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // A native atomic through the pointer at c0[0x240], which is unmapped, plus 0x1c carried into
+    // its high word: it keeps its buffer only if the walk of its high half finds the carry.
+    const auto bound = BoundWithSetsAtOnce(true, [](Shader::IR::IREmitter& ir) {
+        namespace IR = Shader::IR;
+        const IR::U32 pointer_low{Word(ir, 0x240)};
+        const IR::U32 low{ir.IAdd(pointer_low, ir.Imm32(0x1c))};
+        const IR::U1 carry{ir.ILessThan(low, pointer_low, false)};
+        const IR::U32 high{
+            ir.IAdd(Word(ir, 0x244), IR::U32{ir.Select(carry, ir.Imm32(1), ir.Imm32(0))})};
+        static_cast<void>(ir.GlobalAtomicIAdd(
+            IR::U64{ir.PackUint2x32(ir.CompositeConstruct(low, high))}, ir.Imm32(1)));
+    });
+    CHECK(bound == std::vector<u32>{0x240});
+}
+
+TEST_CASE("The word set takes an extract of a constant buffer pair as a word",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // A native atomic through the 64-bit pointer at c1[0x240], read whole and split. The pointer
+    // is unmapped, so the atomic keeps its buffer only through the pair the walks find from the
+    // extracted words.
+    const auto bound = BoundWithSetsAtOnce(true, [](Shader::IR::IREmitter& ir) {
+        namespace IR = Shader::IR;
+        const IR::Value pointer{ir.GetCbuf(ir.Imm32(1), ir.Imm32(0x240), 64, false)};
+        const IR::U32 low{ir.CompositeExtract(pointer, 0)};
+        const IR::U32 high{ir.CompositeExtract(pointer, 1)};
+        static_cast<void>(ir.GlobalAtomicIAdd(
+            IR::U64{ir.PackUint2x32(ir.CompositeConstruct(low, high))}, ir.Imm32(1)));
+    });
+    CHECK(bound == std::vector<u32>{0x240});
 }

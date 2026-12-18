@@ -531,23 +531,48 @@ std::optional<StorageBufferAddr> TrackAddend(const IR::Value& value) {
 }
 
 /// Returns the constant buffer word an instruction reads, including one half of a 64-bit read
+/// Identity instructions Resolve looked through in the pass, for tests
+thread_local u64 g_resolve_steps{};
+
+/// A value with its identities looked through (as IsImmediate and InstRecursive do), counting each
+/// Identity
+IR::Value Resolve(IR::Value value) {
+    while (value.IsIdentity()) {
+        ++g_resolve_steps;
+        value = value.Inst()->Arg(0);
+    }
+    return value;
+}
+
 std::optional<StorageBufferAddr> CbufWord(const IR::Inst* inst) {
-    if (inst->GetOpcode() == IR::Opcode::CompositeExtractU32x2 && !inst->Arg(0).IsImmediate()) {
-        const IR::Inst* const vector{inst->Arg(0).InstRecursive()};
-        if (vector->GetOpcode() != IR::Opcode::GetCbufU32x2 || !vector->Arg(0).IsImmediate() ||
-            !vector->Arg(1).IsImmediate()) {
+    if (inst->GetOpcode() == IR::Opcode::CompositeExtractU32x2) {
+        const IR::Value vector_value{Resolve(inst->Arg(0))};
+        if (vector_value.IsImmediate()) {
+            return std::nullopt;
+        }
+        const IR::Inst* const vector{vector_value.Inst()};
+        if (vector->GetOpcode() != IR::Opcode::GetCbufU32x2) {
+            return std::nullopt;
+        }
+        const IR::Value index{Resolve(vector->Arg(0))};
+        const IR::Value offset{Resolve(vector->Arg(1))};
+        if (!index.IsImmediate() || !offset.IsImmediate()) {
             return std::nullopt;
         }
         return StorageBufferAddr{
-            .index = vector->Arg(0).U32(),
-            .offset = vector->Arg(1).U32() + inst->Arg(1).U32() * 4,
+            .index = index.U32(),
+            .offset = offset.U32() + Resolve(inst->Arg(1)).U32() * 4,
         };
     }
-    if (inst->GetOpcode() != IR::Opcode::GetCbufU32 || !inst->Arg(0).IsImmediate() ||
-        !inst->Arg(1).IsImmediate()) {
+    if (inst->GetOpcode() != IR::Opcode::GetCbufU32) {
         return std::nullopt;
     }
-    return StorageBufferAddr{.index = inst->Arg(0).U32(), .offset = inst->Arg(1).U32()};
+    const IR::Value index{Resolve(inst->Arg(0))};
+    const IR::Value offset{Resolve(inst->Arg(1))};
+    if (!index.IsImmediate() || !offset.IsImmediate()) {
+        return std::nullopt;
+    }
+    return StorageBufferAddr{.index = index.U32(), .offset = offset.U32()};
 }
 
 struct TrackingConditions {
@@ -825,6 +850,7 @@ struct WalkVisits {
     u64 summed_word{};      ///< ForEachSummedWord
     u64 atomic_high{};      ///< CollectAtomicPointers' walk of an atomic's high address half
     u64 native_candidate{}; ///< NativePointerCandidates, its fixed point included
+    u64 identity_steps{};   ///< Identity instructions the universe's build looked through
 };
 /// The visits of the last pass on this thread
 thread_local WalkVisits g_last_walk_visits{};
@@ -838,18 +864,42 @@ class Universe {
 public:
     static constexpr u32 Immediate{~0U};
 
-    explicit Universe(const IR::Program& program) {
+    /// `identity_steps` counts the Identity instructions looked through.
+    Universe(const IR::Program& program, u64& identity_steps) {
         for (const IR::Block* const block : program.post_order_blocks) {
             for (const IR::Inst& inst : block->Instructions()) {
                 Add(&inst);
             }
         }
+        // What each Identity resolves to: IsImmediate and InstRecursive follow a whole chain, and
+        // ConstantPropagation leaves chains as long as the program (a select of selects whose
+        // conditions it folded), so each Identity is looked through once.
+        Common::unordered_map<const IR::Inst*, IR::Value> identities;
+        small_vector<const IR::Inst*, 8> chain;
+        const auto resolve = [&](IR::Value value) {
+            chain.clear();
+            while (value.IsIdentity()) {
+                const IR::Inst* const identity{value.Inst()};
+                if (const auto found{identities.find(identity)}; found != identities.end()) {
+                    value = found->second;
+                    break;
+                }
+                ++identity_steps;
+                chain.push_back(identity);
+                value = identity->Arg(0);
+            }
+            for (const IR::Inst* const identity : chain) {
+                identities.emplace(identity, value);
+            }
+            return value;
+        };
         for (u32 next = 0; next < insts.size(); ++next) {
             const IR::Inst* const inst{insts[next]};
             arg_begin.push_back(static_cast<u32>(args.size()));
             for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-                const IR::Value value{inst->Arg(arg)};
-                args.push_back(value.IsImmediate() ? Immediate : Add(value.InstRecursive()));
+                const IR::Value value{resolve(inst->Arg(arg))};
+                args.push_back(value.IsImmediate() ? Immediate : Add(value.Inst()));
+                values.push_back(value);
             }
         }
         arg_begin.push_back(static_cast<u32>(args.size()));
@@ -873,6 +923,11 @@ public:
         return std::span{args}.subspan(arg_begin[index], arg_begin[index + 1] - arg_begin[index]);
     }
 
+    /// An argument with its identities looked through: an immediate, or an instruction
+    [[nodiscard]] const IR::Value& ArgValue(u32 index, size_t arg) const {
+        return values[arg_begin[index] + arg];
+    }
+
 private:
     u32 Add(const IR::Inst* inst) {
         const auto [it, inserted] = indices.try_emplace(inst, static_cast<u32>(insts.size()));
@@ -886,7 +941,24 @@ private:
     Common::unordered_map<const IR::Inst*, u32> indices;
     std::vector<u32> arg_begin;
     std::vector<u32> args;
+    std::vector<IR::Value> values;
 };
+
+/// Whether a universe instruction is a constant buffer word (CbufWord), from its resolved arguments
+bool IsCbufWordAt(const Universe& universe, u32 index) {
+    const IR::Inst& inst{universe.At(index)};
+    const std::span<const u32> args{universe.Args(index)};
+    if (inst.GetOpcode() == IR::Opcode::CompositeExtractU32x2) {
+        if (args[0] == Universe::Immediate) {
+            return false;
+        }
+        const std::span<const u32> vector_args{universe.Args(args[0])};
+        return universe.At(args[0]).GetOpcode() == IR::Opcode::GetCbufU32x2 &&
+               vector_args[0] == Universe::Immediate && vector_args[1] == Universe::Immediate;
+    }
+    return inst.GetOpcode() == IR::Opcode::GetCbufU32 && args[0] == Universe::Immediate &&
+           args[1] == Universe::Immediate;
+}
 
 /// For each instruction of a universe, the instructions that follow it: those for which `follows`
 /// holds whose followed arguments include it
@@ -937,8 +1009,9 @@ private:
 /// The instructions considered are the universe's: valid while it is.
 class Reach {
 public:
-    /// `first_arg(inst)` is the first argument the walk follows from the instruction (it follows
-    /// every one after it too), or none.
+    /// `is_target(index)` says whether the universe's instruction is a target, `first_arg(inst)`
+    /// is the first argument the walk follows from an instruction (it follows every one after it
+    /// too), or none.
     template <typename IsTarget, typename FirstArg>
     Reach(const Universe& universe_, IsTarget&& is_target, FirstArg&& first_arg)
         : universe{&universe_}, reaching(universe_.Size()) {
@@ -946,7 +1019,7 @@ public:
         std::vector<u32> pending;
         for (u32 index = 0; index < universe->Size(); ++index) {
             const IR::Inst& inst{universe->At(index)};
-            if (is_target(inst)) {
+            if (is_target(index)) {
                 reaching[index] = true;
                 pending.push_back(index);
             } else if (const std::optional<size_t> first{first_arg(inst)}) {
@@ -988,7 +1061,7 @@ private:
 /// What ForEachSummedWord can reach a constant buffer word from, over the edges it follows: the
 /// arguments of an IAdd32 or a phi, and the two values of a SelectU32
 Reach MakeWordReach(const Universe& universe) {
-    return Reach{universe, [](const IR::Inst& inst) { return CbufWord(&inst).has_value(); },
+    return Reach{universe, [&universe](u32 index) { return IsCbufWordAt(universe, index); },
                  [](const IR::Inst& inst) -> std::optional<size_t> {
                      switch (inst.GetOpcode()) {
                      case IR::Opcode::IAdd32:
@@ -1038,7 +1111,7 @@ public:
 private:
     const Universe& GetUniverse() {
         if (!universe) {
-            universe.emplace(program);
+            universe.emplace(program, visits.identity_steps);
         }
         return *universe;
     }
@@ -1268,10 +1341,11 @@ bool ReadsCbufWord(const IR::Value& condition, StorageBufferAddr word) {
 /// (it stops at a SelectU32)
 Reach MakeAtomicHighReach(const Universe& universe) {
     return Reach{universe,
-                 [](const IR::Inst& target) {
-                     return CbufWord(&target).has_value() ||
-                            (target.GetOpcode() == IR::Opcode::SelectU32 &&
-                             target.Arg(1).IsImmediate() && target.Arg(2).IsImmediate());
+                 [&universe](u32 index) {
+                     const std::span<const u32> args{universe.Args(index)};
+                     return IsCbufWordAt(universe, index) ||
+                            (universe.At(index).GetOpcode() == IR::Opcode::SelectU32 &&
+                             args[1] == Universe::Immediate && args[2] == Universe::Immediate);
                  },
                  [](const IR::Inst& from) -> std::optional<size_t> {
                      const IR::Opcode op{from.GetOpcode()};
@@ -1474,25 +1548,28 @@ bool CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u3
 
 /// Whether every path of an instruction's value reaches a pointer, from its inputs' answers: the
 /// pointer is in one input of an addition (the others are offsets), in every input of a phi or
-/// select. `source()` answers for any other instruction.
-template <typename IsComplete, typename Source>
-bool CombinedComplete(const IR::Inst& inst, IsComplete&& is_complete, Source&& source) {
+/// select. `is_complete(arg)` answers for the instruction's argument at that position,
+/// `immediate(arg)` gives it when it is an immediate, and `source()` answers for any other
+/// instruction.
+template <typename IsComplete, typename ImmediateArg, typename Source>
+bool CombinedComplete(const IR::Inst& inst, IsComplete&& is_complete, ImmediateArg&& immediate,
+                      Source&& source) {
     switch (inst.GetOpcode()) {
     case IR::Opcode::IAdd32:
-        return is_complete(inst.Arg(0)) || is_complete(inst.Arg(1));
+        return is_complete(0) || is_complete(1);
     case IR::Opcode::Phi: {
         bool value{true};
         for (size_t arg = 0; arg < inst.NumArgs(); ++arg) {
-            value &= is_complete(inst.Arg(arg));
+            value &= is_complete(arg);
         }
         return value;
     }
     case IR::Opcode::SelectU32:
-        return is_complete(inst.Arg(1)) && is_complete(inst.Arg(2));
+        return is_complete(1) && is_complete(2);
     case IR::Opcode::ShuffleIndex:
-        return is_complete(inst.Arg(0));
+        return is_complete(0);
     case IR::Opcode::CompositeExtractU32x2:
-        return inst.Arg(1).IsImmediate() && inst.Arg(1).U32() == 0 && is_complete(inst.Arg(0));
+        return immediate(1) == std::optional<u32>{0} && is_complete(0);
     default:
         return source();
     }
@@ -1508,8 +1585,8 @@ class NativeReach {
 public:
     explicit NativeReach(const Universe& universe)
         : reach{universe,
-                [](const IR::Inst& inst) {
-                    const IR::Opcode op{inst.GetOpcode()};
+                [&universe](u32 index) {
+                    const IR::Opcode op{universe.At(index).GetOpcode()};
                     return op == IR::Opcode::GetCbufU32 || op == IR::Opcode::GetCbufU32x2 ||
                            op == IR::Opcode::LoadGlobal64;
                 },
@@ -1535,14 +1612,25 @@ public:
             }
         }
         const Users users{universe, firsts};
-        const auto is_complete = [this](const IR::Value& value) {
-            return !value.IsImmediate() && Complete(value.InstRecursive());
-        };
         while (!pending.empty()) {
             const u32 index{pending.back()};
             pending.pop_back();
-            if (!complete[index] ||
-                CombinedComplete(universe.At(index), is_complete, [] { return false; })) {
+            if (!complete[index]) {
+                continue;
+            }
+            // From the universe's resolved arguments: resolving them again would follow Identity
+            // chains for every instruction.
+            const std::span<const u32> args{universe.Args(index)};
+            const auto is_complete = [&](size_t arg) {
+                return args[arg] != Universe::Immediate && complete[args[arg]];
+            };
+            const auto immediate = [&](size_t arg) -> std::optional<u32> {
+                return args[arg] == Universe::Immediate
+                           ? std::optional<u32>{universe.ArgValue(index, arg).U32()}
+                           : std::nullopt;
+            };
+            if (CombinedComplete(universe.At(index), is_complete, immediate,
+                                 [] { return false; })) {
                 continue;
             }
             complete[index] = false;
@@ -1917,10 +2005,11 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
     // inputs say otherwise, which rechecks its users; each is cleared at most once.
     std::vector<bool> complete(pending.size(), true);
     const auto is_complete = [&](const IR::Value& value) {
-        if (value.IsImmediate()) {
+        const IR::Value resolved{Resolve(value)};
+        if (resolved.IsImmediate()) {
             return false;
         }
-        const IR::Inst* const inst{value.InstRecursive()};
+        const IR::Inst* const inst{resolved.Inst()};
         return !native_reach || native_reach->Contains(inst) ? complete[visited.at(inst)]
                                                              : native_reach->Complete(inst);
     };
@@ -1947,10 +2036,16 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
             continue;
         }
         const IR::Inst* const inst{pending[index]};
-        if (CombinedComplete(*inst, is_complete, [&] {
-                const auto source{sources.find(inst)};
-                return source != sources.end() && source->second;
-            })) {
+        if (CombinedComplete(
+                *inst, [&](size_t arg) { return is_complete(inst->Arg(arg)); },
+                [&](size_t arg) -> std::optional<u32> {
+                    const IR::Value value{Resolve(inst->Arg(arg))};
+                    return value.IsImmediate() ? std::optional<u32>{value.U32()} : std::nullopt;
+                },
+                [&] {
+                    const auto source{sources.find(inst)};
+                    return source != sources.end() && source->second;
+                })) {
             continue;
         }
         complete[index] = false;
@@ -2734,6 +2829,7 @@ void Replace(IR::Block& block, IR::Inst& inst, const IR::U32& storage_index,
 void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                      const HostTranslateInfo& host_info) {
     g_last_walk_visits = {};
+    g_resolve_steps = 0;
     const bool has_global_memory =
         std::ranges::any_of(program.post_order_blocks, [](const auto* block) {
             return std::ranges::any_of(block->Instructions(), IsGlobalMemory);
@@ -2887,6 +2983,10 @@ u64 LastAtomicHighVisits() {
 
 u64 LastNativeCandidateVisits() {
     return g_last_walk_visits.native_candidate;
+}
+
+u64 LastIdentitySteps() {
+    return g_last_walk_visits.identity_steps + g_resolve_steps;
 }
 
 size_t StorageBufferLimit(const HostTranslateInfo& host_info) {

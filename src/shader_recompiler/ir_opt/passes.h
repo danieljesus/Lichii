@@ -37,6 +37,9 @@ u64 SetAddressWalkVisitsBeforeReach(u64 visits);
 /// The instructions the last GlobalMemoryToStorageBufferPass on this thread visited while looking
 /// for the pointers a native program's addresses can come from (for tests)
 [[nodiscard]] u64 LastNativeCandidateVisits();
+/// The Identity instructions the last GlobalMemoryToStorageBufferPass on this thread looked
+/// through: building the address walks' universe, and resolving arguments outside it (for tests)
+[[nodiscard]] u64 LastIdentitySteps();
 /// How many storage buffers a program may bind: MAX_SSBOS, or fewer if the device's per-stage or
 /// descriptor set limit is lower
 size_t StorageBufferLimit(const HostTranslateInfo& host_info);
