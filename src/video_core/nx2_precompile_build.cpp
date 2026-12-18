@@ -37,7 +37,6 @@ constexpr size_t StateOffset = 48;
 constexpr size_t StateSize = 112;
 constexpr size_t DriverFieldsOffset = 16; ///< in the state: driver_id, driver_version
 constexpr size_t DriverFieldsSize = 8;
-constexpr size_t StateTail = GraphicsKeySize - StateOffset - StateSize;
 
 template <typename T>
 T Load(std::span<const u8> bytes, size_t offset) {
