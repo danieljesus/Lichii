@@ -126,49 +126,57 @@ inline void MemoryManager::SetBigPageContinuous(size_t big_page_index, bool valu
         (~(1ULL << sub_index) & continuous_mask) | (value ? 1ULL << sub_index : 0);
 }
 
+void MemoryManager::NotifyMappingChanges(GPUVAddr gpu_addr, DAddr dev_addr, size_t size,
+                                         EntryType entry_type, bool big) {
+    const u64 step = big ? big_page_size : page_size;
+    u64 changed_size{};
+    const auto flush = [&](GPUVAddr end) {
+        if (changed_size != 0) {
+            rasterizer->ModifyGPUMemory(unique_identifier, end - changed_size, changed_size);
+            changed_size = 0;
+        }
+    };
+    u64 offset{};
+    for (; offset < size; offset += step) {
+        const GPUVAddr addr = gpu_addr + offset;
+        bool changed = GetEntry(addr, big) != entry_type;
+        if (!changed && entry_type == EntryType::Mapped) {
+            const auto index = PageEntryIndex(addr, big);
+            const u32 previous = big ? big_page_table_dev[index] : page_table[index];
+            changed = previous != static_cast<u32>((dev_addr + offset) >> cpu_page_bits);
+        }
+        if (changed) {
+            changed_size += step;
+        } else {
+            flush(addr);
+        }
+    }
+    flush(gpu_addr + offset);
+}
+
 /// Maps, reserves, or frees small pages in [gpu_addr, +size). A range that does not lie
 /// entirely in the address space is left unchanged.
-GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, MemoryManager::EntryType entry_type) {
+GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t size, PTEKind kind,
+                                    EntryType entry_type) {
     if (size != 0 && (!IsWithinGPUAddressRange(gpu_addr) || size > address_space_size - gpu_addr)) {
         LOG_ERROR(HW_GPU, "GPU mapping {:#x}+{:#x} is outside the {:#x}-byte address space",
                   gpu_addr, size, address_space_size);
         return gpu_addr;
     }
-    [[maybe_unused]] u64 remaining_size{size};
     if (entry_type == EntryType::Mapped) {
         page_table.ReserveRange(gpu_addr, size);
     }
-    // The caches hear about each run of pages whose entry changed in one call, not page by page
-    // (a 1.45 GB Switch 2 region made ~370,000 texture cache scans).
-    GPUVAddr modified_start{};
-    u64 modified_size{};
-    const auto flush_modified = [&] {
-        if (modified_size != 0) {
-            rasterizer->ModifyGPUMemory(unique_identifier, modified_start, modified_size);
-            modified_size = 0;
-        }
-    };
+    NotifyMappingChanges(gpu_addr, dev_addr, size, entry_type, false);
     for (u64 offset{}; offset < size; offset += page_size) {
         const GPUVAddr current_gpu_addr = gpu_addr + offset;
-        [[maybe_unused]] const auto current_entry_type = GetEntry(current_gpu_addr, false);
         SetEntry(current_gpu_addr, entry_type, false);
-        if (current_entry_type != entry_type) {
-            if (modified_size == 0) {
-                modified_start = current_gpu_addr;
-            }
-            modified_size += page_size;
-        } else {
-            flush_modified();
-        }
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
             const auto index = PageEntryIndex(current_gpu_addr, false);
             const u32 sub_value = static_cast<u32>(current_dev_addr >> cpu_page_bits);
             page_table[index] = sub_value;
         }
-        remaining_size -= page_size;
     }
-    flush_modified();
     {
         std::unique_lock<std::mutex> lock(guard);
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
@@ -180,33 +188,17 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr de
 
 /// Maps, reserves, or frees big pages in [gpu_addr, +size). A range that does not lie
 /// entirely in the address space is left unchanged.
-GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, MemoryManager::EntryType entry_type) {
+GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t size, PTEKind kind,
+                                       EntryType entry_type) {
     if (size != 0 && (!IsWithinGPUAddressRange(gpu_addr) || size > address_space_size - gpu_addr)) {
         LOG_ERROR(HW_GPU, "GPU mapping {:#x}+{:#x} is outside the {:#x}-byte address space",
                   gpu_addr, size, address_space_size);
         return gpu_addr;
     }
-    [[maybe_unused]] u64 remaining_size{size};
-    GPUVAddr modified_start{};
-    u64 modified_size{};
-    const auto flush_modified = [&] {
-        if (modified_size != 0) {
-            rasterizer->ModifyGPUMemory(unique_identifier, modified_start, modified_size);
-            modified_size = 0;
-        }
-    };
+    NotifyMappingChanges(gpu_addr, dev_addr, size, entry_type, true);
     for (u64 offset{}; offset < size; offset += big_page_size) {
         const GPUVAddr current_gpu_addr = gpu_addr + offset;
-        [[maybe_unused]] const auto current_entry_type = GetEntry(current_gpu_addr, true);
         SetEntry(current_gpu_addr, entry_type, true);
-        if (current_entry_type != entry_type) {
-            if (modified_size == 0) {
-                modified_start = current_gpu_addr;
-            }
-            modified_size += big_page_size;
-        } else {
-            flush_modified();
-        }
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
             const auto index = PageEntryIndex(current_gpu_addr, true);
@@ -230,9 +222,7 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr
             })();
             SetBigPageContinuous(index, is_continuous);
         }
-        remaining_size -= big_page_size;
     }
-    flush_modified();
     {
         std::unique_lock<std::mutex> lock(guard);
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
@@ -274,14 +264,12 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
         return;
     }
     GetSubmappedRangeImpl<false>(gpu_addr, size, page_stash);
-
+    BigPageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Free);
+    PageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Free);
     for (const auto& [map_addr, map_size] : page_stash) {
         rasterizer->UnmapMemory(map_addr, map_size);
     }
     page_stash.clear();
-
-    BigPageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Free);
-    PageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Free);
     trace_maps.Unmap(gpu_addr, gpu_addr + size);
     VideoCommon::GpuTrace::NoteGmmuUnmap(*this, gpu_addr, size);
 }

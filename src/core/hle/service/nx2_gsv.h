@@ -1811,24 +1811,24 @@ struct Nx2NativeObjects {
         std::array<u32, 16> preference{};
         u64 size{};
         u32 count{1}; // images in the pool; handle id + i is image i
-        u64 offset{}; // into its memory (images of a decoder pool share one)
+        u64 offset{}; // into the pool's memory
         bool window_pool{};
         bool decoder{}; // a video decoder output image (gsv 911)
         // A decoder image the client reads on the GPU (gsv 428/426): written block-linear.
         bool gpu_read{};
         bool pitch_frame{}; // holds a frame written before gpu_read was set
-        std::shared_ptr<std::mutex> decoder_mutex;
-        u32 gpu_maps{};        // outstanding 426 maps
-        bool mapped_here{};    // 426 added its primary GPU mapping (no other mapping covered it)
+        std::shared_ptr<std::mutex> decoder_mutex; // serializes 426/427/428 and writes (911/1211)
         bool owns_backing{};   // 426 owns the SMMU backing for this image (release when unmapped)
-        bool primary_mapped{}; // primary GPU VA (cpu_address) is currently held by a 426 map
+        enum class Primary { None, Borrowed, Owned };
+        Primary primary{};
         std::vector<u64> alias_gpu_vas; // extra GPU VAs when 426 maps the image simultaneously
     };
     std::mutex mutex;
     std::map<u32, Memory> memories;
     std::map<u32, Image> images;
-    u64 next_decoder_alias_va{0xB000000000ULL};
-    u32 active_decoder_aliases{};
+    static constexpr u64 FirstAliasVa = 0xB000000000ULL;
+    u64 next_alias_va{FirstAliasVa};
+    u32 active_aliases{};
     std::optional<VideoTrace> last_video_write;
     u32 next_memory{1};
     u32 next_image{1};
@@ -1853,13 +1853,46 @@ struct Nx2NativeObjects {
         return first;
     }
 
-    // Logs once that a decoder image does not fit the memory backing it (WriteImage, 426/428).
+    enum class Backing { None, Identity, Other };
+    struct ImageMapping {
+        u64 address;
+        bool map;
+    };
+
+    std::optional<ImageMapping> ReserveImageMapping(Image& image, u64 address, Backing backing) {
+        const bool owns_backing = image.owns_backing || backing == Backing::None;
+        if (image.primary == Image::Primary::None &&
+            (owns_backing || backing == Backing::Identity)) {
+            image.primary = owns_backing ? Image::Primary::Owned : Image::Primary::Borrowed;
+            image.owns_backing = owns_backing;
+            return ImageMapping{address, owns_backing};
+        }
+        const u64 aligned_size = Common::AlignUp(image.size, u64{0x10000});
+        if (aligned_size > Tegra::Nx2GpuVaEnd - next_alias_va) {
+            return std::nullopt;
+        }
+        const u64 alias = next_alias_va;
+        next_alias_va += aligned_size;
+        image.owns_backing = owns_backing;
+        image.alias_gpu_vas.push_back(alias);
+        ++active_aliases;
+        return ImageMapping{alias, true};
+    }
+
+    void ReleaseAliases(u32 count) {
+        active_aliases -= count;
+        if (active_aliases == 0) {
+            next_alias_va = FirstAliasVa;
+        }
+    }
+
+    // Logs once that an image does not fit the memory backing it (WriteImage, 426/428).
     static void WarnOutsideMemory(const char* where, u32 image, u64 offset, u64 size,
                                   u64 memory_size) {
         static std::atomic<bool> warned{};
         if (!warned.exchange(true, std::memory_order_relaxed)) {
             LOG_WARNING(Service,
-                        "nx2:gsv {} decoder image {} at {:#x}+{:#x} outside its memory of {:#x}: "
+                        "nx2:gsv {} native image {} at {:#x}+{:#x} outside its memory of {:#x}: "
                         "skipped",
                         where, image, offset, size, memory_size);
         }
@@ -1877,8 +1910,8 @@ struct Nx2NativeObjects {
     }
 
     // The image `id` names: its own entry, or the pool it belongs to. A pool made by one call (a
-    // native image pool, 429) has one entry, at its first id, for `count` ids; a decoder pool
-    // (911) has one per image. Null if no image has that id. Call with `mutex` held.
+    // native image pool, 429) has one entry, at its first id, for `count` ids; decoder and
+    // camera pools (911/1211) have one per image. Call with `mutex` held.
     const Image* FindImage(u32 id) const {
         auto it = images.upper_bound(id);
         if (it == images.begin()) {
@@ -4469,7 +4502,7 @@ private:
     std::pair<u32, u32> WriteImage(Tegra::Host1x::Nx2VideoDecoder* decoder, u32 image_id,
                                    const Decoded& frame, std::vector<u8>& bytes) {
         // Only a decoder image (911) takes a frame. The guest names the image (311/314), and a
-        // missing image, a window or native image (429, 1211, 1611: no decoder mutex) or one
+        // missing image, a window or native image (429, 1211, 1611) or one
         // replaced since the mutex was read is skipped, never written unlocked.
         const auto image_mutex = m_objects->DecoderMutex(image_id);
         const auto skip = [&](const char* why) -> std::pair<u32, u32> {
@@ -5186,7 +5219,8 @@ private:
             std::scoped_lock lk{m_objects->mutex};
             for (auto& [image_id, image] : m_objects->images) {
                 if (image.memory == id &&
-                    (image.mapped_here || image.owns_backing || !image.alias_gpu_vas.empty())) {
+                    (image.primary != Nx2NativeObjects::Image::Primary::None ||
+                     !image.alias_gpu_vas.empty())) {
                     drops.push_back(TakeDecoderMapping(image));
                 }
             }
@@ -5253,6 +5287,12 @@ private:
         const auto* w = ctx.CommandBuffer();
         std::scoped_lock lk{m_objects->mutex};
         const u32 count = std::max<u32>(w[18], 1);
+        const bool chat = ctx.GetCommand() == 1211;
+        const auto layout = Nx2CalculateImageLayout(w + 2);
+        if (chat && (layout.size > ~u32{0} || layout.size * (count - 1) > ~u32{0})) {
+            TipcReplyResult(ctx, Kernel::ResultInvalidSize);
+            return;
+        }
         // nn::gs::sdk::CalculateNativeImageHandle(pool, i) is pool + i, so keep those free.
         const auto taken =
             count <= Nx2MaxNativeImages ? m_objects->TakeImageIds(count) : std::nullopt;
@@ -5263,11 +5303,18 @@ private:
             return;
         }
         const u32 id = *taken;
+        for (u32 i = 0; i < (chat ? count : 1); ++i) {
+            auto& member = m_objects->images[id + i];
+            member.memory = w[19];
+            std::copy_n(w + 2, member.preference.size(), member.preference.begin());
+            member.size = layout.size;
+            member.offset = layout.size * i;
+            if (chat) {
+                member.decoder_mutex = std::make_shared<std::mutex>();
+            }
+        }
         auto& image = m_objects->images[id];
         image.count = count;
-        image.memory = w[19];
-        std::copy_n(w + 2, image.preference.size(), image.preference.begin());
-        image.size = Nx2CalculateImageLayout(w + 2).size;
         LOG_INFO(Service,
                  "nx2:gsv {} CreateNativeImage memory={} count={} size={:#x} format={} "
                  "word7={:#x} -> id {}",
@@ -5301,7 +5348,7 @@ private:
 
     // 428(u32 native image handle) nn::gpu::sdk::QueryNativeImage and 426(u32 handle, u32, u32
     // address space, u8 permission) nn::gpu::sdk::MapNativeImage, used by NVN for images another
-    // server created (GameChat's camera pool from 1211). Reply words 3-4 the GPU address of the
+    // server created. For pools other than 911 and 1211, reply words 3-4 the GPU address of the
     // image (426 only; GPU == CPU address, see Nx2NativeObjects::Memory), 5-6 the u64 offset of
     // the image in its memory, 7-38 a GpuOunceUserImageDescriptor and 39 the flags. The SDK
     // requires descriptor byte 0x00 == 1, byte 0x20 == 1 and a non-zero size at 0x2c (offset at
@@ -5310,7 +5357,7 @@ private:
     // the 429 preference words (0x10, 0x14), a guess.
     void QueryNativeImage(HLERequestContext& ctx) {
         const u32 handle = ctx.CommandBuffer()[2];
-        if (QueryDecoderImage(ctx, handle)) {
+        if (QueryMappedImage(ctx, handle)) {
             return;
         }
         std::array<u32, 16> preference{};
@@ -5357,13 +5404,9 @@ private:
         }
     }
 
-    // 428/426 for a decoder output image (Fire Emblem: Fortune's Weave's movie player blits each
-    // one, block-linear RGBA, format 0xd5, block height 16 GOBs, into a texture of its own). The
-    // reply follows our Eden tree, where the movies play: words 3-4 the GPU address, 5-6 the last
-    // byte's address, then the descriptor {1, 0, dimensions, .., 0x01000001, 1, offset, size}
-    // (offset 0 once mapped). 426 maps the image at its own address for the GPU: decoder pool
-    // memory is process memory (114) that no GPU mapping covers, and the blit read zeros.
-    bool QueryDecoderImage(HLERequestContext& ctx, u32 handle) {
+    // 428 returns the camera pool's base and the image offset in the descriptor. 426 returns
+    // the image's GPU address and inclusive last byte, with the offset already applied.
+    bool QueryMappedImage(HLERequestContext& ctx, u32 handle) {
         const auto image_mutex = m_objects->DecoderMutex(handle);
         if (!image_mutex) {
             return false;
@@ -5372,10 +5415,12 @@ private:
         const bool map = ctx.GetCommand() == 426;
         u64 cpu_address{};
         u64 gpu_address{};
+        u64 query_base{};
         u64 size{};
         u64 offset{};
         u32 dimensions{};
         bool register_mapping = false;
+        bool image_alias = false;
         u64 relayout_address{};
         Nx2DecoderImageLayout relayout_layout{};
         {
@@ -5386,6 +5431,11 @@ private:
             }
             const auto memory = m_objects->memories.find(image->second.memory);
             if (memory == m_objects->memories.end() || memory->second.address == 0) {
+                if (!image->second.decoder) {
+                    lk.unlock();
+                    TipcReplyResult(ctx, Kernel::ResultInvalidHandle);
+                    return true;
+                }
                 return false;
             }
             if (!Nx2NativeObjects::Holds(memory->second, image->second.offset,
@@ -5399,50 +5449,51 @@ private:
                 TipcReplyResult(ctx, Kernel::ResultInvalidSize);
                 return true;
             }
-            image->second.gpu_read = true;
-            if (std::exchange(image->second.pitch_frame, false)) {
-                relayout_address = memory->second.address + image->second.offset;
-                relayout_layout = Nx2CalculateDecoderImageLayout(image->second.preference.data());
+            if (image->second.decoder) {
+                image->second.gpu_read = true;
+                if (std::exchange(image->second.pitch_frame, false)) {
+                    relayout_address = memory->second.address + image->second.offset;
+                    relayout_layout =
+                        Nx2CalculateDecoderImageLayout(image->second.preference.data());
+                }
+            } else {
+                query_base = memory->second.address;
             }
             offset = image->second.offset;
             size = image->second.size;
             dimensions = image->second.preference[2];
             if (map) {
                 cpu_address = memory->second.address + offset;
-                if (!image->second.primary_mapped) {
-                    gpu_address = cpu_address;
-                    image->second.primary_mapped = true;
-                    // If 426 already owns the backing (e.g. primary was unmapped while an alias
-                    // remained live), the primary GMMU mapping was dropped and must be restored.
-                    register_mapping =
-                        image->second.owns_backing ||
-                        !Nvidia::Devices::Nx2GpuMemoryRegistry::Get().DeviceAddressOf(cpu_address);
-                    image->second.mapped_here |= register_mapping;
-                    image->second.owns_backing |= register_mapping;
-                } else {
-                    // Simultaneous 426 maps of the same image (e.g. different permission flags)
-                    // need distinct GPU VAs or nnSdk's address-space mapping tree aborts on collision.
-                    const u64 aligned_size = Common::AlignUp(size, u64{0x10000});
-                    gpu_address = m_objects->next_decoder_alias_va;
-                    m_objects->next_decoder_alias_va += aligned_size;
-                    image->second.alias_gpu_vas.push_back(gpu_address);
-                    ++m_objects->active_decoder_aliases;
-                    register_mapping = true;
-                    if (!Nvidia::Devices::Nx2GpuMemoryRegistry::Get().DeviceAddressOf(cpu_address)) {
-                        image->second.owns_backing = true;
-                    }
+                auto& registry = Nvidia::Devices::Nx2GpuMemoryRegistry::Get();
+                const auto device = registry.DeviceAddressOf(cpu_address);
+                using Backing = Nx2NativeObjects::Backing;
+                Backing backing = Backing::None;
+                if (device) {
+                    const bool identity =
+                        image->second.decoder || registry.HasImageIdentity(cpu_address, size);
+                    backing = identity ? Backing::Identity : Backing::Other;
                 }
-                ++image->second.gpu_maps;
+                const auto mapping =
+                    m_objects->ReserveImageMapping(image->second, cpu_address, backing);
+                if (!mapping) {
+                    lk.unlock();
+                    TipcReplyResult(ctx, Kernel::ResultOutOfResource);
+                    return true;
+                }
+                gpu_address = mapping->address;
+                register_mapping = mapping->map;
+                image_alias = !image->second.decoder && !image->second.owns_backing;
             }
         }
         if (register_mapping) {
-            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().MapAt(gpu_address, cpu_address, size);
+            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().MapAt(gpu_address, cpu_address, size,
+                                                               image_alias);
         }
         // Frames decoded before the first 428/426 were written pitch-linear.
         if (relayout_address != 0) {
             Nx2RelayoutDecoderImage(system, relayout_address, relayout_layout);
         }
-        LOG_INFO(Service, "nx2:gsv {} decoder image {} at {:#x}+{:#x}{}", ctx.GetCommand(), handle,
+        LOG_INFO(Service, "nx2:gsv {} native image {} at {:#x}+{:#x}{}", ctx.GetCommand(), handle,
                  gpu_address, size, register_mapping ? ", mapped for the GPU" : "");
         std::array<u32, 37> words{};
         if (map) {
@@ -5451,6 +5502,9 @@ private:
             words[1] = static_cast<u32>(gpu_address >> 32);
             words[2] = static_cast<u32>(last);
             words[3] = static_cast<u32>(last >> 32);
+        } else {
+            words[2] = static_cast<u32>(query_base);
+            words[3] = static_cast<u32>(query_base >> 32);
         }
         u32* const desc = words.data() + 4;
         desc[0] = 1;
@@ -5459,22 +5513,20 @@ private:
         desc[9] = 1;
         desc[10] = map ? 0 : static_cast<u32>(offset);
         desc[11] = static_cast<u32>(size);
-        IPC::ResponseBuilder rb{ctx, static_cast<u32>(2 + words.size())};
-        rb.PushRaw<u32>(ResultSuccess.raw);
-        for (const u32 w : words) {
-            rb.Push<u32>(w);
-        }
+        TipcReplyWords(ctx, words);
         return true;
     }
 
     struct DecoderMappingDrop {
         std::vector<std::pair<u64, u64>> unmaps;
         std::optional<std::pair<u64, u64>> release;
+        u32 aliases{};
     };
 
     // 427(u32 handle, u32 address space, u64 address, u64 last address): undoes a 426. The last
     // unmap of a decoder image drops the GPU mapping 426 made.
     void UnmapNativeImage(HLERequestContext& ctx) {
+        using Primary = Nx2NativeObjects::Image::Primary;
         const auto* w = ctx.CommandBuffer();
         const u32 handle = w[2];
         const u64 unmap_va = Pair(w, 4);
@@ -5487,34 +5539,27 @@ private:
         {
             std::scoped_lock lk{m_objects->mutex};
             if (const auto image = m_objects->images.find(handle);
-                image != m_objects->images.end() && image->second.gpu_maps != 0) {
+                image != m_objects->images.end()) {
                 auto& img = image->second;
-                --img.gpu_maps;
                 auto alias_it = std::ranges::find(img.alias_gpu_vas, unmap_va);
                 if (alias_it != img.alias_gpu_vas.end()) {
                     img.alias_gpu_vas.erase(alias_it);
-                    if (m_objects->active_decoder_aliases > 0 &&
-                        --m_objects->active_decoder_aliases == 0) {
-                        m_objects->next_decoder_alias_va = 0xB000000000ULL;
-                    }
+                    drop.aliases = 1;
                     drop.unmaps.emplace_back(unmap_va, img.size);
-                } else if (img.primary_mapped) {
+                } else if (img.primary != Primary::None) {
                     const auto memory = m_objects->memories.find(img.memory);
                     const u64 cpu_addr = memory != m_objects->memories.end() && memory->second.address != 0
                                              ? memory->second.address + img.offset
                                              : 0;
                     if (unmap_va == 0 || unmap_va == cpu_addr) {
-                        img.primary_mapped = false;
-                        if (img.gpu_maps != 0 && std::exchange(img.mapped_here, false) && cpu_addr != 0) {
+                        if (img.primary == Primary::Owned && cpu_addr != 0) {
                             drop.unmaps.emplace_back(cpu_addr, img.size);
                         }
+                        img.primary = Primary::None;
                     }
                 }
-                if (img.gpu_maps == 0) {
-                    auto final_drop = TakeDecoderMapping(img);
-                    drop.unmaps.insert(drop.unmaps.end(), final_drop.unmaps.begin(),
-                                       final_drop.unmaps.end());
-                    drop.release = final_drop.release;
+                if (img.primary == Primary::None && img.alias_gpu_vas.empty() && img.owns_backing) {
+                    drop.release = TakeDecoderMapping(img).release;
                 }
             }
         }
@@ -5526,38 +5571,26 @@ private:
     // The ranges 426 mapped for an image, if it did; called with m_objects->mutex held.
     DecoderMappingDrop TakeDecoderMapping(Nx2NativeObjects::Image& image) {
         DecoderMappingDrop drop;
-        image.gpu_maps = 0;
-        image.primary_mapped = false;
-        const u32 alias_count = static_cast<u32>(image.alias_gpu_vas.size());
+        using Primary = Nx2NativeObjects::Image::Primary;
+        const auto primary = std::exchange(image.primary, Primary::None);
+        drop.aliases = static_cast<u32>(image.alias_gpu_vas.size());
         for (const u64 alias_va : image.alias_gpu_vas) {
             drop.unmaps.emplace_back(alias_va, image.size);
         }
         image.alias_gpu_vas.clear();
-        if (alias_count > 0) {
-            m_objects->active_decoder_aliases =
-                alias_count >= m_objects->active_decoder_aliases
-                    ? 0
-                    : m_objects->active_decoder_aliases - alias_count;
-            if (m_objects->active_decoder_aliases == 0) {
-                m_objects->next_decoder_alias_va = 0xB000000000ULL;
-            }
-        }
-        const bool had_primary = std::exchange(image.mapped_here, false);
         const bool had_backing = std::exchange(image.owns_backing, false);
         const auto memory = m_objects->memories.find(image.memory);
-        if (memory != m_objects->memories.end() && memory->second.address != 0) {
+        if (had_backing && memory != m_objects->memories.end() && memory->second.address != 0) {
             const u64 cpu_address = memory->second.address + image.offset;
-            if (had_primary) {
+            if (primary == Primary::Owned) {
                 drop.unmaps.emplace_back(cpu_address, image.size);
             }
-            if (had_primary || had_backing) {
-                drop.release = std::pair{cpu_address, image.size};
-            }
+            drop.release = std::pair{cpu_address, image.size};
         }
         return drop;
     }
 
-    static void DropDecoderMapping(const DecoderMappingDrop& drop) {
+    void DropDecoderMapping(const DecoderMappingDrop& drop) {
         if (drop.unmaps.empty() && !drop.release) {
             return;
         }
@@ -5567,6 +5600,10 @@ private:
         }
         if (drop.release) {
             registry.ReleaseBacking(drop.release->first, drop.release->second);
+        }
+        if (drop.aliases != 0) {
+            std::scoped_lock lk{m_objects->mutex};
+            m_objects->ReleaseAliases(drop.aliases);
         }
     }
 
@@ -5656,6 +5693,22 @@ private:
         if (Nx2VideoTraceEnabled()) {
             LOG_INFO(Service, "nx2:vdec trace destroy image={} command={}", id, ctx.GetCommand());
         }
+        u32 count = 1;
+        if (ctx.GetCommand() == 1212) {
+            std::scoped_lock lk{m_objects->mutex};
+            const auto pool = m_objects->images.find(id);
+            if (pool != m_objects->images.end() && !pool->second.decoder &&
+                pool->second.decoder_mutex) {
+                count = pool->second.count;
+            }
+        }
+        for (u32 i = 0; i < count; ++i) {
+            DestroyImage(id + i);
+        }
+        TipcReplyWords(ctx, {});
+    }
+
+    void DestroyImage(u32 id) {
         const auto image_mutex = m_objects->DecoderMutex(id);
         std::unique_lock<std::mutex> image_lock;
         if (image_mutex) {
@@ -5670,7 +5723,6 @@ private:
             }
         }
         DropDecoderMapping(drop);
-        TipcReplyWords(ctx, {});
     }
 
     // 315(u32 image, u32 count) / 314(u32 image): add/remove a window alias image pool.
