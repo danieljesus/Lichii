@@ -156,17 +156,20 @@ Translated Translate(std::vector<u64> words, bool native) {
     return result;
 }
 
-/// Runs a test body with the address walks building their sets at once, and restores the default
-class SkipFromTheStart {
+/// Has the address walks build their sets once they have visited `visits` instructions in a
+/// program (0: at once), for as long as it lives
+class SkipAfter {
 public:
-    SkipFromTheStart() {
-        Shader::Optimization::SetAddressWalkVisitsBeforeReach(0);
+    explicit SkipAfter(u64 visits)
+        : previous{Shader::Optimization::SetAddressWalkVisitsBeforeReach(visits)} {}
+    ~SkipAfter() {
+        Shader::Optimization::SetAddressWalkVisitsBeforeReach(previous);
     }
-    ~SkipFromTheStart() {
-        Shader::Optimization::SetAddressWalkVisitsBeforeReach(u64{1} << 18);
-    }
-    SkipFromTheStart(const SkipFromTheStart&) = delete;
-    SkipFromTheStart& operator=(const SkipFromTheStart&) = delete;
+    SkipAfter(const SkipAfter&) = delete;
+    SkipAfter& operator=(const SkipAfter&) = delete;
+
+private:
+    u64 previous;
 };
 
 } // Anonymous namespace
@@ -177,7 +180,7 @@ TEST_CASE("Address walks skip what reaches no constant buffer word",
     // every copy before it. Walking them all visits each earlier phi again for every atomic.
     const bool native{GENERATE(false, true)};
     SECTION("skipping from the start") {
-        const SkipFromTheStart skip;
+        const SkipAfter skip{0};
         const Translated translated{Translate(LoopTail({}, 8), native)};
         CAPTURE(native, translated.blocks);
         CHECK(translated.blocks > 1000);
@@ -189,15 +192,29 @@ TEST_CASE("Address walks skip what reaches no constant buffer word",
         CHECK(translated.native_visits == 0);
         CHECK(translated.storage_buffer_offsets.empty());
     }
-    SECTION("skipping once the walks have visited many instructions") {
-        // They build the sets after 1 << 18 visits, then visit nothing more.
+    SECTION("skipping once the walks have visited a thousand instructions") {
+        // Without the sets, the walks visit every earlier copy again for every atomic.
+        Translated never;
+        {
+            const SkipAfter skip{~u64{0}};
+            never = Translate(LoopTail({}, 8), native);
+        }
+        const SkipAfter skip{1000};
         const Translated translated{Translate(LoopTail({}, 8), native)};
-        CAPTURE(native, translated.visits, translated.atomic_high_visits, translated.native_visits);
-        CHECK(translated.visits >= u64{1} << 18);
-        CHECK(translated.visits < u64{1} << 19);
-        CHECK(translated.atomic_high_visits < u64{1} << 19);
-        CHECK(translated.native_visits < u64{1} << 19);
+        CAPTURE(native, never.visits, never.atomic_high_visits, never.native_visits,
+                translated.visits, translated.atomic_high_visits, translated.native_visits);
+        // Each kind of walk gets past the threshold, builds its set and then visits nothing more:
+        // a small part of what it visits without.
+        const auto lazily = [](u64 visits, u64 without) {
+            return visits >= 1000 && visits <= without / 16;
+        };
+        CHECK(lazily(translated.visits, never.visits));
+        CHECK(lazily(translated.atomic_high_visits, never.atomic_high_visits));
+        if (native) {
+            CHECK(lazily(translated.native_visits, never.native_visits));
+        }
         CHECK(translated.storage_buffer_offsets.empty());
+        CHECK(never.storage_buffer_offsets.empty());
     }
 }
 
@@ -207,7 +224,7 @@ TEST_CASE("Address walks still find the constant buffer pointer through the same
     // (high): every copy's address reaches that pointer through the loop phis.
     const bool native{GENERATE(false, true)};
     const Translated walked{Translate(LoopTail({LoadLow, LoadHigh}, 4), native)};
-    const SkipFromTheStart skip;
+    const SkipAfter skip{0};
     const Translated translated{Translate(LoopTail({LoadLow, LoadHigh}, 4), native)};
     CAPTURE(native, translated.blocks, translated.visits, translated.atomic_high_visits,
             translated.native_visits);
@@ -257,7 +274,7 @@ std::vector<u32> PostOrderOnlyKernelStore() {
 TEST_CASE("Address walks see the instructions of the post-order blocks",
           "[shader][storage_buffer][storage_buffer_word_reach]") {
     const std::vector<u32> walked{PostOrderOnlyKernelStore()};
-    const SkipFromTheStart skip;
+    const SkipAfter skip{0};
     const std::vector<u32> skipping{PostOrderOnlyKernelStore()};
     CAPTURE(walked, skipping);
     CHECK(walked == std::vector<u32>{0x178});
@@ -461,7 +478,7 @@ void CheckBothWays(const Make& make, const std::vector<u32>& bound,
         CHECK(walked.bound == bound);
         CHECK(walked.routed == routed);
     }
-    const SkipFromTheStart skip;
+    const SkipAfter skip{0};
     const NativeStore skipping{make};
     CHECK(skipping.visits > 0);
     CHECK(skipping.bound == bound);
@@ -538,7 +555,7 @@ TEST_CASE("A native address through an operandless phi of a dropped block is com
     const DroppedBlockNativeStore walked;
     CHECK(walked.Bound() == std::vector<u32>{0x100, 0x108, 0x110});
     CHECK(walked.Routed() == std::vector<u32>{0x100, 0x108});
-    const SkipFromTheStart skip;
+    const SkipAfter skip{0};
     const DroppedBlockNativeStore skipping;
     CHECK(skipping.Bound() == walked.Bound());
     CHECK(skipping.Routed() == walked.Routed());

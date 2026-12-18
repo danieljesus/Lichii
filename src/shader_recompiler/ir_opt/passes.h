@@ -29,8 +29,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
 [[nodiscard]] u64 LastSummedWordVisits();
 /// Sets how many instructions an address walk of GlobalMemoryToStorageBufferPass visits in a
 /// program on this thread before it builds the set of what can reach its targets; 0 builds it at
-/// once (for tests, which restore the default, 1 << 18)
-void SetAddressWalkVisitsBeforeReach(u64 visits);
+/// once. Returns the previous value, for tests to restore.
+u64 SetAddressWalkVisitsBeforeReach(u64 visits);
 /// The instructions the last GlobalMemoryToStorageBufferPass on this thread visited while looking
 /// for the high words and carries of global atomics' addresses (for tests)
 [[nodiscard]] u64 LastAtomicHighVisits();
