@@ -862,8 +862,14 @@ void EmitContext::DefineLocalMemory(const IR::Program& program) {
 }
 
 void EmitContext::DefineSharedMemory(const IR::Program& program) {
+    // With WorkgroupMemoryExplicitLayoutKHR, either every Workgroup variable is a Block or none is.
+    // Mesh programs keep their output regions in plain Workgroup arrays (DefineMesh), and so does a
+    // task program run as compute with its payload; their shared memory stays without layout. The
+    // staged software HMMA array is only declared without explicit layout.
+    const bool plain_workgroup_variables{stage == Stage::Mesh ||
+                                         (stage == Stage::Task && runtime_info.mesh_as_compute)};
     uses_explicit_workgroup_layout =
-        profile.support_explicit_workgroup_layout &&
+        profile.support_explicit_workgroup_layout && !plain_workgroup_variables &&
         (!program.info.uses_int8 || profile.support_workgroup_layout_8bit_access) &&
         (!program.info.uses_int16 || profile.support_workgroup_layout_16bit_access);
     if (program.shared_memory_size == 0) {
