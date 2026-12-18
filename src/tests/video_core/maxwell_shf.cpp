@@ -6,7 +6,9 @@
 // low word and SHF.L the high word. With .W, n is the amount masked to the mode's width (31 for
 // .U32, 63 for .U64 and .S64); without it, n is the amount clamped to the width (32 or 64). A
 // 64-bit shift by 64 leaves zero, or copies of the sign bit for SHF.R.S64. The immediate amount is
-// the six bits at 20-25; bits 37-38 hold the mode.
+// the six bits at 20-25; bits 37-38 hold the mode. With .HI (bit 48), SHF.R keeps the high word of
+// the shifted value, the logical shift for .U32 and .U64 (Mesa NAK's SM<70 fold, which its
+// hardware tests exercise).
 
 #include <algorithm>
 #include <array>
@@ -17,9 +19,11 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 #include "shader_recompiler/ir_opt/passes.h"
@@ -78,25 +82,26 @@ constexpr u32 AMOUNT{5};
 
 /// An SHF word: Rd = R0, Ra (low) = R2, Rc (high) = R3, and the amount in bits 20-25 (immediate)
 /// or R5 (register).
-u64 Word(bool right, bool immediate, Mode mode, bool wrap, u32 amount) {
+u64 Word(bool right, bool immediate, Mode mode, bool wrap, u32 amount, bool high = false) {
     const u64 base{immediate ? (right ? 0x38f8000000000000ULL : 0x36f8000000000000ULL)
                              : (right ? 0x5cf8000000000000ULL : 0x5bf8000000000000ULL)};
     return base | u64{DEST} | u64{LOW} << 8 | u64{immediate ? amount & 63 : AMOUNT} << 20 |
-           static_cast<u64>(mode) << 37 | u64{HIGH} << 39 | u64{wrap} << 50;
+           static_cast<u64>(mode) << 37 | u64{HIGH} << 39 | u64{high} << 48 | u64{wrap} << 50;
 }
 
-/// What SHF leaves in Rd
-u32 Reference(bool right, Mode mode, bool wrap, u32 amount, u32 low, u32 high) {
+/// What SHF leaves in Rd; with .HI, SHF.R keeps the high word of the shifted value instead
+u32 Reference(bool right, Mode mode, bool wrap, u32 amount, u32 low, u32 high,
+              bool high_word = false) {
     const u32 width{mode == Mode::U32 ? 32U : 64U};
     const u32 n{wrap ? amount & (width - 1) : std::min(amount, width)};
     const u64 value{u64{high} << 32 | low};
     if (!right) {
         return static_cast<u32>((n >= 64 ? 0 : value << n) >> 32);
     }
-    if (mode == Mode::S64) {
-        return static_cast<u32>(static_cast<s64>(value) >> std::min(n, 63U));
-    }
-    return static_cast<u32>(n >= 64 ? 0 : value >> n);
+    const u64 shifted{mode == Mode::S64
+                          ? static_cast<u64>(static_cast<s64>(value) >> std::min(n, 63U))
+                          : (n >= 64 ? 0 : value >> n)};
+    return static_cast<u32>(high_word ? shifted >> 32 : shifted);
 }
 
 struct ShfProgram {
@@ -261,22 +266,25 @@ constexpr std::array<std::pair<u32, u32>, 4> Inputs{{
     {0x80000001U, 0x7ffffffeU},
 }};
 
-void Check(bool immediate, std::initializer_list<u32> amounts) {
+void Check(bool immediate, std::initializer_list<u32> amounts, bool high_word = false) {
+    // .HI is only defined for SHF.R
+    const std::vector<bool> sides{high_word ? std::vector<bool>{true}
+                                            : std::vector<bool>{false, true}};
     for (const bool lowered : {false, true}) {
-        for (const bool right : {false, true}) {
+        for (const bool right : sides) {
             for (const Mode mode : {Mode::U32, Mode::U64, Mode::S64}) {
                 for (const bool wrap : {false, true}) {
                     for (const u32 amount : amounts) {
                         ShfProgram program{right, immediate,
-                                           Word(right, immediate, mode, wrap, amount)};
+                                           Word(right, immediate, mode, wrap, amount, high_word)};
                         if (lowered) {
                             program.Lower();
                         }
                         for (const auto& [low, high] : Inputs) {
-                            CAPTURE(lowered, right, static_cast<u64>(mode), wrap, amount, low,
-                                    high);
+                            CAPTURE(lowered, right, static_cast<u64>(mode), wrap, amount, low, high,
+                                    high_word);
                             CHECK(program.Run(low, high, amount) ==
-                                  Reference(right, mode, wrap, amount, low, high));
+                                  Reference(right, mode, wrap, amount, low, high, high_word));
                         }
                     }
                 }
@@ -293,4 +301,21 @@ TEST_CASE("Maxwell SHF by an immediate shifts by the six bits at 20-25 in every 
 
 TEST_CASE("Maxwell SHF by a register clamps 64-bit shifts at 64", "[shader][maxwell][shf]") {
     Check(false, {0, 1, 31, 32, 33, 63, 64, 65, 127, 0x80000000U});
+}
+
+TEST_CASE("Maxwell SHF.R.HI keeps the high word of the shifted value", "[shader][maxwell][shf]") {
+    Check(true, {0, 1, 31, 32, 33, 63}, true);
+    Check(false, {0, 1, 31, 32, 33, 63, 64, 65, 127, 0x80000000U}, true);
+}
+
+TEST_CASE("Maxwell SHF.L.HI and SHF .X are refused", "[shader][maxwell][shf]") {
+    for (const bool immediate : {false, true}) {
+        CAPTURE(immediate);
+        CHECK_THROWS_AS(
+            ShfProgram(false, immediate, Word(false, immediate, Mode::U64, false, 1, true)),
+            Shader::NotImplementedException);
+        CHECK_THROWS_AS(
+            ShfProgram(true, immediate, Word(true, immediate, Mode::U64, false, 1) | u64{1} << 49),
+            Shader::NotImplementedException);
+    }
 }

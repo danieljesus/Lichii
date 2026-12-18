@@ -32,7 +32,8 @@ void SHF(TranslatorVisitor& v, u64 insn, const IR::U32& shift, const IR::U32& hi
         BitField<8, 8, IR::Reg> lo_bits_reg;
         BitField<37, 2, MaxShift> max_shift;
         BitField<47, 1, u64> cc;
-        BitField<48, 2, u64> x_mode;
+        BitField<48, 1, u64> high_result;
+        BitField<49, 1, u64> x_mode;
         BitField<50, 1, u64> wrap;
     } const shf{insn};
 
@@ -41,6 +42,12 @@ void SHF(TranslatorVisitor& v, u64 insn, const IR::U32& shift, const IR::U32& hi
     }
     if (shf.x_mode != 0) {
         throw NotImplementedException("SHF X Mode");
+    }
+    // .HI (bit 48) makes SHF.R keep the high word of the shifted hi:lo, as in Mesa NAK's SM<70
+    // fold, which its hardware tests exercise. NAK notes that SHF.L with .HI is an illegal
+    // encoding; SHF.L keeps the high word anyway.
+    if (shf.high_result != 0 && !right_shift) {
+        throw NotImplementedException("SHF.L with .HI");
     }
     if (shf.max_shift == MaxShift::Undefined) {
         throw NotImplementedException("SHF Use of undefined MaxShift value");
@@ -56,7 +63,8 @@ void SHF(TranslatorVisitor& v, u64 insn, const IR::U32& shift, const IR::U32& hi
     const IR::U64 shifted_value{PackedShift(v.ir, packed_int, safe_shift, right_shift, is_signed)};
     const IR::Value unpacked_value{v.ir.UnpackUint2x32(shifted_value)};
 
-    IR::U32 result{v.ir.CompositeExtract(unpacked_value, right_shift ? 0 : 1)};
+    const bool keeps_high_word{!right_shift || shf.high_result != 0};
+    IR::U32 result{v.ir.CompositeExtract(unpacked_value, keeps_high_word ? 1 : 0)};
     // A register can hold an amount of 64 or more. Unwrapped .U64/.S64 treat it as 64: SHF.L and
     // SHF.R.U64 then leave nothing, and SHF.R.S64 leaves the sign, which the shift by 63 above
     // already gave. The shift itself never takes 64, since a 64-bit OpShift by 64 is undefined.
