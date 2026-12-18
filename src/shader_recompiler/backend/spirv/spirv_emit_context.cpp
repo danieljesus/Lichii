@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <climits>
+#include <limits>
 #include <numeric>
 #include <span>
 
@@ -472,8 +473,7 @@ void Name(EmitContext& ctx, Id object, std::string_view format_str, Args&&... ar
 
 void DefineConstBuffers(EmitContext& ctx, const Info& info, Id UniformDefinitions::*member_type,
                         u32 binding, Id type, char type_char, u32 element_size) {
-    const Id array_type{ctx.TypeArray(type, ctx.Const(65536U / element_size))};
-    ctx.Decorate(array_type, spv::Decoration::ArrayStride, element_size);
+    const Id array_type{ctx.TypeLaidOutArray(type, 65536U / element_size, element_size)};
 
     const Id struct_type{ctx.TypeStruct(array_type)};
     Name(ctx, struct_type, "{}_cbuf_block_{}{}", ctx.stage, type_char, element_size * CHAR_BIT);
@@ -832,6 +832,21 @@ void EmitContext::DefineInterfaces(const IR::Program& program) {
     DefineOutputs(program);
 }
 
+Id EmitContext::TypeLaidOutArray(Id element_type, u32 length, u32 stride) {
+    if (length > static_cast<u32>(std::numeric_limits<s32>::max())) {
+        throw LogicError("Laid out array of {} elements", length);
+    }
+    const Id type{TypeArray(element_type, SConst(static_cast<s32>(length)))};
+    const auto [declared, inserted]{laid_out_arrays.try_emplace(type.value, stride)};
+    if (inserted) {
+        Decorate(type, spv::Decoration::ArrayStride, stride);
+    } else if (declared->second != stride) {
+        throw LogicError("Array of {} elements laid out with strides {} and {}", length,
+                         declared->second, stride);
+    }
+    return type;
+}
+
 void EmitContext::DefineLocalMemory(const IR::Program& program) {
     if (program.local_memory_size == 0) {
         return;
@@ -856,8 +871,7 @@ void EmitContext::DefineSharedMemory(const IR::Program& program) {
     }
     const auto make{[&](Id element_type, u32 element_size) {
         const u32 num_elements{Common::DivCeil(program.shared_memory_size, element_size)};
-        const Id array_type{TypeArray(element_type, Const(num_elements))};
-        Decorate(array_type, spv::Decoration::ArrayStride, element_size);
+        const Id array_type{TypeLaidOutArray(element_type, num_elements, element_size)};
 
         const Id struct_type{TypeStruct(array_type)};
         MemberDecorate(struct_type, 0U, spv::Decoration::Offset, 0U);
@@ -1825,13 +1839,11 @@ void EmitContext::DefineRescalingInputPushConstant(bool mesh_render_area) {
     boost::container::static_vector<Id, 5> members{};
     u32 member_index{0};
 
-    rescaling_textures_type = TypeArray(U32[1], Const(4u));
-    Decorate(rescaling_textures_type, spv::Decoration::ArrayStride, 4u);
+    rescaling_textures_type = TypeLaidOutArray(U32[1], 4u, 4u);
     members.push_back(rescaling_textures_type);
     rescaling_textures_member_index = member_index++;
 
-    rescaling_images_type = TypeArray(U32[1], Const(NUM_IMAGE_SCALING_WORDS));
-    Decorate(rescaling_images_type, spv::Decoration::ArrayStride, 4u);
+    rescaling_images_type = TypeLaidOutArray(U32[1], NUM_IMAGE_SCALING_WORDS, 4u);
     members.push_back(rescaling_images_type);
     rescaling_images_member_index = member_index++;
 

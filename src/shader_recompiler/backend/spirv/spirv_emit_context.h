@@ -235,6 +235,16 @@ public:
         return Constant(S32[1], value);
     }
 
+    /// An array with an explicit ArrayStride, for a buffer, a push constant or explicitly laid out
+    /// workgroup memory. Sirit interns types, so an array declared with the same element type and
+    /// length constant is the same id, and the ArrayStride would reach every variable of that type,
+    /// including the Workgroup, TaskPayloadWorkgroupEXT, Private and Output arrays that must have
+    /// no layout (VUID-StandaloneSpirv-None-10684). Those declare their lengths as unsigned
+    /// constants; these take a signed one, which keeps the two kinds of array apart. A fixed-length
+    /// array with a layout must be declared here, or it can collide again. Asking for an array
+    /// already declared with another stride is a logic error.
+    [[nodiscard]] Id TypeLaidOutArray(Id element_type, u32 length, u32 stride);
+
     Id SConst(s32 element_1, s32 element_2) {
         return ConstantComposite(S32[2], SConst(element_1), SConst(element_2));
     }
@@ -521,6 +531,9 @@ public:
     bool uses_nonuniform_storage_texel_buffer{};
 
 private:
+    /// The ArrayStride of each array TypeLaidOutArray has declared, which it decorates once
+    ::Common::unordered_map<u32, u32> laid_out_arrays;
+
     /// Sirit deduplicates constants, but by hashing a freshly allocated copy of their words on
     /// every call; immediates are emitted over and over, so remember the ids of scalar constants.
     /// Keys are bit patterns, like Sirit's (0.0f and -0.0f, and NaN payloads, stay distinct).
