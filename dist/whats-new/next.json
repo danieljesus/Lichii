@@ -1,10 +1,20 @@
 {
-  "summary": "A count of the shaders still finishing when you skip their preparation, a fix for busy scenes that slowed to a crawl, free memory read on a Mac, and Get Started from Lichii nx2.",
+  "summary": "Shader preparation that remembers the slow shaders, a count of the shaders still finishing when you skip it, shader translation fixes, a fix for busy scenes that slowed to a crawl, free memory read on a Mac, and Get Started from Lichii nx2.",
   "changes": [
     {
       "icon": "clock",
       "title": "Skipping preparation shows what's left",
       "body": "When you skip shader preparation on the loading screen and the game waits for the shaders already being prepared, the screen now counts them down instead of showing a line that doesn't change."
+    },
+    {
+      "icon": "clock",
+      "title": "Preparation remembers the slow shaders",
+      "body": "A few shaders take the graphics driver much longer to prepare than the rest. Lichii now remembers them, even if you close the game while one is still being prepared, and prepares them one at a time after the others on later launches. Skipping preparation no longer leaves you waiting for one of them before the game starts."
+    },
+    {
+      "icon": "bug",
+      "title": "Shader translation fixes",
+      "body": "A set of rare cases found by testing Lichii's shader translator, where it could stop the emulator, take a very long time, or make a shader that a graphics driver may reject, now work correctly."
     },
     {
       "icon": "sparkles",
