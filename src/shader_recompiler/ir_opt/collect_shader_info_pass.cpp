@@ -1104,6 +1104,17 @@ void CollectShaderInfoPass(Environment& env, IR::Program& program) {
             }
         }
     }
+    // With native global bounds, the routes read the 8-byte pointer of every bound storage buffer
+    // from its constant buffer. A buffer bound for an access a later pass removed keeps its
+    // descriptor while the reads that declared or sized its constant buffer can be gone, so
+    // declare and size them from the descriptors.
+    if (info.native_global_bounds && info.uses_global_memory) {
+        for (const StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
+            AddConstantBufferDescriptor(info, desc.cbuf_index, 1);
+            u32& size{info.constant_buffer_used_sizes[desc.cbuf_index]};
+            size = Common::AlignUp((std::max)(size, desc.cbuf_offset + 8), 16u);
+        }
+    }
     GatherInfoFromHeader(env, info, direct_stores);
     info.position_on_far_plane = program.stage == Stage::VertexB && PositionOnFarPlane(program);
 }
