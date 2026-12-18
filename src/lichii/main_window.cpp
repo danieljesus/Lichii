@@ -3619,9 +3619,9 @@ void MainWindow::OnEmulationStopped() {
     } else if (!boot_in_progress) {
         // Back in the library, not closing and not starting another game: offer to build the
         // ended game's precompiled shaders, if its play has recorded enough.
-        QTimer::singleShot(0, this, [this, offer_title_id, offer_path = std::move(offer_path)] {
+        QTimer::singleShot(0, this, [this, offer_title_id, path = std::move(offer_path)] {
             if (!emulation_running && !boot_in_progress && !close_pending) {
-                OfferPrecompiledBuild(offer_title_id, offer_path);
+                OfferPrecompiledBuild(offer_title_id, path);
             }
         });
         game_list->SetScanEnabled(true);
