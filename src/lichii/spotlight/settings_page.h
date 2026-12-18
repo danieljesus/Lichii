@@ -173,6 +173,13 @@ public:
     void SetGame(const QString& title, const QPixmap& icon);
 
     static QLabel* Text(const QString& text, int size, int weight = 500, bool secondary = false);
+    /// A single-line label that elides to its available width instead of widening its layout,
+    /// keeping the full text in text() and showing it in a tooltip when elided.
+    static QLabel* ElidingText(const QString& text, int size, int weight = 500,
+                               bool secondary = false,
+                               Qt::TextElideMode mode = Qt::ElideRight);
+    /// A transparent container that lays action controls out in a row and wraps them when narrow.
+    static QWidget* ActionBar(const QList<QWidget*>& actions, int spacing = 8);
     /// A muted line with an info icon, as under a category's Everyday rows.
     static QWidget* Note(const QString& text);
     static QPixmap WholeIcon(const QPixmap& icon, int size, qreal dpr);

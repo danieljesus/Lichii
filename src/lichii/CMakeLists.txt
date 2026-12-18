@@ -27,6 +27,7 @@ if(LICHII_TESTS)
         add_subdirectory(../tests/qt_sgdb ${CMAKE_BINARY_DIR}/qt_sgdb_tests)
         add_subdirectory(../tests/qt_settings ${CMAKE_BINARY_DIR}/qt_settings_tests)
         add_subdirectory(../tests/qt_settings_transfer ${CMAKE_BINARY_DIR}/qt_settings_transfer_tests)
+        add_subdirectory(../tests/qt_spotlight_surfaces ${CMAKE_BINARY_DIR}/qt_spotlight_surfaces_tests)
         add_subdirectory(../tests/qt_whats_new ${CMAKE_BINARY_DIR}/qt_whats_new_tests)
     else()
         message(STATUS "Qt6Test not found: skipping the Qt frontend tests")
@@ -235,6 +236,8 @@ add_executable(lichii
     multiplayer/lobby.h
     multiplayer/lobby.ui
     multiplayer/lobby_p.h
+    multiplayer/lobby_room_view.cpp
+    multiplayer/lobby_room_view.h
     multiplayer/message.cpp
     multiplayer/message.h
     multiplayer/moderation_dialog.cpp
