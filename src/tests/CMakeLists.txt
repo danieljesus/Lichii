@@ -198,6 +198,7 @@ add_executable(tests
     video_core/maxwell_numeric.cpp
     video_core/maxwell_shf.cpp
     video_core/spirv_workgroup_array_layout.cpp
+    video_core/identity_chain.cpp
     video_core/maxwell_r2p.cpp
     video_core/maxwell_atom_inc.cpp
     video_core/maxwell_bitfield.cpp
