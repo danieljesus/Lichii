@@ -9,6 +9,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -823,7 +824,7 @@ thread_local u64 g_visits_before_reach{VisitsBeforeReach};
 struct WalkVisits {
     u64 summed_word{};      ///< ForEachSummedWord
     u64 atomic_high{};      ///< CollectAtomicPointers' walk of an atomic's high address half
-    u64 native_candidate{}; ///< NativePointerCandidates' searches
+    u64 native_candidate{}; ///< NativePointerCandidates, its fixed point included
 };
 /// The visits of the last pass on this thread
 thread_local WalkVisits g_last_walk_visits{};
@@ -1667,12 +1668,13 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
             }
         }
     }
+    // Each instruction the search reached, with its index in `pending`
     small_vector<const IR::Inst*, 16> pending{low_addr.InstRecursive()};
-    std::unordered_set<const IR::Inst*> visited{pending.front()};
+    std::unordered_map<const IR::Inst*, u32> visited{{pending.front(), 0}};
     const auto enqueue = [&](const IR::Value& value) {
         if (!value.IsImmediate() &&
             (!native_reach || native_reach->Contains(value.InstRecursive())) &&
-            visited.insert(value.InstRecursive()).second) {
+            visited.try_emplace(value.InstRecursive(), static_cast<u32>(pending.size())).second) {
             pending.push_back(value.InstRecursive());
         }
     };
@@ -1911,33 +1913,54 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
     }
     // The pointer is in one input of an addition (the others are offsets), in every input of a phi
     // or select. A greatest fixed point: a phi reached again through a loop is complete when the
-    // values entering the loop are.
-    std::unordered_map<const IR::Inst*, bool> complete;
-    for (const IR::Inst* const inst : pending) {
-        complete.emplace(inst, true);
-    }
+    // values entering the loop are. Every instruction starts complete and is cleared once its
+    // inputs say otherwise, which rechecks its users; each is cleared at most once.
+    std::vector<bool> complete(pending.size(), true);
     const auto is_complete = [&](const IR::Value& value) {
         if (value.IsImmediate()) {
             return false;
         }
         const IR::Inst* const inst{value.InstRecursive()};
-        return !native_reach || native_reach->Contains(inst) ? complete.at(inst)
+        return !native_reach || native_reach->Contains(inst) ? complete[visited.at(inst)]
                                                              : native_reach->Complete(inst);
     };
-    for (bool changed{true}; changed;) {
-        changed = false;
-        for (const IR::Inst* const inst : pending) {
-            const bool value{CombinedComplete(*inst, is_complete, [&] {
-                const auto source{sources.find(inst)};
-                return source != sources.end() && source->second;
-            })};
-            if (value != complete[inst]) {
-                complete[inst] = value;
-                changed = true;
+    std::vector<small_vector<u32, 2>> users(pending.size());
+    for (u32 user = 0; user < pending.size(); ++user) {
+        const IR::Inst* const inst{pending[user]};
+        for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+            if (inst->Arg(arg).IsImmediate()) {
+                continue;
+            }
+            const auto used{visited.find(inst->Arg(arg).InstRecursive())};
+            if (used != visited.end()) {
+                users[used->second].push_back(user);
             }
         }
     }
-    result.complete = complete.at(low_addr.InstRecursive());
+    std::vector<u32> recheck(pending.size());
+    std::iota(recheck.begin(), recheck.end(), 0U);
+    while (!recheck.empty()) {
+        const u32 index{recheck.back()};
+        recheck.pop_back();
+        ++visits;
+        if (!complete[index]) {
+            continue;
+        }
+        const IR::Inst* const inst{pending[index]};
+        if (CombinedComplete(*inst, is_complete, [&] {
+                const auto source{sources.find(inst)};
+                return source != sources.end() && source->second;
+            })) {
+            continue;
+        }
+        complete[index] = false;
+        for (const u32 user : users[index]) {
+            if (complete[user]) {
+                recheck.push_back(user);
+            }
+        }
+    }
+    result.complete = complete[0];
     return result;
 }
 

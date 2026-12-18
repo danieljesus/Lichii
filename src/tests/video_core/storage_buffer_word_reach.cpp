@@ -532,6 +532,22 @@ TEST_CASE("Native candidates on both sides of what reaches no pointer are bound 
         {0x100, 0x108, 0x110, 0x118}, {0x100, 0x108, 0x118});
 }
 
+TEST_CASE("A native value cleared after its user was checked clears the user",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // The offset is found first through the addition that also holds a pointer (complete either
+    // way), and again, deeper, as one value of a select: the select is checked before the offset
+    // is cleared, and must be checked again.
+    CheckBothWays(
+        [](Shader::IR::IREmitter& ir, const Shader::IR::U32&) {
+            const Shader::IR::U32 offset{ir.IMul(Word(ir, 0x208), ir.Imm32(3))};
+            const Shader::IR::U32 with_pointer{ir.IAdd(Word(ir, 0x100), offset)};
+            const Shader::IR::U32 either{ir.Select(Flag(ir, 0x204), offset, Word(ir, 0x108))};
+            const Shader::IR::U32 deeper{ir.IAdd(either, ir.Imm32(8))};
+            return Shader::IR::U32{ir.Select(Flag(ir, 0x200), with_pointer, deeper)};
+        },
+        {0x100, 0x108, 0x110}, {});
+}
+
 TEST_CASE("A native value that reaches no pointer through two additions is not complete",
           "[shader][storage_buffer][storage_buffer_word_reach]") {
     // Neither addition reaches a pointer source: with the sets, their answer is the program's,
