@@ -874,14 +874,22 @@ public:
         // What each Identity resolves to: IsImmediate and InstRecursive follow a whole chain, and
         // ConstantPropagation leaves chains as long as the program (a select of selects whose
         // conditions it folded), so each Identity is looked through once.
-        Common::unordered_map<const IR::Inst*, IR::Value> identities;
+        Common::unordered_map<const IR::Inst*, u32> identities;
         small_vector<const IR::Inst*, 8> chain;
         const auto resolve = [&](IR::Value value) {
             chain.clear();
-            while (value.IsIdentity()) {
+            u32 resolved{};
+            for (;;) {
+                if (!value.IsIdentity()) {
+                    resolved = value.IsImmediate() ? Immediate : Add(value.Inst());
+                    break;
+                }
                 const IR::Inst* const identity{value.Inst()};
                 if (const auto found{identities.find(identity)}; found != identities.end()) {
-                    value = found->second;
+                    resolved = found->second;
+                    if (resolved == Immediate) {
+                        value = immediates.at(identity);
+                    }
                     break;
                 }
                 ++identity_steps;
@@ -889,17 +897,18 @@ public:
                 value = identity->Arg(0);
             }
             for (const IR::Inst* const identity : chain) {
-                identities.emplace(identity, value);
+                identities.emplace(identity, resolved);
+                if (resolved == Immediate) {
+                    immediates.emplace(identity, value);
+                }
             }
-            return value;
+            return resolved;
         };
         for (u32 next = 0; next < insts.size(); ++next) {
             const IR::Inst* const inst{insts[next]};
             arg_begin.push_back(static_cast<u32>(args.size()));
             for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-                const IR::Value value{resolve(inst->Arg(arg))};
-                args.push_back(value.IsImmediate() ? Immediate : Add(value.Inst()));
-                values.push_back(value);
+                args.push_back(resolve(inst->Arg(arg)));
             }
         }
         arg_begin.push_back(static_cast<u32>(args.size()));
@@ -924,8 +933,14 @@ public:
     }
 
     /// An argument with its identities looked through: an immediate, or an instruction
-    [[nodiscard]] const IR::Value& ArgValue(u32 index, size_t arg) const {
-        return values[arg_begin[index] + arg];
+    [[nodiscard]] IR::Value ArgValue(u32 index, size_t arg) const {
+        const IR::Value value{insts[index]->Arg(arg)};
+        if (!value.IsIdentity()) {
+            return value;
+        }
+        const u32 resolved{Args(index)[arg]};
+        return resolved == Immediate ? immediates.at(value.Inst())
+                                     : IR::Value{const_cast<IR::Inst*>(insts[resolved])};
     }
 
 private:
@@ -941,7 +956,8 @@ private:
     Common::unordered_map<const IR::Inst*, u32> indices;
     std::vector<u32> arg_begin;
     std::vector<u32> args;
-    std::vector<IR::Value> values;
+    /// The immediate each Identity instruction that resolves to one resolves to
+    Common::unordered_map<const IR::Inst*, IR::Value> immediates;
 };
 
 /// Whether a universe instruction is a constant buffer word (CbufWord), from its resolved arguments
@@ -1575,6 +1591,23 @@ bool CombinedComplete(const IR::Inst& inst, IsComplete&& is_complete, ImmediateA
     }
 }
 
+/// The operands CombinedComplete reads of an instruction, as [first, last)
+std::pair<size_t, size_t> CombinedOperands(const IR::Inst& inst) {
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::IAdd32:
+        return {0, 2};
+    case IR::Opcode::Phi:
+        return {0, inst.NumArgs()};
+    case IR::Opcode::SelectU32:
+        return {1, 3};
+    case IR::Opcode::ShuffleIndex:
+    case IR::Opcode::CompositeExtractU32x2:
+        return {0, 1};
+    default:
+        return {0, 0};
+    }
+}
+
 /// Native programs: what NativePointerCandidates can reach a pointer source from (a constant
 /// buffer read or a pointer loaded from memory) over the edges its walks follow, and, for every
 /// other instruction, whether all its paths reach a pointer. That answer involves no source, so it
@@ -2013,14 +2046,18 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
         return !native_reach || native_reach->Contains(inst) ? complete[visited.at(inst)]
                                                              : native_reach->Complete(inst);
     };
+    // Users only through the operands CombinedComplete reads: a select's condition and the
+    // operands of anything else never change an answer.
     std::vector<small_vector<u32, 2>> users(pending.size());
     for (u32 user = 0; user < pending.size(); ++user) {
         const IR::Inst* const inst{pending[user]};
-        for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-            if (inst->Arg(arg).IsImmediate()) {
+        const auto [first, last] = CombinedOperands(*inst);
+        for (size_t arg = first; arg < last; ++arg) {
+            const IR::Value value{Resolve(inst->Arg(arg))};
+            if (value.IsImmediate()) {
                 continue;
             }
-            const auto used{visited.find(inst->Arg(arg).InstRecursive())};
+            const auto used{visited.find(value.Inst())};
             if (used != visited.end()) {
                 users[used->second].push_back(user);
             }

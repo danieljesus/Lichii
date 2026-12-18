@@ -814,3 +814,55 @@ TEST_CASE("The word set takes an extract of a constant buffer pair as a word",
     });
     CHECK(bound == std::vector<u32>{0x240});
 }
+
+TEST_CASE("A native address's search reads only the operands its completeness depends on",
+          "[shader][storage_buffer][storage_buffer_word_reach]") {
+    // Selects of selects, all under one condition behind a chain of Identity instructions. The
+    // completeness of a select depends on its two values, never on its condition: resolving each
+    // select's condition would look through the whole chain once per select.
+    constexpr u32 selects{512};
+    constexpr u32 chain{512};
+    const auto run = [&] {
+        namespace IR = Shader::IR;
+        Shader::ObjectPool<IR::Inst> pool{selects + chain + 64};
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        IR::Value condition{ir.INotEqual(Word(ir, 0x200), ir.Imm32(0))};
+        for (u32 i = 0; i < chain; ++i) {
+            block.AppendNewInst(IR::Opcode::Identity, {condition});
+            condition = IR::Value{&block.back()};
+        }
+        IR::U32 address{Word(ir, 0x100)};
+        for (u32 i = 0; i < selects; ++i) {
+            address = IR::U32{ir.Select(IR::U1{condition}, address, Word(ir, 0x108))};
+        }
+        ir.WriteGlobal32(IR::U64{ir.PackUint2x32(ir.CompositeConstruct(address, Word(ir, 0x300)))},
+                         ir.Imm32(1));
+        IR::Program program;
+        program.stage = Shader::Stage::Compute;
+        program.workgroup_size = {1, 1, 1};
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                               {{}, IR::AbstractSyntaxNode::Type::Return}};
+        Shader::HostTranslateInfo host{};
+        host.min_ssbo_alignment = 16;
+        host.support_int64 = true;
+        NativeEnvironment env;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        std::vector<u32> offsets;
+        for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+            offsets.push_back(descriptor.cbuf_offset);
+        }
+        return std::pair{offsets, Shader::Optimization::LastIdentitySteps()};
+    };
+    const auto [walked, walked_steps] = run();
+    const SkipAfter skip{0};
+    const auto [skipping, skipping_steps] = run();
+    CAPTURE(walked_steps, skipping_steps);
+    CHECK(walked == std::vector<u32>{0x100, 0x108});
+    CHECK(skipping == walked);
+    // The universe's build looks through the chain once; the search, never.
+    CHECK(walked_steps == 0);
+    CHECK(skipping_steps <= chain);
+}
