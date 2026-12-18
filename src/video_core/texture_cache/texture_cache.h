@@ -4141,11 +4141,11 @@ void TextureCache<P>::PopAsyncFlushes() {
                 }
             } else {
                 const BufferDownload& buffer_info = slot_buffer_downloads[download_info.object_id];
-                std::span<u8> download_span =
-                    download_buffer.mapped_span.subspan(download_buffer.offset);
+                std::span<u8> download_span = download_buffer.mapped_span.subspan(
+                    download_buffer.offset + buffer_info.data_offset);
                 if (buffer_info.row_pitch != 0) {
                     for (u32 row = 0; row < buffer_info.rows; ++row) {
-                        const size_t offset = row * buffer_info.row_pitch;
+                        const size_t offset = static_cast<size_t>(row) * buffer_info.row_pitch;
                         gpu_memory->WriteBlockUnsafe(buffer_info.address + offset,
                                                      download_span.data() + offset,
                                                      buffer_info.row_bytes);
@@ -4209,7 +4209,10 @@ void TextureCache<P>::PopAsyncFlushes() {
 }
 
 template <class P>
-ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, bool is_upload) {
+ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
+                                    const Tegra::DMA::ImageCopy& copy_info,
+                                    const Tegra::DMA::BufferOperand& buffer_operand,
+                                    bool is_upload) {
     const ImageInfo dst_info(operand);
     const ImageId dst_id = FindDMAImage(dst_info, operand.address);
     if (!dst_id) {
@@ -4224,13 +4227,29 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, boo
         // Don't accelerate 3D images.
         return NULL_IMAGE_ID;
     }
+    const auto base = image.TryFindBase(operand.address);
+    if (!base) {
+        return NULL_IMAGE_ID;
+    }
+    if (!IsDmaBlockLayoutCompatible(image.info, static_cast<u32>(base->level), operand)) {
+        return NULL_IMAGE_ID;
+    }
+    const Extent3D level_size = MipSize(image.info.size, base->level);
+    if (!IsDmaImageCopyValid(image.info.format, level_size, operand, copy_info, buffer_operand,
+                             is_upload)) {
+        return NULL_IMAGE_ID;
+    }
+    if constexpr (requires { image.CanPackDepthStencil(); }) {
+        if (!is_upload &&
+            (GetFormatType(image.info.format) == SurfaceType::DepthStencil ||
+             operand.remap != Tegra::DMA::RemapKind::Identity) &&
+            !image.CanPackDepthStencil()) {
+            return NULL_IMAGE_ID;
+        }
+    }
     if (!is_upload && !image.info.dma_downloaded) {
         // Force a full sync.
         image.info.dma_downloaded = true;
-        return NULL_IMAGE_ID;
-    }
-    const auto base = image.TryFindBase(operand.address);
-    if (!base) {
         return NULL_IMAGE_ID;
     }
     return dst_id;
@@ -4333,40 +4352,8 @@ std::pair<typename TextureCache<P>::Image*, BufferImageCopy> TextureCache<P>::Dm
     const Tegra::DMA::ImageOperand& image_operand, ImageId image_id, bool modifies_image) {
     const auto [level, base] = PrepareDmaImage(image_id, image_operand.address, modifies_image);
     auto* image = &slot_images[image_id];
-    const u32 buffer_size = static_cast<u32>(buffer_operand.pitch * buffer_operand.height);
-    const u32 bpp = VideoCore::Surface::BytesPerBlock(image->info.format);
-    const auto convert = [old_bpp = image_operand.bytes_per_pixel, bpp](u32 value) {
-        return (old_bpp * value) / bpp;
-    };
-    const u32 base_x = convert(image_operand.params.origin.x.Value());
-    const u32 base_y = image_operand.params.origin.y.Value();
-    const u32 length_x = convert(copy_info.length_x);
-    const u32 length_y = copy_info.length_y;
-
-    const BufferImageCopy copy{
-        .buffer_offset = 0,
-        .buffer_size = buffer_size,
-        .buffer_row_length = convert(buffer_operand.pitch),
-        .buffer_image_height = buffer_operand.height,
-        .image_subresource =
-            {
-                .base_level = static_cast<s32>(level),
-                .base_layer = static_cast<s32>(base),
-                .num_layers = 1,
-            },
-        .image_offset =
-            {
-                .x = static_cast<s32>(base_x),
-                .y = static_cast<s32>(base_y),
-                .z = 0,
-            },
-        .image_extent =
-            {
-                .width = length_x,
-                .height = length_y,
-                .depth = 1,
-            },
-    };
+    const BufferImageCopy copy = MakeDmaBufferImageCopy(
+        image->info.format, level, base, copy_info, buffer_operand, image_operand);
     return {image, copy};
 }
 
@@ -4375,20 +4362,38 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
                                               typename TextureCache<P>::BufferType buffer,
                                               size_t buffer_offset,
                                               std::span<const VideoCommon::BufferImageCopy> copies,
-                                              GPUVAddr address, size_t size) {
+                                              GPUVAddr address, size_t size,
+                                              std::optional<bool> stencil_low_override) {
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         BufferDownload new_buffer_download{address, size};
-        if constexpr (requires { image->CanPackDepthStencil(); }) {
-            if (image->CanPackDepthStencil()) {
-                const auto& copy = copies.front();
-                const size_t width = size_t{copy.image_extent.width} * sizeof(u32);
-                const size_t pitch = size_t{copy.buffer_row_length} * sizeof(u32);
-                if (width == pitch) {
-                    new_buffer_download.size = width * copy.image_extent.height;
-                } else {
-                    new_buffer_download.row_bytes = width;
-                    new_buffer_download.row_pitch = pitch;
-                    new_buffer_download.rows = copy.image_extent.height;
+        if (copies.size() == 1) {
+            const auto& copy = copies.front();
+            const u32 block_width = VideoCore::Surface::DefaultBlockWidth(image->info.format);
+            const u32 block_height = VideoCore::Surface::DefaultBlockHeight(image->info.format);
+            const size_t bpp = VideoCore::Surface::BytesPerBlock(image->info.format);
+            if (block_width == 1 && block_height == 1 && bpp != 0 &&
+                copy.image_extent.width != 0 && copy.image_extent.height != 0 &&
+                copy.image_extent.depth == 1 && copy.image_subresource.num_layers == 1) {
+                const u64 width = u64{copy.image_extent.width} * bpp;
+                const u64 row_length = copy.buffer_row_length != 0 ? u64{copy.buffer_row_length}
+                                                                   : u64{copy.image_extent.width};
+                const u64 pitch = row_length * bpp;
+                const u64 rows = copy.image_extent.height;
+                const u64 copy_offset = copy.buffer_offset;
+                if (pitch >= width && copy_offset <= size) {
+                    const u64 remaining = size - copy_offset;
+                    if (width <= remaining &&
+                        (rows == 1 || (remaining - width) / pitch >= rows - 1)) {
+                        new_buffer_download.address = address + copy_offset;
+                        new_buffer_download.data_offset = static_cast<size_t>(copy_offset);
+                        if (width == pitch) {
+                            new_buffer_download.size = static_cast<size_t>(width * rows);
+                        } else {
+                            new_buffer_download.row_bytes = static_cast<size_t>(width);
+                            new_buffer_download.row_pitch = static_cast<size_t>(pitch);
+                            new_buffer_download.rows = copy.image_extent.height;
+                        }
+                    }
                 }
             }
         }
@@ -4405,7 +4410,14 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
             buffer_offset,
             download_map.offset,
         };
-        image->DownloadMemory(buffers, buffer_offsets, copies);
+        if constexpr (requires {
+                          image->DownloadMemory(buffers, buffer_offsets, copies,
+                                                stencil_low_override);
+                      }) {
+            image->DownloadMemory(buffers, buffer_offsets, copies, stencil_low_override);
+        } else {
+            image->DownloadMemory(buffers, buffer_offsets, copies);
+        }
     } else {
         image->DownloadMemory(buffer, buffer_offset, copies);
     }
@@ -4749,23 +4761,28 @@ bool TextureCache<P>::UploadInChunks(Image& image) {
     // A whole upload of a very large image needs a staging buffer of its full size (rounded up to
     // a power of two: 1 GiB for 600 MiB of data), which can fail when memory is tight.
     constexpr u64 min_size = 64_MiB;
-    constexpr u64 chunk_size = 32_MiB;
     constexpr ImageFlagBits excluded = ImageFlagBits::Sparse | ImageFlagBits::Converted |
                                        ImageFlagBits::AcceleratedUpload | ImageFlagBits::Unbacked |
                                        ImageFlagBits::TrimmedLevels;
     if (True(image.flags & excluded) || image.info.type != ImageType::e2D ||
-        MapSizeBytes(image) < min_size) {
+        MapSizeBytes(image) < min_size || !UploadRows(image, 0, image.guest_size_bytes)) {
         return false;
     }
+    runtime.InsertUploadMemoryBarrier();
+    return true;
+}
+
+template <class P>
+bool TextureCache<P>::UploadRows(Image& image, u64 begin, u64 end) {
+    constexpr u64 chunk_size = 32_MiB;
     // A new image gets its layout as a whole first: each chunk's upload only transitions the
     // levels and layers it writes, and a chunk that fails would leave the rest without one.
     runtime.TransitionImageLayout(image);
-    for (u64 offset = 0; offset < image.guest_size_bytes; offset += chunk_size) {
-        const std::array range{
-            std::pair<u64, u64>{offset, std::min<u64>(offset + chunk_size, image.guest_size_bytes)}};
+    for (u64 offset = begin; offset < end; offset += chunk_size) {
+        const std::array range{std::pair{offset, std::min(offset + chunk_size, end)}};
         const auto plan = PlanUnswizzleImageRows(image.gpu_addr, image.info, range);
         if (!plan.layout_valid) {
-            if (offset == 0) {
+            if (offset == begin) {
                 return false; // layout not handled: one staging buffer after all
             }
             continue;
@@ -4785,7 +4802,6 @@ bool TextureCache<P>::UploadInChunks(Image& image) {
         ExecuteUnswizzlePlan(*gpu_memory, plan, staging.mapped_span);
         image.UploadMemory(staging, plan.copies);
     }
-    runtime.InsertUploadMemoryBarrier();
     return true;
 }
 
@@ -5054,6 +5070,19 @@ void TextureCache<P>::UploadLayers(Image& image, std::span<const u32> layers) {
                 host_info.resources.levels -= static_cast<s32>(first_level);
             }
             const size_t layer_size = CalculateUnswizzledSizeBytes(host_info);
+            if (layers.size() == 1 && layer_size >= 64_MiB && !compact &&
+                True(image.flags & ImageFlagBits::SparseLayers) &&
+                False(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::Converted |
+                                     ImageFlagBits::TrimmedLevels)) &&
+                upload_stride == CalculateLayerStride(image.info)) {
+                const u64 begin = u64{layers.front()} * upload_stride;
+                if (UploadRows(image, begin, begin + upload_stride)) {
+                    ++images_uploaded;
+                    uploaded_bytes += upload_stride;
+                    ++layer_uploads;
+                    return;
+                }
+            }
             auto staging = runtime.UploadStagingBuffer(layer_size * layers.size());
             std::vector<BufferImageCopy> copies;
             for (size_t i = 0; i < layers.size(); ++i) {

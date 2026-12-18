@@ -9,14 +9,21 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QGlyphRun>
+#include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRawFont>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextDocument>
+#include <QToolTip>
+#include <QVBoxLayout>
 #include "common/fs/path_util.h"
 #include "common/fs/profile_migration.h"
 #include "common/scope_exit.h"
@@ -323,6 +330,231 @@ private slots:
             QtConfig reloaded;
             QCOMPARE(UISettings::values.show_fullscreen_hint.GetValue(), false);
         }
+    }
+
+    void AddonsLongMetadataStaysWithinViewport() {
+        using Spotlight::SettingsPage;
+
+        SettingsPage page(nullptr, true);
+        const int addons = page.AddCategory(QStringLiteral("Add-ons"), {},
+                                            QStringLiteral("puzzle-piece"), Qt::magenta);
+
+        auto* add_folder = new QPushButton(QStringLiteral("Add folder"));
+        add_folder->setFixedSize(128, 36);
+        auto* add_zip = new QPushButton(QStringLiteral("Add ZIP"));
+        add_zip->setFixedSize(110, 36);
+        auto* browse = new QPushButton(QStringLiteral("Browse the Mod Store"));
+        browse->setFixedSize(202, 36);
+        auto* mod_actions = SettingsPage::ActionBar({add_folder, add_zip, browse});
+
+        const QString mods_chip = QStringLiteral("Mods and cheats");
+        page.SetAdvancedSections(
+            addons,
+            {{QStringLiteral("Your own files"), QStringLiteral("Cheats included"),
+              {QStringLiteral("addon_own")}, mods_chip, mod_actions},
+             {QStringLiteral("From the Mod Store"), {}, {QStringLiteral("addon_store")}, mods_chip}});
+
+        const QString long_version =
+            QStringLiteral("a1b2c3d4e5f60718293a4b5c6d7e8f9000000000000000000000000000000000-"
+                           "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        const QString long_detail =
+            QStringLiteral("Mod Store · %1 · by <b>SurrogateAuthor</b> &amp; Co").arg(long_version);
+        const QString short_detail = QStringLiteral("Mod Store · 1.0");
+
+        QLabel* long_title_label = nullptr;
+        QLabel* long_detail_label = nullptr;
+        QLabel* short_detail_label = nullptr;
+        QPushButton* update_button = nullptr;
+        QPushButton* more_button = nullptr;
+
+        page.SetAdvancedBuilder(addons, [&] {
+            auto* own_holder = new QWidget;
+            own_holder->setProperty("spotlightTransparent", true);
+            auto* own_rows = new QVBoxLayout(own_holder);
+            own_rows->setContentsMargins(0, 0, 0, 0);
+            own_rows->addWidget(SettingsPage::Text(QStringLiteral("No mods yet"), 14, 600));
+            page.AddAdvancedWidget(addons, QStringLiteral("addon_own"), own_holder,
+                                   QStringLiteral("Your own files"));
+
+            auto* store_holder = new QWidget;
+            store_holder->setObjectName(QStringLiteral("addonRows"));
+            store_holder->setProperty("spotlightTransparent", true);
+            auto* store_rows = new QVBoxLayout(store_holder);
+            store_rows->setContentsMargins(0, 0, 0, 0);
+            store_rows->setSpacing(0);
+
+            auto make_row = [&](const QString& title, const QString& detail,
+                                QWidget* trailing) -> std::pair<QLabel*, QLabel*> {
+                auto* row = new QWidget;
+                row->setObjectName(QStringLiteral("settingsRow"));
+                row->setProperty("spotlightTransparent", true);
+                row->setProperty("searchText", QString(title + QLatin1Char('\n') + detail));
+                row->setMinimumHeight(56);
+                auto* layout = new QHBoxLayout(row);
+                layout->setContentsMargins(14, 8, 16, 8);
+                layout->setSpacing(12);
+                auto* copy = new QVBoxLayout;
+                copy->setSpacing(2);
+                auto* title_label = SettingsPage::ElidingText(title, 14, 600);
+                auto* detail_label =
+                    SettingsPage::ElidingText(detail, 12, 400, true, Qt::ElideMiddle);
+                copy->addWidget(title_label);
+                copy->addWidget(detail_label);
+                layout->addLayout(copy, 1);
+                layout->addWidget(trailing, 0, Qt::AlignVCenter);
+                store_rows->addWidget(row);
+                return {title_label, detail_label};
+            };
+
+            auto* long_trailing = new QWidget;
+            auto* trailing_layout = new QHBoxLayout(long_trailing);
+            trailing_layout->setContentsMargins(0, 0, 0, 0);
+            trailing_layout->setSpacing(10);
+            update_button = new QPushButton(QStringLiteral("Update"));
+            update_button->setFixedSize(80, 30);
+            more_button = new QPushButton(QStringLiteral("More"));
+            more_button->setFixedSize(32, 32);
+            trailing_layout->addWidget(update_button);
+            trailing_layout->addWidget(more_button);
+            std::tie(long_title_label, long_detail_label) =
+                make_row(QStringLiteral("Static 60 FPS"), long_detail, long_trailing);
+
+            auto* short_more = new QPushButton(QStringLiteral("ShortMore"));
+            short_more->setFixedSize(32, 32);
+            short_detail_label = make_row(QStringLiteral("Fast UI"), short_detail, short_more).second;
+
+            page.AddAdvancedWidget(addons, QStringLiteral("addon_store"), store_holder,
+                                   QStringLiteral("From the Mod Store"));
+        });
+
+        page.SetCategory(addons);
+        page.resize(1287, 724);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+
+        auto find_main_scroll = [&]() -> QScrollArea* {
+            QScrollArea* widest = nullptr;
+            for (auto* sa : page.findChildren<QScrollArea*>()) {
+                if (sa->isVisible() && (widest == nullptr || sa->width() > widest->width())) {
+                    widest = sa;
+                }
+            }
+            return widest;
+        };
+
+        QScrollArea* scroll = find_main_scroll();
+        QVERIFY(scroll != nullptr && scroll->widget() != nullptr);
+
+        auto verify_bounds = [&](const QSize& size) {
+            page.resize(size);
+            QCoreApplication::processEvents();
+            QTest::qWait(20);
+            QCoreApplication::processEvents();
+
+            const QWidget* vp = scroll->viewport();
+            const QWidget* body = scroll->widget();
+            QVERIFY2(body->width() <= vp->width(),
+                     qPrintable(QStringLiteral("Horizontal overflow at %1x%2: body=%3 vp=%4")
+                                    .arg(size.width())
+                                    .arg(size.height())
+                                    .arg(body->width())
+                                    .arg(vp->width())));
+            QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+
+            const QList<QAbstractButton*> buttons{add_folder, add_zip, browse, update_button,
+                                                  more_button};
+            for (auto* button : buttons) {
+                QVERIFY(button != nullptr && button->isVisible());
+                const QRect in_vp(button->mapTo(vp, QPoint(0, 0)), button->size());
+                QVERIFY2(in_vp.left() >= 0 && in_vp.right() < vp->width(),
+                         qPrintable(QStringLiteral("Button %1 clipped horizontally at %2x%3: %4 vs %5")
+                                        .arg(button->text())
+                                        .arg(size.width())
+                                        .arg(size.height())
+                                        .arg(in_vp.right())
+                                        .arg(vp->width())));
+                QVERIFY(in_vp.height() == button->height());
+            }
+
+            // Verify toolbar pills do not overlap each other and stay inside their header.
+            QWidget* header = mod_actions->parentWidget();
+            QVERIFY(header != nullptr);
+            QCOMPARE(header->height(), header->heightForWidth(header->width()));
+            const QList<QWidget*> pills{add_folder, add_zip, browse};
+            for (int i = 0; i < pills.size(); ++i) {
+                const QRect a(pills[i]->mapTo(header, QPoint(0, 0)), pills[i]->size());
+                QVERIFY(header->rect().contains(a));
+                for (int j = i + 1; j < pills.size(); ++j) {
+                    const QRect b(pills[j]->mapTo(header, QPoint(0, 0)), pills[j]->size());
+                    QVERIFY(!a.intersects(b));
+                }
+            }
+        };
+
+        verify_bounds({1287, 724});
+        // Wide viewport: toolbar stays on a single horizontal row next to the section title.
+        QCOMPARE(add_folder->mapTo(mod_actions, QPoint(0, 0)).y(),
+                 browse->mapTo(mod_actions, QPoint(0, 0)).y());
+        QCOMPARE(long_detail_label->text(), long_detail);
+        QCOMPARE(long_detail_label->toolTip(),
+                 QStringLiteral("<qt>%1</qt>").arg(long_detail.toHtmlEscaped()));
+        // Exercise the real Qt tooltip path to verify literal markup is preserved.
+        const QPoint tip_local = long_detail_label->rect().center();
+        QHelpEvent tip_event(QEvent::ToolTip, tip_local,
+                             long_detail_label->mapToGlobal(tip_local));
+        QCoreApplication::sendEvent(long_detail_label, &tip_event);
+        QCoreApplication::processEvents();
+        QLabel* tip_label = nullptr;
+        for (auto* widget : QApplication::topLevelWidgets()) {
+            if (widget->inherits("QTipLabel")) {
+                tip_label = qobject_cast<QLabel*>(widget);
+                break;
+            }
+        }
+        QVERIFY(tip_label != nullptr);
+        QTextDocument rendered_tip;
+        rendered_tip.setHtml(tip_label->text());
+        QCOMPARE(rendered_tip.toPlainText(), long_detail);
+        QToolTip::hideText();
+        QCOMPARE(short_detail_label->text(), short_detail);
+        QVERIFY(short_detail_label->toolTip().isEmpty());
+
+        verify_bounds({1600, 900});
+        verify_bounds({800, 640});
+        // Narrow viewport: toolbar stacks beneath the title instead of overflowing.
+        QVERIFY(mod_actions->y() > 0);
+
+        verify_bounds({760, 640});
+        verify_bounds({620, 640});
+        // Ultra-narrow viewport: ActionBar wraps its third pill onto a second row.
+        QVERIFY(browse->mapTo(mod_actions, QPoint(0, 0)).y() >
+                add_folder->mapTo(mod_actions, QPoint(0, 0)).y());
+
+        // Resizing back to desktop width restores the single-row header layout.
+        verify_bounds({1287, 724});
+        QCOMPARE(mod_actions->y(), 0);
+        QCOMPARE(add_folder->mapTo(mod_actions, QPoint(0, 0)).y(),
+                 browse->mapTo(mod_actions, QPoint(0, 0)).y());
+
+        // Toolbar and trailing row actions remain clickable without scrolling.
+        QSignalSpy browse_clicks(browse, &QAbstractButton::clicked);
+        QSignalSpy more_clicks(more_button, &QAbstractButton::clicked);
+        QTest::mouseClick(browse, Qt::LeftButton);
+        QTest::mouseClick(more_button, Qt::LeftButton);
+        QCOMPARE(browse_clicks.count(), 1);
+        QCOMPARE(more_clicks.count(), 1);
+
+        // Settings search still finds rows by untruncated version ID and literal author text.
+        auto* search = page.findChild<QLineEdit*>();
+        QVERIFY(search != nullptr);
+        search->setText(QStringLiteral("6d7e8f90000000"));
+        QCoreApplication::processEvents();
+        QVERIFY(long_title_label->isVisible());
+        QVERIFY(!short_detail_label->isVisible());
+        search->setText(QStringLiteral("<b>SurrogateAuthor</b>"));
+        QCoreApplication::processEvents();
+        QVERIFY(long_title_label->isVisible());
+        QVERIFY(!short_detail_label->isVisible());
     }
 };
 

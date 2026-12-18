@@ -35,6 +35,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/renderer_base.h"
 
 namespace Service::Nvidia::Devices {
 
@@ -162,8 +163,8 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
                     [this](u64 gpu_address, u64 cpu_address, u64 size) {
                         Nx2BackSparse(gpu_address, cpu_address, size);
                     },
-                    [this](u64 gpu_address, u64 cpu_address, u64 size) {
-                        Nx2SparseTile(gpu_address, cpu_address, size);
+                    [this](u64 gpu_address, u64 cpu_address, u64 size, bool publish) {
+                        Nx2SparseTile(gpu_address, cpu_address, size, publish);
                     });
             }
             return result;
@@ -445,7 +446,7 @@ void nvhost_as_gpu::Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size) {
     smmu.Map(device, cpu_address, size, session->asid, true);
 }
 
-void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
+void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size, bool publish) {
     DAddr device{};
     std::optional<Core::Asid> asid{};
     {
@@ -469,11 +470,10 @@ void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
     }
     auto& smmu = system.Host1x().MemoryManager();
     system.GPU().MapInOrder(
-        gpu_address, size, [&smmu, device, cpu_address, size, asid = *asid] {
-            smmu.Unmap(device, size);
-            if (cpu_address != 0) {
-                smmu.Map(device, cpu_address, size, asid, true);
-            }
+        gpu_address, size, [&smmu, &gpu = system.GPU(), device, cpu_address, size, asid = *asid,
+                            publish] {
+            auto* writer = publish ? gpu.Renderer().ReadRasterizer() : nullptr;
+            RemapSparseTile(smmu, writer, device, cpu_address, size, asid);
         });
 }
 

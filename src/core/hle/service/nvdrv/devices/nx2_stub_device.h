@@ -88,7 +88,7 @@ public:
     using BackListener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
     /// A tile of a sparse region shows process memory [cpu_address, +size), or reads zero again
     /// (cpu_address 0).
-    using TileListener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
+    using TileListener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size, bool publish)>;
 
     static Nx2GpuMemoryRegistry& Get() {
         static Nx2GpuMemoryRegistry registry;
@@ -265,8 +265,8 @@ public:
     // shows the process memory at cpu_address, the game's own memory (sub 101), or with
     // cpu_address 0 it is unmapped and reads zero. The GPU mapping stays as it is; only the
     // region's device pages change, in GPU-thread order.
-    void MapSparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
-        NotifyListeners(&Listeners::tile, gpu_address, cpu_address, size);
+    void MapSparseTile(u64 gpu_address, u64 cpu_address, u64 size, bool publish = false) {
+        NotifyListeners(&Listeners::tile, gpu_address, cpu_address, size, publish);
     }
 
     void AddListener(const void* owner, Listener listener, UnmapListener unmap_listener,

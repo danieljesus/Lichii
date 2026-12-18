@@ -7064,7 +7064,8 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                                        const Tegra::DMA::ImageOperand& image_operand) {
     RENDER_LEND_RESULT(DmaBufferImageCopy<IS_IMAGE_UPLOAD>(copy_info, buffer_operand, image_operand))
     std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
-    const auto image_id = texture_cache.DmaImageId(image_operand, IS_IMAGE_UPLOAD);
+    const auto image_id =
+        texture_cache.DmaImageId(image_operand, copy_info, buffer_operand, IS_IMAGE_UPLOAD);
     if (image_id == VideoCommon::NULL_IMAGE_ID) {
         return false;
     }
@@ -7081,10 +7082,16 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
     if constexpr (!IS_IMAGE_UPLOAD) {
         download = prepare_image();
         const auto& [image, copy] = download;
+        if ((VideoCore::Surface::GetFormatType(image->info.format) ==
+                 VideoCore::Surface::SurfaceType::DepthStencil ||
+             image_operand.remap != Tegra::DMA::RemapKind::Identity) &&
+            !image->CanPackDepthStencil()) {
+            return false;
+        }
         if (image->CanPackDepthStencil()) {
             const u64 bpp = image_operand.bytes_per_pixel;
             const auto level = static_cast<u32>(copy.image_subresource.base_level);
-            if (!IsD24S8DmaLayout(bpp * copy_info.length_x, bpp * buffer_operand.pitch,
+            if (!IsD24S8DmaLayout(bpp * copy_info.length_x, buffer_operand.pitch,
                                   bpp * image_operand.params.origin.x.Value()) ||
                 buffer_operand.address % 4 != 0 || image->OutOfMemory() ||
                 level >= image->HostMipLevels() ||
@@ -7118,8 +7125,15 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         if (offset % BytesPerBlock(image->info.format)) {
             return false;
         }
+        std::optional<bool> stencil_low_override;
+        if (image_operand.remap == Tegra::DMA::RemapKind::RotateRight1) {
+            stencil_low_override = true;
+        } else if (image_operand.remap == Tegra::DMA::RemapKind::RotateLeft1) {
+            stencil_low_override = false;
+        }
         texture_cache.DownloadImageIntoBuffer(image, buffer->Handle(), offset, copy_span,
-                                              buffer_operand.address, buffer_size);
+                                              buffer_operand.address, buffer_size,
+                                              stencil_low_override);
     }
     return true;
 }
@@ -8051,18 +8065,15 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
     auto& dirty{DrawEngine().dirty.flags};
     bool record = dirty[Dirty::VertexInput] || dirty[VideoCommon::Dirty::VertexBuffers];
-    if (!record && !device.IsExtExtendedDynamicStateSupported()) {
-        // Without extended dynamic state the vertex buffer binds carry no strides: only the vertex
-        // input gives them to the host. A stride written alone raises only the vertex buffer flags,
-        // which the buffer cache consumed when it bound this draw's buffers (Pokopia's shadow
-        // casters differ only in stride, and were drawn with the stride of the caster before).
-        for (u32 streams = input_stride_streams; streams != 0; streams &= streams - 1) {
-            const u32 stream = static_cast<u32>(std::countr_zero(streams));
-            if (regs.vertex_streams[stream].stride.Value() != input_strides[stream]) {
-                record = true;
-                break;
-            }
-        }
+    if (!record) {
+        // Dynamic vertex input pipelines omit VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT and
+        // BufferArena sets pass_strides=false for them, so vkCmdBindVertexBuffers2 carries no
+        // strides even when extended dynamic state is supported: only vkCmdSetVertexInputEXT gives
+        // the host the strides. A stride written alone raises only the vertex buffer flags, which
+        // the buffer cache consumed when it bound this draw's buffers.
+        record = VideoCommon::VertexInputStrideChanged(
+            input_stride_streams, input_strides,
+            [&regs](u32 stream) { return regs.vertex_streams[stream].stride.Value(); });
     }
     if (!record && !verify_vertex_input) {
         return;

@@ -267,6 +267,7 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
 
     /// Splits large 2D image uploads into smaller chunks, avoiding multi-hundred MiB staging buffers.
     bool UploadInChunks(Image& image);
+    bool UploadRows(Image& image, u64 begin, u64 end);
 
     /// Large layered images whose refresh can upload only the layers written since the last one.
     [[nodiscard]] static bool UploadsByLayer(const ImageBase& image) noexcept;
@@ -608,7 +609,10 @@ public:
     /// Pop asynchronous downloads
     void PopAsyncFlushes();
 
-    [[nodiscard]] ImageId DmaImageId(const Tegra::DMA::ImageOperand& operand, bool is_upload);
+    [[nodiscard]] ImageId DmaImageId(const Tegra::DMA::ImageOperand& operand,
+                                     const Tegra::DMA::ImageCopy& copy_info,
+                                     const Tegra::DMA::BufferOperand& buffer_operand,
+                                     bool is_upload);
 
     [[nodiscard]] std::pair<Image*, BufferImageCopy> DmaBufferImageCopy(
         const Tegra::DMA::ImageCopy& copy_info, const Tegra::DMA::BufferOperand& buffer_operand,
@@ -616,7 +620,8 @@ public:
 
     void DownloadImageIntoBuffer(Image* image, BufferType buffer, size_t buffer_offset,
                                  std::span<const VideoCommon::BufferImageCopy> copies,
-                                 GPUVAddr address = 0, size_t size = 0);
+                                 GPUVAddr address = 0, size_t size = 0,
+                                 std::optional<bool> stencil_low_override = std::nullopt);
 
     /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(DAddr addr, size_t size);
@@ -1150,6 +1155,7 @@ private:
     struct BufferDownload {
         GPUVAddr address;
         size_t size;
+        size_t data_offset{};
         size_t row_bytes{};
         size_t row_pitch{};
         u32 rows{};

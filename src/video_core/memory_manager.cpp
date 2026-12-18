@@ -662,11 +662,97 @@ inline void MemoryManager::MemoryOperation(GPUVAddr gpu_src_addr, std::size_t si
     }
 }
 
+template <typename Func>
+inline void MemoryManager::ForEachMappedDeviceRun(GPUVAddr gpu_addr, std::size_t size,
+                                                  Func&& on_run) const {
+    using ReturnType = std::invoke_result_t<Func, DAddr, std::size_t>;
+    static constexpr bool BOOL_BREAK = std::is_same_v<ReturnType, bool>;
+
+    DAddr run_begin{};
+    std::size_t run_size{};
+    bool stopped = false;
+
+    auto emit_run = [&]() -> bool {
+        if (run_size == 0) {
+            return false;
+        }
+        const DAddr addr = run_begin;
+        const std::size_t len = run_size;
+        run_begin = 0;
+        run_size = 0;
+        if constexpr (BOOL_BREAK) {
+            if (on_run(addr, len)) {
+                stopped = true;
+                return true;
+            }
+            return false;
+        } else {
+            on_run(addr, len);
+            return false;
+        }
+    };
+
+    auto push_piece = [&](DAddr dev_addr, std::size_t amount) -> bool {
+        if (amount == 0) {
+            return false;
+        }
+        if (run_size != 0 && dev_addr >= run_begin && dev_addr - run_begin == run_size &&
+            run_size <= (std::numeric_limits<std::size_t>::max)() - amount) {
+            run_size += amount;
+            return false;
+        }
+        if (emit_run()) {
+            return true;
+        }
+        run_begin = dev_addr;
+        run_size = amount;
+        return false;
+    };
+
+    auto on_gap = [&]([[maybe_unused]] std::size_t page_index,
+                      [[maybe_unused]] std::size_t offset,
+                      [[maybe_unused]] std::size_t copy_amount) -> bool {
+        return emit_run();
+    };
+    auto mapped_normal = [&](std::size_t page_index, std::size_t offset,
+                             std::size_t copy_amount) -> bool {
+        const DAddr dev_addr_base =
+            (static_cast<DAddr>(page_table[page_index]) << cpu_page_bits) + offset;
+        return push_piece(dev_addr_base, copy_amount);
+    };
+    auto mapped_big = [&](std::size_t page_index, std::size_t offset,
+                          std::size_t copy_amount) -> bool {
+        const DAddr dev_addr_base =
+            (static_cast<DAddr>(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
+        return push_piece(dev_addr_base, copy_amount);
+    };
+    auto visit_short_pages = [&](std::size_t page_index, std::size_t offset,
+                                 std::size_t copy_amount) -> bool {
+        const GPUVAddr base = (page_index << big_page_bits) + offset;
+        MemoryOperation(base, copy_amount, false, mapped_normal, on_gap, on_gap);
+        return stopped;
+    };
+
+    MemoryOperation(gpu_addr, size, true, mapped_big, on_gap, visit_short_pages);
+    if (!stopped) {
+        emit_run();
+    }
+}
+
 void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size, [[maybe_unused]] VideoCommon::CacheType which, bool unsafe,
                                   std::source_location caller) const {
     if (!IsWithinGPUAddressRange(gpu_src_addr) || size > address_space_size - gpu_src_addr) {
         std::memset(dest_buffer, 0, size);
         return;
+    }
+    auto& split = VideoCommon::GpuSplit::Get();
+    if (!unsafe || split.HasPendingPayload()) {
+        ForEachMappedDeviceRun(gpu_src_addr, size, [&](DAddr dev_addr, std::size_t run_len) {
+            split.GuardPendingPayload(dev_addr, run_len);
+            if (!unsafe) {
+                rasterizer->FlushRegion(dev_addr, run_len, which);
+            }
+        });
     }
     auto set_to_zero = [&]([[maybe_unused]] std::size_t page_index, [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
         std::memset(dest_buffer, 0, copy_amount);
@@ -674,10 +760,6 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
     };
     auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(page_table[page_index]) << cpu_page_bits) + offset;
-        VideoCommon::GpuSplit::Get().GuardPendingPayload(dev_addr_base, copy_amount);
-        if (!unsafe) {
-            rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
-        }
         // A device page without memory (a sparse block nobody wrote yet) reads zero, or what was
         // written to it while it waits for memory.
         if (const u8* physical = memory.GetPointer<u8>(dev_addr_base)) [[likely]] {
@@ -689,10 +771,6 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
     };
     auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
-        VideoCommon::GpuSplit::Get().GuardPendingPayload(dev_addr_base, copy_amount);
-        if (!unsafe) {
-            rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
-        }
         // A continuous big page may still have no host memory (a Switch 2 region backed as it is
         // written, while its backing is pending): the per-page copy handles that.
         u8* const physical = IsBigPageContinuous(page_index) ? memory.GetPointer<u8>(dev_addr_base)
@@ -801,47 +879,38 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
     Tegra::Nx2BackSparseWrite(gpu_dest_addr, size, src_buffer);
     auto& split = VideoCommon::GpuSplit::Get();
     split.GuardStreamWrite(gpu_dest_addr, size);
+    const bool check_downloads = VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0;
+    if (!unsafe || check_downloads || split.StampsWrites()) {
+        ForEachMappedDeviceRun(gpu_dest_addr, size, [&](DAddr dev_addr, std::size_t run_len) {
+            if (check_downloads) [[unlikely]] {
+                FinishReadsBefore(dev_addr, run_len, unsafe);
+            }
+            split.StampWrite(dev_addr, run_len, VideoCommon::GpuSplit::Writer::Block);
+            if (!unsafe) {
+                rasterizer->PrepareRegionWrite(dev_addr, run_len, which);
+            }
+        });
+    }
     auto just_advance = [&]([[maybe_unused]] std::size_t page_index, [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
     auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(page_table[page_index]) << cpu_page_bits) + offset;
-        if (VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0) [[unlikely]] {
-            FinishReadsBefore(dev_addr_base, copy_amount, unsafe);
-        }
-        split.StampWrite(dev_addr_base, copy_amount, VideoCommon::GpuSplit::Writer::Block);
-        if (!unsafe) {
-            rasterizer->PrepareRegionWrite(dev_addr_base, copy_amount, which);
-        }
         if (u8* physical = memory.GetPointer<u8>(dev_addr_base)) [[likely]] {
             std::memcpy(physical, src_buffer, copy_amount);
         } else {
             memory.WriteKept(dev_addr_base, src_buffer, copy_amount);
         }
-        // After the copy: the buffer cache may upload the written bytes from guest memory.
-        if (!unsafe) {
-            rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
-        }
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
     auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
-        if (VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0) [[unlikely]] {
-            FinishReadsBefore(dev_addr_base, copy_amount, unsafe);
-        }
-        split.StampWrite(dev_addr_base, copy_amount, VideoCommon::GpuSplit::Writer::Block);
-        if (!unsafe) {
-            rasterizer->PrepareRegionWrite(dev_addr_base, copy_amount, which);
-        }
         u8* const physical = IsBigPageContinuous(page_index) ? memory.GetPointer<u8>(dev_addr_base)
                                                              : nullptr;
         if (physical != nullptr) [[likely]] {
             std::memcpy(physical, src_buffer, copy_amount);
         } else {
             memory.WriteBlockUnsafe(dev_addr_base, src_buffer, copy_amount);
-        }
-        if (!unsafe) {
-            rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
         }
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
@@ -850,6 +919,10 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
         MemoryOperation(base, copy_amount, false, mapped_normal, just_advance, just_advance);
     };
     MemoryOperation(gpu_dest_addr, size, true, mapped_big, just_advance, write_short_pages);
+    // After the copy: the buffer cache may upload the written bytes from guest memory.
+    if (!unsafe) {
+        InvalidateRegion(gpu_dest_addr, size, which);
+    }
 }
 
 void MemoryManager::WriteBlock(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, VideoCommon::CacheType which) {
@@ -1003,51 +1076,18 @@ bool MemoryManager::ConstantBufferDataMatches(DAddr device_addr, const void* dat
 
 void MemoryManager::FlushRegion(GPUVAddr gpu_addr, size_t size,
                                 VideoCommon::CacheType which) const {
-    auto do_nothing = [&]([[maybe_unused]] std::size_t page_index,
-                          [[maybe_unused]] std::size_t offset,
-                          [[maybe_unused]] std::size_t copy_amount) {};
-
-    auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        const DAddr dev_addr_base = (DAddr(page_table[page_index]) << cpu_page_bits) + offset;
-        rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
-    };
-    auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        const DAddr dev_addr_base = (DAddr(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
-        rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
-    };
-    auto flush_short_pages = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        GPUVAddr base = (page_index << big_page_bits) + offset;
-        MemoryOperation(base, copy_amount, false, mapped_normal, do_nothing, do_nothing);
-    };
-    MemoryOperation(gpu_addr, size, true, mapped_big, do_nothing, flush_short_pages);
+    ForEachMappedDeviceRun(gpu_addr, size, [&](DAddr dev_addr, std::size_t run_len) {
+        rasterizer->FlushRegion(dev_addr, run_len, which);
+    });
 }
 
 bool MemoryManager::IsMemoryDirty(GPUVAddr gpu_addr, size_t size,
                                   VideoCommon::CacheType which) const {
     bool result = false;
-    auto do_nothing = [&]([[maybe_unused]] std::size_t page_index,
-                          [[maybe_unused]] std::size_t offset,
-                          [[maybe_unused]] std::size_t copy_amount) { return false; };
-
-    auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        const DAddr dev_addr_base =
-            (static_cast<DAddr>(page_table[page_index]) << cpu_page_bits) + offset;
-        result |= rasterizer->MustFlushRegion(dev_addr_base, copy_amount, which);
+    ForEachMappedDeviceRun(gpu_addr, size, [&](DAddr dev_addr, std::size_t run_len) {
+        result = rasterizer->MustFlushRegion(dev_addr, run_len, which);
         return result;
-    };
-    auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        const DAddr dev_addr_base =
-            (static_cast<DAddr>(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
-        result |= rasterizer->MustFlushRegion(dev_addr_base, copy_amount, which);
-        return result;
-    };
-    auto check_short_pages = [&](std::size_t page_index, std::size_t offset,
-                                 std::size_t copy_amount) {
-        GPUVAddr base = (page_index << big_page_bits) + offset;
-        MemoryOperation(base, copy_amount, false, mapped_normal, do_nothing, do_nothing);
-        return result;
-    };
-    MemoryOperation(gpu_addr, size, true, mapped_big, do_nothing, check_short_pages);
+    });
     return result;
 }
 
@@ -1238,23 +1278,9 @@ size_t MemoryManager::GetMemoryLayoutSizeUncached(GPUVAddr gpu_addr) const {
 
 void MemoryManager::InvalidateRegion(GPUVAddr gpu_addr, size_t size,
                                      VideoCommon::CacheType which) const {
-    auto do_nothing = [&]([[maybe_unused]] std::size_t page_index,
-                          [[maybe_unused]] std::size_t offset,
-                          [[maybe_unused]] std::size_t copy_amount) {};
-
-    auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        const DAddr dev_addr_base = (DAddr(page_table[page_index]) << cpu_page_bits) + offset;
-        rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
-    };
-    auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        const DAddr dev_addr_base = (DAddr(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
-        rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
-    };
-    auto invalidate_short_pages = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
-        GPUVAddr base = (page_index << big_page_bits) + offset;
-        MemoryOperation(base, copy_amount, false, mapped_normal, do_nothing, do_nothing);
-    };
-    MemoryOperation(gpu_addr, size, true, mapped_big, do_nothing, invalidate_short_pages);
+    ForEachMappedDeviceRun(gpu_addr, size, [&](DAddr dev_addr, std::size_t run_len) {
+        rasterizer->InvalidateRegion(dev_addr, run_len, which);
+    });
 }
 
 void MemoryManager::CopyBlock(GPUVAddr gpu_dest_addr, GPUVAddr gpu_src_addr, std::size_t size,

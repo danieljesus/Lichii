@@ -743,25 +743,18 @@ void ConfigurePerGame::BuildSettings() {
     });
     settings_page->SetBuilder(artwork_category, [this] { BuildArtworkPage(artwork_category); });
 
-    auto* mod_actions = new QWidget;
-    mod_actions->setProperty("spotlightTransparent", true);
-    auto* mod_actions_layout = new QHBoxLayout(mod_actions);
-    mod_actions_layout->setContentsMargins(0, 0, 0, 0);
-    mod_actions_layout->setSpacing(8);
     auto* add_folder = new ActionPill(tr("Add folder"), QStringLiteral("folder-open"),
                                       Color::Fill(), Color::Text());
     connect(add_folder, &QAbstractButton::clicked, addons_tab.get(),
             &ConfigurePerGameAddons::InstallModFolder);
-    mod_actions_layout->addWidget(add_folder);
     auto* add_zip =
         new ActionPill(tr("Add ZIP"), QStringLiteral("archive"), Color::Fill(), Color::Text());
     connect(add_zip, &QAbstractButton::clicked, addons_tab.get(),
             &ConfigurePerGameAddons::InstallModZip);
-    mod_actions_layout->addWidget(add_zip);
     auto* browse = new ActionPill(tr("Browse the Mod Store"), QStringLiteral("storefront"),
                                   Color::Control(), Color::Text(), Color::Stroke());
     connect(browse, &QAbstractButton::clicked, this, &ConfigurePerGame::BrowseModsRequested);
-    mod_actions_layout->addWidget(browse);
+    auto* mod_actions = SettingsPage::ActionBar({add_folder, add_zip, browse});
     const QString mods_chip = tr("Mods and cheats");
     const QString content_chip = tr("Updates and DLC");
     settings_page->SetAdvancedSections(
@@ -1645,9 +1638,9 @@ void ConfigurePerGame::RebuildAddons() {
         }
         auto* copy = new QVBoxLayout;
         copy->setSpacing(2);
-        copy->addWidget(SettingsPage::Text(title, 14, 600));
+        copy->addWidget(SettingsPage::ElidingText(title, 14, 600));
         if (!detail.isEmpty()) {
-            copy->addWidget(SettingsPage::Text(detail, 12, 400, true));
+            copy->addWidget(SettingsPage::ElidingText(detail, 12, 400, true, Qt::ElideMiddle));
         }
         layout->addLayout(copy, 1);
         layout->addWidget(trailing, 0, Qt::AlignVCenter);
@@ -1663,6 +1656,7 @@ void ConfigurePerGame::RebuildAddons() {
         layout->setSpacing(12);
         auto* heading = new QLabel(title);
         heading->setFont(Spotlight::DisplayFont(18));
+        heading->setWordWrap(true);
         Spotlight::SetTextColor(heading, Color::Text());
         layout->addWidget(heading);
         layout->addWidget(NoteStrip(new QLabel(text), NoteKind::Info));

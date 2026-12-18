@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <optional>
 #include <utility>
@@ -15,6 +16,7 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFocusEvent>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -1122,6 +1124,361 @@ private:
     QList<Chip*> chips;
 };
 
+class ElidingLabel final : public QLabel {
+public:
+    ElidingLabel(const QString& text, int size, int weight, bool secondary_,
+                 Qt::TextElideMode mode_)
+        : QLabel(text), secondary{secondary_}, mode{mode_} {
+        setTextFormat(Qt::PlainText);
+        setFont(Font(size, weight));
+        setProperty("spotlightTransparent", true);
+        setStyleSheet(QStringLiteral("QLabel { background: transparent; border: none; }"));
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    QSize minimumSizeHint() const override {
+        const QMargins margins = contentsMargins();
+        return {0, fontMetrics().height() + margins.top() + margins.bottom()};
+    }
+
+    QSize sizeHint() const override {
+        const QFontMetrics metrics(font());
+        const QMargins margins = contentsMargins();
+        return {metrics.horizontalAdvance(text()) + margins.left() + margins.right(),
+                metrics.height() + margins.top() + margins.bottom()};
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        const QRect bounds = contentsRect();
+        if (bounds.width() <= 0 || bounds.height() <= 0) {
+            return;
+        }
+        const QString drawn = fontMetrics().elidedText(text(), mode, bounds.width());
+        painter.setFont(font());
+        painter.setPen(isEnabled() ? (secondary ? Color::TextSecondary() : Color::Text())
+                                   : Color::TextDisabled());
+        painter.drawText(bounds, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, drawn);
+    }
+
+    void resizeEvent(QResizeEvent* event) override {
+        QLabel::resizeEvent(event);
+        UpdateToolTip();
+    }
+
+    void showEvent(QShowEvent* event) override {
+        QLabel::showEvent(event);
+        UpdateToolTip();
+    }
+
+    void changeEvent(QEvent* event) override {
+        QLabel::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+            updateGeometry();
+            UpdateToolTip();
+        }
+    }
+
+private:
+    void UpdateToolTip() {
+        const int available = contentsRect().width();
+        const bool elided = available > 0 && fontMetrics().horizontalAdvance(text()) > available;
+        setToolTip(elided ? QStringLiteral("<qt>%1</qt>").arg(text().toHtmlEscaped()) : QString{});
+    }
+
+    bool secondary;
+    Qt::TextElideMode mode;
+};
+
+class ActionFlowLayout final : public QLayout {
+public:
+    ActionFlowLayout(QWidget* parent, int gap) : QLayout(parent) {
+        setContentsMargins(0, 0, 0, 0);
+        setSpacing(gap);
+    }
+
+    ~ActionFlowLayout() override {
+        while (auto* item = ActionFlowLayout::takeAt(0)) {
+            delete item;
+        }
+    }
+
+    void addItem(QLayoutItem* item) override {
+        items.append(item);
+    }
+
+    int count() const override {
+        return static_cast<int>(items.size());
+    }
+
+    QLayoutItem* itemAt(int index) const override {
+        return items.value(index);
+    }
+
+    QLayoutItem* takeAt(int index) override {
+        return index >= 0 && index < items.size() ? items.takeAt(index) : nullptr;
+    }
+
+    Qt::Orientations expandingDirections() const override {
+        return {};
+    }
+
+    bool hasHeightForWidth() const override {
+        return true;
+    }
+
+    int heightForWidth(int width) const override {
+        return Arrange(QRect{0, 0, width, 0}, false);
+    }
+
+    QSize sizeHint() const override {
+        int width = 0;
+        int height = 0;
+        int visible = 0;
+        for (const auto* item : items) {
+            if (item->isEmpty()) {
+                continue;
+            }
+            const QSize item_size = item->sizeHint();
+            if (visible > 0) {
+                width += spacing();
+            }
+            width += item_size.width();
+            height = std::max(height, item_size.height());
+            ++visible;
+        }
+        const QMargins margins = contentsMargins();
+        return {width + margins.left() + margins.right(),
+                height + margins.top() + margins.bottom()};
+    }
+
+    QSize minimumSize() const override {
+        QSize size;
+        for (const auto* item : items) {
+            if (item->isEmpty()) {
+                continue;
+            }
+            size = size.expandedTo(item->minimumSize());
+        }
+        const QMargins margins = contentsMargins();
+        return {size.width() + margins.left() + margins.right(),
+                size.height() + margins.top() + margins.bottom()};
+    }
+
+    void setGeometry(const QRect& rect) override {
+        QLayout::setGeometry(rect);
+        Arrange(rect, true);
+    }
+
+private:
+    int Arrange(const QRect& rect, bool apply) const {
+        const QRect area = rect.marginsRemoved(contentsMargins());
+        int x = area.x();
+        int y = area.y();
+        int line = 0;
+        for (auto* item : items) {
+            if (item->isEmpty()) {
+                continue;
+            }
+            const QSize item_size = item->sizeHint();
+            if (x > area.x() && x + item_size.width() > area.right() + 1) {
+                x = area.x();
+                y += line + spacing();
+                line = 0;
+            }
+            if (apply) {
+                item->setGeometry(QRect{QPoint{x, y}, item_size});
+            }
+            x += item_size.width() + spacing();
+            line = std::max(line, item_size.height());
+        }
+        const QMargins margins = contentsMargins();
+        return y + line - rect.y() + margins.bottom();
+    }
+
+    QList<QLayoutItem*> items;
+};
+
+class SectionHeader final : public QWidget {
+public:
+    SectionHeader(const QString& title, const QString& hint, QWidget* action_) : action{action_} {
+        setProperty("spotlightTransparent", true);
+        QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+        if (!title.isEmpty()) {
+            title_label = SettingsPage::Text(title, 16, 600);
+            title_label->setWordWrap(true);
+            title_label->setParent(this);
+        }
+        if (!hint.isEmpty()) {
+            hint_label = SettingsPage::Text(hint, 13, 400, true);
+            hint_label->setWordWrap(true);
+            hint_label->setParent(this);
+        }
+        if (action != nullptr) {
+            action->setParent(this);
+            action->installEventFilter(this);
+        }
+    }
+
+    bool hasHeightForWidth() const override {
+        return true;
+    }
+
+    int heightForWidth(int width) const override {
+        return Arrange(std::max(width, 1), false);
+    }
+
+    QSize minimumSizeHint() const override {
+        int min_width = 0;
+        if (action != nullptr && !action->isHidden()) {
+            min_width = std::max(min_width, action->minimumSizeHint().width());
+        }
+        return {min_width, heightForWidth(std::max(width(), std::max(min_width, 400)))};
+    }
+
+    QSize sizeHint() const override {
+        const int target_width = std::max(width(), std::max(minimumSizeHint().width(), 400));
+        return {minimumSizeHint().width(), heightForWidth(target_width)};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        Arrange(width(), true);
+    }
+
+    void showEvent(QShowEvent* event) override {
+        QWidget::showEvent(event);
+        if (width() > 0) {
+            Arrange(width(), true);
+        }
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == action && (event->type() == QEvent::LayoutRequest ||
+                                  event->type() == QEvent::ShowToParent ||
+                                  event->type() == QEvent::HideToParent)) {
+            if (width() > 0) {
+                Arrange(width(), true);
+            }
+            updateGeometry();
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
+private:
+    static QSize SingleLineSize(const QLabel* label) {
+        const QFontMetricsF metrics(label->font());
+        const QMargins margins = label->contentsMargins();
+        const int text_width = std::max(
+            static_cast<int>(std::ceil(metrics.horizontalAdvance(label->text()))) + 2,
+            static_cast<int>(std::ceil(metrics.boundingRect(label->text()).width())) + 2);
+        return {text_width + margins.left() + margins.right(),
+                label->fontMetrics().height() + margins.top() + margins.bottom()};
+    }
+
+    int Arrange(int available_width, bool apply) const {
+        constexpr int Gap = 10;
+        constexpr int StackGap = 8;
+        constexpr int HintGap = 2;
+
+        const bool has_title = title_label != nullptr && !title_label->isHidden();
+        const bool has_hint = hint_label != nullptr && !hint_label->isHidden();
+        const bool has_action = action != nullptr && !action->isHidden();
+
+        const QSize title_pref = has_title ? SingleLineSize(title_label) : QSize{};
+        const QSize hint_pref = has_hint ? SingleLineSize(hint_label) : QSize{};
+        const QSize action_pref = has_action ? action->sizeHint() : QSize{};
+
+        const int text_pref_width =
+            title_pref.width() + (has_title && has_hint ? Gap : 0) + hint_pref.width();
+        const int single_row_width = text_pref_width +
+                                     (text_pref_width > 0 && has_action ? Gap : 0) +
+                                     action_pref.width();
+
+        if (single_row_width <= available_width) {
+            const int row_height =
+                std::max({title_pref.height(), hint_pref.height(), action_pref.height()});
+            if (apply) {
+                int x = 0;
+                if (has_title) {
+                    title_label->setGeometry(0, 0, title_pref.width(), row_height);
+                    x = title_pref.width() + Gap;
+                }
+                if (has_hint) {
+                    const int right_edge =
+                        has_action ? (available_width - action_pref.width() - Gap) : available_width;
+                    hint_label->setGeometry(x, 0, std::max(0, right_edge - x), row_height);
+                }
+                if (has_action) {
+                    action->setGeometry(available_width - action_pref.width(),
+                                        (row_height - action_pref.height()) / 2,
+                                        action_pref.width(), action_pref.height());
+                }
+            }
+            return row_height;
+        }
+
+        int y = 0;
+        if (has_title && has_hint && text_pref_width <= available_width) {
+            const int text_height = std::max(title_pref.height(), hint_pref.height());
+            if (apply) {
+                title_label->setGeometry(0, y, title_pref.width(), text_height);
+                hint_label->setGeometry(title_pref.width() + Gap, y,
+                                        std::max(0, available_width - title_pref.width() - Gap),
+                                        text_height);
+            }
+            y += text_height;
+        } else {
+            if (has_title) {
+                const int title_height = title_label->hasHeightForWidth()
+                                             ? title_label->heightForWidth(available_width)
+                                             : title_pref.height();
+                if (apply) {
+                    title_label->setGeometry(0, y, available_width, title_height);
+                }
+                y += title_height;
+            }
+            if (has_hint) {
+                if (y > 0) {
+                    y += HintGap;
+                }
+                const int hint_height = hint_label->hasHeightForWidth()
+                                            ? hint_label->heightForWidth(available_width)
+                                            : hint_pref.height();
+                if (apply) {
+                    hint_label->setGeometry(0, y, available_width, hint_height);
+                }
+                y += hint_height;
+            }
+        }
+
+        if (has_action) {
+            if (y > 0) {
+                y += StackGap;
+            }
+            const int action_width =
+                action->hasHeightForWidth() ? available_width
+                                            : std::min(available_width, action_pref.width());
+            const int action_height = action->hasHeightForWidth()
+                                          ? action->heightForWidth(action_width)
+                                          : action_pref.height();
+            if (apply) {
+                action->setGeometry(0, y, action_width, action_height);
+            }
+            y += action_height;
+        }
+        return y;
+    }
+
+    QLabel* title_label = nullptr;
+    QLabel* hint_label = nullptr;
+    QWidget* action = nullptr;
+};
+
 class Elbow final : public QWidget {
 public:
     Elbow() {
@@ -1632,27 +1989,8 @@ QVBoxLayout* SettingsPage::NewSection(int category, const QString& title, const 
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
     if (!title.isEmpty() || action || !hint.isEmpty()) {
-        auto* header = new QWidget;
-        header->setProperty("spotlightTransparent", true);
+        auto* header = new SectionHeader(title, hint, action);
         section->setProperty("sectionHeader", QVariant::fromValue<QObject*>(header));
-        auto* heading_row = new QHBoxLayout(header);
-        heading_row->setContentsMargins(0, 0, 0, 0);
-        heading_row->setSpacing(10);
-        if (!title.isEmpty()) {
-            auto* label = Text(title, 16, 600);
-            label->setWordWrap(true);
-            heading_row->addWidget(label);
-        }
-        if (!hint.isEmpty()) {
-            auto* hint_label = Text(hint, 13, 400, true);
-            hint_label->setWordWrap(true);
-            heading_row->addWidget(hint_label, 1);
-        } else {
-            heading_row->addStretch();
-        }
-        if (action) {
-            heading_row->addWidget(action);
-        }
         layout->addWidget(header);
     }
     auto* surface = new Surface(Color::FillFaint(), GroupRadius);
@@ -2560,6 +2898,23 @@ QLabel* SettingsPage::Text(const QString& text, int size, int weight, bool secon
         QStringLiteral("QLabel { background: transparent; border: none; color: %1; }")
             .arg(CssColor(secondary ? Color::TextSecondary() : Color::Text())));
     return label;
+}
+
+QLabel* SettingsPage::ElidingText(const QString& text, int size, int weight, bool secondary,
+                                  Qt::TextElideMode mode) {
+    return new ElidingLabel(text, size, weight, secondary, mode);
+}
+
+QWidget* SettingsPage::ActionBar(const QList<QWidget*>& actions, int spacing) {
+    auto* bar = new QWidget;
+    bar->setProperty("spotlightTransparent", true);
+    auto* layout = new ActionFlowLayout(bar, spacing);
+    for (auto* action : actions) {
+        if (action != nullptr) {
+            layout->addWidget(action);
+        }
+    }
+    return bar;
 }
 
 QWidget* SettingsPage::Note(const QString& text) {

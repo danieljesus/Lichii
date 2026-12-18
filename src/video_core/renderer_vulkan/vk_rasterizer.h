@@ -394,8 +394,8 @@ private:
     /// Dynamic vertex input states built before, by the registers they were built from.
     VideoCommon::VertexInputCache<VertexInputState> vertex_input_cache;
     /// The vertex stream strides the vertex input was last recorded with, and the streams its
-    /// attributes read: without extended dynamic state only the vertex input gives the host the
-    /// strides (UpdateVertexInput).
+    /// attributes read: dynamic vertex input pipelines omit binding-stride dynamic state, so
+    /// vkCmdSetVertexInputEXT is always the only place the host gets the strides (UpdateVertexInput).
     std::array<u32, VideoCommon::VertexInputKey::MaxEntries> input_strides{};
     u32 input_stride_streams{};
 
