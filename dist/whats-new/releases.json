@@ -1,5 +1,47 @@
 [
   {
+    "build": 15,
+    "date": "2026-12-19",
+    "summary": "Shader preparation that remembers the slow shaders, a count of the shaders still finishing when you skip it, shader translation fixes, a fix for busy scenes that slowed to a crawl, free memory read on a Mac, and Get Started from Lichii nx2.",
+    "changes": [
+      {
+        "icon": "clock",
+        "title": "Skipping preparation shows what's left",
+        "body": "When you skip shader preparation on the loading screen and the game waits for the shaders already being prepared, the screen now counts them down instead of showing a line that doesn't change."
+      },
+      {
+        "icon": "clock",
+        "title": "Preparation remembers the slow shaders",
+        "body": "A few shaders take the graphics driver much longer to prepare than the rest. Lichii now remembers them, even if you close the game while one is still being prepared, and prepares them one at a time after the others on later launches. Once Lichii has met a slow shader, skipping preparation no longer waits for it before the game starts. It learns them as you launch the game, so the first few launches after updating can still wait on one."
+      },
+      {
+        "icon": "bug",
+        "title": "Shader translation fixes",
+        "body": "A set of rare cases found by testing Lichii's shader translator, where it could stop the emulator, take a very long time, or make a shader that a graphics driver may reject, now work correctly."
+      },
+      {
+        "icon": "sparkles",
+        "title": "Busy scenes no longer slow to a crawl",
+        "body": "With the render thread on, a scene that draws a great many things at once could make Lichii treat the memory it uploads through as still in use, and the game slowed down more and more. The fix is Wangdage666's change to upstream Lichii (#3578), with a follow-up of ours."
+      },
+      {
+        "icon": "cpu",
+        "title": "Free memory on a Mac",
+        "body": "On a Mac, Lichii now reads how much memory is free, so building precompiled shaders warns you before it starts when memory is low, as it already did on Windows and Linux."
+      },
+      {
+        "icon": "apps",
+        "title": "From Lichii nx2",
+        "body": "The Get Started guide opens by itself the first time you start Lichii, and two fixes for how frames are shown on screen."
+      },
+      {
+        "icon": "sparkles",
+        "title": "About this build",
+        "body": "This is a build of the zelda branch of danieljesus/Lichii, not an official Lichii release. Reopen these notes anytime from Help, even offline."
+      }
+    ]
+  },
+  {
     "build": 650,
     "date": "2026-12-10",
     "summary": "Metroid Prime 4, Zelda, and Xenoblade Switch 2 Edition fixes, faster Vulkan rendering, settings export/import, and Nextendo removal.",
