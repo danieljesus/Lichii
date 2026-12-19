@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -23,11 +24,11 @@ namespace VideoCommon {
 /// stop at any point (skipped, the game closed, a crash) and a later launch continues it.
 ///
 /// Two files: the data file holds the blobs (an info, or one zstd frame of SPIR-V words); the
-/// index file is an append-only list of entries: blobs, prepared records and the records a run
-/// started. A record's entry is written only after the data it names is flushed, and a torn tail
-/// is dropped, so an interrupted run leaves files a later launch reads. Both start with the stamp
-/// of the run (the precompiled file, driver, build and shader settings): another stamp starts
-/// them again.
+/// index file is an append-only list of entries: blobs, prepared records, the records a run
+/// started, and what the driver's cache lost (after a loss records are prepared again, once). A
+/// record's entry is written only after the data it names is flushed, and a torn tail is dropped,
+/// so an interrupted run leaves files a later launch reads. Both start with the stamp of the run
+/// (the precompiled file, driver, build and shader settings): another stamp starts them again.
 class PrecompiledStore {
 public:
     static constexpr u32 NoBlob = ~0U;
@@ -66,11 +67,20 @@ public:
 
     struct Loaded {
         std::vector<Blob> blobs;     ///< By blob id
-        std::vector<Record> records; ///< Prepared records, in the order they finished
+        /// Kept records, in the order they finished: the prepared ones, and those pending again
+        /// after a driver-cache loss (their infos, if any, still serve draws), one per index
+        std::vector<Record> records;
         std::vector<RecordState> states; ///< By record index
         size_t poisoned{};           ///< Records found poisoned by this open
         size_t interrupted{};        ///< Records an earlier run started and never finished
         bool resumed{};              ///< The files held this stamp's earlier work
+        u32 driver_cache_losses{};   ///< Driver-cache losses noted (MarkDriverCacheLost)
+        /// Records the last loss made pending again that are not prepared again yet
+        size_t driver_cache_pending{};
+        /// The driver's cache lost them again after a re-preparation (MarkDriverCacheGaveUp)
+        bool driver_cache_gave_up{};
+        /// An earlier launch's boot load was complete (MarkBootLoadComplete)
+        bool boot_load_complete{};
     };
 
     /// A run that started a record this many times without finishing it gives up on it: each
@@ -102,6 +112,25 @@ public:
     /// Notes that a run stopped before preparing `index` (cancelled): not a crash.
     void MarkAbandoned(u32 index);
 
+    /// Notes that the driver's cache lost the pipelines this store's records were prepared into
+    /// (ActOnDriverCache): every prepared record that did not fail is pending again, here in
+    /// `loaded` and for every later open (a failed one would fail again). The kept records stay
+    /// in `loaded.records` and on disk for draws; preparing one again notes it prepared again.
+    /// Returns how many records went back to pending, or nothing when the mark is not on disk (the
+    /// store is then closed).
+    std::optional<size_t> MarkDriverCacheLost(Loaded& loaded);
+
+    /// Notes that the driver's cache lost them again after every record the last loss returned
+    /// was prepared again (ActOnDriverCache): it cannot hold them, and later opens find
+    /// `driver_cache_gave_up`. Returns false when the mark is not on disk (the store is then
+    /// closed).
+    bool MarkDriverCacheGaveUp(Loaded& loaded);
+
+    /// Notes that a launch's boot load was complete (IsBootLoadComplete): later opens find
+    /// `boot_load_complete`, and only then is the driver's cache checked. Returns false when the
+    /// mark is not on disk (the store is then closed).
+    bool MarkBootLoadComplete(Loaded& loaded);
+
     /// Notes a prepared record, after flushing the blobs it names. It is also queued for
     /// TakePublished. Returns false when the store could not write it or an earlier write; the
     /// store is then closed and nothing more is published.
@@ -130,6 +159,13 @@ private:
         Record = 2,
         Started = 3,
         Abandoned = 4,
+        /// The driver's cache lost what the records before it prepared (MarkDriverCacheLost)
+        DriverCacheLost = 5,
+        /// The driver's cache cannot hold the prepared records (MarkDriverCacheGaveUp)
+        DriverCacheGaveUp = 6,
+        // 7 is reserved: an entry a development build wrote; files with it have another stamp.
+        /// A launch's boot load was complete (MarkBootLoadComplete)
+        BootLoadComplete = 8,
     };
 
     bool Start(const std::filesystem::path& data_path, const std::filesystem::path& index_path,

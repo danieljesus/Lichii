@@ -65,6 +65,22 @@ std::optional<std::vector<char>> ReadAll(const std::filesystem::path& path) {
     return bytes;
 }
 
+/// After a driver-cache loss, every prepared record that did not fail is pending again, whatever
+/// infos it kept: its pipeline was in the driver's cache. Failed ones stay prepared: preparing them
+/// again would fail again.
+size_t ReturnToPending(std::vector<PrecompiledStore::RecordState>& states,
+                       const std::vector<PrecompiledStore::Record>& records) {
+    size_t returned = 0;
+    for (const PrecompiledStore::Record& record : records) {
+        auto& state = states[record.index];
+        if (!record.failed && state == PrecompiledStore::RecordState::Prepared) {
+            state = PrecompiledStore::RecordState::Pending;
+            ++returned;
+        }
+    }
+    return returned;
+}
+
 } // Anonymous namespace
 
 PrecompiledStore::~PrecompiledStore() {
@@ -198,6 +214,10 @@ PrecompiledStore::ResumeResult PrecompiledStore::Resume(const std::filesystem::p
     std::vector<Blob> read_blobs;
     std::vector<Record> records;
     std::vector<u32> starts(record_count, 0);
+    // Where each index's kept record is in `records`: one prepared again after a driver-cache
+    // loss replaces it there.
+    constexpr size_t NotKept = ~size_t{0};
+    std::vector<size_t> kept_at(record_count, NotKept);
     size_t offset = header_size;
     // Entries are read up to the first one that is cut off or names what is not there: a run
     // writes a record's entry only after what it names, so later entries are not trusted.
@@ -243,9 +263,35 @@ PrecompiledStore::ResumeResult PrecompiledStore::Resume(const std::filesystem::p
             }
             if (loaded.states[record.index] == RecordState::Pending) {
                 loaded.states[record.index] = RecordState::Prepared;
-                records.push_back(record);
+                if (kept_at[record.index] != NotKept) {
+                    records[kept_at[record.index]] = record;
+                } else {
+                    kept_at[record.index] = records.size();
+                    records.push_back(record);
+                }
+                // It finished: its starts were not crashes. A start after a driver-cache loss
+                // counts from here, and one before it that never finished still counts.
+                starts[record.index] = 0;
             }
             offset += RecordEntrySize;
+        } else if (type == EntryType::DriverCacheLost || type == EntryType::DriverCacheGaveUp ||
+                   type == EntryType::BootLoadComplete) {
+            if (left < MarkerEntrySize) {
+                break;
+            }
+            switch (type) {
+            case EntryType::DriverCacheLost:
+                ReturnToPending(loaded.states, records);
+                ++loaded.driver_cache_losses;
+                break;
+            case EntryType::DriverCacheGaveUp:
+                loaded.driver_cache_gave_up = true;
+                break;
+            default:
+                loaded.boot_load_complete = true;
+                break;
+            }
+            offset += MarkerEntrySize;
         } else if (type == EntryType::Started || type == EntryType::Abandoned) {
             if (left < MarkerEntrySize) {
                 break;
@@ -307,6 +353,13 @@ PrecompiledStore::ResumeResult PrecompiledStore::Resume(const std::filesystem::p
         }
     }
     index.flush();
+    if (loaded.driver_cache_losses != 0) {
+        // Kept records still pending are those the last loss returned and no run prepared again.
+        loaded.driver_cache_pending =
+            static_cast<size_t>(std::ranges::count_if(records, [&](const Record& record) {
+                return loaded.states[record.index] == RecordState::Pending;
+            }));
+    }
     loaded.blobs = std::move(read_blobs);
     loaded.records = std::move(records);
     loaded.resumed = true;
@@ -357,6 +410,31 @@ bool PrecompiledStore::MarkStarted(u32 record_index) {
 
 void PrecompiledStore::MarkAbandoned(u32 record_index) {
     WriteMarker(EntryType::Abandoned, record_index);
+}
+
+std::optional<size_t> PrecompiledStore::MarkDriverCacheLost(Loaded& loaded) {
+    if (!WriteMarker(EntryType::DriverCacheLost, 0)) {
+        return std::nullopt;
+    }
+    ++loaded.driver_cache_losses;
+    loaded.driver_cache_pending = ReturnToPending(loaded.states, loaded.records);
+    return loaded.driver_cache_pending;
+}
+
+bool PrecompiledStore::MarkDriverCacheGaveUp(Loaded& loaded) {
+    if (!WriteMarker(EntryType::DriverCacheGaveUp, 0)) {
+        return false;
+    }
+    loaded.driver_cache_gave_up = true;
+    return true;
+}
+
+bool PrecompiledStore::MarkBootLoadComplete(Loaded& loaded) {
+    if (!WriteMarker(EntryType::BootLoadComplete, 0)) {
+        return false;
+    }
+    loaded.boot_load_complete = true;
+    return true;
 }
 
 void PrecompiledStore::WriteRecordLocked(const Record& record) {

@@ -30,6 +30,71 @@ inline constexpr std::chrono::seconds PrecompiledSlowDriverStage{10};
     return duration > PrecompiledSlowDriverStage;
 }
 
+/// The preparation keeps its pipelines in the driver's own cache, which can lose them while the
+/// store still says they are prepared: Windows' Disk Cleanup ("DirectX Shader Cache"), a manual
+/// wipe, a new cache folder. The shader cache's boot load builds the pipelines the last sessions
+/// drew, which the driver compiled then: from an intact driver cache nearly all come back in a few
+/// milliseconds (an RTX 5080: 1,006 of 1,029 under 10 ms), from a lost one most are compiled again
+/// (89 of 967 under 10 ms after a wipe; a Steam Deck's RADV: 937 of 954 kept, 291 of 954 cold).
+/// Measured on those two drivers only, so only they are checked. Fewer than half from the cache is
+/// a lost cache; a boot load of fewer builds than this says too little either way. Only the boot
+/// load is checked: a size limit that evicts the least recently used pipelines drops prepared ones
+/// unseen, and shows only once the boot load's go too. A boot load that builds pipelines this
+/// driver never built (a shader cache imported or merged, building all cached shaders newly on)
+/// reads lost once.
+inline constexpr size_t DriverCacheCheckMinBuilds = 50;
+
+enum class DriverCacheVerdict : u8 {
+    Kept,            ///< Most boot builds came from the driver's cache
+    Lost,            ///< Most were compiled again: what the store says is prepared is not
+    TooFewBuilds,    ///< The boot load built too few pipelines to tell
+    NothingPrepared, ///< Nothing to lose: the store holds no prepared records
+};
+
+/// `fast_builds` of the boot load's `builds` took under 10 ms (DriverBuildTimes); `prepared`
+/// records of the store are prepared.
+[[nodiscard]] constexpr DriverCacheVerdict JudgeDriverCache(size_t fast_builds, size_t builds,
+                                                            size_t prepared) {
+    if (prepared == 0) {
+        return DriverCacheVerdict::NothingPrepared;
+    }
+    if (builds < DriverCacheCheckMinBuilds) {
+        return DriverCacheVerdict::TooFewBuilds;
+    }
+    return fast_builds * 2 < builds ? DriverCacheVerdict::Lost : DriverCacheVerdict::Kept;
+}
+
+enum class DriverCacheAction : u8 {
+    None,    ///< Not lost, or the store gave up on the driver's cache before
+    Wait,    ///< Lost while the last loss's records are still being prepared again: no new mark
+    Requeue, ///< Lost: the prepared records are prepared again
+    /// Lost again after the last loss's records were all prepared again: the driver's cache cannot
+    /// hold them (too small, or off), or it was wiped again; preparing them again could repeat on
+    /// every launch
+    GiveUp,
+};
+
+/// What a launch does about `verdict`. `losses` were noted in the store before, `requeued_pending`
+/// of the records the last one returned are still pending, and `gave_up` says the store gave up.
+[[nodiscard]] constexpr DriverCacheAction ActOnDriverCache(DriverCacheVerdict verdict, u32 losses,
+                                                           size_t requeued_pending, bool gave_up) {
+    if (gave_up || verdict != DriverCacheVerdict::Lost) {
+        return DriverCacheAction::None;
+    }
+    if (requeued_pending != 0) {
+        return DriverCacheAction::Wait;
+    }
+    return losses == 0 ? DriverCacheAction::Requeue : DriverCacheAction::GiveUp;
+}
+
+/// Whether a launch's boot load counts as complete, so a later launch's boot build times can be
+/// judged: only boot builds are timed, and this launch builds the next one's boot set. Not when it
+/// built nothing from the cache (`built_at_boot` false: an earlier boot load never finished), nor
+/// when it was stopped.
+[[nodiscard]] constexpr bool IsBootLoadComplete(bool built_at_boot, bool stopped) {
+    return built_at_boot && !stopped;
+}
+
 /// Which queue a pending record goes to. Slow compute records go first: a compute pipeline a
 /// dispatch needs and doesn't have stalls the game until it is built, for as long as its driver
 /// compile takes. Slow graphics records go last: most of their draws can wait or be skipped.

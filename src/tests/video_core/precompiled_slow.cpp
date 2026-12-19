@@ -330,3 +330,57 @@ TEST_CASE("A running stage doesn't replace a marked record's last full time",
     REQUIRE(next_launch.Milliseconds(0x77) == 27100);
     REQUIRE(next_launch.Milliseconds(0x78) == 10000);
 }
+
+TEST_CASE("Driver cache check: most boot builds from the cache is kept, most compiled is lost",
+          "[video_core][precompiled]") {
+    using VideoCommon::DriverCacheVerdict;
+    using VideoCommon::JudgeDriverCache;
+    // An RTX 5080's boot loads: the driver folder intact, then a new empty one.
+    REQUIRE(JudgeDriverCache(1006, 1029, 66152) == DriverCacheVerdict::Kept);
+    REQUIRE(JudgeDriverCache(89, 967, 63096) == DriverCacheVerdict::Lost);
+    // Half from the cache is not under half.
+    REQUIRE(JudgeDriverCache(50, 100, 1) == DriverCacheVerdict::Kept);
+    REQUIRE(JudgeDriverCache(49, 100, 1) == DriverCacheVerdict::Lost);
+    // Too few builds to tell, however they went; an empty boot load (a first launch) too.
+    static_assert(VideoCommon::DriverCacheCheckMinBuilds == 50);
+    REQUIRE(JudgeDriverCache(0, 49, 1000) == DriverCacheVerdict::TooFewBuilds);
+    REQUIRE(JudgeDriverCache(0, 0, 1000) == DriverCacheVerdict::TooFewBuilds);
+    REQUIRE(JudgeDriverCache(0, 50, 1000) == DriverCacheVerdict::Lost);
+    // Nothing prepared: nothing to lose.
+    REQUIRE(JudgeDriverCache(0, 967, 0) == DriverCacheVerdict::NothingPrepared);
+}
+
+TEST_CASE("Driver cache check: a loss prepares again once, then gives up on the driver's cache",
+          "[video_core][precompiled]") {
+    using VideoCommon::ActOnDriverCache;
+    using VideoCommon::DriverCacheAction;
+    using VideoCommon::DriverCacheVerdict;
+    // Not lost: nothing to do, whatever came before.
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Kept, 0, 0, false) == DriverCacheAction::None);
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Kept, 1, 0, false) == DriverCacheAction::None);
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::TooFewBuilds, 1, 0, false) ==
+            DriverCacheAction::None);
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::NothingPrepared, 0, 0, false) ==
+            DriverCacheAction::None);
+    // The first loss prepares them again.
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 0, 0, false) == DriverCacheAction::Requeue);
+    // Lost while the last loss's records are still being prepared again: no new mark.
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 120, false) == DriverCacheAction::Wait);
+    // Lost again once they were all prepared again: the cache can't hold them.
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 0, false) == DriverCacheAction::GiveUp);
+    // Given up: never again for this store.
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 0, true) == DriverCacheAction::None);
+    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 50, true) == DriverCacheAction::None);
+}
+
+TEST_CASE(
+    "Driver cache check: a boot load that built from the cache and ran to its end is complete",
+    "[video_core][precompiled]") {
+    using VideoCommon::IsBootLoadComplete;
+    REQUIRE(IsBootLoadComplete(true, false));
+    // Built nothing from the cache: an earlier boot load never finished.
+    REQUIRE_FALSE(IsBootLoadComplete(false, false));
+    // Stopped.
+    REQUIRE_FALSE(IsBootLoadComplete(true, true));
+    REQUIRE_FALSE(IsBootLoadComplete(false, true));
+}
