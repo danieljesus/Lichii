@@ -9,7 +9,7 @@
     {
       "icon": "cpu",
       "title": "More room in NVIDIA's shader cache on Windows",
-      "body": "On Windows, NVIDIA's driver kept only about 1 GiB of shaders for Lichii, less than a precompiled preparation needs, so it dropped prepared shaders and Lichii prepared them again. Lichii now lets it keep up to 16 GiB, as it already did on Linux. If you set __GL_SHADER_DISK_CACHE_SIZE yourself, your value is used, and a larger Shader Cache Size in the NVIDIA Control Panel is lowered to 16 GiB for Lichii."
+      "body": "On Windows, NVIDIA's driver kept only about 1 GiB of shaders for Lichii when measured with an earlier driver, less than a precompiled preparation needs, so it dropped prepared shaders and Lichii prepared them again. Lichii now lets it keep up to 16 GiB, as it already did on Linux. If you set __GL_SHADER_DISK_CACHE_SIZE yourself, your value is used, and a larger Shader Cache Size in the NVIDIA Control Panel is lowered to 16 GiB for Lichii."
     },
     {
       "icon": "apps",
