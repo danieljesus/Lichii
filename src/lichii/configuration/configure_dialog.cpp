@@ -670,6 +670,11 @@ void ConfigureDialog::BuildSettings() {
                  QStringLiteral("cpu_ticks|%1|%2")
                      .arg(tr("Custom CPU ticks"), tr("Off uses the game’s timing")),
                  QStringLiteral("cpu_backend|%1").arg(tr("Backend")),
+#ifdef ARCHITECTURE_x86_64
+                 QStringLiteral("static_cpu|%1|%2")
+                     .arg(tr("Compile CPU code at startup"),
+                          tr("For 64-bit games with shared multicore Dynarmic. Uses more time and memory at startup.")),
+#endif
                  QStringLiteral("yield_backoff|%1|%2")
                      .arg(tr("Back off spinning threads"),
                           tr("Gives the host CPU core away when a guest thread spins on empty yields"))},

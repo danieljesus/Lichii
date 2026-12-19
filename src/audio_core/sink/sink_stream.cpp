@@ -338,7 +338,7 @@ u64 SinkStream::GetExpectedPlayedSampleCount() {
     return std::min<u64>(exp_played_sample_count, max_played_sample_count) + TargetSampleCount * 5;
 }
 
-void SinkStream::WaitFreeSpace(std::stop_token stop_token) {
+void SinkStream::WaitFreeSpace(std::stop_token stop_token, bool pace_bursts) {
     constexpr u32 extra_blocks = 4;
     const u32 limit = PlaybackQueueLimit(max_queue_size, extra_blocks);
     std::unique_lock lk{release_mutex};
@@ -349,38 +349,53 @@ void SinkStream::WaitFreeSpace(std::stop_token stop_token) {
 
     release_cv.wait_for(lk, std::chrono::milliseconds(7), can_continue);
 
-    if (queued_buffers < limit + extra_blocks) {
-        return;
-    }
-    if (!can_continue()) {
-        WaitingForSpace();
-    }
-    const auto interval = StallCheckInterval();
-    if (interval.count() == 0) {
-        release_cv.wait(lk, stop_token, can_continue);
-        return;
-    }
-    // Wait for whatever plays the stream to free space, checking that it still asks for audio: a
-    // backend whose callback stopped without an error never frees any, and held the renderer, and
-    // the game, until it was stopped.
-    u64 seen = output_requests.load(std::memory_order_relaxed);
-    u32 idle_checks = 0;
-    while (!release_cv.wait_for(lk, stop_token, interval, can_continue)) {
-        if (stop_token.stop_requested()) {
-            return;
+    if (queued_buffers >= limit + extra_blocks) {
+        if (!can_continue()) {
+            WaitingForSpace();
         }
-        const u64 requests = output_requests.load(std::memory_order_relaxed);
-        idle_checks = requests == seen ? idle_checks + 1 : 0;
-        seen = requests;
-        if (idle_checks > 0) {
-            lk.unlock();
-            const bool stalled = BackendIdle(idle_checks);
-            lk.lock();
-            if (stalled) {
-                idle_checks = 0;
+        const auto interval = StallCheckInterval();
+        if (interval.count() == 0) {
+            release_cv.wait(lk, stop_token, can_continue);
+        } else {
+            // Wait for whatever plays the stream to free space, checking that it still asks for
+            // audio: a backend whose callback stopped without an error never frees any, and held
+            // the renderer, and the game, until it was stopped.
+            u64 seen = output_requests.load(std::memory_order_relaxed);
+            u32 idle_checks = 0;
+            while (!release_cv.wait_for(lk, stop_token, interval, can_continue)) {
+                if (stop_token.stop_requested()) {
+                    return;
+                }
+                const u64 requests = output_requests.load(std::memory_order_relaxed);
+                idle_checks = requests == seen ? idle_checks + 1 : 0;
+                seen = requests;
+                if (idle_checks > 0) {
+                    lk.unlock();
+                    const bool stalled = BackendIdle(idle_checks);
+                    lk.lock();
+                    if (stalled) {
+                        idle_checks = 0;
+                    }
+                }
             }
         }
     }
+
+    if (!pace_bursts || paused ||
+        largest_request_frames.load(std::memory_order_relaxed) <= TargetSampleCount) {
+        return;
+    }
+
+    using Clock = std::chrono::steady_clock;
+    constexpr auto render_spacing = std::chrono::microseconds{4500};
+    const auto now = Clock::now();
+    if (now >= next_render || queued_buffers == 0) {
+        next_render = now;
+    } else if (release_cv.wait_until(lk, stop_token, next_render,
+                                     [this] { return paused || queued_buffers == 0; })) {
+        next_render = Clock::now();
+    }
+    next_render += render_spacing;
 }
 
 void SinkStream::SignalPause() {

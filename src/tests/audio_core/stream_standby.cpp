@@ -199,7 +199,7 @@ bool Render(LosableStream& stream, u32 blocks) {
         std::array<s16, 480> samples{};
         for (u32 i = 0; i < blocks && !stop_token.stop_requested(); ++i) {
             stream.AppendBuffer(block, samples);
-            stream.WaitFreeSpace(stop_token);
+            stream.WaitFreeSpace(stop_token, false);
         }
         done = !stop_token.stop_requested();
     });
@@ -237,7 +237,7 @@ std::jthread RenderUntilPausedThenBatch(LosableStream& stream, std::atomic<bool>
         int after_pause = 0;
         while (after_pause < 32 && !stop_token.stop_requested()) {
             stream.AppendBuffer(block, samples);
-            stream.WaitFreeSpace(stop_token);
+            stream.WaitFreeSpace(stop_token, false);
             if (stream.IsPaused()) {
                 ++after_pause;
             } else {
@@ -1029,7 +1029,7 @@ TEST_CASE("A backend that never asks for audio is reopened at each threshold and
         std::array<s16, 480> samples{};
         while (!stop_token.stop_requested()) {
             stream->AppendBuffer(block, samples);
-            stream->WaitFreeSpace(stop_token);
+            stream->WaitFreeSpace(stop_token, false);
         }
     });
     REQUIRE(WaitFor([&] { return stream->Reopens() == 3; }));
@@ -1064,7 +1064,7 @@ TEST_CASE("A reopened backend's grace starts when it is published",
         std::array<s16, 480> samples{};
         while (!stop_token.stop_requested()) {
             stream->AppendBuffer(block, samples);
-            stream->WaitFreeSpace(stop_token);
+            stream->WaitFreeSpace(stop_token, false);
         }
     });
     CHECK(WaitFor([&] { return device.played.load() > 0; }));
@@ -1091,7 +1091,7 @@ std::jthread KeepQueueFull(LosableStream& stream, std::atomic<bool>& rendering) 
                 continue;
             }
             stream.AppendBuffer(block, samples);
-            stream.WaitFreeSpace(stop_token);
+            stream.WaitFreeSpace(stop_token, false);
         }
     });
 }

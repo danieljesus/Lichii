@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 
@@ -11,13 +12,15 @@
 namespace {
 
 using Objects = Service::Nx2NativeObjects;
+using Backing = Objects::Backing;
+using Primary = Objects::Image::Primary;
 
 constexpr u64 A = 0x10000000;
 constexpr u64 B = 0x20000000;
 constexpr u64 Size = 0x100000;
 
-// Memory 1 bound by 114 at A, backing decoder image 7 with `maps` outstanding 426 maps.
-void Setup(Objects& objects, u32 maps) {
+// Memory 1 bound by 114 at A, backing decoder image 7, which 426 has not mapped.
+Objects::Image& Setup(Objects& objects) {
     auto& memory = objects.memories[1];
     memory.size = Size;
     memory.address = A;
@@ -28,8 +31,33 @@ void Setup(Objects& objects, u32 maps) {
     image.decoder = true;
     image.decoder_mutex = std::make_shared<std::mutex>();
     image.size = Size / 2;
-    image.gpu_maps = maps;
-    image.mapped_here = maps != 0;
+    return image;
+}
+
+// A 426 of `image` at its address in memory 1, with the GPU backing 426 finds there.
+u64 Map(Objects& objects, Objects::Image& image, Backing backing) {
+    const auto mapping = objects.ReserveImageMapping(image, A + image.offset, backing);
+    REQUIRE(mapping);
+    return mapping->address;
+}
+
+// A 427 of `va`, as UnmapNativeImage takes it: an alias map by its address, the primary one by
+// the image's address; the 427 that ends the last map takes the backing (TakeDecoderMapping).
+void Unmap(Objects::Image& image, u64 va) {
+    if (const auto alias = std::ranges::find(image.alias_gpu_vas, va);
+        alias != image.alias_gpu_vas.end()) {
+        image.alias_gpu_vas.erase(alias);
+    } else if (va == A + image.offset) {
+        image.primary = Primary::None;
+    }
+    if (image.primary == Primary::None && image.alias_gpu_vas.empty()) {
+        image.owns_backing = false;
+    }
+}
+
+bool MovesTo(Objects& objects, u64 address) {
+    std::scoped_lock lk{objects.mutex};
+    return objects.RebindMovesMappedImages(1, address, Size, 0, 0);
 }
 
 } // Anonymous namespace
@@ -38,7 +66,9 @@ void Setup(Objects& objects, u32 maps) {
 // 912) released the range at B. A move is now refused while a map is outstanding.
 TEST_CASE("A rebind that moves a memory with mapped decoder images is refused", "[nx2_gsv]") {
     Objects objects;
-    Setup(objects, 1);
+    auto& image = Setup(objects);
+    Map(objects, image, Backing::None);
+    REQUIRE(image.primary == Primary::Owned);
     std::scoped_lock lk{objects.mutex};
     CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
     CHECK(objects.RebindMovesMappedImages(1, A, Size / 2, 0, 0));  // a smaller range
@@ -46,12 +76,39 @@ TEST_CASE("A rebind that moves a memory with mapped decoder images is refused", 
     CHECK(objects.RebindMovesMappedImages(1, A, Size, 0, 0x1000)); // another parent offset only
 }
 
-TEST_CASE("A mapped image counts even if its map count wrapped to 0", "[nx2_gsv]") {
+// Each of these holds the memory by one term of the check alone.
+TEST_CASE("A borrowed primary map alone keeps a memory from moving", "[nx2_gsv]") {
+    // 426 of an image the GPU already maps at its own address: the map is the primary one, but
+    // the backing is not 426's.
     Objects objects;
-    Setup(objects, 0);
-    objects.images[7].mapped_here = true;
-    std::scoped_lock lk{objects.mutex};
-    CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
+    auto& image = Setup(objects);
+    CHECK(Map(objects, image, Backing::Identity) == A);
+    REQUIRE(image.primary == Primary::Borrowed);
+    REQUIRE_FALSE(image.owns_backing);
+    REQUIRE(image.alias_gpu_vas.empty());
+    CHECK(MovesTo(objects, B));
+}
+
+TEST_CASE("An alias map alone keeps a memory from moving", "[nx2_gsv]") {
+    // 426 of an image backed only at another GPU address: its one map is at an alias address.
+    Objects objects;
+    auto& image = Setup(objects);
+    CHECK(Map(objects, image, Backing::Other) != A);
+    REQUIRE(image.primary == Primary::None);
+    REQUIRE_FALSE(image.owns_backing);
+    REQUIRE(image.alias_gpu_vas.size() == 1);
+    CHECK(MovesTo(objects, B));
+}
+
+TEST_CASE("The backing 426 took alone keeps a memory from moving", "[nx2_gsv]") {
+    // 426 and 427 don't leave this state (the 427 that ends the last map releases the backing),
+    // but a release then would still be taken from the memory's address.
+    Objects objects;
+    auto& image = Setup(objects);
+    image.owns_backing = true;
+    REQUIRE(image.primary == Primary::None);
+    REQUIRE(image.alias_gpu_vas.empty());
+    CHECK(MovesTo(objects, B));
 }
 
 // 426 twice (the second at an alias VA), then 427 of the primary: the alias outlives it, 426 keeps
@@ -59,66 +116,57 @@ TEST_CASE("A mapped image counts even if its map count wrapped to 0", "[nx2_gsv]
 TEST_CASE("A memory whose image keeps an alias map after its primary 427 does not move",
           "[nx2_gsv]") {
     Objects objects;
-    Setup(objects, 1);
-    auto& image = objects.images[7];
-    image.mapped_here = false;
-    image.primary_mapped = false;
-    image.owns_backing = true;
-    image.alias_gpu_vas.push_back(0xB000000000ULL);
-    std::scoped_lock lk{objects.mutex};
-    CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
-    image.gpu_maps = 0; // a wrapped count: the alias and the backing still hold it
-    CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
-    image.alias_gpu_vas.clear();
-    CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
-    image.owns_backing = false;
-    CHECK_FALSE(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
-}
-
-// Each of these holds the memory by one term of the check alone, with no map counted.
-TEST_CASE("An alias map alone keeps a memory from moving", "[nx2_gsv]") {
-    Objects objects;
-    Setup(objects, 0);
-    auto& image = objects.images[7];
-    image.alias_gpu_vas.push_back(0xB000000000ULL);
-    std::scoped_lock lk{objects.mutex};
-    REQUIRE(image.gpu_maps == 0);
-    REQUIRE_FALSE(image.mapped_here);
-    REQUIRE_FALSE(image.primary_mapped);
+    auto& image = Setup(objects);
+    const u64 primary = Map(objects, image, Backing::None);
+    const u64 alias = Map(objects, image, Backing::Identity);
+    Unmap(image, primary);
+    REQUIRE(image.primary == Primary::None);
+    REQUIRE(image.owns_backing);
+    CHECK(MovesTo(objects, B));
+    Unmap(image, alias);
     REQUIRE_FALSE(image.owns_backing);
-    CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
-}
-
-TEST_CASE("A primary map alone keeps a memory from moving", "[nx2_gsv]") {
-    Objects objects;
-    Setup(objects, 0);
-    auto& image = objects.images[7];
-    image.primary_mapped = true;
-    std::scoped_lock lk{objects.mutex};
-    REQUIRE(image.gpu_maps == 0);
-    REQUIRE_FALSE(image.mapped_here);
-    REQUIRE_FALSE(image.owns_backing);
-    REQUIRE(image.alias_gpu_vas.empty());
-    CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
+    CHECK_FALSE(MovesTo(objects, B));
 }
 
 TEST_CASE("A memory may move once its images' last map is undone", "[nx2_gsv]") {
     Objects objects;
-    Setup(objects, 2);
-    std::scoped_lock lk{objects.mutex};
-    REQUIRE(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
-    // Two 427s: the last one ends the maps and takes the mapping (TakeDecoderMapping).
-    auto& image = objects.images[7];
-    --image.gpu_maps;
-    CHECK(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
-    --image.gpu_maps;
-    image.mapped_here = false;
-    CHECK_FALSE(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
+    auto& image = Setup(objects);
+    const u64 primary = Map(objects, image, Backing::None);
+    const u64 alias = Map(objects, image, Backing::Identity);
+    REQUIRE(MovesTo(objects, B));
+    Unmap(image, alias);
+    CHECK(MovesTo(objects, B));
+    Unmap(image, primary);
+    CHECK_FALSE(MovesTo(objects, B));
+}
+
+// A camera image pool (1211) has one entry per image on the pool's memory, each with its mutex.
+TEST_CASE("A mapped camera image keeps its pool's memory from moving", "[nx2_gsv]") {
+    Objects objects;
+    auto& decoder = Setup(objects);
+    decoder.memory = 2;
+    for (u32 i = 0; i < 3; ++i) {
+        auto& member = objects.images[20 + i];
+        member.memory = 1;
+        member.size = Size / 4;
+        member.offset = member.size * i;
+        member.decoder_mutex = std::make_shared<std::mutex>();
+    }
+    {
+        std::scoped_lock lk{objects.mutex};
+        CHECK(objects.DecoderMutexesOf(1).size() == 3);
+    }
+    CHECK_FALSE(MovesTo(objects, B));
+    auto& member = objects.images[22];
+    CHECK(Map(objects, member, Backing::None) == A + member.offset);
+    CHECK(MovesTo(objects, B));
+    Unmap(member, A + member.offset);
+    CHECK_FALSE(MovesTo(objects, B));
 }
 
 TEST_CASE("The decoder images' mutexes of one memory, in image order", "[nx2_gsv]") {
     Objects objects;
-    Setup(objects, 0);
+    Setup(objects);
     auto& other = objects.images[9];
     other.memory = 1;
     other.decoder_mutex = std::make_shared<std::mutex>();
@@ -133,29 +181,31 @@ TEST_CASE("The decoder images' mutexes of one memory, in image order", "[nx2_gsv
 
 TEST_CASE("A rebind to the same range is accepted while maps are outstanding", "[nx2_gsv]") {
     Objects objects;
-    Setup(objects, 2);
-    std::scoped_lock lk{objects.mutex};
-    CHECK_FALSE(objects.RebindMovesMappedImages(1, A, Size, 0, 0));
+    auto& image = Setup(objects);
+    Map(objects, image, Backing::None);
+    Map(objects, image, Backing::Identity);
+    CHECK_FALSE(MovesTo(objects, A));
 }
 
 TEST_CASE("A memory without outstanding maps may move", "[nx2_gsv]") {
     Objects objects;
-    Setup(objects, 0);
-    std::scoped_lock lk{objects.mutex};
-    CHECK_FALSE(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
+    auto& image = Setup(objects);
+    CHECK_FALSE(MovesTo(objects, B));
     // An unbound memory, and one 111 never made, are not a move either.
     objects.memories[1].bound = false;
-    objects.images[7].gpu_maps = 1;
-    CHECK_FALSE(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
+    Map(objects, image, Backing::None);
+    CHECK_FALSE(MovesTo(objects, B));
+    std::scoped_lock lk{objects.mutex};
     CHECK_FALSE(objects.RebindMovesMappedImages(2, B, Size, 0, 0));
 }
 
 TEST_CASE("Maps of another memory's images don't hold this one", "[nx2_gsv]") {
     Objects objects;
-    Setup(objects, 0);
+    Setup(objects);
     auto& other = objects.images[9];
     other.memory = 2;
-    other.gpu_maps = 1;
-    std::scoped_lock lk{objects.mutex};
-    CHECK_FALSE(objects.RebindMovesMappedImages(1, B, Size, 0, 0));
+    other.size = Size / 2;
+    Map(objects, other, Backing::None);
+    REQUIRE(other.primary == Primary::Owned);
+    CHECK_FALSE(MovesTo(objects, B));
 }

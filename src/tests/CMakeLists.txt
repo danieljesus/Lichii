@@ -527,7 +527,13 @@ if (TARGET dynarmic::dynarmic)
 
     # The shared code cache is x64 only.
     if (ARCHITECTURE_x86_64)
-        target_sources(tests PRIVATE core/jit_shared_cache.cpp)
+        set(a64_cache_tests
+            core/jit_shared_cache.cpp
+            core/static_bench.cpp
+            core/static_guest.cpp
+            core/static_invalidation.cpp
+            core/static_plan.cpp)
+        target_sources(tests PRIVATE ${a64_cache_tests})
         if (DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
             set_property(SOURCE core/jit_shared_cache.cpp APPEND PROPERTY
                 COMPILE_DEFINITIONS DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
@@ -536,7 +542,7 @@ if (TARGET dynarmic::dynarmic)
         # The shared code cache test on its own for ThreadSanitizer: configure a separate build with
         # -DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread (dynarmic must be
         # instrumented too), then build and run jit_shared_cache_tests.
-        add_executable(jit_shared_cache_tests EXCLUDE_FROM_ALL core/jit_shared_cache.cpp)
+        add_executable(jit_shared_cache_tests EXCLUDE_FROM_ALL ${a64_cache_tests})
         target_link_libraries(jit_shared_cache_tests PRIVATE common dynarmic::dynarmic
             Catch2::Catch2WithMain Threads::Threads)
     endif()
