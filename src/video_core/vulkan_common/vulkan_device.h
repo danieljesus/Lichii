@@ -1071,6 +1071,15 @@ FN_MAX_LIMIT_LIST
         return features.line_rasterization.stippledRectangularLines != VK_FALSE;
     }
 
+    bool SupportsStippledSmoothLines() const {
+        return features.line_rasterization.stippledSmoothLines != VK_FALSE;
+    }
+
+    /// Returns true if lines are rasterized as the specification's strict lines.
+    bool IsStrictLines() const {
+        return properties.properties.limits.strictLines != VK_FALSE;
+    }
+
     bool SupportsAlphaToOne() const {
         return features.features.alphaToOne != VK_FALSE;
     }

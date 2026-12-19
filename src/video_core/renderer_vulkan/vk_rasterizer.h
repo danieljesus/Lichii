@@ -361,9 +361,10 @@ private:
     void UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateRasterizerDiscardEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateConservativeRasterizationMode(Tegra::Engines::Maxwell3D::Regs& regs);
-    void UpdateLineStippleEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateLineStipple(Tegra::Engines::Maxwell3D::Regs& regs);
-    void UpdateLineRasterizationMode(Tegra::Engines::Maxwell3D::Regs& regs);
+    /// The line rasterization mode and stipple enable, chosen together from the device's features.
+    void UpdateLineRasterization(Tegra::Engines::Maxwell3D::Regs& regs,
+                                 const GraphicsPipeline* pipeline);
     void UpdateDepthBiasEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateLogicOpEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateDepthClampEnable(Tegra::Engines::Maxwell3D::Regs& regs);
@@ -767,6 +768,8 @@ private:
     /// for it: it gets a depth bias towards the far value and depth clamping (see
     /// UpdateDynamicStates).
     bool far_plane_draw{};
+    /// The bound pipeline's HasLineState, when dynamic states were recorded
+    bool line_state_draw{};
     /// EDEN_NX2_RENDER_UNLEND: the view GPURender records an unlent draw from (DrawEngine).
     Tegra::Engines::Maxwell3D* render_engine{};
     /// Set in a lent gather that reached GPURender's caches (images, queries, shaders).

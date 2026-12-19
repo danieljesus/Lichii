@@ -54,6 +54,7 @@
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/framebuffer_clear_layers.h"
+#include "video_core/renderer_vulkan/line_rasterization.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/mesh_fallback.h"
 #include "video_core/renderer_vulkan/vk_ocarina_camera_motion.h"
@@ -7187,6 +7188,14 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         flags[Dirty::DepthBiasEnable] = true;
         flags[Dirty::PrimitiveRestartEnable] = true;
     }
+    // The dynamic line stipple enable follows the bound pipeline's line state, not the draw's
+    // topology: a line draw with tessellation has a patch list pipeline, and the topology of an
+    // emulated mesh draw is not tracked.
+    const bool line_state = pipeline != nullptr && pipeline->HasLineState();
+    if (line_state != line_state_draw) {
+        line_state_draw = line_state;
+        flags[Dirty::LineStippleEnable] = true;
+    }
     const bool far_plane = pipeline != nullptr && pipeline->OnFarPlane() &&
                            !PolygonOffsetEnabled(regs, topology) && ViewportKeepsDepth(regs);
     if (far_plane || far_plane != far_plane_draw) {
@@ -7266,8 +7275,7 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         }
         UpdateLogicOpEnable(regs);
         UpdateDepthClampEnable(regs);
-        UpdateLineRasterizationMode(regs);
-        UpdateLineStippleEnable(regs);
+        UpdateLineRasterization(regs, pipeline);
         UpdateConservativeRasterizationMode(regs);
         UpdateAlphaToCoverageEnable(regs, pipeline);
         UpdateAlphaToOneEnable(regs, pipeline);
@@ -7733,55 +7741,42 @@ void RasterizerVulkan::UpdateConservativeRasterizationMode(Tegra::Engines::Maxwe
     });
 }
 
-void RasterizerVulkan::UpdateLineStippleEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!state_tracker.TouchLineStippleEnable()) {
+void RasterizerVulkan::UpdateLineRasterization(Tegra::Engines::Maxwell3D::Regs& regs,
+                                               const GraphicsPipeline* pipeline) {
+    // Both together: whether a draw may stipple depends on its line mode, so a change of either
+    // records both.
+    const bool mode_changed = state_tracker.TouchLineRasterizationMode();
+    const bool stipple_changed = state_tracker.TouchLineStippleEnable();
+    if (!mode_changed && !stipple_changed) {
         return;
     }
-
-    if (!device.SupportsDynamicState3LineStippleEnable()) {
-        return;
-    }
-
-    RecordDynamic([enable = regs.line_stipple_enable](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetLineStippleEnableEXT(enable);
-    });
-}
-
-void RasterizerVulkan::UpdateLineRasterizationMode(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!device.IsExtLineRasterizationSupported()) {
-        return;
-    }
-    if (!state_tracker.TouchLineRasterizationMode()) {
-        return;
-    }
-
-    if (!device.SupportsDynamicState3LineRasterizationMode()) {
-        static std::once_flag warn_missing_rect;
-        std::call_once(warn_missing_rect, [] {
-            LOG_WARNING(Render_Vulkan,
-                        "Driver lacks rectangular line rasterization support; skipping dynamic "
-                        "line state updates");
-        });
-        return;
-    }
-
     const bool wants_smooth = regs.line_anti_alias_enable != 0;
-    VkLineRasterizationModeEXT mode = VK_LINE_RASTERIZATION_MODE_RECTANGULAR_EXT;
-    if (wants_smooth) {
-        if (device.SupportsSmoothLines()) {
-            mode = VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT;
-        } else {
-            static std::once_flag warn_missing_smooth;
-            std::call_once(warn_missing_smooth, [] {
-                LOG_WARNING(Render_Vulkan,
-                            "Line anti-aliasing requested but smoothLines feature unavailable; "
-                            "using rectangular rasterization");
-            });
-        }
+    const LineRasterizationSupport support = GetLineRasterizationSupport(device);
+    // A pipeline without line rasterization state has no line stipple factor or pattern
+    // (VK_DYNAMIC_STATE_LINE_STIPPLE_EXT is never dynamic), so only a pipeline with it is asked
+    // to stipple.
+    const bool line_state = pipeline != nullptr && pipeline->HasLineState();
+    const LineRasterization line = ChooseLineRasterization(
+        support, wants_smooth, line_state && regs.line_stipple_enable != 0);
+    if (wants_smooth && line.mode != VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT) {
+        static std::once_flag warn_missing_smooth;
+        std::call_once(warn_missing_smooth, [] {
+            LOG_WARNING(Render_Vulkan,
+                        "Line anti-aliasing requested, but the device has no smooth "
+                        "line rasterization (VK_EXT_line_rasterization smoothLines); "
+                        "drawing the lines unsmoothed");
+        });
     }
-    RecordDynamic([mode](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetLineRasterizationModeEXT(mode);
-    });
+    if (support.extension && device.SupportsDynamicState3LineRasterizationMode()) {
+        RecordDynamic([mode = line.mode](vk::CommandBuffer cmdbuf) {
+            cmdbuf.SetLineRasterizationModeEXT(mode);
+        });
+    }
+    if (device.SupportsDynamicState3LineStippleEnable()) {
+        RecordDynamic([enable = line.stipple](vk::CommandBuffer cmdbuf) {
+            cmdbuf.SetLineStippleEnableEXT(enable);
+        });
+    }
 }
 
 void RasterizerVulkan::UpdateDepthBiasEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
