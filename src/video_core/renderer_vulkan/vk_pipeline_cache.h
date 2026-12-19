@@ -453,9 +453,13 @@ private:
     /// and keeps each one's shader infos and SPIR-V (VideoCommon::PrecompiledStore,
     /// precompiled_kept*.fork-v<N>.bin) for CreatePrecompiledGraphicsPipeline. Runs once per
     /// precompiled file, driver and emulator build: on the loading screen or in the background
-    /// (precompiled_prepare), continuing what an earlier launch left.
+    /// (precompiled_prepare), continuing what an earlier launch left. `boot_fast_builds` of the
+    /// shader cache boot load's `boot_builds` came from the driver's cache: when most did not,
+    /// the driver lost what earlier launches prepared, and it is prepared again
+    /// (VideoCommon::JudgeDriverCache). `boot_load_complete`: VideoCommon::IsBootLoadComplete.
     void PreparePrecompiled(const std::filesystem::path& base_dir, std::stop_token stop_loading,
-                            const VideoCore::DiskResourceLoadCallback& callback);
+                            const VideoCore::DiskResourceLoadCallback& callback,
+                            size_t boot_fast_builds, size_t boot_builds, bool boot_load_complete);
 
     struct PrecompiledPrep;
     enum class PrecompiledPrepOutcome {

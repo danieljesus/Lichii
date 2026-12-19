@@ -2751,7 +2751,12 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
     records.clear();
     log.reset();
 
-    PreparePrecompiled(pipeline_cache_filename.parent_path(), stop_loading, callback);
+    // The boot builds have all ended (boot.Wait); a stopped load's counts say nothing.
+    const bool load_stopped = stop_loading.stop_requested();
+    PreparePrecompiled(pipeline_cache_filename.parent_path(), stop_loading, callback,
+                       load_stopped ? 0 : state.driver_builds.Fast(),
+                       load_stopped ? 0 : state.driver_builds.Count(),
+                       VideoCommon::IsBootLoadComplete(build_at_boot, load_stopped));
 
     // The boot builds have all ended (boot.Wait), and where reading the driver cache during a
     // build crashes the prebuild has not started yet (see PrebuildStartsWithBootBuilds). The
@@ -3176,7 +3181,9 @@ void PipelineCache::TakePrecompiledPublished() {
 
 void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
                                        std::stop_token stop_loading,
-                                       const VideoCore::DiskResourceLoadCallback& callback) {
+                                       const VideoCore::DiskResourceLoadCallback& callback,
+                                       size_t boot_fast_builds, size_t boot_builds,
+                                       bool boot_load_complete) {
     using Store = VideoCommon::PrecompiledStore;
     // A load before this one may still prepare, and its draws read its files.
     StopPrecompiledPrep();
@@ -3354,6 +3361,98 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
     if (!prep.store.Open(data_path, index_path, stamp, static_cast<u32>(total), loaded)) {
         return;
     }
+    // The store says what earlier launches prepared, but the driver's cache holds the pipelines:
+    // when the boot load found most of its pipelines compiled again, that cache lost them (Disk
+    // Cleanup, a wipe, a new cache folder) and the prepared records are prepared again, as the
+    // preparation setting says (before the game starts, or while it runs). A cache too small for
+    // them evicts prepared ones unseen and shows only once the boot load's go too; lost again
+    // after they were all prepared again, the store gives up on it (precompiled_slow.h). The
+    // build-time rule is calibrated on NVIDIA's driver and RADV only (on a Steam Deck: 98 % of a
+    // boot load's builds under 10 ms from a kept cache, 30.5 % from a cold one), and only a store
+    // that saw a complete boot load is checked. AMD's own driver is not measured yet. MoltenVK
+    // stays off: SPIRV-Cross still runs on each build, so a warm Metal cache gives only about 83 %
+    // under 10 ms and a cold one 48-49 % (an M-series Mac, 725 builds), one or two points under the
+    // half; a line of its own near 70 % would need more titles measured.
+    const size_t prepared_before =
+        static_cast<size_t>(std::ranges::count(loaded.states, Store::RecordState::Prepared));
+    using VideoCommon::DriverCacheAction;
+    using VideoCommon::DriverCacheVerdict;
+    const VkDriverId driver = device.GetDriverID();
+    const bool calibrated =
+        driver == VK_DRIVER_ID_NVIDIA_PROPRIETARY || driver == VK_DRIVER_ID_MESA_RADV;
+    const bool checked = calibrated && loaded.boot_load_complete;
+    const DriverCacheVerdict verdict =
+        VideoCommon::JudgeDriverCache(boot_fast_builds, boot_builds, prepared_before);
+    const DriverCacheAction action =
+        checked ? VideoCommon::ActOnDriverCache(verdict, loaded.driver_cache_losses,
+                                                loaded.driver_cache_pending,
+                                                loaded.driver_cache_gave_up)
+                : DriverCacheAction::None;
+    // A mark not on disk closes the store: what it kept still serves draws, nothing is prepared.
+    bool mark_failed = false;
+    switch (action) {
+    case DriverCacheAction::Requeue: {
+        const std::optional<size_t> returned = prep.store.MarkDriverCacheLost(loaded);
+        if (!returned) {
+            mark_failed = true;
+            break;
+        }
+        LOG_WARNING(Render_Vulkan,
+                    "Precompiled pipelines: the driver's pipeline cache lost them ({} of the "
+                    "shader cache's {} boot builds came from it); {} of {} prepared records are "
+                    "prepared again, their kept infos still serve draws (once, a shader cache "
+                    "with pipelines this driver never built reads the same)",
+                    boot_fast_builds, boot_builds, *returned, prepared_before);
+        break;
+    }
+    case DriverCacheAction::GiveUp:
+        if (!prep.store.MarkDriverCacheGaveUp(loaded)) {
+            mark_failed = true;
+            break;
+        }
+        LOG_WARNING(Render_Vulkan,
+                    "Precompiled pipelines: the driver's pipeline cache lost them again after "
+                    "they were all prepared again ({} of the shader cache's {} boot builds came "
+                    "from it): it can't hold them (its size limit is too small, or it is off), "
+                    "or it was wiped again; they are not prepared again for this build",
+                    boot_fast_builds, boot_builds);
+        break;
+    case DriverCacheAction::Wait:
+        LOG_INFO(Render_Vulkan,
+                 "Precompiled pipelines: {} of the shader cache's {} boot builds came from the "
+                 "driver's cache: lost, while {} records of the last loss are still to be "
+                 "prepared again",
+                 boot_fast_builds, boot_builds, loaded.driver_cache_pending);
+        break;
+    case DriverCacheAction::None:
+        if (loaded.driver_cache_gave_up) {
+            LOG_INFO(Render_Vulkan, "Precompiled pipelines: the driver's pipeline cache was "
+                                    "found unable to hold them; not checked");
+        } else if (!checked && verdict != DriverCacheVerdict::NothingPrepared) {
+            LOG_INFO(Render_Vulkan,
+                     "Precompiled pipelines: the driver's pipeline cache not "
+                     "checked: {}",
+                     calibrated ? "no earlier launch of this build had a complete boot load"
+                                : "the check is calibrated on NVIDIA's driver and RADV only");
+        } else if (verdict == DriverCacheVerdict::Kept ||
+                   (verdict == DriverCacheVerdict::TooFewBuilds && boot_builds != 0)) {
+            LOG_INFO(Render_Vulkan,
+                     "Precompiled pipelines: {} of the shader cache's {} boot builds came from "
+                     "the driver's cache: {}",
+                     boot_fast_builds, boot_builds,
+                     verdict == DriverCacheVerdict::Kept ? "kept" : "too few to tell");
+        }
+        break;
+    }
+    if (!mark_failed && boot_load_complete && !loaded.boot_load_complete &&
+        !prep.store.MarkBootLoadComplete(loaded)) {
+        mark_failed = true;
+    }
+    if (mark_failed) {
+        LOG_ERROR(Render_Vulkan, "Precompiled pipelines: cannot note the driver cache's state in "
+                                 "the kept index; what it kept serves draws, none prepared");
+    }
+
     // What earlier runs kept serves this session's draws at once.
     precompiled_path = path;
     precompiled_infos_path = data_path;
@@ -3370,6 +3469,9 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
                     "Precompiled pipelines: {} records were being prepared when two earlier runs "
                     "ended without finishing them; they are left out",
                     loaded.poisoned);
+    }
+    if (mark_failed) {
+        return;
     }
 
     // The order: compute programs first (a missing one stalls for seconds), then each graphics

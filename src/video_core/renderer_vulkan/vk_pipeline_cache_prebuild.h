@@ -41,6 +41,15 @@ public:
                            counts[0], counts[1], counts[2], total_ms / 1000.0, longest_ms);
     }
 
+    /// Builds under 10 ms: the driver's cache held them
+    size_t Fast() const {
+        return counts[0];
+    }
+
+    size_t Count() const {
+        return counts[0] + counts[1] + counts[2];
+    }
+
 private:
     std::array<size_t, 3> counts{};
     double total_ms{};
