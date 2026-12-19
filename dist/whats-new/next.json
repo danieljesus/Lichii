@@ -9,7 +9,7 @@
     {
       "icon": "clock",
       "title": "Preparation remembers the slow shaders",
-      "body": "A few shaders take the graphics driver much longer to prepare than the rest. Lichii now remembers them, even if you close the game while one is still being prepared, and prepares them one at a time after the others on later launches. Skipping preparation no longer leaves you waiting for one of them before the game starts."
+      "body": "A few shaders take the graphics driver much longer to prepare than the rest. Lichii now remembers them, even if you close the game while one is still being prepared, and prepares them one at a time after the others on later launches. Once Lichii has met a slow shader, skipping preparation no longer waits for it before the game starts. It learns them as you launch the game, so the first few launches after updating can still wait on one."
     },
     {
       "icon": "bug",
