@@ -221,13 +221,27 @@ static void SetUpNvidiaShaderDiskCache() {
     }
     setenv("__GL_SHADER_DISK_CACHE_SIZE", "10737418240", 0);
 }
+#elif defined(_WIN32)
+/// On Windows the driver honours the size variable too, and its default for Vulkan's cache
+/// (GLCache) also stopped near 1 GiB per application: too small for a precompiled preparation, so
+/// the driver drops prepared pipelines and the store prepares them again. 16 GiB holds about two
+/// builds' preparations (older builds' entries stay in the folder until evicted) and the boot
+/// pipelines. The variable wins over the NVIDIA Control Panel's "Shader Cache Size" either way, so
+/// a limit raised above this there is lowered to it for Lichii; a value the user set for the
+/// variable is kept. The folder stays the driver's: moving it would make every player prepare again
+/// from nothing.
+static void SetUpNvidiaShaderDiskCache() {
+    if (std::getenv("__GL_SHADER_DISK_CACHE_SIZE") == nullptr) {
+        _putenv_s("__GL_SHADER_DISK_CACHE_SIZE", "17179869184");
+    }
+}
 #endif
 
 int main(int argc, char* argv[]) {
     if (PrintInformationRequested(argc, argv)) {
         return 0;
     }
-#if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
+#if (defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)) || defined(_WIN32)
     SetUpNvidiaShaderDiskCache();
 #endif
     LoadNx2Switches(argv[0]);
