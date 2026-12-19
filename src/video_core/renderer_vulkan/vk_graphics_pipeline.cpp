@@ -2178,8 +2178,13 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
         texture_cache.UpdateRenderTargets(false, 1, bounding_scissors);
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);
-        texture_cache.CheckFeedbackLoop(view_span, bound_view_serial);
         const bool views_retired = bound_view_serial != texture_cache.ImageViewRemovalSerial();
+        bool resolved_depth_feedback{};
+        if (!CheckDepthFeedbackLoop(view_span, stages_present, fragment_entry, views_retired,
+                                    resolved_depth_feedback)) {
+            return false;
+        }
+        texture_cache.CheckFeedbackLoop(view_span, bound_view_serial, resolved_depth_feedback);
         if (!CheckColorFeedbackLoop(view_span, stages_present, fragment_entry, views_retired)) {
             return false;
         }
@@ -3039,11 +3044,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
         }
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(sampled_span);
-        texture_cache.CheckFeedbackLoop(sampled_span, bound_view_serial);
         const bool views_retired = bound_view_serial != texture_cache.ImageViewRemovalSerial();
         const auto fragment_arrays = std::span(range_distinct.data(), range_distinct.size())
                                          .subspan((std::min)(fragment_range_start,
                                                              range_distinct.size()));
+        bool resolved_depth_feedback{};
+        if (!CheckDepthFeedbackLoop(view_span, Spec::enabled_stages, fragment_entry, views_retired,
+                                    resolved_depth_feedback, fragment_arrays)) {
+            return false;
+        }
+        texture_cache.CheckFeedbackLoop(sampled_span, bound_view_serial, resolved_depth_feedback);
         if (!CheckColorFeedbackLoop(view_span, Spec::enabled_stages, fragment_entry, views_retired,
                                     fragment_arrays)) {
             return false;
@@ -3288,8 +3298,13 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, std::optional<PreparedBin
         const std::span<const VideoCommon::ImageViewInOut> view_span{delta_views};
         mesh_reads_target = HoistsMeshDispatches() && scheduler.HasHoistSlot() &&
                             texture_cache.SamplesRenderTarget(view_span);
-        texture_cache.CheckFeedbackLoop(view_span, bound_view_serial);
         const bool views_retired = bound_view_serial != texture_cache.ImageViewRemovalSerial();
+        bool resolved_depth_feedback{};
+        if (!CheckDepthFeedbackLoop(view_span, configured_stages, fragment_entry, views_retired,
+                                    resolved_depth_feedback)) {
+            return false;
+        }
+        texture_cache.CheckFeedbackLoop(view_span, bound_view_serial, resolved_depth_feedback);
         if (!CheckColorFeedbackLoop(view_span, configured_stages, fragment_entry, views_retired)) {
             return false;
         }
@@ -3321,6 +3336,120 @@ void GraphicsPipeline::KeepImageDescriptors(size_t stage, size_t first_entry) {
                                 static_cast<u32>(end_entry - first_entry)};
     kept_image_entries.insert(kept_image_entries.end(), entries + first_entry,
                               entries + end_entry);
+}
+
+bool GraphicsPipeline::CheckDepthFeedbackLoop(
+    std::span<const VideoCommon::ImageViewInOut> views,
+    const std::array<bool, NUM_STAGES>& stages, size_t fragment_entry, bool views_retired,
+    bool& resolved_depth_feedback,
+    std::span<const std::vector<VideoCommon::ImageViewInOut>* const> fragment_arrays) {
+    if (depth_feedback == VideoCommon::DepthFeedback::None) {
+        texture_cache.GetRuntime().EndDepthFeedback();
+        return true;
+    }
+    const auto depth_id = texture_cache.GetRenderTargets().depth_buffer_id;
+    if (!stages[4] || mesh_emulation || !depth_id) {
+        texture_cache.GetRuntime().EndDepthFeedback();
+        return true;
+    }
+    const ImageView& attachment = texture_cache.GetImageView(depth_id);
+    if (attachment.Samples() != VK_SAMPLE_COUNT_1_BIT ||
+        VideoCore::Surface::GetFormatType(attachment.format) !=
+            VideoCore::Surface::SurfaceType::Depth) {
+        texture_cache.GetRuntime().EndDepthFeedback();
+        return true;
+    }
+    if (depth_feedback == VideoCommon::DepthFeedback::Reuse &&
+        !texture_cache.GetRuntime().MatchesActiveDepthFeedback(attachment)) {
+        texture_cache.GetRuntime().EndDepthFeedback();
+        return true;
+    }
+    const auto matches = [&](const ImageView& sampled) {
+        return sampled.format == attachment.format &&
+               sampled.ImageHandle() == attachment.ImageHandle() &&
+               sampled.range == attachment.range;
+    };
+    const auto samples_attachment = [&](const auto& view) {
+        return view.id && matches(texture_cache.GetImageView(view.id));
+    };
+    const auto is_2d_texture_type = [](Shader::TextureType type) {
+        return type == Shader::TextureType::Color2D ||
+               type == Shader::TextureType::ColorArray2D ||
+               type == Shader::TextureType::Color2DRect;
+    };
+    size_t view_index{};
+    size_t separate_entry{};
+    for (size_t stage = 0; stage < 4; ++stage) {
+        if (!stages[stage]) {
+            continue;
+        }
+        const auto& info = stage_infos[stage];
+        view_index += Shader::NumDescriptors(info.texture_buffer_descriptors) +
+                      Shader::NumDescriptors(info.image_buffer_descriptors) +
+                      Shader::NumDescriptors(info.texture_descriptors) +
+                      Shader::NumDescriptors(info.image_descriptors);
+        if (stage_separates[4] && stage_separates[stage]) {
+            for (const auto& desc : info.texture_descriptors) {
+                if (Shader::IsSeparateTextureArray(desc)) {
+                    separate_entry += desc.count;
+                }
+            }
+        }
+    }
+    const auto& info = stage_infos[4];
+    view_index += Shader::NumDescriptors(info.texture_buffer_descriptors) +
+                  Shader::NumDescriptors(info.image_buffer_descriptors);
+    boost::container::small_vector<std::pair<size_t, VkImageView>, 4> feedback;
+    size_t array_index{};
+    for (const auto& desc : info.texture_descriptors) {
+        const bool separate = stage_separates[4] && Shader::IsSeparateTextureArray(desc);
+        size_t& entry = separate ? separate_entry : fragment_entry;
+        const auto* distinct =
+            desc.count >= HANDLE_ARRAY_MIN_COUNT && array_index < fragment_arrays.size()
+                ? fragment_arrays[array_index++]
+                : nullptr;
+        if (!is_2d_texture_type(desc.type) ||
+            (separate && distinct && !views_retired &&
+             std::ranges::none_of(*distinct, samples_attachment))) {
+            view_index += desc.count;
+            entry += desc.count;
+            continue;
+        }
+        for (u32 element = 0; element < desc.count; ++element, ++view_index, ++entry) {
+            const auto id = views[view_index].id;
+            if (!id) {
+                continue;
+            }
+            const ImageView* const sampled = views_retired ? texture_cache.TryGetImageView(id)
+                                                           : &texture_cache.GetImageView(id);
+            if (!sampled || !matches(*sampled)) {
+                continue;
+            }
+            // A reused slot or fallback descriptor can refer to a different Vulkan view.
+            const VkImageView original = separate ? current_separate_set->images[entry].imageView
+                : guest_descriptor_queue.UpdateData()[entry].image.imageView;
+            if (!original || original != sampled->Handle(desc.type)) {
+                continue;
+            }
+            const VkImageView snapshot = texture_cache.GetRuntime().ResolveDepthFeedback(
+                *sampled, attachment, desc.type, depth_feedback);
+            if (snapshot) {
+                resolved_depth_feedback = true;
+                if (separate) {
+                    feedback.emplace_back(entry, snapshot);
+                } else {
+                    guest_descriptor_queue.ReplaceSampledImage(entry, snapshot);
+                }
+            }
+        }
+    }
+    if (!feedback.empty()) {
+        current_separate_set = GetSeparateSetCache(*separate_pool)
+                                   .WithFeedback(device, scheduler, separate_set_layout,
+                                                 separate_arrays, *current_separate_set, feedback);
+        return current_separate_set != nullptr;
+    }
+    return true;
 }
 
 bool GraphicsPipeline::CheckColorFeedbackLoop(

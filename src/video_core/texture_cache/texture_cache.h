@@ -2739,7 +2739,7 @@ void TextureCache<P>::MemoizeTextures(SampledTextureMemo& memo,
 
 template <class P>
 void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
-                                        u64 bound_view_serial) {
+                                        u64 bound_view_serial, bool skip_depth_barrier) {
     if (!Settings::values.barrier_feedback_loops.GetValue()) {
         return;
     }
@@ -2756,7 +2756,7 @@ void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
         feedback_depth_dirty = true;
         feedback_render_targets_serial = render_targets_serial;
     }
-    if (!feedback_depth_dirty || !rt_depth_image_id || views.empty()) {
+    if (skip_depth_barrier || !feedback_depth_dirty || !rt_depth_image_id || views.empty()) {
         return;
     }
     // Render-target preparation can erase or reuse slots after we bind the descriptors.

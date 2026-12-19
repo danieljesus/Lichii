@@ -313,6 +313,8 @@ private:
     /// have classified as no pointer: null, unmapped, or out of range right now.
     void WarnKeptPointer(size_t program, u64 slot) const;
 
+    [[nodiscard]] VideoCommon::DepthFeedback CurrentDepthFeedback() const noexcept;
+
     /// Shader cache v2, run-time misses: the stages translated at once on shader_jobs' CPU workers
     /// while the GPU thread waited (VideoCommon::TranslateStages)
     struct ParallelTranslation {

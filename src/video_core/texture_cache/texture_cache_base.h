@@ -69,6 +69,8 @@ struct ChannelState;
 
 namespace VideoCommon {
 
+enum class DepthFeedback : u8 { None, Capture, Reuse };
+
 /// What TextureCacheRuntime::DefineRecycledContents did with a pooled image whose first use
 /// defines none of it.
 enum class RecycledFill : u8 {
@@ -392,7 +394,8 @@ public:
                          std::span<const ImageViewInOut> views, std::span<const SamplerId> samplers);
 
     /// Handle feedback loops during draws.
-    void CheckFeedbackLoop(std::span<const ImageViewInOut> views, u64 bound_view_serial);
+    void CheckFeedbackLoop(std::span<const ImageViewInOut> views, u64 bound_view_serial,
+                           bool skip_depth_barrier = false);
 
     [[nodiscard]] u64 ImageViewRemovalSerial() const noexcept {
         return image_view_removal_serial;

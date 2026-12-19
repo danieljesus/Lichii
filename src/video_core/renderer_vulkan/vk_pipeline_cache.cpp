@@ -4584,12 +4584,45 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
     if (current_pipeline) {
         current_pipeline->AddTransition(pipeline.get());
     }
+    if (!pipeline->WasUsed()) {
+        pipeline->SetDepthFeedback(CurrentDepthFeedback());
+    }
     current_pipeline = pipeline.get();
     if (current_pipeline->IsPrecompiled() && current_pipeline->Failed()) {
         return ReplaceFailedPrecompiled();
     }
     current_pipeline->MarkUsed(frame_count);
     return BuiltPipeline(current_pipeline);
+}
+
+VideoCommon::DepthFeedback PipelineCache::CurrentDepthFeedback() const noexcept {
+    constexpr u64 SplatoonRaidersProgramId = 0x0400380020056000ULL;
+    if (Settings::GetCurrentProgramID() != SplatoonRaidersProgramId) {
+        return VideoCommon::DepthFeedback::None;
+    }
+    const size_t vertex_index = graphics_key.unique_hashes[1] != 0 ? 1 : 0;
+    if (graphics_key.unique_hashes[vertex_index] == 0) {
+        return VideoCommon::DepthFeedback::None;
+    }
+    const VideoCommon::ShaderInfo* const info = shader_infos[vertex_index];
+    if (!info || !info->lowered_native) {
+        return VideoCommon::DepthFeedback::None;
+    }
+    // Both the depth-writing water surface and the following refraction draws use the
+    // opaque scene depth. Sampling the live attachment can read the water's own depth.
+    // Adapted from Eglantine commits 125b7cb786 and cb8cbd4a71 (PastaLaPate).
+    constexpr u64 water_surface_vertex = 0x813a71b3c0726ab0ULL;
+    constexpr u64 water_refraction_vertex = 0x41f3bd9ce4820e3eULL;
+    constexpr u64 alternate_water_refraction_vertex = 0x4d0918cd46cffdc9ULL;
+    switch (info->lowered_native->native_program_key) {
+    case water_surface_vertex:
+        return VideoCommon::DepthFeedback::Capture;
+    case water_refraction_vertex:
+    case alternate_water_refraction_vertex:
+        return VideoCommon::DepthFeedback::Reuse;
+    default:
+        return VideoCommon::DepthFeedback::None;
+    }
 }
 
 void PipelineCache::TickFrame(bool allow_evict) {

@@ -417,6 +417,10 @@ public:
         mapped_pointers = std::move(slots);
     }
 
+    void SetDepthFeedback(VideoCommon::DepthFeedback feedback) noexcept {
+        depth_feedback = feedback;
+    }
+
     /// Moves out the SPIR-V kept after the build, with the stage infos: for a built pipeline being
     /// evicted
     [[nodiscard]] KeptGraphicsStages TakeKeptStages();
@@ -558,6 +562,12 @@ private:
 
     void KeepImageDescriptors(size_t stage, size_t first_entry);
 
+    bool CheckDepthFeedbackLoop(std::span<const VideoCommon::ImageViewInOut> views,
+                                const std::array<bool, NUM_STAGES>& stages, size_t fragment_entry,
+                                bool views_retired, bool& resolved_depth_feedback,
+                                std::span<const std::vector<VideoCommon::ImageViewInOut>* const>
+                                    fragment_arrays = {});
+
     bool CheckColorFeedbackLoop(std::span<const VideoCommon::ImageViewInOut> views,
                                 const std::array<bool, NUM_STAGES>& stages, size_t fragment_entry,
                                 bool views_retired,
@@ -617,6 +627,7 @@ private:
     std::array<Shader::Info, NUM_STAGES> stage_infos;
     std::array<bool, NUM_STAGES> stage_present{};
     bool precompiled{};
+    VideoCommon::DepthFeedback depth_feedback{VideoCommon::DepthFeedback::None};
     std::array<u32, NUM_STAGES> handle_cbufs{};
     std::array<std::array<std::pair<u32, u32>, Tegra::Engines::Maxwell3D::Regs::MaxConstBuffers>,
                NUM_STAGES>
