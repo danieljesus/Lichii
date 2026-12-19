@@ -529,6 +529,8 @@ private:
     std::vector<std::pair<u64, u32>> precompiled_info_blobs;        ///< Offset, size (all blobs)
     std::vector<u64> precompiled_blob_hashes; ///< Of each blob's content, by blob id
     std::unique_ptr<PrecompiledPrep> precompiled_prep;
+    /// The title directory whose older precompiled stores this session has removed
+    std::filesystem::path old_stores_checked_dir;
     std::filesystem::path precompiled_path;
     std::filesystem::path precompiled_infos_path;
     std::ifstream precompiled_file;       ///< GPU thread only
