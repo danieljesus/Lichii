@@ -980,8 +980,8 @@ TEST_CASE("Partial GMMU remaps preserve GPU-written texture tiles",
     }
     CHECK(f.runtime.downloads == (written ? 1u : 0u) + (committed ? 1u : 0u));
     CHECK(f.runtime.download_bytes == 3 * tile * f.runtime.downloads);
-    CHECK(f.runtime.finishes == (written ? 1 : 0));
-    CHECK(rasterizer.handoffs == (written ? 1 : 0));
+    CHECK(f.runtime.finishes == (written ? 1u : 0u));
+    CHECK(rasterizer.handoffs == (written ? 1u : 0u));
     REQUIRE_FALSE(Access::Find(cache, info, base));
     bool inspected = false;
     f.runtime.inspect_upload = [&](std::span<const u8> data, auto) {
@@ -1000,7 +1000,7 @@ TEST_CASE("Partial GMMU remaps preserve GPU-written texture tiles",
     f.memory->MapSparse(base + tile, tile, big);
     f.memory->Map(base + tile, replacement, tile, Tegra::PTEKind::PITCH, big);
     CHECK(f.runtime.download_bytes == bytes);
-    CHECK(f.runtime.finishes == (written ? 1 : 0));
+    CHECK(f.runtime.finishes == (written ? 1u : 0u));
 }
 
 TEST_CASE("A large bound BC6H layer uploads in bounded rows without changing its mip chain",
@@ -3636,7 +3636,7 @@ TEST_CASE("Xenoblade Switch 2 preserves native-order provenance across DMA, blit
         Access::WriteGpu(*f.cache, target, std::move(pixels));
         Access::CollectOutOfMemory(*f.cache);
         REQUIRE(Access::ImagesIn(*f.cache, 0x10000, size) == 0);
-        CHECK(f.runtime.downloads == (discard ? 0 : 1));
+        CHECK(f.runtime.downloads == (discard ? 0u : 1u));
         CHECK(f.bytes[0x20] == (discard ? 0x51 : 0));
         CHECK(f.bytes[0x40] == (discard ? 0x73 : 0xB7));
 
