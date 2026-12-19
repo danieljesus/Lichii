@@ -50,6 +50,11 @@ endif()
 add_executable(shader-sweep main.cpp diagnostics.cpp)
 target_link_libraries(shader-sweep PRIVATE common shader_recompiler)
 target_include_directories(shader-sweep PRIVATE ${REPOSITORY_ROOT}/src)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    # src/ turns on cl's conforming preprocessor for every target it builds; this one lives outside it
+    # and includes common headers whose macros need __VA_OPT__. clang-cl's preprocessor already conforms.
+    target_compile_options(shader-sweep PRIVATE /Zc:preprocessor)
+endif()
 create_target_directory_groups(shader-sweep)
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # In the tree, --path v2 replays through the production shader cache v2
