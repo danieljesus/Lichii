@@ -62,6 +62,7 @@
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_stutter_trace.h"
 #include "video_core/pipeline_cache_files.h"
+#include "video_core/precompiled_old_versions.h"
 #include "video_core/precompiled_slow.h"
 #include "video_core/precompiled_store.h"
 #include "video_core/renderer_vulkan/async_draw_policy.h"
@@ -3195,6 +3196,14 @@ void PipelineCache::PreparePrecompiled(const std::filesystem::path& base_dir,
     precompiled_compute_records.clear();
     precompiled_info_blobs.clear();
     precompiled_blob_hashes.clear();
+    // Before anything that skips preparation: the machines that skip it (low memory, Never, no
+    // driver cache) are the ones short of disk. Older versions' stores would otherwise stay on disk
+    // for good, the kept data alone often hundreds of MB. Each is removed under its own lock.
+    if (old_stores_checked_dir != base_dir) {
+        old_stores_checked_dir = base_dir;
+        VideoCommon::RemoveOldPrecompiledStores(base_dir, CACHE_VERSION,
+                                                VideoCommon::CompatibleVulkanPipelineCacheVersions);
+    }
     const char* enabled = std::getenv("EDEN_NX2_PRECOMPILED");
     if (enabled && enabled[0] == '0') {
         return;
