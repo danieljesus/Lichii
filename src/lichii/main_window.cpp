@@ -276,6 +276,7 @@ static void KeepOnScreen(QWidget* window) {
 #include "hid_core/hid_util.h"
 #include "common/param_package.h"
 #include "input_common/main.h"
+#include "input_common/drivers/joycon2link.h"
 #include "input_common/drivers/virtual_amiibo.h"
 
 // Video Core //
@@ -1934,6 +1935,166 @@ void MainWindow::InitializeHotkeys() {
     });
     connect_shortcut(QStringLiteral("Change Adapting Filter"), &MainWindow::OnToggleAdaptingFilter);
     connect_shortcut(QStringLiteral("Change Docked Mode"), &MainWindow::OnToggleDockedMode);
+    connect_shortcut(QStringLiteral("Toggle JoyCon2Link Join/Split"), [this] {
+        auto& hid = QtCommon::system->HIDCore();
+        auto* p1 = hid.GetEmulatedController(Core::HID::NpadIdType::Player1);
+        auto* p2 = hid.GetEmulatedController(Core::HID::NpadIdType::Player2);
+        if (p1->IsConfiguring() || p2->IsConfiguring() || !p1->IsConnected()) {
+            return;
+        }
+        const auto is_direct = [](const auto& devices) {
+            return !devices.empty() && std::all_of(devices.begin(), devices.end(), [](const auto& d) {
+                return d.Get("engine", "") == "joycon2link";
+            });
+        };
+        const auto p1_devices = p1->GetMappedDevices();
+        const bool p2_is_direct = is_direct(p2->GetMappedDevices());
+        if (!is_direct(p1_devices)) {
+            return;
+        }
+        // Decide from P1's layout: a second binding on the other hand also counts as a device.
+        const auto p1_style = p1->GetNpadStyleIndex();
+        const bool split = p1_style != Core::HID::NpadStyleIndex::JoyconLeft &&
+                           p1_style != Core::HID::NpadStyleIndex::JoyconRight;
+        const auto supported = hid.GetSupportedStyleTag();
+        if (split ? !(supported.joycon_left && supported.joycon_right)
+                  : !supported.SupportsJoyDual()) {
+            statusBar()->showMessage(tr("This game does not support the requested Joy-Con layout."),
+                                     4000);
+            return;
+        }
+        std::array<Common::ParamPackage, 3> direct_devices;
+        for (auto& device : input_subsystem->GetInputDevices()) {
+            const int pad = device.Get("pad", -1);
+            if (device.Get("engine", "") == "joycon2link" && pad >= 0 && pad < 3) {
+                direct_devices[pad] = std::move(device);
+            }
+        }
+        if (direct_devices[split ? 0 : 2].Get("engine", "").empty() ||
+            (split && direct_devices[1].Get("engine", "").empty())) {
+            return;
+        }
+        // Join and Split bind the backend defaults, plus the bindings the user customized (such
+        // as GL and GR) on the hand they read.
+        const auto defaults = [this](const Common::ParamPackage& device) {
+            return InputCommon::JoyCon2LinkBindingsFromMappings(
+                input_subsystem->GetButtonMappingForDevice(device),
+                input_subsystem->GetAnalogMappingForDevice(device),
+                input_subsystem->GetMotionMappingForDevice(device));
+        };
+        const auto apply = [](auto* controller, const InputCommon::JoyCon2LinkBindings& bindings) {
+            for (std::size_t i = 0; i < bindings.buttons.size(); ++i) {
+                controller->SetButtonParam(i, bindings.buttons[i]);
+            }
+            for (std::size_t i = 0; i < bindings.sticks.size(); ++i) {
+                controller->SetStickParam(i, bindings.sticks[i]);
+            }
+            for (std::size_t i = 0; i < bindings.motions.size(); ++i) {
+                controller->SetMotionParam(i, bindings.motions[i]);
+            }
+        };
+        const auto bind = [&apply](auto* controller,
+                                   const InputCommon::JoyCon2LinkBindings& bindings, auto style) {
+            controller->Disconnect();
+            controller->SetNpadStyleIndex(style);
+            apply(controller, bindings);
+            controller->Connect();
+        };
+        using Style = Core::HID::NpadStyleIndex;
+        p1->SetInputReconnectBlocked(true);
+        p2->SetInputReconnectBlocked(true);
+        SCOPE_EXIT {
+            p2->SetInputReconnectBlocked(false);
+            p1->SetInputReconnectBlocked(false);
+        };
+        const bool p2_was_connected = p2->IsConnected();
+        if (p2_was_connected && !p2_is_direct) {
+            return;
+        }
+        struct ControllerLayout {
+            Style style;
+            bool connected;
+            InputCommon::JoyCon2LinkBindings bindings;
+        };
+        const auto snapshot = [](const auto* controller) {
+            ControllerLayout layout{controller->GetNpadStyleIndex(), controller->IsConnected(), {}};
+            auto& bindings = layout.bindings;
+            for (std::size_t i = 0; i < bindings.buttons.size(); ++i) {
+                bindings.buttons[i] = controller->GetButtonParam(i);
+            }
+            for (std::size_t i = 0; i < bindings.sticks.size(); ++i) {
+                bindings.sticks[i] = controller->GetStickParam(i);
+            }
+            for (std::size_t i = 0; i < bindings.motions.size(); ++i) {
+                bindings.motions[i] = controller->GetMotionParam(i);
+            }
+            return layout;
+        };
+        const auto restore = [&apply](auto* controller, const ControllerLayout& layout) {
+            controller->Disconnect();
+            controller->SetNpadStyleIndex(layout.style);
+            apply(controller, layout.bindings);
+            if (layout.connected) {
+                // A supported-style update during the rebind may have dropped the old style.
+                controller->ConnectWithSupportedFallback();
+            }
+        };
+        const auto p1_previous = snapshot(p1);
+        const auto p2_snapshot = snapshot(p2);
+        const auto p2_previous = split ? std::optional{p2_snapshot} : std::nullopt;
+        // P2 keeps its own bindings while joined, so a later Split gets its customizations back.
+        const auto& p2_bindings = p2_snapshot.bindings;
+        const std::size_t p1_pad = split ? 2 : p1_style == Style::JoyconRight ? 1 : 0;
+        const auto p1_defaults = defaults(direct_devices[p1_pad]);
+        const auto p2_style = p2->GetNpadStyleIndex();
+        const std::size_t p2_pad = p2_style == Style::JoyconLeft    ? 0
+                                   : p2_style == Style::JoyconRight ? 1
+                                                                    : 2;
+        const auto p2_defaults = defaults(direct_devices[p2_pad]);
+        if (split) {
+            auto left = defaults(direct_devices[0]);
+            InputCommon::KeepCustomJoyCon2LinkBindings(left, p1_previous.bindings, p1_defaults, 0);
+            auto right = defaults(direct_devices[1]);
+            InputCommon::KeepCustomJoyCon2LinkBindings(right, p2_bindings, p2_defaults, 1);
+            InputCommon::KeepCustomJoyCon2LinkBindings(right, p1_previous.bindings, p1_defaults, 1);
+            bind(p1, left, Style::JoyconLeft);
+            bind(p2, right, Style::JoyconRight);
+        } else {
+            if (p2_was_connected) {
+                p2->DisconnectForDirectJoin();
+            }
+            auto dual = defaults(direct_devices[2]);
+            InputCommon::KeepCustomJoyCon2LinkBindings(dual, p2_bindings, p2_defaults, 1);
+            InputCommon::KeepCustomJoyCon2LinkBindings(dual, p1_previous.bindings, p1_defaults, -1);
+            bind(p1, dual, Style::JoyconDual);
+        }
+        // Reconnects stay blocked until the styles are committed, so a game-side style update
+        // cannot put a rebound controller back in its old style. Only report success when each
+        // controller is live in the style it is about to get.
+        const auto p1_target = split ? Style::JoyconLeft : Style::JoyconDual;
+        if (!p1->IsConnected() || p1->GetNpadStyleIndex() != p1_target ||
+            (split && (!p2->IsConnected() || p2->GetNpadStyleIndex() != Style::JoyconRight))) {
+            restore(p1, p1_previous);
+            if (p2_previous) {
+                restore(p2, *p2_previous);
+            } else if (p2_was_connected) {
+                p2->ConnectWithSupportedFallback();
+            }
+            statusBar()->showMessage(tr("Could not apply the requested Joy-Con layout."), 4000);
+            return;
+        }
+        p1->CommitNpadStyleIndex(p1_target);
+        p1->SaveCurrentConfig();
+        if (split) {
+            p2->CommitNpadStyleIndex(Style::JoyconRight);
+        }
+        if (split || p2_is_direct) {
+            p2->SaveCurrentConfig();
+        }
+        InputCommon::NotifyJoyCon2LinkLayout(split);
+        statusBar()->showMessage(split ? tr("Joy-Cons split across P1 and P2")
+                                       : tr("Joy-Cons joined on P1"), 3000);
+    });
     connect_shortcut(QStringLiteral("HOME Button"), [this] {
         if (emulation_running) {
             QtCommon::system->GetAppletManager().PressHomeButton();

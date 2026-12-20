@@ -1152,19 +1152,23 @@ jobs:
           codesign --verify --deep --strict "$app"
           # Build the zip and dmg in parallel.
           dmgdir=$(mktemp -d)
+          trap 'rm -rf "$dmgdir"' EXIT
           ditto -c -k --keepParent "$app" "lichii-${GITHUB_SHA}-${{ matrix.platform }}.zip" &
           zip_pid=$!
           ditto "$app" "$dmgdir/lichii.app"
           ln -s /Applications "$dmgdir/Applications"
-          hdiutil create -volname "Lichii" -srcfolder "$dmgdir" -ov -format UDZO \
+          tools/ci/create-dmg.sh "Lichii" "$dmgdir" \
             "lichii-${GITHUB_SHA}-${{ matrix.platform }}.dmg" &
           dmg_pid=$!
           zip_status=0
           dmg_status=0
           wait "$zip_pid" || zip_status=$?
           wait "$dmg_pid" || dmg_status=$?
-          if [ "$zip_status" -ne 0 ] || [ "$dmg_status" -ne 0 ]; then
-            exit 1
+          if [ "$zip_status" -ne 0 ]; then
+            exit "$zip_status"
+          fi
+          if [ "$dmg_status" -ne 0 ]; then
+            exit "$dmg_status"
           fi
           ls -la "lichii-${GITHUB_SHA}-${{ matrix.platform }}.zip" "lichii-${GITHUB_SHA}-${{ matrix.platform }}.dmg"
 
