@@ -199,7 +199,7 @@ bool Render(LosableStream& stream, u32 blocks) {
         std::array<s16, 480> samples{};
         for (u32 i = 0; i < blocks && !stop_token.stop_requested(); ++i) {
             stream.AppendBuffer(block, samples);
-            stream.WaitFreeSpace(stop_token);
+            stream.WaitFreeSpace(stop_token, false);
         }
         done = !stop_token.stop_requested();
     });
@@ -237,7 +237,7 @@ std::jthread RenderUntilPausedThenBatch(LosableStream& stream, std::atomic<bool>
         int after_pause = 0;
         while (after_pause < 32 && !stop_token.stop_requested()) {
             stream.AppendBuffer(block, samples);
-            stream.WaitFreeSpace(stop_token);
+            stream.WaitFreeSpace(stop_token, false);
             if (stream.IsPaused()) {
                 ++after_pause;
             } else {
@@ -1029,7 +1029,7 @@ TEST_CASE("A backend that never asks for audio is reopened at each threshold and
         std::array<s16, 480> samples{};
         while (!stop_token.stop_requested()) {
             stream->AppendBuffer(block, samples);
-            stream->WaitFreeSpace(stop_token);
+            stream->WaitFreeSpace(stop_token, false);
         }
     });
     REQUIRE(WaitFor([&] { return stream->Reopens() == 3; }));
@@ -1064,7 +1064,7 @@ TEST_CASE("A reopened backend's grace starts when it is published",
         std::array<s16, 480> samples{};
         while (!stop_token.stop_requested()) {
             stream->AppendBuffer(block, samples);
-            stream->WaitFreeSpace(stop_token);
+            stream->WaitFreeSpace(stop_token, false);
         }
     });
     CHECK(WaitFor([&] { return device.played.load() > 0; }));
@@ -1091,7 +1091,7 @@ std::jthread KeepQueueFull(LosableStream& stream, std::atomic<bool>& rendering) 
                 continue;
             }
             stream.AppendBuffer(block, samples);
-            stream.WaitFreeSpace(stop_token);
+            stream.WaitFreeSpace(stop_token, false);
         }
     });
 }
@@ -1208,4 +1208,30 @@ TEST_CASE("A stream paused and resumed keeps the grace of a backend that has not
     callbacks.join();
     CHECK(stream->ReopenAttempts() == 0);
     CHECK(stream->published == 1);
+}
+
+TEST_CASE("A stream that checks for a stalled backend still spaces refills after a multi-block "
+          "callback",
+          "[audio_core][stream_standby]") {
+    // As for any renderer stream: the stall checks only change how a renderer waits for space in
+    // a full queue, not the pacing after it, which this queue is far below.
+    SysmixTests::Context context;
+    auto stream = MakeStream(context, StreamType::Render);
+    stream->Start();
+    REQUIRE(stream->IsPublished(stream->Only()));
+    SinkBuffer block{240, 0, 0, false};
+    std::array<s16, 480> samples{};
+    for (int i = 0; i < 6; ++i) {
+        stream->AppendBuffer(block, samples);
+    }
+    std::array<s16, 2048> output{};
+    REQUIRE(stream->RenderFromBackend(stream->Only(), output, 1024));
+    REQUIRE(stream->GetQueueSize() == 1);
+
+    const auto start = Clock::now();
+    for (int i = 0; i < 4; ++i) {
+        stream->WaitFreeSpace({}, true);
+        stream->AppendBuffer(block, samples);
+    }
+    CHECK(Clock::now() - start >= std::chrono::microseconds{3 * 4500});
 }

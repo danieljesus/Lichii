@@ -349,32 +349,31 @@ void SinkStream::WaitFreeSpace(std::stop_token stop_token, bool pace_bursts) {
 
     release_cv.wait_for(lk, std::chrono::milliseconds(7), can_continue);
 
-    if (queued_buffers < limit + extra_blocks) {
-        return;
-    }
-    const auto interval = StallCheckInterval();
-    if (interval.count() == 0) {
-        release_cv.wait(lk, stop_token, can_continue);
-        return;
-    }
-    // Wait for whatever plays the stream to free space, checking that it still asks for audio: a
-    // backend whose callback stopped without an error never frees any, and held the renderer, and
-    // the game, until it was stopped.
-    u64 seen = output_requests.load(std::memory_order_relaxed);
-    u32 idle_checks = 0;
-    while (!release_cv.wait_for(lk, stop_token, interval, can_continue)) {
-        if (stop_token.stop_requested()) {
-            return;
-        }
-        const u64 requests = output_requests.load(std::memory_order_relaxed);
-        idle_checks = requests == seen ? idle_checks + 1 : 0;
-        seen = requests;
-        if (idle_checks > 0) {
-            lk.unlock();
-            const bool stalled = BackendIdle(idle_checks);
-            lk.lock();
-            if (stalled) {
-                idle_checks = 0;
+    if (queued_buffers >= limit + extra_blocks) {
+        const auto interval = StallCheckInterval();
+        if (interval.count() == 0) {
+            release_cv.wait(lk, stop_token, can_continue);
+        } else {
+            // Wait for whatever plays the stream to free space, checking that it still asks for
+            // audio: a backend whose callback stopped without an error never frees any, and held
+            // the renderer, and the game, until it was stopped.
+            u64 seen = output_requests.load(std::memory_order_relaxed);
+            u32 idle_checks = 0;
+            while (!release_cv.wait_for(lk, stop_token, interval, can_continue)) {
+                if (stop_token.stop_requested()) {
+                    return;
+                }
+                const u64 requests = output_requests.load(std::memory_order_relaxed);
+                idle_checks = requests == seen ? idle_checks + 1 : 0;
+                seen = requests;
+                if (idle_checks > 0) {
+                    lk.unlock();
+                    const bool stalled = BackendIdle(idle_checks);
+                    lk.lock();
+                    if (stalled) {
+                        idle_checks = 0;
+                    }
+                }
             }
         }
     }
