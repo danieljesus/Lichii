@@ -2483,7 +2483,7 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
         return true;
     }
 #endif
-    if (preserve_native || fsr3_unsupported) {
+    if (fsr3_unsupported) {
         return false;
     }
     // Reversed D32 depth (Fire Emblem, The Duskbloods) or standard D24 depth (Fast Fusion).
@@ -2496,8 +2496,8 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
     }
     if (!fsr3_upscaler) {
         if (!Fsr3Upscaler::IsSupported(device)) {
-            LOG_WARNING(Render_Vulkan, "FSR 3.1 needs formats or features this device lacks; "
-                                       "using the temporal stand-in");
+            LOG_WARNING(Render_Vulkan, "FSR 3.1 needs formats or features this device lacks; {}",
+                        preserve_native ? "retaining native output" : "using the temporal stand-in");
             fsr3_unsupported = true;
             return false;
         }
@@ -2507,8 +2507,8 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
                                                            compute_pass_descriptor_queue,
                                                            fsr3_profile);
         } catch (const vk::Exception& exception) {
-            LOG_ERROR(Render_Vulkan, "FSR 3.1 failed to start ({}); using the temporal stand-in",
-                      exception.what());
+            LOG_ERROR(Render_Vulkan, "FSR 3.1 failed to start ({}); {}", exception.what(),
+                      preserve_native ? "retaining native output" : "using the temporal stand-in");
             fsr3_unsupported = true;
             return false;
         }
@@ -2540,8 +2540,8 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
             .sharpness = FSR::RcasSharpnessFromStops(stops),
         });
     } catch (const vk::Exception& exception) {
-        LOG_ERROR(Render_Vulkan, "FSR 3.1 evaluation unavailable ({}); using the temporal stand-in",
-                  exception.what());
+        LOG_ERROR(Render_Vulkan, "FSR 3.1 evaluation unavailable ({}); {}", exception.what(),
+                  preserve_native ? "retaining native output" : "using the temporal stand-in");
         fsr3_unsupported = true;
         return false;
     }
@@ -2619,7 +2619,8 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
                 std::make_unique<StreamlineDlssUpscaler>(device, scheduler, memory_allocator);
         } catch (const vk::Exception& exception) {
             LOG_WARNING(Render_Vulkan, "NVIDIA DLSS unavailable ({}); {}", exception.what(),
-                        preserve_native ? "retaining native output" : "using FSR 3.1");
+                        preserve_native && fsr3_unsupported ? "retaining native output"
+                                                            : "using FSR 3.1");
             dlss_unsupported = true;
             return false;
         }
@@ -2665,7 +2666,8 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
         });
     } catch (const vk::Exception& exception) {
         LOG_WARNING(Render_Vulkan, "NVIDIA DLSS evaluation unavailable ({}); {}", exception.what(),
-                    preserve_native ? "retaining native output" : "using FSR 3.1");
+                    preserve_native && fsr3_unsupported ? "retaining native output"
+                                                        : "using FSR 3.1");
     }
     const auto draw = [&] {
         DrawUpscaledOutput(dst_framebuffer, dlss_upscaler->OutputView(), dlss_upscaler->OutputImage(),

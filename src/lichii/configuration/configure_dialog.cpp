@@ -920,7 +920,8 @@ void ConfigureDialog::SetupControls(int controls) {
         };
         sections.append({{},
                          {},
-                         {key("connected"), key("type"), key("device"), key("profile"), key("map")},
+                         {key("connected"), key("type"), key("device"), key("direct_joycons"),
+                          key("profile"), key("map")},
                          chip});
         sections.append({tr("Vibration"),
                          {},
@@ -962,6 +963,8 @@ void ConfigureDialog::SetupControls(int controls) {
                       QStringLiteral("controller_navigation|%1").arg(tr("Controller navigation")),
                       QStringLiteral("enable_joycon_driver|%1|%2")
                           .arg(tr("Direct Joy-Con driver"), tr("Requires restarting Lichii")),
+                      QStringLiteral("enable_joycon2link_direct|%1|%2")
+                          .arg(tr("JoyCon2Link Direct"), tr("Requires restarting Lichii")),
                       QStringLiteral("enable_procon_driver|%1|%2")
                           .arg(tr("Direct Pro Controller driver"),
                                tr("Experimental. Requires restarting Lichii.")),
@@ -1251,6 +1254,7 @@ void ConfigureDialog::BuildShortcuts(int hotkeys) {
         {QStringLiteral("Toggle Mouse Panning"), 0},
         {QStringLiteral("Change Adapting Filter"), 1},
         {QStringLiteral("Change Docked Mode"), 1},
+        {QStringLiteral("Toggle JoyCon2Link Join/Split"), 1},
         {QStringLiteral("Change GPU Mode"), 1},
         {QStringLiteral("Toggle Framerate Limit"), 1},
         {QStringLiteral("Toggle Turbo Speed"), 1},
@@ -1564,6 +1568,9 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
                  QStringLiteral("show_library_banner|%1|%2")
                      .arg(tr("Show game banner"),
                           tr("Banner and background artwork above the library")),
+                 QStringLiteral("show_console_badges|%1|%2")
+                     .arg(tr("Show console badges"),
+                          tr("Marks Switch 1 and Switch 2 games in the All library")),
                  QStringLiteral("steamgriddb_auto_art|%1|%2")
                      .arg(tr("Download artwork automatically"),
                           tr("Banners and missing icons from SteamGridDB")),
@@ -2127,6 +2134,12 @@ void ConfigureDialog::BuildControls(int category) {
             SettingsPage::BindCombo(device, {}, {}, [player = input_tab->Player(i)] {
                 emit player->RefreshInputDevices();
             }));
+        if (i == 0) {
+            if (auto* actions = input_tab->DirectJoyConActions()) {
+                settings_page->AddAdvancedRow(category, key("direct_joycons"), tr("JoyCon2Link Direct"),
+                                              {}, actions);
+            }
+        }
         auto* profiles = new QWidget;
         auto* profile_layout = new QHBoxLayout(profiles);
         profile_layout->setContentsMargins(0, 0, 0, 0);
