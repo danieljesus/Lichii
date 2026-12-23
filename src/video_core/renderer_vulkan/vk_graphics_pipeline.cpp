@@ -879,6 +879,7 @@ GraphicsPipeline::GraphicsPipeline(
     // Known before the build: the rasterizer gates the dynamic line stipple enable on it.
     chains_line_state =
         LineStateFor(device, key.state, infos, mesh_emulation ? &*mesh_emulation : nullptr);
+    sample_shading = Settings::values.sample_shading.GetValue();
     // The guest leaves render target components the fragment shader doesn't output untouched,
     // while Vulkan writes undefined values to them (AMD writes garbage), so they are masked out.
     for (size_t rt = 0; rt < Maxwell::NumRenderTargets; ++rt) {
@@ -4222,9 +4223,12 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
         .lineWidth = 1.0f,
         // TODO(alekpop): Transfer from regs
     };
+    const bool smooth_allowed = AllowsSmoothLines(
+        key.state.alpha_to_coverage_enabled != 0,
+        device.SupportsAlphaToOne() && key.state.alpha_to_one_enabled != 0, UsesSampleShading());
     const LineRasterization line =
         ChooseLineRasterization(GetLineRasterizationSupport(device), key.state.smooth_lines != 0,
-                                dynamic.line_stipple_enable != 0);
+                                smooth_allowed, dynamic.line_stipple_enable != 0);
     VkPipelineRasterizationLineStateCreateInfoEXT line_state{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_LINE_STATE_CREATE_INFO_EXT,
         .pNext = nullptr,
@@ -4275,8 +4279,8 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
         .pNext = nullptr,
         .flags = 0,
         .rasterizationSamples = MaxwellToVK::MsaaMode(key.state.msaa_mode),
-        .sampleShadingEnable = Settings::values.sample_shading.GetValue() > 0 ? VK_TRUE : VK_FALSE,
-        .minSampleShading = f32(Settings::values.sample_shading.GetValue()) / 100.0f,
+        .sampleShadingEnable = UsesSampleShading() ? VK_TRUE : VK_FALSE,
+        .minSampleShading = f32(sample_shading) / 100.0f,
         .pSampleMask = nullptr,
         .alphaToCoverageEnable =
             supports_alpha_output && key.state.alpha_to_coverage_enabled != 0 ? VK_TRUE : VK_FALSE,

@@ -26,12 +26,19 @@ struct LineRasterization {
     bool stipple;
 };
 
+/// Whether the multisample state allows smooth lines, which need alpha-to-coverage, alpha-to-one
+/// and sample shading off (VUID-VkGraphicsPipelineCreateInfo-lineRasterizationMode-02766).
+[[nodiscard]] constexpr bool AllowsSmoothLines(bool alpha_to_coverage, bool alpha_to_one,
+                                               bool sample_shading) {
+    return !alpha_to_coverage && !alpha_to_one && !sample_shading;
+}
+
 /// The line rasterization for a draw that asks for `smooth` (anti-aliased) lines and `stipple`,
-/// using only what `support` advertises: smooth lines when asked for and supported, otherwise
-/// rectangular, otherwise the default mode, which needs no feature.
+/// using only what `support` advertises: smooth lines when asked for, supported and allowed by the
+/// multisample state (`smooth_allowed`, AllowsSmoothLines), otherwise rectangular, otherwise the
+/// default mode, which needs no feature.
 ///
-/// Bresenham lines are never chosen. Like smooth lines they need alpha-to-coverage, alpha-to-one
-/// and sample shading off (VUID-VkGraphicsPipelineCreateInfo-lineRasterizationMode-02766), and
+/// Bresenham lines are never chosen. They need the same multisample state as smooth lines, and
 /// they rasterize differently from the default mode.
 ///
 /// Stippling is kept only where the chosen mode's stippled feature is advertised, as the line
@@ -39,11 +46,11 @@ struct LineRasterization {
 /// strict lines. Smooth lines that can't be stippled stay smooth and lose the stipple, so the mode
 /// doesn't depend on the stipple.
 [[nodiscard]] constexpr LineRasterization ChooseLineRasterization(
-    const LineRasterizationSupport& support, bool smooth, bool stipple) {
+    const LineRasterizationSupport& support, bool smooth, bool smooth_allowed, bool stipple) {
     if (!support.extension) {
         return {VK_LINE_RASTERIZATION_MODE_DEFAULT_EXT, false};
     }
-    if (smooth && support.smooth) {
+    if (smooth && smooth_allowed && support.smooth) {
         return {VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT,
                 stipple && support.stippled_smooth};
     }
@@ -95,8 +102,9 @@ struct LineRasterization {
 /// pipeline, and polygon mode LINE triangles have no line state either.
 template <typename Pipeline>
 [[nodiscard]] constexpr LineRasterization ChooseLineRasterizationForPipeline(
-    const LineRasterizationSupport& support, bool smooth, bool stipple, const Pipeline* pipeline) {
-    return ChooseLineRasterization(support, smooth,
+    const LineRasterizationSupport& support, bool smooth, bool smooth_allowed, bool stipple,
+    const Pipeline* pipeline) {
+    return ChooseLineRasterization(support, smooth, smooth_allowed,
                                    stipple && pipeline != nullptr && pipeline->HasLineState());
 }
 

@@ -212,6 +212,11 @@ public:
         return chains_line_state;
     }
 
+    /// Built with sample shading on, which is never dynamic.
+    [[nodiscard]] bool UsesSampleShading() const noexcept {
+        return sample_shading > 0;
+    }
+
     /// Whether a pipeline for `state` with the stages in `infos` chains its line rasterization
     /// state: the device has VK_EXT_line_rasterization and the topology it draws is a line one.
     /// That is its input assembly topology (tessellation stages make it a patch list), or for a
@@ -719,6 +724,7 @@ private:
     u32 bounding_scissors{};
     bool on_far_plane{};
     bool chains_line_state{}; ///< HasLineState
+    u32 sample_shading{};     ///< the setting's percentage when this was made
     u32 color_output_mask{};
     /// Generic attributes the vertex stage loads, and with static vertex input the vertex
     /// buffers they read.

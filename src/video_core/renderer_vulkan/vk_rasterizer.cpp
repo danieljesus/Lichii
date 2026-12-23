@@ -7196,6 +7196,16 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         line_state_draw = line_state;
         flags[Dirty::LineStippleEnable] = true;
     }
+    // Likewise the line mode follows the multisample state, which can rule out smooth lines.
+    const auto& alpha_control = regs.anti_alias_alpha_control;
+    const bool smooth_allowed = AllowsSmoothLines(
+        alpha_control.alpha_to_coverage != 0,
+        device.SupportsAlphaToOne() && alpha_control.alpha_to_one != 0,
+        pipeline != nullptr && pipeline->UsesSampleShading());
+    if (smooth_allowed != smooth_allowed_draw) {
+        smooth_allowed_draw = smooth_allowed;
+        flags[Dirty::LineRasterizationMode] = true;
+    }
     const bool far_plane = pipeline != nullptr && pipeline->OnFarPlane() &&
                            !PolygonOffsetEnabled(regs, topology) && ViewportKeepsDepth(regs);
     if (far_plane || far_plane != far_plane_draw) {
@@ -7754,8 +7764,8 @@ void RasterizerVulkan::UpdateLineRasterization(Tegra::Engines::Maxwell3D::Regs& 
     const LineRasterizationSupport support = GetLineRasterizationSupport(device);
     // Only a pipeline with line rasterization state has a stipple factor and pattern.
     const LineRasterization line = ChooseLineRasterizationForPipeline(
-        support, wants_smooth, regs.line_stipple_enable != 0, pipeline);
-    if (wants_smooth && line.mode != VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT) {
+        support, wants_smooth, smooth_allowed_draw, regs.line_stipple_enable != 0, pipeline);
+    if (wants_smooth && !support.smooth) {
         static std::once_flag warn_missing_smooth;
         std::call_once(warn_missing_smooth, [] {
             LOG_WARNING(Render_Vulkan,

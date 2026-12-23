@@ -94,7 +94,8 @@ TEST_CASE("Line rasterization uses only advertised modes and stippling, for ever
         for (const bool smooth : {false, true}) {
             for (const bool stipple : {false, true}) {
                 INFO("features " << bits << " smooth " << smooth << " stipple " << stipple);
-                const LineRasterization line = ChooseLineRasterization(support, smooth, stipple);
+                const LineRasterization line =
+                    ChooseLineRasterization(support, smooth, true, stipple);
                 if (!support.extension) {
                     CHECK(line.mode == VK_LINE_RASTERIZATION_MODE_DEFAULT_EXT);
                     CHECK_FALSE(line.stipple);
@@ -116,6 +117,29 @@ TEST_CASE("Line rasterization uses only advertised modes and stippling, for ever
     }
 }
 
+TEST_CASE("Alpha to coverage, alpha to one and sample shading each rule out smooth lines",
+          "[video_core][vulkan][line_rasterization]") {
+    using Vulkan::AllowsSmoothLines;
+    CHECK(AllowsSmoothLines(false, false, false));
+    for (u32 on = 1; on < 8; ++on) {
+        INFO("states on " << on);
+        CHECK_FALSE(AllowsSmoothLines((on & 1) != 0, (on & 2) != 0, (on & 4) != 0));
+    }
+    // Then a draw that asks for smooth lines gets what one that doesn't would, stipple included.
+    for (u32 bits = 0; bits < 64; ++bits) {
+        const LineRasterizationSupport support = FromBits(bits);
+        for (const bool stipple : {false, true}) {
+            INFO("features " << bits << " stipple " << stipple);
+            const LineRasterization ruled_out =
+                ChooseLineRasterization(support, true, false, stipple);
+            const LineRasterization plain = ChooseLineRasterization(support, false, true, stipple);
+            CHECK(ruled_out.mode != VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT);
+            CHECK(ruled_out.mode == plain.mode);
+            CHECK(ruled_out.stipple == plain.stipple);
+        }
+    }
+}
+
 TEST_CASE("Smooth stippled lines need stippledSmoothLines and stay smooth without it",
           "[video_core][vulkan][line_rasterization]") {
     // A device with every rectangular feature and smooth lines, but no smooth stippling.
@@ -126,10 +150,10 @@ TEST_CASE("Smooth stippled lines need stippledSmoothLines and stay smooth withou
         .stippled_rectangular = true,
         .strict_lines = true,
     };
-    const LineRasterization smooth = ChooseLineRasterization(support, true, true);
+    const LineRasterization smooth = ChooseLineRasterization(support, true, true, true);
     CHECK(smooth.mode == VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT);
     CHECK_FALSE(smooth.stipple);
-    const LineRasterization rectangular = ChooseLineRasterization(support, false, true);
+    const LineRasterization rectangular = ChooseLineRasterization(support, false, true, true);
     CHECK(rectangular.mode == VK_LINE_RASTERIZATION_MODE_RECTANGULAR_EXT);
     CHECK(rectangular.stipple);
 }
@@ -141,7 +165,8 @@ TEST_CASE("A device without rectangularLines gets the default mode",
     const LineRasterizationSupport extension_only{.extension = true};
     for (const bool smooth : {false, true}) {
         for (const bool stipple : {false, true}) {
-            const LineRasterization line = ChooseLineRasterization(extension_only, smooth, stipple);
+            const LineRasterization line =
+                ChooseLineRasterization(extension_only, smooth, true, stipple);
             CHECK(line.mode == VK_LINE_RASTERIZATION_MODE_DEFAULT_EXT);
             CHECK_FALSE(line.stipple);
         }
@@ -149,7 +174,7 @@ TEST_CASE("A device without rectangularLines gets the default mode",
     // The default mode stipples with stippledRectangularLines and strict lines only.
     const LineRasterizationSupport strict{
         .extension = true, .stippled_rectangular = true, .strict_lines = true};
-    CHECK(ChooseLineRasterization(strict, false, true).stipple);
+    CHECK(ChooseLineRasterization(strict, false, true, true).stipple);
 }
 
 TEST_CASE("Line rasterization support reads each feature from its own query",
@@ -206,26 +231,28 @@ TEST_CASE("Only a pipeline with line state is asked to stipple",
         const LineRasterizationSupport support = FromBits(bits);
         for (const bool smooth : {false, true}) {
             INFO("features " << bits << " smooth " << smooth);
-            const LineRasterization asked = ChooseLineRasterization(support, smooth, true);
+            const LineRasterization asked = ChooseLineRasterization(support, smooth, true, true);
             const LineRasterization lined =
-                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, true, &with);
+                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, true, true, &with);
             CHECK(lined.mode == asked.mode);
             CHECK(lined.stipple == asked.stipple);
             const LineRasterization unlined =
-                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, true, &without);
+                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, true, true, &without);
             CHECK(unlined.mode == asked.mode);
             CHECK_FALSE(unlined.stipple);
-            CHECK_FALSE(Vulkan::ChooseLineRasterizationForPipeline<FakePipeline>(support, smooth,
-                                                                                 true, nullptr)
+            CHECK_FALSE(Vulkan::ChooseLineRasterizationForPipeline<FakePipeline>(
+                            support, smooth, true, true, nullptr)
                             .stipple);
             CHECK_FALSE(
-                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, false, &with).stipple);
+                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, true, false, &with)
+                    .stipple);
         }
     }
     // A device that can stipple every mode, strict lines included: still only with line state.
     const LineRasterizationSupport all = FromBits(63);
-    CHECK(Vulkan::ChooseLineRasterizationForPipeline(all, false, true, &with).stipple);
-    CHECK_FALSE(Vulkan::ChooseLineRasterizationForPipeline(all, false, true, &without).stipple);
+    CHECK(Vulkan::ChooseLineRasterizationForPipeline(all, false, true, true, &with).stipple);
+    CHECK_FALSE(
+        Vulkan::ChooseLineRasterizationForPipeline(all, false, true, true, &without).stipple);
 }
 
 TEST_CASE("A pipeline's input assembly topology follows its tessellation stages",
