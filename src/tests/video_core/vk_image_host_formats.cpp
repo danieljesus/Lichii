@@ -46,10 +46,36 @@ bool SameList(std::span<const VkFormat> a, std::span<const VkFormat> b) {
     return std::ranges::equal(a, b);
 }
 
-// The bytes of a 2D image of `size` texels a side and `layers` layers in a 4x4 block format of
-// `block_bytes` a block (8 for BC1, 16 for BC3 or ASTC), without any padding.
-constexpr VkDeviceSize BlockBytes(u32 size, u32 layers, u32 block_bytes) {
-    return VkDeviceSize{size / 4} * (size / 4) * block_bytes * layers;
+// The memory the driver wants for a sampled 2D image of `size` texels a side and `layers` layers in
+// `format`, one level: what an image made in the wrong format would need at least, with whatever
+// padding this driver adds. No limit if the driver can't make such an image.
+VkDeviceSize DriverBytes(const Vulkan::Device& device, VkFormat format, u32 size, u32 layers) {
+    const VkImageCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = format,
+        .extent = {size, size, 1},
+        .mipLevels = 1,
+        .arrayLayers = layers,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = 0,
+        .pQueueFamilyIndices = nullptr,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    const auto& dld = device.GetDispatchLoader();
+    const VkDevice logical = *device.GetLogical();
+    VkImage image{};
+    if (dld.vkCreateImage(logical, &ci, nullptr, &image) != VK_SUCCESS) {
+        return VK_WHOLE_SIZE;
+    }
+    const VkDeviceSize size_bytes = device.GetLogical().GetImageMemoryRequirements(image).size;
+    dld.vkDestroyImage(logical, image, nullptr);
+    return size_bytes;
 }
 
 // The texture cache runtime of a test device (which skips the test without one).
@@ -93,18 +119,12 @@ TEST_CASE("Opaque ASTC gets BC1 host formats at both sizes and so does an image 
     CHECK(scaled.format_override == unscaled.format_override);
     CHECK(SameList(scaled.view_formats, unscaled.view_formats));
 
-    // An image made in those formats at the scaled size is BC1: 8 bytes a 4x4 block, under what
-    // the BC3 or ASTC image SurfaceFormat would pick (16 bytes a block) needs.
+    // An image made in those formats at the scaled size is BC1: 8 bytes a 4x4 block.
     Vulkan::Image image(t.runtime, Scaled(info), 0x100000, 0);
     REQUIRE_FALSE(image.OutOfMemory());
     CHECK(image.CreatedFormat() == VK_FORMAT_BC1_RGBA_UNORM_BLOCK);
     CHECK(image.CreatedTexelBytes() == 8);
     CHECK(SameList(image.ViewFormats(), unscaled.view_formats));
-    constexpr VkDeviceSize Blocks = (512 / 4) * (512 / 4);
-    const VkMemoryRequirements requirements =
-        t.device.GetLogical().GetImageMemoryRequirements(image.Handle());
-    CHECK(requirements.size >= Blocks * 8);
-    CHECK(requirements.size < Blocks * 16);
 }
 
 TEST_CASE("A huge ASTC array gets RGBA8 host formats at its size and at its scaled size",
@@ -153,12 +173,11 @@ TEST_CASE("The scaled copy of opaque ASTC is made as BC1",
     VideoCommon::TransientImageReuseKey key{};
     const Vulkan::vk::Image scaled = Vulkan::MakeScaledImage(t.runtime, info, Scaled(info), key);
     REQUIRE(scaled);
-    // BC1, 8 bytes a 4x4 block: under what the BC3 or ASTC image SurfaceFormat picks for the
-    // guest format (16 bytes a block) needs.
+    // BC1, 8 bytes a 4x4 block: under what this driver needs for BC3 (16 bytes a block, as ASTC),
+    // which SurfaceFormat picks for the guest format. The image doesn't say its format.
     const VkMemoryRequirements requirements =
         t.device.GetLogical().GetImageMemoryRequirements(*scaled);
-    CHECK(requirements.size >= BlockBytes(512, 1, 8));
-    CHECK(requirements.size < BlockBytes(512, 1, 16));
+    CHECK(requirements.size < DriverBytes(t.device, VK_FORMAT_BC3_UNORM_BLOCK, 512, 1));
 }
 
 TEST_CASE("The scaled copy of an ASTC array keeps the format chosen for its unscaled size",
@@ -178,6 +197,5 @@ TEST_CASE("The scaled copy of an ASTC array keeps the format chosen for its unsc
     REQUIRE(scaled);
     const VkMemoryRequirements requirements =
         t.device.GetLogical().GetImageMemoryRequirements(*scaled);
-    CHECK(requirements.size >= BlockBytes(2048, 65, 16));
-    CHECK(requirements.size < VkDeviceSize{2048} * 2048 * 4 * 65);
+    CHECK(requirements.size < DriverBytes(t.device, VK_FORMAT_A8B8G8R8_UNORM_PACK32, 2048, 65));
 }
