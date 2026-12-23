@@ -1387,6 +1387,32 @@ private slots:
         }
     }
 
+    void focusRingStandsOutOnSegments() {
+        using Kind = SegmentedControl::Kind;
+        for (const auto& [kind, ring] :
+             {std::pair{Kind::Light, Color::Accent()}, {Kind::Accent, Color::Text()}}) {
+            QWidget window;
+            SegmentedControl filter({u"All"_s, u"Switch 2"_s}, kind, 48, &window);
+            filter.resize(filter.sizeHint());
+            Show(window, {600, 120});
+            // The top edge of the chosen option, a few pixels inside the control
+            const auto edge = [&filter] {
+                const auto image = filter.grab().toImage();
+                return image.pixelColor((QPointF(30, 5) * image.devicePixelRatio()).toPoint())
+                    .rgb();
+            };
+            filter.clearFocus();
+            QVERIFY(edge() != ring.rgb());
+            const auto unfocused = filter.grab().toImage();
+            filter.setFocus(Qt::TabFocusReason);
+            // After a click nothing shows the focus, as on buttons.
+            window.setAttribute(Qt::WA_KeyboardFocusChange, false);
+            QCOMPARE(filter.grab().toImage(), unfocused);
+            window.setAttribute(Qt::WA_KeyboardFocusChange);
+            QCOMPARE(edge(), ring.rgb());
+        }
+    }
+
     void settingsLinkFocus() {
         Preferences prefs({1920, 1080});
         auto& page = prefs.page;
