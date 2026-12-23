@@ -1,10 +1,19 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <array>
+#include <cstddef>
+#include <optional>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
+#include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/line_rasterization.h"
+#include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+
+// Last: on Linux it brings in Xlib, whose macros break the headers above.
+#include "tests/video_core/vulkan_test_device.h"
 
 namespace {
 
@@ -171,4 +180,151 @@ TEST_CASE("Only line lists and strips are line topologies",
           VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY, VK_PRIMITIVE_TOPOLOGY_PATCH_LIST}) {
         CHECK_FALSE(Vulkan::IsLineTopology(topology));
     }
+}
+
+namespace {
+
+/// A bound pipeline, as ChooseLineRasterizationForPipeline reads it
+struct FakePipeline {
+    bool line_state;
+
+    bool HasLineState() const {
+        return line_state;
+    }
+};
+
+} // Anonymous namespace
+
+TEST_CASE("Only a pipeline with line state is asked to stipple",
+          "[video_core][vulkan][line_rasterization]") {
+    // Without its line rasterization state a pipeline has no stipple factor or pattern (the line
+    // stipple is never dynamic): it never stipples, whatever the device has. The mode stays
+    // ChooseLineRasterization's, for a pipeline with a dynamic line mode.
+    const FakePipeline with{true};
+    const FakePipeline without{false};
+    for (u32 bits = 0; bits < 64; ++bits) {
+        const LineRasterizationSupport support = FromBits(bits);
+        for (const bool smooth : {false, true}) {
+            INFO("features " << bits << " smooth " << smooth);
+            const LineRasterization asked = ChooseLineRasterization(support, smooth, true);
+            const LineRasterization lined =
+                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, true, &with);
+            CHECK(lined.mode == asked.mode);
+            CHECK(lined.stipple == asked.stipple);
+            const LineRasterization unlined =
+                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, true, &without);
+            CHECK(unlined.mode == asked.mode);
+            CHECK_FALSE(unlined.stipple);
+            CHECK_FALSE(Vulkan::ChooseLineRasterizationForPipeline<FakePipeline>(support, smooth,
+                                                                                 true, nullptr)
+                            .stipple);
+            CHECK_FALSE(
+                Vulkan::ChooseLineRasterizationForPipeline(support, smooth, false, &with).stipple);
+        }
+    }
+    // A device that can stipple every mode, strict lines included: still only with line state.
+    const LineRasterizationSupport all = FromBits(63);
+    CHECK(Vulkan::ChooseLineRasterizationForPipeline(all, false, true, &with).stipple);
+    CHECK_FALSE(Vulkan::ChooseLineRasterizationForPipeline(all, false, true, &without).stipple);
+}
+
+TEST_CASE("A pipeline's input assembly topology follows its tessellation stages",
+          "[video_core][vulkan][line_rasterization]") {
+    using Vulkan::PipelineInputAssemblyTopology;
+    for (const VkPrimitiveTopology topology :
+         {VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
+          VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST}) {
+        CHECK(PipelineInputAssemblyTopology(topology, false) == topology);
+        CHECK(PipelineInputAssemblyTopology(topology, true) == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST);
+    }
+    CHECK(PipelineInputAssemblyTopology(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, true) ==
+          VK_PRIMITIVE_TOPOLOGY_PATCH_LIST);
+    CHECK(PipelineInputAssemblyTopology(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, false) ==
+          VK_PRIMITIVE_TOPOLOGY_POINT_LIST);
+}
+
+TEST_CASE("A pipeline chains line state only for a line input assembly topology",
+          "[video_core][vulkan][line_rasterization]") {
+    for (const bool extension : {false, true}) {
+        const LineRasterizationSupport support{.extension = extension};
+        for (const VkPrimitiveTopology topology :
+             {VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
+              VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+              VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY, VK_PRIMITIVE_TOPOLOGY_PATCH_LIST}) {
+            INFO("extension " << extension << " topology " << static_cast<int>(topology));
+            CHECK(Vulkan::ChainsLineState(support, topology) ==
+                  (extension && Vulkan::IsLineTopology(topology)));
+        }
+    }
+}
+
+TEST_CASE("A line draw with tessellation stages makes a pipeline without line state",
+          "[video_core][vulkan][line_rasterization]") {
+    // What GraphicsPipeline decides before its build (and the rasterizer then reads through
+    // HasLineState), on this machine's device: from the pipeline's input assembly topology, which
+    // tessellation stages make a patch list, not from the draw's.
+    VideoCore::Tests::VulkanTestDevice test;
+    const Vulkan::Device& device{*test.device};
+    const bool extension{device.IsExtLineRasterizationSupported()};
+    using Regs = Tegra::Engines::Maxwell3D::Regs;
+    using Topology = Regs::PrimitiveTopology;
+    // Vertex and fragment stages, and a tessellation control or evaluation stage when asked
+    const Shader::Info info{};
+    const auto line_state = [&](Topology topology, std::optional<size_t> tessellation_stage) {
+        Vulkan::FixedPipelineState state{};
+        state.topology.Assign(topology);
+        std::array<const Shader::Info*, Regs::MaxShaderStage> infos{};
+        infos[0] = &info;
+        infos[4] = &info;
+        if (tessellation_stage) {
+            infos[*tessellation_stage] = &info;
+        }
+        return Vulkan::GraphicsPipeline::LineStateFor(device, state, infos, nullptr);
+    };
+    CAPTURE(extension);
+    CHECK(line_state(Topology::Lines, std::nullopt) == extension);
+    CHECK(line_state(Topology::LineStrip, std::nullopt) == extension);
+    for (const size_t stage : {size_t{1}, size_t{2}}) {
+        INFO("tessellation stage " << stage);
+        CHECK_FALSE(line_state(Topology::Lines, stage));
+        CHECK_FALSE(line_state(Topology::LineStrip, stage));
+        CHECK_FALSE(line_state(Topology::Patches, stage));
+    }
+    // A geometry stage doesn't change the input assembly topology
+    CHECK(line_state(Topology::Lines, size_t{3}) == extension);
+    CHECK_FALSE(line_state(Topology::Triangles, std::nullopt));
+    CHECK_FALSE(line_state(Topology::Patches, std::nullopt));
+}
+
+TEST_CASE("An emulated mesh pipeline has line state exactly when its primitives are lines",
+          "[video_core][vulkan][line_rasterization]") {
+    // A mesh pipeline drawn through the compute emulation draws with the emulation's input
+    // assembly, a point, line or triangle list from its primitives' vertex count, whatever the
+    // key's topology.
+    VideoCore::Tests::VulkanTestDevice test;
+    const Vulkan::Device& device{*test.device};
+    const bool extension{device.IsExtLineRasterizationSupported()};
+    using Regs = Tegra::Engines::Maxwell3D::Regs;
+    using Topology = Regs::PrimitiveTopology;
+    const Shader::Info info{};
+    std::array<const Shader::Info*, Regs::MaxShaderStage> infos{};
+    infos[0] = &info;
+    infos[4] = &info;
+    const auto line_state = [&](Topology topology, u32 primitive_vertices) {
+        Vulkan::FixedPipelineState state{};
+        state.topology.Assign(topology);
+        Vulkan::MeshEmulationSetup mesh_emulation{};
+        mesh_emulation.primitive_vertices = primitive_vertices;
+        return Vulkan::GraphicsPipeline::LineStateFor(device, state, infos, &mesh_emulation);
+    };
+    CAPTURE(extension);
+    for (const Topology topology : {Topology::Points, Topology::Lines, Topology::Triangles}) {
+        INFO("key topology " << static_cast<u32>(topology));
+        CHECK(line_state(topology, 2) == extension);
+        CHECK_FALSE(line_state(topology, 1));
+        CHECK_FALSE(line_state(topology, 3));
+    }
+    CHECK(Vulkan::EmulatedMeshTopology(1) == VK_PRIMITIVE_TOPOLOGY_POINT_LIST);
+    CHECK(Vulkan::EmulatedMeshTopology(2) == VK_PRIMITIVE_TOPOLOGY_LINE_LIST);
+    CHECK(Vulkan::EmulatedMeshTopology(3) == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
 }

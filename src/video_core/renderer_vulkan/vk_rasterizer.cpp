@@ -7752,12 +7752,9 @@ void RasterizerVulkan::UpdateLineRasterization(Tegra::Engines::Maxwell3D::Regs& 
     }
     const bool wants_smooth = regs.line_anti_alias_enable != 0;
     const LineRasterizationSupport support = GetLineRasterizationSupport(device);
-    // A pipeline without line rasterization state has no line stipple factor or pattern
-    // (VK_DYNAMIC_STATE_LINE_STIPPLE_EXT is never dynamic), so only a pipeline with it is asked
-    // to stipple.
-    const bool line_state = pipeline != nullptr && pipeline->HasLineState();
-    const LineRasterization line = ChooseLineRasterization(
-        support, wants_smooth, line_state && regs.line_stipple_enable != 0);
+    // Only a pipeline with line rasterization state has a stipple factor and pattern.
+    const LineRasterization line = ChooseLineRasterizationForPipeline(
+        support, wants_smooth, regs.line_stipple_enable != 0, pipeline);
     if (wants_smooth && line.mode != VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT) {
         static std::once_flag warn_missing_smooth;
         std::call_once(warn_missing_smooth, [] {

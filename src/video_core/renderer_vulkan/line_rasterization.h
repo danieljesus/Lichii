@@ -88,6 +88,18 @@ struct LineRasterization {
     return support.extension && IsLineTopology(input_assembly_topology);
 }
 
+/// The dynamic line rasterization for a draw with the bound `pipeline` (null when none is). The
+/// mode is ChooseLineRasterization's. Only a pipeline with line rasterization state
+/// (`HasLineState`, ChainsLineState) may stipple: without it there is no stipple factor or pattern.
+/// This follows the pipeline, not the draw: a line draw with tessellation stages has a patch list
+/// pipeline, and polygon mode LINE triangles have no line state either.
+template <typename Pipeline>
+[[nodiscard]] constexpr LineRasterization ChooseLineRasterizationForPipeline(
+    const LineRasterizationSupport& support, bool smooth, bool stipple, const Pipeline* pipeline) {
+    return ChooseLineRasterization(support, smooth,
+                                   stipple && pipeline != nullptr && pipeline->HasLineState());
+}
+
 /// The line rasterization support of `device`.
 template <typename DeviceType>
 [[nodiscard]] LineRasterizationSupport GetLineRasterizationSupport(const DeviceType& device) {
