@@ -7289,7 +7289,16 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     if (smooth_allowed != smooth_allowed_draw) {
         smooth_allowed_draw = smooth_allowed;
         flags[Dirty::LineRasterizationMode] = true;
-        // A new pipeline raises neither: one left on would make the smooth lines invalid.
+    }
+    // A new pipeline raises neither of these, though one that doesn't write color 0 turns both off.
+    const bool asks_alpha =
+        alpha_control.alpha_to_coverage != 0 || alpha_control.alpha_to_one != 0;
+    const GraphicsPipeline* const alpha_pipeline =
+        pipeline == nullptr && asks_alpha ? pipeline_cache.CurrentGraphicsPipeline() : pipeline;
+    const AlphaStates alpha_states = PipelineAlphaStates(
+        alpha_pipeline, alpha_control.alpha_to_coverage != 0, alpha_control.alpha_to_one != 0);
+    if (alpha_states != alpha_states_draw) {
+        alpha_states_draw = alpha_states;
         flags[Dirty::AlphaToCoverageEnable] = true;
         flags[Dirty::AlphaToOneEnable] = true;
     }
@@ -7374,8 +7383,8 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         UpdateDepthClampEnable(regs);
         UpdateLineRasterization(regs, pipeline);
         UpdateConservativeRasterizationMode(regs);
-        UpdateAlphaToCoverageEnable(regs, pipeline);
-        UpdateAlphaToOneEnable(regs, pipeline);
+        UpdateAlphaToCoverageEnable();
+        UpdateAlphaToOneEnable();
     }
 
     if (device.IsExtExtendedDynamicState3BlendingSupported()) {
@@ -7912,25 +7921,19 @@ void RasterizerVulkan::UpdateDepthClampEnable(Tegra::Engines::Maxwell3D::Regs& r
         [is_enabled](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthClampEnableEXT(is_enabled); });
 }
 
-void RasterizerVulkan::UpdateAlphaToCoverageEnable(Tegra::Engines::Maxwell3D::Regs& regs,
-                                                   const GraphicsPipeline* pipeline) {
+void RasterizerVulkan::UpdateAlphaToCoverageEnable() {
     if (!state_tracker.TouchAlphaToCoverageEnable()) {
         return;
     }
     if (!device.SupportsDynamicState3AlphaToCoverageEnable()) {
         return;
     }
-    const GraphicsPipeline* const gp =
-        pipeline != nullptr ? pipeline : pipeline_cache.CurrentGraphicsPipeline();
-    const bool enable = gp != nullptr && gp->SupportsAlphaToCoverage() &&
-                        regs.anti_alias_alpha_control.alpha_to_coverage != 0;
-    RecordDynamic([enable](vk::CommandBuffer cmdbuf) {
+    RecordDynamic([enable = alpha_states_draw.to_coverage](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetAlphaToCoverageEnableEXT(enable ? VK_TRUE : VK_FALSE);
     });
 }
 
-void RasterizerVulkan::UpdateAlphaToOneEnable(Tegra::Engines::Maxwell3D::Regs& regs,
-                                              const GraphicsPipeline* pipeline) {
+void RasterizerVulkan::UpdateAlphaToOneEnable() {
     if (!state_tracker.TouchAlphaToOneEnable()) {
         return;
     }
@@ -7942,11 +7945,7 @@ void RasterizerVulkan::UpdateAlphaToOneEnable(Tegra::Engines::Maxwell3D::Regs& r
         });
         return;
     }
-    const GraphicsPipeline* const gp =
-        pipeline != nullptr ? pipeline : pipeline_cache.CurrentGraphicsPipeline();
-    const bool enable = gp != nullptr && gp->SupportsAlphaToOne() &&
-                        regs.anti_alias_alpha_control.alpha_to_one != 0;
-    RecordDynamic([enable](vk::CommandBuffer cmdbuf) {
+    RecordDynamic([enable = alpha_states_draw.to_one](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetAlphaToOneEnableEXT(enable ? VK_TRUE : VK_FALSE);
     });
 }

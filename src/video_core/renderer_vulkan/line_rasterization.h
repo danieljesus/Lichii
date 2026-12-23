@@ -33,6 +33,26 @@ struct LineRasterization {
     return !alpha_to_coverage && !alpha_to_one && !sample_shading;
 }
 
+/// The alpha states that are on for a draw.
+struct AlphaStates {
+    bool to_coverage{};
+    bool to_one{};
+
+    bool operator==(const AlphaStates&) const = default;
+};
+
+/// The alpha states of a draw with `pipeline` that asks for these. They are off in a pipeline whose
+/// fragment shader doesn't write color 0, and with no pipeline (null).
+template <typename Pipeline>
+[[nodiscard]] constexpr AlphaStates PipelineAlphaStates(const Pipeline* pipeline,
+                                                        bool alpha_to_coverage, bool alpha_to_one) {
+    return {
+        .to_coverage = alpha_to_coverage && pipeline != nullptr &&
+                       pipeline->SupportsAlphaToCoverage(),
+        .to_one = alpha_to_one && pipeline != nullptr && pipeline->SupportsAlphaToOne(),
+    };
+}
+
 /// AllowsSmoothLines for a draw with `pipeline` that asks for these alpha states. They are off in a
 /// pipeline whose fragment shader doesn't write color 0 (SupportsAlphaToCoverage,
 /// SupportsAlphaToOne), so there they don't count. With no pipeline (null) they do.
