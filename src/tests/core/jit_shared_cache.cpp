@@ -36,6 +36,8 @@ constexpr u64 CallerBase = 0x1000;
 constexpr u64 MutableBase = 0x2000; // movz x5, #version; ret
 constexpr u64 WriterBase = 0x3000;  // bl MutableBase; svc #0
 constexpr u64 CounterAddress = 0x8000;
+constexpr u64 LoadStride = 128;
+constexpr u64 LoadBase = 0x4000'0000;
 constexpr u64 FuncBase = 0x1000'0000; // func i at FuncBase + 16 * i: x0 += i & 0xFFFF; ret
 
 constexpr size_t Runners = 4;
@@ -109,6 +111,9 @@ public:
         if (vaddr == WriterBase + 4) {
             return Svc(0);
         }
+        if (vaddr >= LoadBase) {
+            return vaddr % LoadStride == LoadStride - 4 ? Svc(0) : 0xF9400400U; // ldr x0, [x0, #8]
+        }
         if (vaddr >= FuncBase) {
             const u64 i = (vaddr - FuncBase) / 16;
             const std::array<u32, 4> func{Movz(2, i), AddReg(0, 0, 2), Ret, Nop};
@@ -151,6 +156,7 @@ A64::UserConfig Config(Env& env, ExclusiveMonitor& monitor, std::shared_ptr<A64:
     config.spill_to_free_gpr = true;
     config.scratch_copy_to_free_reg = true;
     config.elide_redundant_zext = true;
+    config.fp_memory_in_xmm = true;
     config.fold_address_offsets = true;
     config.omit_block_frame = true;
     config.fast_dispatch_table_bits = 16;
@@ -281,4 +287,60 @@ TEST_CASE("Jits on one code cache run while others compile, invalidate and clear
     CHECK(guest.counter.load() == Runners * Rounds * Iterations);
     CHECK(rewrites > 0);
     CHECK(clears > 0);
+}
+
+TEST_CASE("A full far region preserves shared blocks while near space remains", "[jit_far_pressure]") {
+    Guest guest;
+    ExclusiveMonitor monitor{2};
+    const auto cache = A64::MakeSharedCodeCache();
+    if (!cache) {
+        SKIP("This build does not share executable memory");
+    }
+    std::array<u64, 3> data{0, 8, 0};
+    Env first{guest};
+    Env second{guest};
+    auto config = [&](Env& env, u8 id) {
+        auto cfg = Config(env, monitor, cache, id);
+        cfg.code_cache_size = 8 * 1024 * 1024;
+        cfg.fastmem_address_space_bits = 64;
+        cfg.fastmem_pointer = reinterpret_cast<std::uintptr_t>(data.data());
+        return cfg;
+    };
+    A64::Jit jit1{config(first, 0)};
+    A64::Jit jit2{config(second, 1)};
+    first.jit = &jit1;
+    second.jit = &jit2;
+
+    auto run = [&](Env& env, u64 index) {
+        env.jit->SetRegister(0, 0);
+        env.jit->SetPC(LoadBase + index * LoadStride);
+        RunToSvc(*env.jit, env);
+        REQUIRE(env.svc == 0);
+        REQUIRE(env.jit->GetRegister(0) == data[1]);
+    };
+
+    // Each block chases 31 links at offsets 0 and 8. Folded loads need more space for
+    // their recovery stubs than for the loads. Fill the far region first, then keep going.
+    constexpr u64 blocks = 2400;
+    for (u64 i = 0; i < blocks; ++i) {
+        run(first, i);
+    }
+    CHECK(first.counters.full_clears == 0);
+    CHECK(first.counters.blocks_compiled == blocks);
+
+    // The second core can still use blocks on both sides of the transition.
+    data[1] = 0;
+    run(second, 0);
+    run(second, blocks - 1);
+    CHECK(second.counters.blocks_compiled == 0);
+
+    // Invalidation and an explicit clear must still evict the requested blocks.
+    const auto compiled = second.counters.blocks_compiled;
+    jit1.InvalidateCacheRange(LoadBase, 4);
+    run(second, 0);
+    run(second, blocks - 1);
+    CHECK(second.counters.blocks_compiled == compiled + 1);
+    jit1.ClearCache();
+    run(second, blocks - 1);
+    CHECK(second.counters.blocks_compiled == compiled + 2);
 }

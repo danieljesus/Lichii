@@ -1810,6 +1810,10 @@ TEST_CASE("The Xenoblade GOB selector covers XC2, DE, X and XC3",
     CHECK(VideoCommon::UsesAllFormatHintedMaxwellGob(0x0400152000022000ULL));
     CHECK(VideoCommon::UsesHintedMaxwellGob(0x0400152000022000ULL));
     CHECK_FALSE(VideoCommon::UsesHintedMaxwellGob(0x0100152000022000ULL));
+    CHECK(VideoCommon::UsesAllFormatHintedMaxwellGob(VideoCommon::SuperMarioOdysseyNs2ProgramId));
+    CHECK(VideoCommon::UsesHintedMaxwellGob(VideoCommon::SuperMarioOdysseyNs2ProgramId));
+    CHECK_FALSE(VideoCommon::UsesAllFormatHintedMaxwellGob(0x0100000000010000ULL));
+    CHECK_FALSE(VideoCommon::UsesHintedMaxwellGob(0x0100000000010000ULL));
     CHECK_FALSE(VideoCommon::UsesHintedMaxwellGob(0x0400C3F00006E000ULL));
 }
 

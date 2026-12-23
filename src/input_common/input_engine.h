@@ -135,6 +135,13 @@ public:
         return false;
     }
 
+    // Returns false if the device dropped the vibration it was last given (see
+    // Common::Input::OutputDevice::HoldsVibration)
+    virtual bool HoldsVibration([[maybe_unused]] const PadIdentifier& identifier,
+                                [[maybe_unused]] Common::Input::VibrationSide side) {
+        return true;
+    }
+
     // Sets polling mode to a controller
     virtual Common::Input::DriverResult SetPollingMode(
         [[maybe_unused]] const PadIdentifier& identifier,
@@ -288,14 +295,12 @@ private:
     void TriggerOnButtonChange(const PadIdentifier& identifier, int button, bool value);
     void TriggerOnHatButtonChange(const PadIdentifier& identifier, int button, u8 value);
     void TriggerOnAxisChange(const PadIdentifier& identifier, int axis, f32 value);
-    void TriggerOnBatteryChange(const PadIdentifier& identifier, Common::Input::BatteryLevel value);
-    void TriggerOnColorChange(const PadIdentifier& identifier,
-                              Common::Input::BodyColorStatus value);
+    void TriggerOnBatteryChange(const PadIdentifier& identifier);
+    void TriggerOnColorChange(const PadIdentifier& identifier);
     void TriggerOnMotionChange(const PadIdentifier& identifier, int motion,
                                const BasicMotion& value);
-    void TriggerOnCameraChange(const PadIdentifier& identifier,
-                               const Common::Input::CameraStatus& value);
-    void TriggerOnNfcChange(const PadIdentifier& identifier, const Common::Input::NfcStatus& value);
+    void TriggerOnCameraChange(const PadIdentifier& identifier);
+    void TriggerOnNfcChange(const PadIdentifier& identifier);
 
     bool IsInputIdentifierEqual(const InputIdentifier& input_identifier,
                                 const PadIdentifier& identifier, EngineInputType type,

@@ -358,13 +358,8 @@ struct Values {
                                                   Category::Renderer, Specialization::Scalar};
     SwitchableSetting<u16, true> hdr_peak_luminance{linkage, 0, 0, 10000, "hdr_peak_luminance",
                                                  Category::Renderer, Specialization::Scalar};
-    SwitchableSetting<RendererBackend, true> renderer_backend{linkage,
-#if defined(__sun__) || defined(__managarm__)
-        RendererBackend::OpenGL_GLSL,
-#else
-        RendererBackend::Vulkan,
-#endif
-        "backend", Category::Renderer};
+    SwitchableSetting<RendererBackend, true> renderer_backend{linkage, RendererBackend::Vulkan,
+                                                              "backend", Category::Renderer};
     SwitchableSetting<u32> vulkan_device{linkage, 0, "vulkan_device", Category::Renderer, Specialization::RuntimeList};
 
     // Graphics Settings
@@ -982,6 +977,8 @@ struct Values {
     };
     Setting<bool> controller_navigation{linkage, true, "controller_navigation", Category::Controls};
     Setting<bool> enable_joycon_driver{linkage, true, "enable_joycon_driver", Category::Controls};
+    Setting<bool> enable_joycon2link_direct{linkage, false, "enable_joycon2link_direct",
+                                          Category::Controls};
     Setting<bool> enable_procon_driver{linkage, false, "enable_procon_driver", Category::Controls};
 
     SwitchableSetting<bool> vibration_enabled{linkage, true, "vibration_enabled",
@@ -1257,7 +1254,6 @@ bool SkipCpuInnerInvalidation();
 AstcRecompression GetAstcRecompression();
 void SetAstcRecompressionOverride(std::optional<AstcRecompression> recompression);
 
-bool IsOpenGL();
 
 bool IsDockedMode();
 

@@ -470,8 +470,7 @@ the server again on the same port.
 ## Phase 1 limits
 
 - Vulkan only for `capture_frame`, `reject_shaders` and `read_gpu_memory`. The drain point is in
-  `RasterizerVulkan`. OpenGL would need the same three lines in `RasterizerOpenGL::TickFrame`,
-  plus a frame dump it does not have.
+  `RasterizerVulkan`.
 - A runtime capture uses up an `EDEN_NX2_FRAME_DUMP_AT` capture that has not fired yet. They share
   one `FrameDump`.
 - One request at a time. A second client waits while a capture runs.

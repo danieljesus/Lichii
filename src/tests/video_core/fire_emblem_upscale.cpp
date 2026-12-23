@@ -56,11 +56,13 @@ TEST_CASE("Scarlet host upscale selects only the captured native output", "[scar
     REQUIRE_FALSE(S::Matches(FE::FastFusionProgramId, S::OutputKey));
     REQUIRE_FALSE(S::Matches(S::ProgramId, 0x3b66dbfc47b43c19ULL));
     REQUIRE_FALSE(S::Matches(S::ProgramId, FE::FastFusionPrepassProgramKey));
-    REQUIRE(S::Enabled(true, false, nullptr));
-    REQUIRE(S::Enabled(true, false, "dlss"));
-    REQUIRE_FALSE(S::Enabled(false, false, nullptr));
-    REQUIRE_FALSE(S::Enabled(true, true, nullptr));
-    REQUIRE_FALSE(S::Enabled(true, false, "native"));
+    REQUIRE(S::Enabled(false, nullptr));
+    REQUIRE(S::Enabled(false, ""));
+    REQUIRE(S::Enabled(false, "dlss"));
+    REQUIRE(S::Enabled(false, "fsr"));
+    REQUIRE_FALSE(S::Enabled(true, nullptr));
+    REQUIRE_FALSE(S::Enabled(false, "native"));
+    REQUIRE_FALSE(S::Enabled(false, "spatial"));
 }
 
 TEST_CASE("Scarlet decodes the output pass subregion and jitter", "[scarlet_upscale]") {

@@ -584,12 +584,21 @@ public:
     void PostOp(PostedOp kind, Op&& op) {
         ++posted[static_cast<size_t>(kind)];
         const u64 position = back_entry_start;
-        if (render_follower->Post(position, [position, op = std::forward<Op>(op)]() mutable {
+        // Taken before the back publishes the entry as consumed: until GPURender ran the op, the
+        // writes its fence makes have not landed.
+        FencedHold hold;
+        if (kind == PostedOp::Fence || kind == PostedOp::SignalFence ||
+            kind == PostedOp::FenceReport || kind == PostedOp::QueryReport) {
+            hold = TrackFencedWrite();
+        }
+        if (render_follower->Post(position, [position, hold = std::move(hold),
+                                             op = std::forward<Op>(op)]() mutable {
                 SetPlayingPosition(position);
                 SCOPE_EXIT {
                     SetPlayingPosition(~u64{0});
                 };
                 op();
+                hold.Release();
             })) {
             CheckRenderLocks();
         }
@@ -1480,6 +1489,10 @@ public:
     /// once they run; elsewhere nothing. An entry's fenced writes land once the back published it
     /// as consumed and every hold on it and on the entries before it was released.
     [[nodiscard]] FencedHold TrackFencedWrite();
+    /// The same for one more operation of a list `hold` already covers. An op that took no hold
+    /// when it was posted may have started the list with a later entry than this one's: the hold
+    /// moves down to this entry.
+    void TrackFencedWrite(FencedHold& hold);
     /// Waits until the back executed the compute and copy work sent before the last NoteSync:
     /// the writers a command list fetched now is ordered after. Returns whether any of it was
     /// still queued.
@@ -1859,6 +1872,8 @@ private:
     std::mutex fenced_mutex;
     std::deque<HeldEntry> fenced_entries;
     u64 fenced_sealed{}; ///< EntryTag of the position the back last published as consumed
+    /// The first held entry with a tag of at least `tag`, with fenced_mutex held.
+    [[nodiscard]] std::deque<HeldEntry>::iterator FindHeldEntry(u64 tag);
     void ReleaseFencedWrite(u64 tag);
     /// The back is about to publish `position` as consumed.
     void SealFencedEntries(u64 position);

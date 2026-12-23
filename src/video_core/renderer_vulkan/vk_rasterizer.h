@@ -328,6 +328,20 @@ private:
 
     void TraceRenderState(bool is_indexed, const char* outcome, const Framebuffer* framebuffer);
 
+    struct ComputeStorageWrite {
+        VkBuffer buffer{};
+        VkDeviceSize buffer_offset{};
+        DAddr device_addr{};
+        GPUVAddr gpu_addr{};
+        u32 size{};
+        bool exact_size{};
+    };
+    using ComputeStorageWrites = boost::container::small_vector<ComputeStorageWrite, 4>;
+
+    void CollectComputeStorageWrites(ComputeStorageWrites& writes) const;
+    bool PrepareComputeStorageWrites(const ComputeStorageWrites& writes);
+    void SyncComputeStorageWrites(const ComputeStorageWrites& writes);
+
     /// Records the copies of the command list pages the work just recorded wrote and submits, so
     /// the GPU makes them now (BufferCache::Nx2CopyListPages).
     void SubmitNx2ListCopies();
