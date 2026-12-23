@@ -140,6 +140,39 @@ TEST_CASE("Alpha to coverage, alpha to one and sample shading each rule out smoo
     }
 }
 
+TEST_CASE("Alpha states a pipeline turns off don't rule out smooth lines",
+          "[video_core][vulkan][line_rasterization]") {
+    struct Pipeline {
+        bool SupportsAlphaToCoverage() const {
+            return coverage;
+        }
+        bool SupportsAlphaToOne() const {
+            return one;
+        }
+        bool UsesSampleShading() const {
+            return sample_shading;
+        }
+        bool coverage;
+        bool one;
+        bool sample_shading;
+    };
+    using Vulkan::PipelineAllowsSmoothLines;
+    for (u32 bits = 0; bits < 32; ++bits) {
+        const bool coverage = (bits & 1) != 0;
+        const bool one = (bits & 2) != 0;
+        const Pipeline pipeline{(bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0};
+        INFO("asked: coverage " << coverage << ", one " << one << "; pipeline: coverage "
+                                << pipeline.coverage << ", one " << pipeline.one
+                                << ", sample shading " << pipeline.sample_shading);
+        const bool on = (coverage && pipeline.coverage) || (one && pipeline.one);
+        CHECK(PipelineAllowsSmoothLines(&pipeline, coverage, one) ==
+              (!on && !pipeline.sample_shading));
+        // None bound: what the draw asks for counts.
+        const Pipeline* const none = nullptr;
+        CHECK(PipelineAllowsSmoothLines(none, coverage, one) == (!coverage && !one));
+    }
+}
+
 TEST_CASE("Smooth stippled lines need stippledSmoothLines and stay smooth without it",
           "[video_core][vulkan][line_rasterization]") {
     // A device with every rectangular feature and smooth lines, but no smooth stippling.

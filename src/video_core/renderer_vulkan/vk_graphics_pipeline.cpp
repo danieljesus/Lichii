@@ -4270,9 +4270,9 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
         .lineWidth = 1.0f,
         // TODO(alekpop): Transfer from regs
     };
-    const bool smooth_allowed = AllowsSmoothLines(
-        key.state.alpha_to_coverage_enabled != 0,
-        device.SupportsAlphaToOne() && key.state.alpha_to_one_enabled != 0, UsesSampleShading());
+    const bool smooth_allowed = PipelineAllowsSmoothLines(
+        this, key.state.alpha_to_coverage_enabled != 0,
+        device.SupportsAlphaToOne() && key.state.alpha_to_one_enabled != 0);
     const LineRasterization line =
         ChooseLineRasterization(GetLineRasterizationSupport(device), key.state.smooth_lines != 0,
                                 smooth_allowed, dynamic.line_stipple_enable != 0);

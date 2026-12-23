@@ -7283,13 +7283,15 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     }
     // Likewise the line mode follows the multisample state, which can rule out smooth lines.
     const auto& alpha_control = regs.anti_alias_alpha_control;
-    const bool smooth_allowed = AllowsSmoothLines(
-        alpha_control.alpha_to_coverage != 0,
-        device.SupportsAlphaToOne() && alpha_control.alpha_to_one != 0,
-        pipeline != nullptr && pipeline->UsesSampleShading());
+    const bool smooth_allowed = PipelineAllowsSmoothLines(
+        pipeline, alpha_control.alpha_to_coverage != 0,
+        device.SupportsAlphaToOne() && alpha_control.alpha_to_one != 0);
     if (smooth_allowed != smooth_allowed_draw) {
         smooth_allowed_draw = smooth_allowed;
         flags[Dirty::LineRasterizationMode] = true;
+        // A new pipeline raises neither: one left on would make the smooth lines invalid.
+        flags[Dirty::AlphaToCoverageEnable] = true;
+        flags[Dirty::AlphaToOneEnable] = true;
     }
     const bool far_plane = pipeline != nullptr && pipeline->OnFarPlane() &&
                            !PolygonOffsetEnabled(regs, topology) && ViewportKeepsDepth(regs);

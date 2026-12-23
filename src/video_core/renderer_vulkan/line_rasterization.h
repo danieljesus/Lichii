@@ -33,6 +33,20 @@ struct LineRasterization {
     return !alpha_to_coverage && !alpha_to_one && !sample_shading;
 }
 
+/// AllowsSmoothLines for a draw with `pipeline` that asks for these alpha states. They are off in a
+/// pipeline whose fragment shader doesn't write color 0 (SupportsAlphaToCoverage,
+/// SupportsAlphaToOne), so there they don't count. With no pipeline (null) they do.
+template <typename Pipeline>
+[[nodiscard]] constexpr bool PipelineAllowsSmoothLines(const Pipeline* pipeline,
+                                                       bool alpha_to_coverage, bool alpha_to_one) {
+    if (pipeline == nullptr) {
+        return AllowsSmoothLines(alpha_to_coverage, alpha_to_one, false);
+    }
+    return AllowsSmoothLines(alpha_to_coverage && pipeline->SupportsAlphaToCoverage(),
+                             alpha_to_one && pipeline->SupportsAlphaToOne(),
+                             pipeline->UsesSampleShading());
+}
+
 /// The line rasterization for a draw that asks for `smooth` (anti-aliased) lines and `stipple`,
 /// using only what `support` advertises: smooth lines when asked for, supported and allowed by the
 /// multisample state (`smooth_allowed`, AllowsSmoothLines), otherwise rectangular, otherwise the

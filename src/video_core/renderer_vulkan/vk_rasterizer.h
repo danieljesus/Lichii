@@ -784,7 +784,7 @@ private:
     bool far_plane_draw{};
     /// The bound pipeline's HasLineState, when dynamic states were recorded
     bool line_state_draw{};
-    /// AllowsSmoothLines of the last draw, when dynamic states were recorded
+    /// PipelineAllowsSmoothLines of the last draw, when dynamic states were recorded
     bool smooth_allowed_draw{};
     /// EDEN_NX2_RENDER_UNLEND: the view GPURender records an unlent draw from (DrawEngine).
     Tegra::Engines::Maxwell3D* render_engine{};
