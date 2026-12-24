@@ -763,7 +763,9 @@ private:
 
     Buffer* usage_tracked_head{};
 
-    Nx2ListSlots nx2_list_slots{memory_allocator, scheduler, arena};
+    Nx2ListSlots nx2_list_slots{memory_allocator, scheduler, arena,
+                                Tegra::Nx2ListIndirect::DispatchWidthBytes(
+                                    device.GetMaxComputeWorkGroupCount()[0], device.IsMoltenVK())};
 };
 
 struct BufferCacheParams {
@@ -772,7 +774,6 @@ struct BufferCacheParams {
     using Async_Buffer = Vulkan::StagingBufferRef;
     using MemoryTracker = VideoCommon::MemoryTrackerBase<Tegra::MaxwellDeviceMemoryManager>;
 
-    static constexpr bool IS_OPENGL = false;
     static constexpr bool HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS = false;
     static constexpr bool HAS_FULL_INDEX_AND_PRIMITIVE_SUPPORT = false;
     static constexpr bool NEEDS_BIND_UNIFORM_INDEX = false;

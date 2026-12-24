@@ -876,6 +876,88 @@ TEST_CASE("16x16x16 cooperative HMMA runs both depths through shared memory",
     }
 }
 
+TEST_CASE("Chained HMMA pairs load their zero accumulators where a splat matrix crashes the driver",
+          "[video_core][tensor][ampere]") {
+    // Two multiply-adds with one A and zero accumulators pair up, and their results pair up again
+    // as the next two's accumulators.
+    const auto emit = [](bool broken_splat) {
+        TensorProgram fixture{0};
+        IR::IREmitter ir{fixture.block};
+        const auto lane = ir.LaneId();
+        const auto word = [&](u32 value) { return ir.IAdd(ir.Imm32(value), lane); };
+        const auto a = [&](u32 value) {
+            return ir.CompositeConstruct(word(value), word(value + 0x100), word(value + 0x200),
+                                         word(value + 0x300));
+        };
+        const auto b = [&](u32 value) {
+            return ir.CompositeConstruct(word(value), word(value + 0x100));
+        };
+        const auto zero = ir.CompositeConstruct(ir.Imm32(0), ir.Imm32(0));
+        const auto a0 = a(0x3c003c00U), a1 = a(0x3c004000U);
+        const auto b0 = b(0x40003c00U), b1 = b(0x40004000U), b2 = b(0x42003c00U),
+                   b3 = b(0x42004000U);
+        const auto accumulator = [&](const IR::Value& d) {
+            return ir.CompositeConstruct(IR::U32{ir.CompositeExtract(d, 0)},
+                                         IR::U32{ir.CompositeExtract(d, 1)});
+        };
+        const auto d0 = ir.TensorMulAdd(a0, b0, zero, 16);
+        const auto d1 = ir.TensorMulAdd(a0, b1, zero, 16);
+        const auto e0 = ir.TensorMulAdd(a1, b2, accumulator(d0), 16);
+        const auto e1 = ir.TensorMulAdd(a1, b3, accumulator(d1), 16);
+        auto& info = fixture.program.info;
+        info.uses_subgroup_shuffles = true;
+        info.uses_subgroup_invocation_id = true;
+        info.used_storage_buffer_types = IR::Type::U32;
+        info.storage_buffers_descriptors = {{0, 0, 1, true}};
+        info.uses_local_invocation_id = true;
+        const auto offset = ir.ShiftLeftLogical(ir.LocalInvocationIdX(), ir.Imm32(4));
+        u32 index = 0;
+        for (const auto& result : {e0, e1}) {
+            for (u32 half = 0; half < 2; ++half) {
+                fixture.block.AppendNewInst(
+                    IR::Opcode::WriteStorage32,
+                    {ir.Imm32(0), ir.IAdd(offset, ir.Imm32(4 * index++)),
+                     IR::U32{ir.CompositeExtract(result, half)}});
+            }
+        }
+        fixture.profile.supported_spirv = 0x00010600;
+        fixture.profile.support_cooperative_hmma_16x16x16 = true;
+        fixture.profile.has_broken_cooperative_splat_accumulator = broken_splat;
+        return fixture.Emit(broken_splat ? "cooperative-pairs-loaded-zero"
+                                         : "cooperative-pairs-splat-zero");
+    };
+    const auto splats = [](const std::vector<u32>& code) {
+        const u32 matrix = Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).at(0)[0];
+        return std::ranges::count_if(Instructions(code, 80), // OpCompositeConstruct
+                                     [&](const auto& words) { return words[0] == matrix; });
+    };
+    const auto zero_stores = [](const std::vector<u32>& code) {
+        const auto constants = Constants(code);
+        const Module module{code};
+        return std::ranges::count_if(Instructions(code, Op::Store), [&](const auto& words) {
+            u32 id = words[1];
+            if (const auto* extract = module.Def(id);
+                extract && extract->opcode == Op::CompositeExtract) {
+                id = module.Def(extract->words[2])->words.at(2 + extract->words[3]);
+            }
+            const auto value = constants.find(id);
+            return value != constants.end() && value->second == 0;
+        });
+    };
+    const auto splat = emit(false);
+    REQUIRE(Instructions(splat, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 2);
+    REQUIRE(Instructions(splat, OP_COOPERATIVE_MATRIX_LOAD).size() == 4);
+    REQUIRE(splats(splat) == 1);
+    REQUIRE(zero_stores(splat) == 0);
+
+    const auto loaded = emit(true);
+    REQUIRE(Instructions(loaded, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 2);
+    REQUIRE(Instructions(loaded, OP_COOPERATIVE_MATRIX_LOAD).size() == 5);
+    REQUIRE(splats(loaded) == 0);
+    // Each lane clears its words of both accumulators, columns 0-7 and the partner's 8-15.
+    REQUIRE(zero_stores(loaded) == 4);
+}
+
 // Intel Xe2's only fp16 shape: each HMMA is one transposed product, D^T = B^T A^T + C^T.
 TEST_CASE("8x16x16 cooperative HMMA runs each HMMA as one transposed product",
           "[video_core][tensor][ampere]") {

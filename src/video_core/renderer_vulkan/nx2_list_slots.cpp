@@ -36,7 +36,7 @@ void Nx2ListSlots::Snapshot(VkBuffer src, u64 src_offset, u32 count, u32 slot) {
     if (count == Tegra::Nx2ListIndirect::SlotWords) {
         // The grid as DispatchNativeCompute takes it: height and depth are 16 bits. The upper
         // halves of their words in the slot stay 0 from the fill (Prepare).
-        copies.push_back(VkBufferCopy{src_offset, base + DispatchOffset, 4});
+        copies.push_back(VkBufferCopy{src_offset, base + DispatchOffset, width_bytes});
         copies.push_back(VkBufferCopy{src_offset + 4, base + DispatchOffset + 4, 2});
         copies.push_back(VkBufferCopy{src_offset + 8, base + DispatchOffset + 8, 2});
     }
@@ -313,11 +313,12 @@ void Nx2ListSlots::CheckDispatch(u32 slot) {
     }
     const auto& words = check_words[slot];
     // The grid DispatchNativeCompute dispatches from the words (the width as the slot has it).
-    const std::array<u32, 3> grid{words[0], words[1] & 0xffff, words[2] & 0xffff};
+    const u32 width = width_bytes == 2 ? words[0] & 0xffff : words[0];
+    const std::array<u32, 3> grid{width, words[1] & 0xffff, words[2] & 0xffff};
     if (!(grid[0] && grid[1] && grid[2])) {
         Stats::Count(Stats::Get().empty_grids);
     }
-    if (grid[0] >> 31) {
+    if (words[0] >> (width_bytes == 2 ? 16 : 31)) {
         Stats::Count(Stats::Get().wide_grids);
     }
     CheckRecord(Stats::Check::Dispatch, slot, *buffer,

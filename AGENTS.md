@@ -67,6 +67,11 @@ Users report game bugs with Lichii logs (`eden_log.txt`, `eden_log.txt.old`). Ea
 | 01003C700009C000 | Splatoon 2 (JP) |
 | 0100C2500FC20000 | Splatoon 3 (all regions) |
 | 01005D2011EA8000 | Kingdom Hearts: Melody of Memory (Switch 1) |
+| 010090C022978000 | Kingdom Hearts HD 1.5+2.5 ReMIX (Switch 1) |
+| 01000CA004DCA000 | Human: Fall Flat (Switch 1) |
+| 0100BDE00862A000 | Mario Tennis Aces (Switch 1) |
+| 010099C022B96000 | Super Mario Galaxy (Switch 1) |
+| 0100FD8022DAA000 | Super Mario Galaxy 2 (Switch 1) |
 | 0100F43008C44000 | Pokémon Legends Z-A |
 | 0400FF500E34A001 | Xenoblade Chronicles: Definitive Edition - Nintendo Switch 2 Edition |
 | 0400E95004038001 | Xenoblade Chronicles 2 - Nintendo Switch 2 Edition |
@@ -75,6 +80,8 @@ Users report game bugs with Lichii logs (`eden_log.txt`, `eden_log.txt.old`). Ea
 | 04003DC020784000 | Shine Post: Be Your Idol! |
 | 040091C0232EE000 | Persona 3 Reload |
 | 040023502410A000 | Cronos: The New Dawn |
+| 0400FD8022DAA000 | Super Mario Galaxy 2 |
+| 0400FED0215A4000 | Star Wars Outlaws |
 
 Add ids here when a report identifies a new game.
 

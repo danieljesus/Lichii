@@ -8,6 +8,7 @@ add_executable(tests
     common/atomic_ref.cpp
     common/thread_worker.cpp
     lichii/vibration_strengths.cpp
+    lichii/vulkan_device_selection.cpp
     core/guest_ns_to_host_ns.cpp
     lichii_cmd/display_target.cpp
     lichii_cmd/key_script.cpp
@@ -67,6 +68,9 @@ add_executable(tests
     core/nx2_debug_server.cpp
     core/nx2_zip.cpp
     core/nx2_bug_bundle_order.cpp
+    core/nx2_freeze_watch.cpp
+    core/nx2_report_parts.cpp
+    core/nx2_report_text.cpp
     core/nx2_frames_ahead.cpp
     core/nx2_present_pacer.cpp
     core/nx2_present_queue.cpp
@@ -124,6 +128,7 @@ add_executable(tests
     core/builtin_font_glyphs.cpp
     core/parser_regressions.cpp
     core/error_applet_code.cpp
+    core/nx2_web_applet.cpp
     core/swkbd_config_140010.cpp
     core/system_test_context.cpp
     core/system_test_context.h
@@ -244,9 +249,11 @@ add_executable(tests
     video_core/pending_maps.cpp
     video_core/maxwell_fast_method.cpp
     video_core/dma_line_tail.cpp
+    video_core/minecraft_visual_fixes.cpp
     video_core/nx2_fast_draw_landing.cpp
     hid_core/emulated_controller_config.cpp
     hid_core/emulated_controller_devices.cpp
+    hid_core/emulated_controller_overlay.cpp
     hid_core/joycon2_pair.cpp
     hid_core/jcms.cpp
     hid_core/nmouse.cpp
@@ -327,6 +334,9 @@ add_executable(tests
     common/fixed_string_buffer.cpp
     common/fs_iterate.cpp
     common/fs_utf8_path.cpp
+    common/crash_record.cpp
+    frontend_common/automatic_report.cpp
+    frontend_common/bug_report_upload.cpp
     frontend_common/install_keys.cpp
     frontend_common/play_time.cpp
     common/game_presets.cpp
@@ -480,6 +490,14 @@ target_link_libraries(syncpoint_publication_tests PRIVATE common Catch2::Catch2W
     ${PLATFORM_LIBRARIES} Threads::Threads)
 add_test(NAME syncpoint_publication_tests COMMAND syncpoint_publication_tests)
 
+add_executable(discord_ipc_tests
+    qt_common/discord_ipc.cpp
+    ../qt_common/discord/ipc/discord_ipc.cpp
+    ../qt_common/discord/ipc/discord_socket.cpp)
+target_link_libraries(discord_ipc_tests PRIVATE common nlohmann_json::nlohmann_json
+    Catch2::Catch2WithMain ${PLATFORM_LIBRARIES} Threads::Threads)
+add_test(NAME discord_ipc_tests COMMAND discord_ipc_tests)
+
 add_executable(texture_conversion_oom_tests
     video_core/texture_conversion_oom.cpp
     ../video_core/textures/astc.cpp
@@ -493,6 +511,7 @@ if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/jit_rsqrt_estimate.cpp)
     target_sources(tests PRIVATE core/jit_block_links.cpp core/jit_codegen_options.cpp
         core/jit_recip_estimate.cpp
+        core/jit_fp_memory.cpp
         core/jit_fp_to_fixed.cpp
         core/jit_ordered_loads.cpp core/jit_round_int.cpp core/jit_vector_round_int16.cpp
         core/window_trace.cpp)
@@ -706,17 +725,12 @@ if (SHADER_JOBS_SANITIZER)
 endif()
 add_test(NAME shader_jobs_tests COMMAND shader_jobs_tests)
 
-# The GLSL check of shader_translation_tests' indexed attribute load needs the OpenGL backends.
-if (ENABLE_OPENGL)
-    set_source_files_properties(video_core/tess_indexed_attribute_load.cpp
-        PROPERTIES COMPILE_DEFINITIONS LICHII_TEST_GL_BACKENDS)
-endif()
-
 # Stage translation on shader job workers over the tools/shader-sweep fixtures. For
 # ThreadSanitizer the shader recompiler needs instrumenting too: configure a separate build with
 # -DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread, then build and run
 # shader_translation_tests.
 add_executable(shader_translation_tests
+    video_core/ampere_outlaws_forms.cpp
     video_core/constant_buffer_binding_bound.cpp
     video_core/maxwell_half_rounding.cpp
     video_core/sparse_gather_operands.cpp
@@ -740,19 +754,8 @@ target_sources(shader_translation_tests PRIVATE video_core/storage_image_sampled
 target_sources(shader_translation_tests PRIVATE video_core/shader_call_recursion.cpp)
 target_compile_definitions(shader_translation_tests PRIVATE
     SHADER_SWEEP_FIXTURES="${PROJECT_SOURCE_DIR}/tools/shader-sweep/fixtures")
-if (ENABLE_OPENGL)
-    # The shader recompiler has its GLASM backend
-    target_compile_definitions(shader_translation_tests PRIVATE LICHII_TEST_GLASM)
-endif()
 target_sources(shader_translation_tests PRIVATE video_core/isberd_unhandled_fields.cpp)
 add_test(NAME shader_translation_tests COMMAND shader_translation_tests)
-if (ENABLE_OPENGL)
-    # The GLASM backend is built into shader_recompiler only with OpenGL.
-    target_sources(shader_translation_tests PRIVATE video_core/glasm_f2i_double_select.cpp)
-    target_sources(shader_translation_tests PRIVATE video_core/glasm_texture_gradient_3d.cpp)
-    # The GLSL backend is built into shader_recompiler only with OpenGL.
-    target_sources(shader_translation_tests PRIVATE video_core/glsl_texture_gradient.cpp)
-endif()
 target_sources(shader_translation_tests PRIVATE video_core/shader_brx_track.cpp)
 target_sources(shader_translation_tests PRIVATE video_core/shared_memory_outside_compute.cpp)
 
@@ -801,6 +804,12 @@ endif()
 
 target_sources(shader_translation_tests PRIVATE video_core/isberd_register_index.cpp)
 
+# Crashes on purpose for common/crash_record.cpp.
+add_executable(crash_helper common/crash_helper.cpp)
+target_link_libraries(crash_helper PRIVATE common ${PLATFORM_LIBRARIES})
+target_compile_definitions(tests PRIVATE CRASH_HELPER="$<TARGET_FILE:crash_helper>")
+add_dependencies(tests crash_helper)
+
 # needed for vma
 if (NOT MSVC)
     target_compile_options(tests PRIVATE
@@ -810,10 +819,6 @@ if (NOT MSVC)
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 endif()
 
-# MEMBAR.CTA scope per stage; the GLSL and GLASM checks need the OpenGL backends.
+# MEMBAR.CTA scope per stage.
 target_sources(shader_translation_tests PRIVATE video_core/membar_cta_scope.cpp)
-if (ENABLE_OPENGL)
-    set_source_files_properties(video_core/membar_cta_scope.cpp
-        PROPERTIES COMPILE_DEFINITIONS LICHII_TEST_GL_BACKENDS)
-endif()
 target_sources(shader_translation_tests PRIVATE video_core/texture_track_loop.cpp)
