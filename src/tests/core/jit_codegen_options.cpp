@@ -652,6 +652,87 @@ void CheckSharedFastmemCounters() {
     REQUIRE(second_counters.fastmem_recompiles == 0);
 }
 
+/// Random scalar FP and vector loads and stores around the inaccessible page, mixed with
+/// instructions that move the values between register files.
+void CheckFPMemoryFaults() {
+    std::mt19937_64 rng{833};
+    const auto rand = [&rng](u32 max) { return u32(rng() % max); };
+    const auto instruction = [&rand]() -> u32 {
+        const u32 rt = rand(8);
+        const u32 rt2 = (rt + 1 + rand(7)) % 8;
+        const u32 rn = rand(6) << 5;
+        const u32 pair = rand(128) << 15 | rt2 << 10 | rn | rt;
+        const u32 single = rand(32) << 10 | rn | rt;
+        const u32 regs = rand(8) << 16 | rand(8) << 5 | rt;
+        switch (rand(16)) {
+        case 0: return 0xBD400000 | single; // ldr s
+        case 1: return 0xBD000000 | single; // str s
+        case 2: return 0xFD400000 | single; // ldr d
+        case 3: return 0xFD000000 | single; // str d
+        case 4: return 0x2D400000 | pair;   // ldp s
+        case 5: return 0x2D000000 | pair;   // stp s
+        case 6: return 0x6D400000 | pair;   // ldp d
+        case 7: return 0x6D000000 | pair;   // stp d
+        case 8: return 0x3DC00000 | single; // ldr q
+        case 9: return 0x3D800000 | single; // str q
+        case 10: return 0x0EA08400 | regs;  // add v.2s
+        case 11: return 0x4EE08400 | regs;  // add v.2d
+        case 12: return 0x1E260000 | rand(8) << 5 | (8 + rand(8)); // fmov w, s
+        case 13: return 0x9E670000 | (8 + rand(8)) << 5 | rt;      // fmov d, x
+        case 14: return 0xF9400000 | rand(32) << 10 | rn | (8 + rand(8)); // ldr x
+        default: return 0xF9000000 | rand(32) << 10 | rn | (8 + rand(8)); // str x
+        }
+    };
+    for (size_t iteration = 0; iteration < 200; ++iteration) {
+        std::vector<u32> code(1 + rand(40));
+        std::generate(code.begin(), code.end(), instruction);
+        code.push_back(Svc0);
+        std::array<u64, 31> regs;
+        std::array<Vector, 32> vecs;
+        std::generate(regs.begin(), regs.end(), [&rng] { return rng(); });
+        std::generate(vecs.begin(), vecs.end(), [&rng] { return Vector{rng(), rng()}; });
+        for (size_t i = 0; i < 6; ++i) {
+            regs[i] = 0x2800 + rand(0x1000);
+        }
+        std::optional<State> expected;
+        for (const auto& [options, recompile] : {std::pair{false, true}, {true, true}, {true, false}}) {
+            FastmemFaultEnv env;
+            env.code = code;
+            A64::UserConfig config{};
+            config.callbacks = &env;
+            config.enable_cycle_counting = false;
+            config.fastmem_pointer = reinterpret_cast<uintptr_t>(env.arena);
+            config.fastmem_address_space_bits = 64;
+            config.silently_mirror_fastmem = false;
+            config.recompile_on_fastmem_failure = recompile;
+            config.code_cache_size = 16 * 1024 * 1024;
+            if (options) {
+                EnableCodegenOptions(config);
+            }
+            A64::Jit jit{config};
+            env.jit = &jit;
+            jit.SetRegisters(regs);
+            jit.SetVectors(vecs);
+            jit.SetSP(0x8000);
+            jit.SetPC(0);
+            jit.Run();
+            std::map<u64, u8> memory = env.fault_page;
+            for (u64 i = 0x2000; i < 0x5000; ++i) {
+                if (i - FastmemFaultEnv::FaultPage >= 0x1000) {
+                    memory[i] = env.arena[i];
+                }
+            }
+            State state = Capture(jit, std::move(memory));
+            if (!expected) {
+                expected = std::move(state);
+            } else {
+                CAPTURE(iteration, recompile);
+                REQUIRE(state == *expected);
+            }
+        }
+    }
+}
+
 } // namespace
 
 TEST_CASE(FaultTestName, "[jit_codegen_options]") {
@@ -678,6 +759,7 @@ TEST_CASE(FaultTestName, "[jit_codegen_options]") {
     REQUIRE(on[1] == off[1]);
     REQUIRE(no_recompile == on);
     CheckSharedFastmemCounters();
+    CheckFPMemoryFaults();
 }
 
 #endif
