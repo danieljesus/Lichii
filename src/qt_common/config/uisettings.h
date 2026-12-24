@@ -103,6 +103,8 @@ struct Values {
     Setting<bool> system_title_bar{linkage, false, "system_title_bar", Category::UiGeneral};
     // Spotlight::SetBackgroundTone: the new design's background brightness, 0 by default.
     Setting<int> background_tone{linkage, 0, "backgroundTone", Category::Ui};
+    Setting<bool> big_picture_mode{linkage, false, "bigPictureMode", Category::Ui};
+    Setting<bool> big_picture_boot_animation{linkage, true, "bigPictureBootAnimation", Category::Ui};
 
     SwitchableSetting<ConfirmStop> confirm_before_stopping{linkage,
                                                            ConfirmStop::Ask_Always,
@@ -114,6 +116,10 @@ struct Values {
 
     Setting<bool> first_start{linkage, true, "firstStart", Category::Ui};
     Setting<u32> last_seen_release{linkage, 0, "last_seen_release", Category::Ui};
+    /// Whether Lichii sends automatic reports (docs/nx2/automatic-reports.md), and whether the
+    /// player was asked.
+    Setting<bool> automatic_reports{linkage, false, "automatic_reports", Category::Ui};
+    Setting<bool> automatic_reports_asked{linkage, false, "automatic_reports_asked", Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,
@@ -289,7 +295,7 @@ void SaveWindowState();
 void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig);
 
 // sync with uisettings.cpp
-extern const std::array<Shortcut, 37> default_hotkeys;
+extern const std::array<Shortcut, 38> default_hotkeys;
 
 } // namespace UISettings
 
