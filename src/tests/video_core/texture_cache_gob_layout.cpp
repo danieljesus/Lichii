@@ -4927,6 +4927,52 @@ TEST_CASE("An image with a fragment shader's state for each pixel takes the rend
     CHECK_FALSE(scaled());
 }
 
+TEST_CASE("An image with a fragment shader's state for each pixel stays unscaled once refused",
+          "[video_core][texture_cache][rescaling]") {
+    using namespace Tegra::Texture;
+    using VideoCommon::ImageFlagBits;
+    using VideoCommon::ImageViewInOut;
+    using VideoCommon::NULL_IMAGE_VIEW_ID;
+    Fixture f;
+    f.runtime.allow_cpu_uploads = true;
+
+    TICEntry tic{};
+    tic.address_low = 0x108000;
+    tic.format.Assign(TextureFormat::R32);
+    tic.r_type.Assign(ComponentType::UINT);
+    tic.g_type.Assign(ComponentType::UINT);
+    tic.b_type.Assign(ComponentType::UINT);
+    tic.a_type.Assign(ComponentType::UINT);
+    tic.texture_type.Assign(TextureType::Texture2D);
+    tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+    tic.width_minus_one.Assign(63);
+    tic.height_minus_1.Assign(7);
+    std::memcpy(f.bytes + 0xC000, &tic, sizeof(tic));
+    Access::ImageTable(*f.cache).Refresh(0x10C000, 4);
+
+    const auto resolve = [&] {
+        std::array views{
+            ImageViewInOut{.index = 0, .follow_targets = true, .id = NULL_IMAGE_VIEW_ID}};
+        f.cache->FillImageViews(views, false, true);
+        REQUIRE(views[0].id != NULL_IMAGE_VIEW_ID);
+        return f.cache->GetImageView(views[0].id).image_id;
+    };
+    const auto id = resolve();
+    auto& image = Access::Image(*f.cache, id);
+    image.info.rescaleable = true;
+    image.scale_fails = true;
+    Access::SetRescaling(*f.cache, true);
+    // The targets stay scaled and the image doesn't: the shader is told so for each image. The
+    // draws after it don't try again, also when there is memory.
+    for (u32 draw = 0; draw < 3; ++draw) {
+        CHECK(resolve() == id);
+        CHECK(image.scale_refused);
+        CHECK(False(image.flags & ImageFlagBits::Rescaled));
+        CHECK(image.scale_attempts == 1);
+        image.scale_fails = false;
+    }
+}
+
 TEST_CASE("Every image with a fragment shader's state for each pixel follows the targets' scale",
           "[video_core][texture_cache][rescaling]") {
     using namespace Tegra::Texture;
