@@ -162,6 +162,11 @@ void Nx2ListSlots::NoteInlineQmdGrid(DAddr device_addr, u32 x, u32 y, u32 z) {
 }
 
 void Nx2ListSlots::Read(std::span<const u32> slots, std::span<u32> words) {
+    if (VideoCommon::GpuSplit::LendsToRender()) {
+        // GPURender owns the scheduler, and its flush hook may use it while the back waits here.
+        VideoCommon::GpuSplit::Get().LendRender([&] { Read(slots, words); });
+        return;
+    }
     std::ranges::fill(words, 0U);
     if (!buffer) {
         return;
@@ -293,6 +298,10 @@ void Nx2ListSlots::RecordHostBarrier() {
 }
 
 void Nx2ListSlots::CheckSnapshot(u32 slot, std::span<const u32> words) {
+    if (VideoCommon::GpuSplit::LendsToRender()) {
+        VideoCommon::GpuSplit::Get().LendRender([&] { CheckSnapshot(slot, words); });
+        return;
+    }
     if (slot >= SlotCount || words.empty() || words.size() > Tegra::Nx2ListIndirect::SlotWords ||
         !buffer) {
         return;

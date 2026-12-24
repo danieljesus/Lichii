@@ -77,6 +77,7 @@ textures and shaders: keep it private to the maintainers.
 - threads-guest.txt: every thread of the game with what it waits for and its call stack.
 - activity.json: the last frame, the GPU queue, what is waiting on the driver now and for how long,
   pipeline builds, audio streams and video decoders. memory.json: RAM and GPU memory in use.
+- refused_shaders.json: the shaders Lichii could not translate since the game started, and why.
 - events.txt: what happened in the session: boots, pauses, changed settings, sleep.
 - frame_history.json: frames per second and the longest frame of each second, up to five minutes.
 - crashes/: the crash lines and the end of the log of earlier sessions that crashed.
@@ -349,6 +350,9 @@ void BugBundle::Capture(const std::atomic<bool>& stop) {
     const s64 now_ns = Common::Nx2Activity::NowNs();
     const s64 last_present_ns = Common::Nx2Activity::LastGuestPresentNs();
     activity = ActivityReport(now_ns);
+    if (powered) {
+        refused_shaders = RefusedShadersReport();
+    }
     events = EventsReport(now_ns);
     frame_history = FrameHistory(
         Common::Nx2Activity::GuestPresentsSince(now_ns - FRAME_HISTORY_SECONDS * 1'000'000'000), now_ns);
@@ -582,6 +586,12 @@ BugBundle::Result BugBundle::Write(std::string_view description, std::optional<u
     add("frame_history.json", Bytes(frame_history.dump()), true);
     add("activity.json", Bytes(activity.dump(2)), true);
     add("memory.json", Bytes(memory.dump(2)), true);
+    if (!refused_shaders.is_null()) {
+        const auto refused_text = Bytes(refused_shaders.dump(1, ' ', false, replace_invalid));
+        if (!add("refused_shaders.json", refused_text, true)) {
+            drop("refused shader list", 1, refused_text.size());
+        }
+    }
     add("events.txt", Bytes(events), true);
     for (const auto& [name, text] : {std::pair{"threads-host.txt", &host_threads},
                                      std::pair{"threads-guest.txt", &guest_threads}}) {

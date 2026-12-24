@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode/utf8"
 )
 
 const (
@@ -212,6 +213,7 @@ func (s *server) listGames(w http.ResponseWriter, r *http.Request) error {
 		if err := rows.Scan(&g.ProgramID, &g.Title, &g.Reports); err != nil {
 			return err
 		}
+		g.Title = cmp.Or(listedTitle(g.ProgramID), g.Title)
 		games = append(games, g)
 	}
 	if err := rows.Err(); err != nil {
@@ -296,9 +298,10 @@ const reportColumns = `SELECT r.id, r.state, r.kind, r.created_at, r.registered_
     (SELECT count(*) FROM notes n WHERE n.report_id=r.id), (SELECT coalesce(sum(p.bytes),0) FROM parts p WHERE p.report_id=r.id),
     ` + hasScreenshot
 
-// gameTitle falls back to another report about the game, because an automatic report has no title.
-const gameTitle = `iif(r.game_title<>'' OR r.program_id='', r.game_title,
-    coalesce((SELECT max(t.game_title) FROM reports t WHERE t.program_id=r.program_id), ''))`
+// gameTitle is the listed name, because a report's own can be a file name. An unlisted game has the name from its report,
+// or from another report about it, because an automatic report has none.
+const gameTitle = `coalesce(nullif(listed_title(r.program_id), ''), nullif(r.game_title, ''),
+    (SELECT max(t.game_title) FROM reports t WHERE t.program_id=r.program_id AND r.program_id<>''), '')`
 
 const hasScreenshot = "EXISTS (SELECT 1 FROM files f WHERE f.report_id=r.id AND f.path='" + screenshotPath + "' AND f.type LIKE 'image/%')"
 
@@ -954,7 +957,7 @@ func (s *server) listProblems(w http.ResponseWriter, r *http.Request) error {
 		if !has("program_id", func(f fact) string { return f.program }) || !has("gpu_vendor", func(f fact) string { return f.vendor }) {
 			continue
 		}
-		if term != "" && !strings.Contains(strings.ToLower(p.title+" "+p.reason+" "+p.note+" "+p.issue), term) &&
+		if term != "" && !strings.Contains(strings.ToLower(p.title+" "+p.reason+" "+p.note+" "+p.players.Answer+" "+p.issue), term) &&
 			!slices.ContainsFunc(p.facts, func(f fact) bool {
 				return strings.Contains(strings.ToLower(f.id+" "+f.title+" "+f.program+" "+f.description), term)
 			}) {
@@ -1015,6 +1018,7 @@ func (s *server) editProblem(w http.ResponseWriter, r *http.Request) error {
 		labels
 		Title   *string `json:"title"`
 		Note    *string `json:"note"`
+		Answer  *string `json:"answer"`
 		FixedIn *string `json:"fixed_in"`
 	}
 	if err := readEdit(r, &edit); err != nil {
@@ -1032,12 +1036,18 @@ func (s *server) editProblem(w http.ResponseWriter, r *http.Request) error {
 	if edit.Note != nil {
 		*edit.Note = clean(*edit.Note, maxProblemNote)
 	}
+	if edit.Answer != nil {
+		if *edit.Answer = clean(strings.TrimSpace(*edit.Answer), maxAnswer+1); utf8.RuneCountInString(*edit.Answer) > maxAnswer {
+			return invalid("answer must have at most 280 characters")
+		}
+	}
 	if edit.FixedIn != nil && (edit.Status == nil || *edit.Status != "fixed" || !buildTagPattern.MatchString(*edit.FixedIn)) {
 		return invalid("fixed_in must be a build tag and needs status fixed")
 	}
 	if err := s.change(r, func(ctx context.Context, tx *sql.Tx) error {
 		if err := expectOne(tx.ExecContext(ctx, `UPDATE problems SET title=coalesce(?,title), note=coalesce(?,note),
-		    issue=coalesce(?,issue) WHERE id=?`, edit.Title, edit.Note, edit.Issue, id)); err != nil || edit.Status == nil {
+		    issue=coalesce(?,issue), answer_at=iif(answer=coalesce(?,answer),answer_at,?), answer=coalesce(?,answer) WHERE id=?`,
+			edit.Title, edit.Note, edit.Issue, edit.Answer, s.now().Unix(), edit.Answer, id)); err != nil || edit.Status == nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE problems SET status=?, status_at=?, fixed_in=?, reopened_in='' WHERE id=?",

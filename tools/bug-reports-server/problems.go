@@ -160,7 +160,11 @@ func (s *server) reopen(ctx context.Context, tx *sql.Tx, problem int64, tag stri
 	if !builds.reaches(tag, fixedIn, fixedAt) {
 		return nil
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE problems SET status='new', status_at=?, reopened_in=? WHERE id=?", s.now().Unix(), tag, problem)
+	return s.openAgain(ctx, tx, problem, tag)
+}
+
+func (s *server) openAgain(ctx context.Context, tx *sql.Tx, problem int64, tag string) error {
+	_, err := tx.ExecContext(ctx, "UPDATE problems SET status='new', status_at=?, reopened_in=? WHERE id=?", s.now().Unix(), tag, problem)
 	return err
 }
 
@@ -244,6 +248,14 @@ func (b build) released() bool { return b.Channel == "stable" || b.Channel == "n
 
 // buildList is every known build, oldest first.
 type buildList []build
+
+// unpublishedTag keeps a test of a nightly apart from the published nightly of the same commit, whose tag it has too.
+func unpublishedTag(tag string) string {
+	if commit, found := strings.CutPrefix(tag, "nightly-"); found {
+		return "dev-" + commit
+	}
+	return tag
+}
 
 func (l buildList) find(tag string) (build, bool) {
 	if i := slices.IndexFunc(l, func(b build) bool { return b.Tag == tag }); i >= 0 {
@@ -337,10 +349,13 @@ func (l buildList) reaches(tag, fixedIn string, fixedAt int64) bool {
 	if tag == fixedIn {
 		return true
 	}
+	from, known := l.find(tag)
+	if from.Channel == "dev" {
+		return false
+	}
 	if a, b := stableNumber(tag), stableNumber(fixedIn); a > 0 && b > 0 {
 		return a > b
 	}
-	from, known := l.find(tag)
 	if !known || !from.released() || from.DateFrom != dateRelease {
 		return false
 	}

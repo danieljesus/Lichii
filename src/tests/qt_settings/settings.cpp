@@ -562,6 +562,30 @@ private slots:
         QVERIFY(shown(page));
     }
 
+    // The first search builds the pages, and a list that it builds has to hear the search too.
+    void SearchReachesListsItBuilds() {
+        Spotlight::SettingsPage page(nullptr, false);
+        page.AddCategory(QStringLiteral("General"), {}, QStringLiteral("gear"), Qt::magenta);
+        const int category =
+            page.AddCategory(QStringLiteral("Diagnostics"), {}, QStringLiteral("bug"), Qt::magenta);
+        page.SetAdvancedSections(
+            category,
+            {{{}, {}, {QStringLiteral("automatic_reports")}, QStringLiteral("Bug reports")}});
+        QString heard;
+        page.SetAdvancedBuilder(category, [&] {
+            auto* const list = new QWidget;
+            list->setProperty("searchText", QStringLiteral("LR-7K2M-4QHX"));
+            connect(&page, &Spotlight::SettingsPage::Searched, list,
+                    [&heard](const QString& text) { heard = text; });
+            page.AddToTab(category, QStringLiteral("Bug reports"), list);
+        });
+        page.resize(900, 700);
+        page.show();
+        page.SetCategory(0);
+        page.findChild<QLineEdit*>()->setText(QStringLiteral("7K2M"));
+        QTRY_COMPARE(heard, QStringLiteral("7K2M"));
+    }
+
     void AddonsLongMetadataStaysWithinViewport() {
         using Spotlight::SettingsPage;
 

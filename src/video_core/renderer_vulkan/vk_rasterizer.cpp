@@ -824,6 +824,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         set_regs(MAXWELL3D_REG_INDEX(window_origin), 1);
         set_regs(MAXWELL3D_REG_INDEX(provoking_vertex), 1);
         set_regs(MAXWELL3D_REG_INDEX(conservative_raster_enable), 1);
+        set_regs(MAXWELL3D_REG_INDEX(offset_render_target_index_by_viewport_index), 1);
         set_regs(MAXWELL3D_REG_INDEX(line_anti_alias_enable), 1);
         set_regs(MAXWELL3D_REG_INDEX(anti_alias_alpha_control), 1);
         set_regs(MAXWELL3D_REG_INDEX(depth_bounds), 2);
@@ -1135,7 +1136,7 @@ void RasterizerVulkan::ReportFastDraws() {
     const u64 all_ns = stats.prepare_ns[0] + stats.prepare_ns[1];
     static constexpr std::array<const char*,
                                 static_cast<size_t>(GraphicsPipeline::DeltaBlocker::Count)>
-        blocker_names{"none", "writes images", "mesh", "not configured"};
+        blocker_names{"none", "writes images", "mesh", "rectangle textures", "not configured"};
     std::string blockers;
     for (size_t blocker = 0; blocker < stats.delta_blockers.size(); ++blocker) {
         if (stats.delta_blockers[blocker] != 0) {

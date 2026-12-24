@@ -113,6 +113,39 @@ TEST_CASE("Ampere SHF.L.U32.HI immediate without .W lowers to a clamping SHL", "
     REQUIRE(std::find(out.begin(), out.end(), 0x5c48000000e7fa10ULL) != out.end());
 }
 
+TEST_CASE("Ampere BMSK clamps both shifts when the destination aliases either input",
+          "[video_core][ampere]") {
+    struct Mask {
+        u32 guard, dest, start, width;
+        Instruction instruction;
+    };
+    for (const auto& [guard, dest, start, width, mask] : {
+             // ELDEN RING's light list compute program, then two from Devil May Cry 5.
+             Mask{3, 16, 18, 25, {{0x1210321b, 0x19, 0, 0x000fc800}}},
+             Mask{7, 52, 7, 52, {{0x0734721b, 0x34, 0, 0x000fc800}}},
+             Mask{7, 13, 14, 13, {{0x0e0d721b, 0x0d, 0, 0x000fc800}}},
+             Mask{9, 23, 23, 68, {{0x1717921b, 0x44, 0, 0x000fc800}}},
+         }) {
+        const auto lowered = LowerToMaxwell(std::array{mask, Exit});
+        INFO(lowered.error);
+        REQUIRE(lowered);
+        REQUIRE(lowered.instructions.size() == 5);
+        const u64 predicate = u64{guard} << 16;
+        CHECK(lowered.instructions[0] == (0x010ffffffff0f0faULL | predicate));
+        CHECK(lowered.instructions[1] ==
+              (0x5c4800000000fafaULL | predicate | (u64{width} << 20)));
+        CHECK(lowered.instructions[2] == (0x044ffffffff0fafaULL | predicate));
+        CHECK(lowered.instructions[3] ==
+              (0x5c4800000000fa00ULL | predicate | (u64{start} << 20) | dest));
+    }
+    // Wrap mode (bit 75), an unknown source bit and RZ as the destination.
+    for (const auto invalid : {Instruction{{0x1514721b, 20, 0x800, 0}},
+                               Instruction{{0x1514721b, 0x114, 0, 0}},
+                               Instruction{{0x15ff721b, 20, 0, 0}}}) {
+        CHECK_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+    }
+}
+
 TEST_CASE("Ampere guarded UIADD3 lowers to a guarded IADD32I or IADD", "[video_core][ampere]") {
     // @!UP0 UIADD3 UR6, UR14, 0x1c, URZ from Pokemon Pokopia's photo compute shaders.
     // @UP0 UIADD3 UR6, UR6, UR7, URZ from the same shaders (UR second source).

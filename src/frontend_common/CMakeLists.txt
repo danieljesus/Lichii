@@ -6,6 +6,8 @@
 add_library(frontend_common STATIC
     automatic_report.cpp
     automatic_report.h
+    bug_report_outcome.cpp
+    bug_report_outcome.h
     bug_report_upload.cpp
     bug_report_upload.h
     config.cpp

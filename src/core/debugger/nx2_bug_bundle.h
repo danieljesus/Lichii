@@ -93,6 +93,7 @@ private:
     nlohmann::json mod_files;
     nlohmann::json frame_times;
     nlohmann::json activity;
+    nlohmann::json refused_shaders;
     nlohmann::json frame_history;
     nlohmann::json memory;
     nlohmann::json incomplete = nlohmann::json::array();

@@ -60,6 +60,9 @@ struct Liveness {
 /// Takes no emulator lock.
 [[nodiscard]] nlohmann::json ActivityReport(s64 now_ns);
 
+/// The current game's shaders that Lichii could not translate: hash, stage and reason, no code.
+[[nodiscard]] nlohmann::json RefusedShadersReport();
+
 /// The session's events, a line each.
 [[nodiscard]] std::string EventsReport(s64 now_ns);
 

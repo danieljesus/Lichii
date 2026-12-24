@@ -3,7 +3,7 @@ import { clean, h, icon } from "./dom.js";
 import { bytes, count } from "./format.js";
 import { pager } from "./inbox.js";
 import { meter, select, tile, time } from "./parts.js";
-import { buildDetail, buildName, findBuild, gameName, gpuName, quote, VENDORS } from "./words.js";
+import { buildDetail, buildName, findBuild, gameName, gameOptions, gpuName, quote, VENDORS } from "./words.js";
 
 const PAGE = 50;
 const REPORT_ID = /^LR-[0-9A-Z]{4}-[0-9A-Z]{4}$/;
@@ -73,7 +73,7 @@ export async function reports(ctx) {
         h("nav", { class: "segments states", "aria-label": "Show" }, views.map(([key, label, change]) =>
           h("a", { href: to({ problem: "", state: "", pinned: "", ...change }), "aria-current": key === shown && !problem ? "page" : undefined, "data-key": `view-${key}` }, label))),
         h("div", { class: "filters" },
-          select("Game", [["", "All games"], ...games.filter((g) => g.program_id).map((g) => [g.program_id, gameName(g)])], values.program_id ?? "", set("program_id"), { "data-key": "game" }),
+          select("Game", gameOptions(games), values.program_id ?? "", set("program_id"), { "data-key": "game" }),
           select("Graphics card maker", [["", "All GPUs"], ...VENDORS.map((v) => [v, v])], values.gpu_vendor ?? "", set("gpu_vendor"), { "data-key": "gpu" }),
           select("Build", [["", "All builds"], ...ctx.builds.map((b) => [b.tag, buildName(b)])], values.build ?? "", set("build"), { "data-key": "build" }))),
       h("ul", { class: "rows", "aria-label": "Reports" }, list.reports.map((r) => reportRow(ctx, r, true))),

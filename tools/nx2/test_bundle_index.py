@@ -66,12 +66,15 @@ def bundle_files():
         "frame_times.json": json.dumps({"fps": 29.9, "longest_ms": [80.5, 41.2], "display_wait": {
             "mean": {"free_frame_ms": 1.37, "acquire_ms": "not available", "present_ms": 0.13}}}),
         "mod_files.json": "[]",
+        "refused_shaders.json": json.dumps({"complete": True, "shaders": []}),
         "screenshot.png": b"\x89PNG fake",
         "logs/eden_log.txt": "Lichii Version: Lichii build-177 | nx2-build-177\n",
         "frame/manifest.jsonl": "\n".join(json.dumps(e) for e in [
             {"kind": "frame", "frame": 51234, "seconds": 60},
             {"kind": "pass", "name": "0001_pass0_rt0", "pass": 0, "slot": 0, "first_draw": 0, "draw_count": 2,
              "format": "R8G8B8A8_UNORM", "width": 1, "height": 1, "png": None, "preview": "0001_pass0_rt0.jpg"},
+            {"kind": "sampled", "name": "0002_sampled", "pass": 0, "draw": 0, "stage": 4, "tic": 7, "format": "R8_UNORM",
+             "width": 1, "height": 1, "gpu_written": False, "png": None, "skipped": "size"},
             {"kind": "summary", "images": 1, "passes": 1, "draws": 2, "dispatches": 1, "bytes": 1024},
         ]) + "\n",
         "frame/0001_pass0_rt0.jpg": JPEG,
@@ -104,6 +107,7 @@ class BundleIndexTest(unittest.TestCase):
 
         frame = (out / "frame" / "index.html").read_text(encoding="utf-8")
         self.assertIn('src="0001_pass0_rt0.jpg"', frame)
+        self.assertIn("<th>gpu wrote</th><td>no</td>", frame)
 
         page = (out / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("<script>", page)
@@ -115,6 +119,7 @@ class BundleIndexTest(unittest.TestCase):
                      'href="logs/eden_log.txt"', 'href="activity.json"', 'href="crashes/20261112-184210.txt"',
                      "stuck · last game frame 12.345 s before the report", "waiting for a GPU tick", "4242",
                      "97.4 %", "free frame 1.37 · acquire not available · present 0.13", 'href="mod_files.json"',
+                     'href="refused_shaders.json"',
                      "guest &lt;threads&gt;", "did not finish within 8 s"):
             self.assertIn(text, page)
         self.assertNotIn('href="mods.json"', page)

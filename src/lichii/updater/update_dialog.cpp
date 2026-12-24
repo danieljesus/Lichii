@@ -257,6 +257,10 @@ UpdateDialog::UpdateDialog(const Common::Net::Release& release, bool channel_swi
     SetSubtitle(subtitle);
 }
 
+void UpdateDialog::AddNote(QWidget* note) {
+    ui->mainLayout->insertWidget(0, note);
+}
+
 UpdateDialog::~UpdateDialog() {
     delete ui;
 }

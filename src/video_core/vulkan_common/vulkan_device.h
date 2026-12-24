@@ -306,7 +306,9 @@ public:
     /// Logs a device loss and what the driver knows about it, then ends the process. Nothing can
     /// run on a lost device, and the vk::Exception a caller would throw ends it anyway, as an
     /// unhandled exception on whichever thread saw the loss (#1934).
-    [[noreturn]] void ReportLoss(std::source_location location = std::source_location::current()) const;
+    /// code: what an automatic report says when no driver call returned the loss.
+    [[noreturn]] void ReportLoss(std::source_location location = std::source_location::current(),
+                                 const char* code = "") const;
 
     /// Ends the process when submitted GPU work stopped making progress without the driver
     /// reporting a loss (EDEN_NX2_GPU_WATCHDOG). Makes no Vulkan calls.
@@ -838,9 +840,9 @@ FN_MAX_LIMIT_LIST
     }
 
     /// Returns true if the driver's compiler crashes on chained 16x16x16 multiply-adds whose first
-    /// accumulator is built from one scalar.
-    bool HasBrokenCooperativeSplatAccumulator() const {
-        return broken_cooperative_splat_accumulator;
+    /// accumulator is built from one scalar, or that continue matrices from other blocks.
+    bool HasBrokenCooperativeHmmaChains() const {
+        return broken_cooperative_hmma_chains;
     }
 
     /// Returns true if the guest's HMMA can run through shared memory on 8x8x8 cooperative
@@ -1625,7 +1627,7 @@ private:
     bool cooperative_hmma_16x16x16{};          ///< HMMA runs on 16x16x16 matrices.
     bool cooperative_hmma_8x8x8{};             ///< HMMA runs on 8x8x8 matrices.
     bool cooperative_hmma_8x16x16{};           ///< HMMA runs on transposed 8x16x16 products.
-    bool broken_cooperative_splat_accumulator{}; ///< Crashes compiling chained zero accumulators.
+    bool broken_cooperative_hmma_chains{};       ///< Crashes compiling some chained HMMA.
     bool stale_task_draws{};                     ///< Reused command buffers keep task draws.
     bool fp8_matrix_shapes{}; ///< 16x16x16 FP16 and FP8 matrices with FP32 results (fsr4-vk).
     bool is_integrated{};                      ///< Is GPU an iGPU.

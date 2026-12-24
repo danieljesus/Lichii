@@ -260,7 +260,7 @@ Id EmitCooperativeTensorMulAdd(EmitContext& ctx, const CooperativeHmmaTypes& typ
     if (chained_source && !ctx.hmma_chained_results.contains(chained_source)) {
         chained_source = nullptr;
     }
-    const bool zero_c{!chained_source && !ctx.profile.has_broken_cooperative_splat_accumulator &&
+    const bool zero_c{!chained_source && !ctx.profile.has_broken_cooperative_hmma_chains &&
                       HasZeroAccumulator(inst)};
     const bool keep_d_matrix{ctx.hmma_chained_results.contains(&inst)};
     // The second of a pair was computed with the first.
@@ -880,16 +880,20 @@ bool HmmaEmissionOrderHolds(
     return true;
 }
 
-std::unordered_set<const IR::Inst*> FindChainedHmmaResults(const IR::Program& program) {
+std::unordered_set<const IR::Inst*> FindChainedHmmaResults(const IR::Program& program,
+                                                           bool within_block) {
     std::unordered_set<const IR::Inst*> results;
     for (const auto* block : program.blocks) {
+        std::unordered_set<const IR::Inst*> earlier;
         for (const auto& inst : block->Instructions()) {
             if (inst.GetOpcode() != IR::Opcode::TensorMulAdd) {
                 continue;
             }
-            if (const IR::Inst* const source = ChainedAccumulatorSource(inst)) {
+            if (const IR::Inst* const source = ChainedAccumulatorSource(inst);
+                source && (!within_block || earlier.contains(source))) {
                 results.insert(source);
             }
+            earlier.insert(&inst);
         }
     }
     return results;

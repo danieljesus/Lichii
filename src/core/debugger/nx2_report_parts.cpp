@@ -28,6 +28,7 @@
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
+#include "video_core/nx2_refused_shaders.h"
 
 namespace Core::Nx2Debug {
 namespace {
@@ -294,6 +295,43 @@ json ModFilesReport(std::span<const FileSys::Patch> patches, const FileSys::Virt
             {{"name", Redact(patch.name)}, {"files", std::move(files)}, {"complete", complete}});
     }
     return report;
+}
+
+json RefusedShadersReport() {
+    const auto stage_name = [](Shader::Stage stage) {
+        switch (stage) {
+        case Shader::Stage::VertexA:
+        case Shader::Stage::VertexB:
+            return "vertex";
+        case Shader::Stage::TessellationControl:
+            return "tessellation control";
+        case Shader::Stage::TessellationEval:
+            return "tessellation evaluation";
+        case Shader::Stage::Geometry:
+            return "geometry";
+        case Shader::Stage::Fragment:
+            return "fragment";
+        case Shader::Stage::Compute:
+            return "compute";
+        case Shader::Stage::Task:
+            return "task";
+        case Shader::Stage::Mesh:
+            return "mesh";
+        }
+        return "unknown";
+    };
+    const auto hash = [](u64 value) {
+        return value != 0 ? json(fmt::format("{:016x}", value)) : json{};
+    };
+    const auto list = VideoCore::Nx2RefusedShaders::Get().Snapshot();
+    json shaders = json::array();
+    for (const auto& [key, reason] : list.shaders) {
+        shaders.push_back({{"stage", stage_name(key.stage)},
+                           {"native_key", hash(key.native_key)},
+                           {"hash", hash(key.shader_hash)},
+                           {"reason", reason}});
+    }
+    return {{"complete", list.complete}, {"shaders", std::move(shaders)}};
 }
 
 json ActivityReport(s64 now_ns) {

@@ -549,6 +549,7 @@ bool FrameDump::RecordSampled(const Sampled& texture, u32 index, std::string nam
                               std::string tags) {
     tags += SamplerJson(texture.sampler);
     const Image& image = *texture.view->BackingImage();
+    tags += fmt::format(R"(,"gpu_written":{})", image.gpu_written);
     if (texture.tic_raw) {
         const auto& raw = *texture.tic_raw;
         tags += fmt::format(

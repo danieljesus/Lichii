@@ -27,7 +27,7 @@ Lichii sends a report you make only after you press **Send**. When the panel ope
 ## What is in a report
 
 - the text you type
-- if a game is running: a screenshot, and the game's images and shaders from that moment
+- if a game is running: a screenshot, the game's images and shaders from that moment, and which shaders Lichii could not run and why
 - Lichii's logs, also from the last time you used it, with the names of folders, game files and mods
 - the names and sizes of the files in the mods you turned on. People choose these names, so they can say anything. The files themselves are not included
 - your settings, and your PC's hardware and system
@@ -53,9 +53,21 @@ This is the same for all reports.
 
 Every report is deleted 90 days after it arrives. If the server runs out of space, the oldest ZIPs are deleted sooner. Your text and a short summary then stay until the 90 days are over. A summary that was already sent to Capy is not deleted with the report.
 
+## How you see what happened to a report
+
+This is the same for all reports.
+
+**Settings → Diagnostics → Bug reports** shows what happened to each report you sent. For that, Lichii asks the report server when it starts, at most once a day, and when you open the list.
+
+Lichii asks about each report on its own. It sends the report's ID, the random key it made for that one report, and your Lichii version. There is no ID of you or your PC. The server doesn't keep a record of these questions. As with sending, Cloudflare sees your IP address.
+
+Lichii keeps these keys on your PC for your last 50 reports, both the automatic ones and the ones you make with Ctrl+F12. When you delete a report, its key goes too and Lichii stops asking.
+
+**Still happens** sends the same three things, and that the problem isn't fixed for you. Nothing else is sent.
+
 ## How to delete a report
 
-While a report is being sent, **Cancel** stops it and asks the server to delete what arrived. After that, Lichii can only delete automatic reports. For the others, contact us with the report ID, which looks like LR-XXXX-XXXX. The latest ones are in **Settings → Diagnostics → Bug reports**.
+While a report is being sent, **Cancel** stops it and asks the server to delete what arrived. After that, you can delete your last 50 reports yourself in **Settings → Diagnostics → Bug reports**. That removes them from your PC and from the report server. For older ones, contact us with the report ID, which looks like LR-XXXX-XXXX.
 
 ## Your rights
 
