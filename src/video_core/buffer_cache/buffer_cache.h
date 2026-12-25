@@ -1990,6 +1990,12 @@ bool BufferCache<P>::DMACopy(
     if (!cpu_src_address || !cpu_dest_address) {
         return false;
     }
+    // The buffers and guest memory are both copied as one span of device memory. The caller copies
+    // the ranges that aren't one.
+    if (gpu_memory->MaxContinuousRange(src_address, amount) != amount ||
+        gpu_memory->MaxContinuousRange(dest_address, amount) != amount) {
+        return false;
+    }
     const bool source_dirty = IsRegionRegistered(*cpu_src_address, amount);
     const bool dest_dirty = IsRegionRegistered(*cpu_dest_address, amount);
     if (!source_dirty && !dest_dirty) {
