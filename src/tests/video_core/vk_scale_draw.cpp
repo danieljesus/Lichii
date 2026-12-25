@@ -18,6 +18,7 @@
 
 #include "tests/video_core/vulkan_test_device.h"
 #include "video_core/renderer_vulkan/blit_image.h"
+#include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -43,15 +44,16 @@ struct ScopedResolution {
     const Settings::ResolutionSetup previous = Settings::values.resolution_setup.GetValue();
 };
 
-/// Watches a device: the layouts the barriers it records take each image from, and the sizes of the
-/// framebuffers it makes, in order. It counts the depth and stencil clears, and can run out of
-/// memory for framebuffers.
+/// Watches a device: the layouts the barriers it records take each image from, the aspects they name
+/// and the sizes of the framebuffers it makes, in order. It counts the depth and stencil clears, and
+/// can run out of memory for framebuffers.
 class DeviceWatch {
 public:
     explicit DeviceWatch(Vulkan::Device& device)
         : dispatch{const_cast<Vulkan::vk::DeviceDispatch&>(device.GetDispatchLoader())} {
         original = dispatch;
         old_layouts.clear();
+        aspects.clear();
         framebuffers.clear();
         zeta_clears = 0;
         no_framebuffers = false;
@@ -98,7 +100,14 @@ public:
 
     std::vector<VkImageLayout> OldLayouts(VkImage image) const {
         std::scoped_lock lock{mutex};
-        return old_layouts[image];
+        const auto it = old_layouts.find(image);
+        return it == old_layouts.end() ? std::vector<VkImageLayout>{} : it->second;
+    }
+
+    std::vector<VkImageAspectFlags> Aspects(VkImage image) const {
+        std::scoped_lock lock{mutex};
+        const auto it = aspects.find(image);
+        return it == aspects.end() ? std::vector<VkImageAspectFlags>{} : it->second;
     }
 
     /// How many images the barriers were for.
@@ -121,18 +130,43 @@ private:
         std::scoped_lock lock{mutex};
         for (const Barrier& barrier : barriers) {
             old_layouts[barrier.image].push_back(barrier.oldLayout);
+            aspects[barrier.image].push_back(barrier.subresourceRange.aspectMask);
         }
     }
 
     static inline std::mutex mutex;
     static inline std::map<VkImage, std::vector<VkImageLayout>> old_layouts;
+    static inline std::map<VkImage, std::vector<VkImageAspectFlags>> aspects;
     static inline std::vector<std::pair<u32, u32>> framebuffers;
     static inline Vulkan::vk::DeviceDispatch original;
     Vulkan::vk::DeviceDispatch& dispatch;
 };
 
+/// A test device. Without S8_UINT it is made again on a driver that seems to have no such format.
+struct TestDevice : VideoCore::Tests::VulkanTestDevice {
+    explicit TestDevice(bool has_s8_uint) {
+        if (has_s8_uint) {
+            return;
+        }
+        get_format_properties = dld.vkGetPhysicalDeviceFormatProperties;
+        dld.vkGetPhysicalDeviceFormatProperties = [](VkPhysicalDevice physical, VkFormat format,
+                                                     VkFormatProperties* properties) {
+            get_format_properties(physical, format, properties);
+            if (format == VK_FORMAT_S8_UINT) {
+                *properties = {};
+            }
+        };
+        const VkPhysicalDevice physical = device->GetPhysical();
+        device.emplace(**instance, Vulkan::vk::PhysicalDevice(physical, dld), VK_NULL_HANDLE, dld);
+    }
+
+    static inline PFN_vkGetPhysicalDeviceFormatProperties get_format_properties;
+};
+
 struct Harness {
-    VideoCore::Tests::VulkanTestDevice test;
+    explicit Harness(bool has_s8_uint = true) : test{has_s8_uint} {}
+
+    TestDevice test;
     DeviceWatch watch{*test.device};
     Vulkan::MemoryAllocator allocator{*test.device};
     Vulkan::StateTracker tracker;
@@ -221,6 +255,52 @@ TEST_CASE("A multisampled image whose upload fails still gets zeros",
     h.watch.no_framebuffers = false;
     image.UploadMemory(map, copies);
     h.Finish();
+}
+
+TEST_CASE("A multisampled image whose upload fails gives its scratch image back",
+          "[video_core][vulkan][scale_draw]") {
+    const PixelFormat format = GENERATE(PixelFormat::A8B8G8R8_UNORM, PixelFormat::D32_FLOAT);
+    Harness h;
+    Vulkan::Image image(h.runtime, MultisampledInfo(format), 0x10000000, 0);
+    REQUIRE_FALSE(image.OutOfMemory());
+    const std::vector<VideoCommon::BufferImageCopy> copies = WholeCopy();
+    const Vulkan::StagingBufferRef map = h.runtime.UploadStagingBuffer(copies[0].buffer_size);
+    std::ranges::fill(map.mapped_span, u8{});
+    h.watch.no_framebuffers = true;
+    REQUIRE_THROWS_AS(image.UploadMemory(map, copies), std::bad_alloc);
+    h.Finish();
+    // The image and the scratch image its contents were copied to
+    const size_t images = h.watch.BarrierImages();
+    REQUIRE(images >= 2);
+    // The GPU is done with the scratch image: the next upload takes it again
+    REQUIRE_THROWS_AS(image.UploadMemory(map, copies), std::bad_alloc);
+    h.Finish();
+    CHECK(h.watch.BarrierImages() == images);
+}
+
+TEST_CASE("Stencil alone in a format with depth gets its layout with both aspects",
+          "[video_core][vulkan][scale_draw]") {
+    const bool upload = GENERATE(true, false);
+    Harness h{false};
+    if (Vulkan::MaxwellToVK::SurfaceFormat(*h.test.device, Vulkan::FormatType::Optimal, false,
+                                           PixelFormat::S8_UINT)
+            .format == VK_FORMAT_S8_UINT) {
+        SKIP("No format with depth and stencil can take the place of S8_UINT");
+    }
+    Vulkan::Image image(h.runtime, MultisampledInfo(PixelFormat::S8_UINT), 0x10000000, 0);
+    REQUIRE_FALSE(image.OutOfMemory());
+    if (upload) {
+        const std::vector<VideoCommon::BufferImageCopy> copies = WholeCopy();
+        const Vulkan::StagingBufferRef map = h.runtime.UploadStagingBuffer(copies[0].buffer_size);
+        image.UploadMemory(map, copies);
+    } else {
+        h.runtime.TransitionImageLayout(image);
+    }
+    h.Finish();
+    const std::vector<VkImageAspectFlags> aspects = h.watch.Aspects(image.Handle());
+    REQUIRE_FALSE(aspects.empty());
+    constexpr VkImageAspectFlags Both = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    CHECK(std::ranges::count(aspects, Both) == std::ssize(aspects));
 }
 
 TEST_CASE("A new scaled image that is drawn gets its layout first",

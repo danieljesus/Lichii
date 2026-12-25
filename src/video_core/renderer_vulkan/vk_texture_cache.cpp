@@ -4607,6 +4607,7 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
             }
         } catch (...) {
             initialized = was_initialized;
+            runtime->ReleaseMsaaScratchImage(temp_vk_image);
             throw;
         }
         runtime->ReleaseMsaaScratchImage(temp_vk_image);
@@ -7836,6 +7837,20 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     NoteAstcTranscode(false, total, decode_layer_bytes * layers, batch < layers);
 }
 
+namespace {
+/// The aspects a barrier for the whole of `image` names. Where the host has no S8_UINT, a format
+/// with depth too takes its place, and a barrier has to name both aspects of such an image
+/// (separateDepthStencilLayouts is not enabled).
+[[nodiscard]] VkImageAspectFlags BarrierAspectMask(const Device& device, const Image& image) {
+    if (image.info.format == PixelFormat::S8_UINT &&
+        MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, image.info.format).format !=
+            VK_FORMAT_S8_UINT) {
+        return VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    return image.AspectMask();
+}
+} // Anonymous namespace
+
 VideoCommon::RecycledFill TextureCacheRuntime::DefineRecycledContents(Image& image, bool) {
     using VideoCommon::RecycledFill;
     const PixelFormat host_format = image.HostFormat();
@@ -7850,7 +7865,7 @@ VideoCommon::RecycledFill TextureCacheRuntime::DefineRecycledContents(Image& ima
         return RecycledFill::HadContents;
     }
     const VkImageSubresourceRange range{
-        .aspectMask = image.AspectMask(),
+        .aspectMask = BarrierAspectMask(device, image),
         .baseMipLevel = 0,
         .levelCount = VK_REMAINING_MIP_LEVELS,
         .baseArrayLayer = 0,
@@ -7913,7 +7928,7 @@ void TextureCacheRuntime::TransitionImageLayout(Image& image) {
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = image.Handle(),
             .subresourceRange{
-                .aspectMask = image.AspectMask(),
+                .aspectMask = BarrierAspectMask(device, image),
                 .baseMipLevel = 0,
                 .levelCount = VK_REMAINING_MIP_LEVELS,
                 .baseArrayLayer = 0,
