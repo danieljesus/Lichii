@@ -2086,9 +2086,11 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
     // GPU pages that follow each other can be apart in device memory: each run is cleared on its
     // own, as the guest memory write is.
     auto device_runs = gpu_memory->GetSubmappedDeviceRange(dst_address, size);
-    boost::container::erase_if(device_runs, [this](const auto& run) {
-        return !IsRegionRegistered(run.first, run.second);
-    });
+    device_runs.erase(std::remove_if(device_runs.begin(), device_runs.end(),
+                                     [this](const auto& run) {
+                                         return !IsRegionRegistered(run.first, run.second);
+                                     }),
+                      device_runs.end());
     for (const auto& [device_address, run_size] : device_runs) {
         ClearDownload(device_address, run_size);
         gpu_modified_ranges.Subtract(device_address, run_size);
