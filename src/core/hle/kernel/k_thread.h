@@ -613,6 +613,9 @@ public:
         return m_wait_reason_for_debugging;
     }
 
+    /// The objects the thread waits for the first of. Only valid while the scheduler lock is held.
+    std::span<KSynchronizationObject* const> GetWaitObjectsForDebugging(KernelCore& kernel) const;
+
     ThreadType GetThreadType() const {
         return m_thread_type;
     }

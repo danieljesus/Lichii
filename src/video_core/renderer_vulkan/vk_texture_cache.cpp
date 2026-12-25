@@ -4275,7 +4275,7 @@ vk::Image MakeScaledImage(TextureCacheRuntime& runtime, const ImageInfo& info,
         }
     }
     return MakeImage(runtime.device, runtime.memory_allocator, scaled_info,
-                     host_formats.view_formats, host_formats.format_override);
+                     host_formats.view_formats, host_formats.format_override, false, false, true);
 }
 
 Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu_addr_,
@@ -5977,8 +5977,6 @@ bool Image::ScaleUp(bool ignore) {
         return false;
     }
 
-    flags |= ImageFlagBits::Rescaled;
-    has_scaled = true;
     if (!scaled_image) {
         const bool is_2d = info.type == ImageType::e2D;
         const u32 scaled_width = resolution.ScaleUp(info.size.width);
@@ -5989,8 +5987,14 @@ bool Image::ScaleUp(bool ignore) {
         // In the formats of the original, which CreatedFormat, CreatedTexelBytes and
         // ViewFormats describe.
         scaled_image = MakeScaledImage(*runtime, info, scaled_info, scaled_reuse_key);
+        if (!scaled_image) {
+            scale_refused = true;
+            return false;
+        }
         ignore = false;
     }
+    flags |= ImageFlagBits::Rescaled;
+    has_scaled = true;
     current_image = &Image::scaled_image;
     if (ignore) {
         return true;

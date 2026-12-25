@@ -925,6 +925,9 @@ private:
     /// Drops a view, its bindings, its descriptor references and its framebuffers.
     void DropImageView(ImageViewId image_view_id);
 
+    /// One pass of UpdateRenderTargets.
+    void PrepareRenderTargets(bool is_clear, u32 clear_layers, u32 bounding_scissors);
+
     /// Drops and binds again every render target whose host view creation failed.
     void RetryFailedRenderTargets();
 
@@ -997,6 +1000,9 @@ private:
     std::array<ImageId, 8> rt_image_id{};
     ImageId rt_depth_image_id{};
     bool has_failed_render_target = false;
+    /// SynchronizeAliases took an image back to its own size because an alias's scaled copy got no
+    /// memory. If it is a render target, the others have to follow (UpdateRenderTargets).
+    bool alias_refused_scale = false;
     Churn churn;
     u64 image_view_removal_serial = 0;
     u64 image_structure_serial = 0;

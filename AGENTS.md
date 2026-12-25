@@ -93,6 +93,7 @@ Users report game bugs with Lichii logs (`eden_log.txt`, `eden_log.txt.old`). Ea
 | 0100B76027538000 | Unicorn Academy: Island of Magic (Switch 1) |
 | 0100DC70174E0000 | Paradigm Paradox (Switch 1) |
 | 0100F5E0177AC000 | Doraemon Story of Seasons: Friends of the Great Kingdom (Switch 1) |
+| 04008BE0262BC000 | Final Fantasy VII Rebirth |
 | 0400F5802371E000 | ELDEN RING Tarnished Edition |
 | 0400CA902660C000 | Devil May Cry 5 |
 | 0400A58024718000 | Resident Evil Requiem |
