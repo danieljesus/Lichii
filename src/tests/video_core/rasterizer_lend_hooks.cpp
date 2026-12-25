@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 
@@ -65,11 +66,29 @@ void MakeAndDestroyRasterizer(Core::System& system, VideoCore::Tests::VulkanTest
     std::memset(static_cast<void*>(rasterizer), 0xff, sizeof(*rasterizer));
 }
 
+/// The switch in the environment that keeps the back from lending with its hooks, or null. Read as
+/// GpuSplit::MaybeStart reads it.
+const char* SwitchedOff() {
+    const char* const split = std::getenv("EDEN_NX2_SPLIT");
+    if (split != nullptr && split[0] != '1' && split[0] != '2') {
+        return "EDEN_NX2_SPLIT";
+    }
+    for (const char* const name : {"EDEN_NX2_RENDER_OWNS", "EDEN_NX2_RENDER_UNLEND"}) {
+        if (!VideoCommon::GpuSplit::RenderSwitch(name)) {
+            return name;
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 TEST_CASE("A destroyed rasterizer takes no part in lent calls",
           "[video_core][gpu_split][render_follower][rasterizer]") {
     using VideoCommon::GpuSplit;
+    if (const char* const name = SwitchedOff()) {
+        SKIP(name << " in the environment turns off what this tests");
+    }
     VideoCore::Tests::VulkanTestDevice vulkan;
     auto& render_thread = Settings::values.render_thread;
     const bool previous_render_thread = render_thread.GetValue();
