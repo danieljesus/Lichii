@@ -35,6 +35,7 @@
 #include "qt_common/config/qt_config.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
+#include "lichii/close_confirmation.h"
 #include "lichii/compatibility_report.h"
 #include "lichii/game/common.h"
 #include "lichii/hotkeys.h"
@@ -196,6 +197,10 @@ public:
 
     bool DropAction(QDropEvent* event);
     void AcceptDropEvent(QDropEvent* event);
+    /// Whether nothing (a boot, a dialog, closing) is in the way of OpenFile.
+    [[nodiscard]] bool CanOpenFile() const;
+    /// Boots a game, or loads an amiibo while one runs, from a dropped or opened file.
+    void OpenFile(const QString& filename);
 
     std::filesystem::path GetShortcutPath(QtCommon::Game::ShortcutTarget target);
 
@@ -346,7 +351,7 @@ private:
      * If the emulation is running,
      * asks the user if he really want to close the emulator
      *
-     * @return true if the user confirmed
+     * @return true if the window can close now. Otherwise it closes once the user confirms
      */
     bool ConfirmClose();
     bool ConfirmChangeGame();
@@ -550,9 +555,16 @@ private:
     void WriteArchiveFromSettings(u64 title_id, const std::string& game_path,
                                   const std::optional<QByteArray>& icon, bool edit);
     void OnGameListNxTool(const std::string& game_path, void (NxTools::*tool)(const std::string&));
+    void OnGameListManageNx(const std::string& game_path,
+                            void (NxTools::*tool)(const std::string&,
+                                                  const std::function<bool()>&));
     void OnGameListEditNxMetadata(const std::string& game_path);
     bool CanWriteNxMetadata();
     bool PrepareNxMetadataWrite();
+    // Releases the game list's NX scan readers for an in-place add/remove job; the job holds
+    // them released until it ends. Mirrors PrepareNxMetadataWrite, but does not refuse while
+    // another game is running (its archive was refused before this point).
+    bool PrepareNxToolWrite();
     void RemovePlayTimeData(u64 program_id);
     ContentManager::InstallResult InstallNCA(const QString& filename);
     void UpdateWindowTitle(std::string_view title_name = {}, std::string_view title_version = {},
@@ -744,6 +756,7 @@ private:
     // Failsafe for a library scan that never finishes while a launch waits for it.
     QTimer boot_wait_timer;
     bool close_pending = false;
+    CloseConfirmation close_question;
     // The "Close Lichii?" card while it is shown (ConfirmClose)
     QPointer<QDialog> close_confirmation;
     // The path to the game currently running

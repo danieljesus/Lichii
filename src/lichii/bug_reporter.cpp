@@ -119,11 +119,11 @@ BugReporter::BugReporter(Core::System& system_, QWidget* area_, QWidget* window_
         SeeReport(fixed_report);
     });
     connect(news, &ReportNews::Changed, this, [this] {
-        const auto* const report = news->Find(fixed_report);
-        if (!card->isVisible() || !card->IsAboutFixes() || !report || !report->still_happens) {
+        const auto* const fixed = news->Find(fixed_report);
+        if (!card->isVisible() || !card->IsAboutFixes() || !fixed || !fixed->still_happens) {
             return;
         }
-        card->ShowThanks((report->still_happens_told
+        card->ShowThanks((fixed->still_happens_told
                               ? tr("We can see that it still happens in this version.")
                           : news->State().offline ? tr("Lichii tells us when you’re back online.")
                                                   : tr("Lichii is telling us now.")) +
@@ -568,9 +568,9 @@ void BugReporter::SeeReport(const QString& id) {
         emit SeeReportsRequested();
         return;
     }
-    auto* const report = new SentReportDialog(*news, id, window);
-    connect(report, &SentReportDialog::UpdateRequested, this, &BugReporter::UpdateRequested);
-    report->ShowWithControllerFocus();
+    auto* const view = new SentReportDialog(*news, id, window);
+    connect(view, &SentReportDialog::UpdateRequested, this, &BugReporter::UpdateRequested);
+    view->ShowWithControllerFocus();
 }
 
 void BugReporter::OnFreeze(const FreezeWatch::Notice& notice) {
