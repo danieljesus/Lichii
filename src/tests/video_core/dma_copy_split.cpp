@@ -6,6 +6,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -26,9 +27,11 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/gpu.h"
+#include "video_core/gpu_split.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_list_indirect.h"
 #include "video_core/pte_kind.h"
 
 // Last: Vulkan's headers bring X11's macros, which break enumerators in the headers above
@@ -400,6 +403,86 @@ TEST_CASE("A DMA copy goes on after a page that isn't mapped",
     CHECK(Count(f.Read(First), 4) == ImageWords);
     CHECK(Count(f.Read(Between), 2) == ImageWords);
     CHECK(Count(f.Read(Second), 14) == ImageWords);
+}
+
+TEST_CASE("A DMA copy from split pages keeps the rest of an image it covers in part",
+          "[video_core][vulkan][dma_copy_split]") {
+    const ScopedSkipInvalidation skip{GENERATE(false, true)};
+    const auto fixture = std::make_unique<Fixture>();
+    CAPTURE(Settings::values.skip_cpu_inner_invalidation.GetValue());
+    auto& f = *fixture;
+    // An image with fives that only the GPU has, and a buffer on each of the source's pages
+    f.Write(Storage, 5);
+    f.Write(Copies, 1);
+    f.Blit(Storage, Copies);
+    f.Write(First, 3);
+    f.Write(Second, 8);
+    f.Dispatch(First);
+    f.Dispatch(Second);
+    constexpr u32 Words = 4; ///< Half of them on each page
+    constexpr u32 At = 100;  ///< The first word the copy writes in the image
+    f.Copy(Split + ImageBytes - Words / 2 * sizeof(u32), Copies + At * sizeof(u32), Words);
+    f.Blit(Copies, Copies + 0x2000);
+    const std::vector<u32> words = f.Read(Copies + 0x2000);
+    CHECK(Count(words, 5) == ImageWords - Words);
+    CHECK(words[At] == 4);
+    CHECK(words[At + 1] == 4);
+    CHECK(words[At + 2] == 9);
+    CHECK(words[At + 3] == 9);
+}
+
+TEST_CASE("A DMA copy to split pages keeps the rest of the images it covers in part",
+          "[video_core][vulkan][dma_copy_split]") {
+    const ScopedSkipInvalidation skip{GENERATE(false, true)};
+    const auto fixture = std::make_unique<Fixture>();
+    CAPTURE(Settings::values.skip_cpu_inner_invalidation.GetValue());
+    auto& f = *fixture;
+    // An image on each page, with words that only the GPU has
+    f.Write(Copies, 5);
+    f.Write(Copies + ImageBytes, 7);
+    f.Write(First, 1);
+    f.Write(Second, 1);
+    f.Blit(Copies, First);
+    f.Blit(Copies + ImageBytes, Second);
+    f.Write(Storage, 2);
+    f.Dispatch(Storage);
+    f.Copy(Storage, Split + ImageBytes / 2, ImageWords);
+    f.Blit(First, Copies + 0x2000);
+    f.Blit(Second, Copies + 0x3000);
+    constexpr size_t Half = ImageWords / 2;
+    const std::vector<u32> first = f.Read(Copies + 0x2000);
+    CHECK(std::count(first.begin(), first.begin() + Half, 5U) == Half);
+    CHECK(std::count(first.begin() + Half, first.end(), 3U) == Half);
+    const std::vector<u32> second = f.Read(Copies + 0x3000);
+    CHECK(std::count(second.begin(), second.begin() + Half, 3U) == Half);
+    CHECK(std::count(second.begin() + Half, second.end(), 7U) == Half);
+}
+
+TEST_CASE("A DMA copy to split pages keeps the rest of a list word the GPU owes",
+          "[video_core][vulkan][dma_copy_split]") {
+    const ScopedSkipInvalidation skip{GENERATE(false, true)};
+    const auto fixture = std::make_unique<Fixture>();
+    CAPTURE(Settings::values.skip_cpu_inner_invalidation.GetValue());
+    auto& f = *fixture;
+    auto& rasterizer = *f.rasterizer;
+    // A word that the GPU wrote, in a slot, and its placeholder in guest memory
+    f.Write(Copies, 0x11223343);
+    f.Dispatch(Copies);
+    const std::optional<u32> slot = rasterizer.Nx2AcquireListSlot();
+    REQUIRE(slot);
+    rasterizer.Nx2SnapshotListWords(DeviceBase + (Copies - GpuBase), 1, *slot);
+    constexpr GPUVAddr Word = First + ImageBytes / 2;
+    const u32 placeholder = Tegra::Nx2ListIndirect::Placeholder(*slot, 0);
+    f.memory->WriteBlock(Word, &placeholder, sizeof(placeholder));
+    rasterizer.Nx2NoteOwedListWord(DeviceBase + (Word - GpuBase), placeholder);
+    rasterizer.Nx2ReleaseListSlot(*slot);
+    f.Write(Storage, 0x55665566);
+    // From the word's upper half on, as the GPU thread: a flush lands owed words only there
+    std::thread{[&f] {
+        VideoCommon::GpuSplit::MarkGpuThread();
+        f.Copy(Storage, Split + ImageBytes / 2 + sizeof(u16), ImageWords);
+    }}.join();
+    CHECK(f.Read(First)[ImageWords / 2] == 0x55663344);
 }
 
 TEST_CASE("Only DMA copies over split pages leave the buffers",

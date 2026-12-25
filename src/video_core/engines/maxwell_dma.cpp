@@ -441,6 +441,9 @@ void MaxwellDMA::Launch() {
                     }
                     read_buffer.resize_destructive(size);
                     memory_manager.ReadBlock(regs.offset_in, read_buffer.data(), size);
+                    // Images and owed list words that the copy covers only in part: guest memory
+                    // gets the rest of them, which only the GPU has, before the write.
+                    memory_manager.FlushRegion(regs.offset_out, size);
                     memory_manager.WriteBlock(regs.offset_out, read_buffer.data(), size);
                 } else if (!accelerate.BufferCopy(regs.offset_in, regs.offset_out, size)) {
                     Tegra::Memory::GpuGuestMemoryScoped<
