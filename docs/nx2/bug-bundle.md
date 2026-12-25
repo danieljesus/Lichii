@@ -190,19 +190,20 @@ In `frame_times.json`, over the same seconds as the frame times:
                   "mean": { "free_frame_ms": 1.37, "acquire_ms": 4.13, "present_ms": 0.13 } }
 ```
 
-- **`gpu_load`**: once a second, Lichii times the host GPU's work for one frame, as the performance
-  overlay shows it. `percent` is that work's share of the frame's time, averaged over the samples.
-  It leaves out the final copy to the window and other programs. Near 100 the card is the limit;
-  well below it, look at the display wait and the threads.
+- **`gpu_load`**: while the performance overlay is open, Lichii times the host GPU's work for one
+  frame at each of the overlay's updates. `percent` is that work's share of the frame's time,
+  averaged over the samples. It leaves out the final copy to the window and other programs. Near 100
+  the card is the limit; well below it, look at the display wait and the threads.
 - **`display_wait`**: one entry for each entry of `intervals_ms`, with the waits that ended in that
   interval. `free_frame_ms` is the renderer waiting for a frame to draw into, which the presenter or
   the GPU still used. `acquire_ms` is the wait for a free image of the window, and for the previous
   frame to be shown when the display paces the game. `present_ms` is the driver's present call. With
   a present thread, the last two hold the game back only through the first, so don't add them up.
   `null` means no such wait ended in that interval. `mean` is per game frame.
-- `"not available"` stands in place of a number or a list that Lichii couldn't measure: the driver
-  has no GPU timestamps, the renderer isn't Vulkan, or no frame was shown in those seconds. It is never
-  0 for that. `gpu_load_percent` in `bundle.json` does the same.
+- `"not available"` stands in place of a number or a list that Lichii couldn't measure: the
+  performance overlay was closed (`gpu_load` only), the driver has no GPU timestamps, the renderer
+  isn't Vulkan, or no frame was shown in those seconds. It is never 0 for that. `gpu_load_percent`
+  in `bundle.json` does the same.
 
 ## mod_files.json
 
