@@ -5985,8 +5985,10 @@ bool Image::ScaleUp(bool ignore) {
         aspect_mask = ImageAspectMask(info.format);
     }
     if (NeedsScaleHelper()) {
-        if (!scaled_has_layout) {
-            // The helper takes it in the general layout. BlitScale moves it there itself.
+        // The helper takes it in the general layout. BlitScale moves it there itself. The helper
+        // draws color and depth only: it turns stencil alone down, and there is nothing to record.
+        constexpr VkImageAspectFlags drawn = VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT;
+        if (!scaled_has_layout && (aspect_mask & drawn) != 0) {
             scheduler->RequestOutsideRenderPassOperationContext();
             scheduler->Record(
                 [image = *scaled_image, aspect = aspect_mask](vk::CommandBuffer cmdbuf) {

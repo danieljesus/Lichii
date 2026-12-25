@@ -101,6 +101,12 @@ public:
         return old_layouts[image];
     }
 
+    /// How many images the barriers were for.
+    size_t BarrierImages() const {
+        std::scoped_lock lock{mutex};
+        return old_layouts.size();
+    }
+
     std::vector<std::pair<u32, u32>> Framebuffers() const {
         std::scoped_lock lock{mutex};
         return framebuffers;
@@ -236,6 +242,25 @@ TEST_CASE("A new scaled image that is drawn gets its layout first",
     REQUIRE_FALSE(layouts.empty());
     CHECK(layouts.front() == VK_IMAGE_LAYOUT_UNDEFINED);
     CHECK(std::ranges::count(layouts, VK_IMAGE_LAYOUT_UNDEFINED) == 1);
+}
+
+TEST_CASE("Nothing is recorded for the scaled image of stencil alone, which is not scaled",
+          "[video_core][vulkan][scale_draw]") {
+    const ScopedResolution resolution{Settings::ResolutionSetup::Res2X};
+    Harness h;
+    Vulkan::Image image(h.runtime, MultisampledInfo(PixelFormat::S8_UINT), 0x10000000, 0);
+    REQUIRE_FALSE(image.OutOfMemory());
+    h.runtime.TransitionImageLayout(image);
+    const VkImage original = image.Handle();
+    h.Finish();
+    REQUIRE_FALSE(h.watch.OldLayouts(original).empty());
+    const size_t images = h.watch.BarrierImages();
+    REQUIRE_FALSE(image.ScaleUp());
+    // The scaled image was made: it is the draw into it that was turned down
+    REQUIRE(image.HasScaled());
+    CHECK(image.Handle() == original);
+    h.Finish();
+    CHECK(h.watch.BarrierImages() == images);
 }
 
 TEST_CASE("Images are scaled into framebuffers of their size", "[video_core][vulkan][scale_draw]") {
