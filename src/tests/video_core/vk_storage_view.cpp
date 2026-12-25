@@ -329,7 +329,7 @@ TEST_CASE("Without storage in the view's or the image's format, a listed one is 
 
 TEST_CASE("On a real device, sRGB views get storage views in a format with storage support",
           "[video_core][texture_cache][storage_view][vulkan]") {
-    // Every sRGB colour guest format, its image created as MakeImageCreateInfo creates it (in sRGB
+    // Every sRGB colour guest format, its image created as the texture cache creates it (in sRGB
     // for the native formats, linear for decoded or transcoded ones) and listed as
     // TextureCacheRuntime lists it, on a real driver (lavapipe in CI): where the image gets storage
     // usage (mutable, with a listed format that supports storage), so does the typeless storage

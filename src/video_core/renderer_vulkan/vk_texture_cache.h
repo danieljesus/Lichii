@@ -768,27 +768,28 @@ struct ImagePoolKey {
 
 /// How the host images of an image are created: its view format list, the host format that
 /// replaces SurfaceFormat's for some ASTC (decoded to RGBA8, or re-compressed to BC1 when opaque),
-/// the format that results and its texel (or block) size, and whether the transient image pool
-/// may hold them. Image::Image and Image::ScaleUp both take it from the image's own, unscaled
-/// info, so the original and the scaled image are what Image::CreatedFormat, CreatedTexelBytes
-/// and ViewFormats say.
+/// the format that results, its texel (or block) size, and whether the image is made to be drawn
+/// into and to be written as storage. An image chooses once, from its own, unscaled info. Both the
+/// original and the scaled image are made from that choice, so they are what Image::CreatedFormat,
+/// CreatedTexelBytes and ViewFormats say.
 struct ImageHostFormats {
     std::span<const VkFormat> view_formats;
     std::optional<VkFormat> format_override;
     VkFormat format{};
     u32 texel_bytes{};
-    bool transient_reuse{};
+    bool attachable{};
+    bool storage{};
 };
 
 [[nodiscard]] ImageHostFormats ChooseImageHostFormats(TextureCacheRuntime& runtime,
                                                       const VideoCommon::ImageInfo& info);
 
-/// The scaled copy of an image of `info` (Image::ScaleUp), at `scaled_info`'s size and in the
-/// formats ChooseImageHostFormats gives `info`, not `scaled_info`: a scaled size could change the
-/// choice (a huge ASTC array is decided by its size). Taken from the transient image pool where
-/// the choice allows it; `reuse_key` is set to the pool key of the image, or left invalid.
+/// The scaled copy of an image made in `host_formats` (Image::ScaleUp), at `scaled_info`'s size.
+/// The formats are those of the unscaled image: a scaled size could change the choice (a huge ASTC
+/// array is decided by its size). Taken from the transient image pool where they allow it;
+/// `reuse_key` is set to the pool key of the image, or left invalid. Empty without memory for it.
 [[nodiscard]] vk::Image MakeScaledImage(TextureCacheRuntime& runtime,
-                                        const VideoCommon::ImageInfo& info,
+                                        const ImageHostFormats& host_formats,
                                         const VideoCommon::ImageInfo& scaled_info,
                                         VideoCommon::TransientImageReuseKey& reuse_key);
 
@@ -867,17 +868,17 @@ public:
     /// The formats the image was created mutable for: more than one makes it mutable, and with
     /// VK_KHR_image_format_list they are its view format list.
     [[nodiscard]] std::span<const VkFormat> ViewFormats() const noexcept {
-        return created_view_formats;
+        return host_formats.view_formats;
     }
 
     /// The format the image was created with (its host format, after any ASTC override).
     [[nodiscard]] VkFormat CreatedFormat() const noexcept {
-        return created_format;
+        return host_formats.format;
     }
 
     /// The size of a texel (or block) of the image's host format.
     [[nodiscard]] u32 CreatedTexelBytes() const noexcept {
-        return created_texel_bytes;
+        return host_formats.texel_bytes;
     }
 
     [[nodiscard]] VkImageUsageFlags UsageFlags() const noexcept {
@@ -1078,9 +1079,7 @@ private:
     std::vector<vk::ImageView> raw_storage_image_views;
     std::vector<vk::ImageView> storage_layer_views; ///< By host level * layers + layer
     VkImageAspectFlags aspect_mask = 0;
-    std::span<const VkFormat> created_view_formats;
-    VkFormat created_format{};
-    u32 created_texel_bytes{};
+    ImageHostFormats host_formats; ///< Of the original image and of the scaled one
     bool initialized = false;
 
     std::optional<Framebuffer> scale_framebuffer;
