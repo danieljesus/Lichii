@@ -93,6 +93,28 @@ struct UploadMemoryTestAccess {
     static u64 ImageBytes(Vulkan::TextureCache& cache, ImageId id) {
         return cache.ImageMemoryBytes(cache.slot_images[id]);
     }
+    static auto& Regs(Vulkan::TextureCache& cache) {
+        return cache.maxwell3d->regs;
+    }
+    /// The framebuffer of a draw whose targets are looked up from the registers.
+    static Vulkan::Framebuffer& Draw(Vulkan::TextureCache& cache) {
+        auto& flags = cache.maxwell3d->dirty.flags;
+        flags[Dirty::RenderTargets] = true;
+        flags[Dirty::RenderTargetControl] = true;
+        cache.UpdateRenderTargets(false);
+        return *cache.GetFramebuffer();
+    }
+    static std::vector<Vulkan::Image*> BoundImages(Vulkan::TextureCache& cache) {
+        std::vector<Vulkan::Image*> images;
+        const auto add = [&](ImageViewId view) {
+            if (view) {
+                images.push_back(&cache.slot_images[cache.slot_image_views[view].image_id]);
+            }
+        };
+        add(cache.render_targets.color_buffer_ids[0]);
+        add(cache.render_targets.depth_buffer_id);
+        return images;
+    }
 };
 
 } // namespace VideoCommon
@@ -109,6 +131,9 @@ std::atomic<u32> refusals{};
 std::atomic<VkDeviceSize> largest_buffer{VK_WHOLE_SIZE};
 // So do images only used for storage, as the ones ASTC is decoded into.
 std::atomic<bool> no_storage_images{};
+// So do images of this format that are larger than a render target of the guest.
+constexpr u32 TargetSize = 512;
+std::atomic<VkFormat> no_scaled_copies{};
 PFN_vkGetDeviceProcAddr get_device_proc_addr{};
 PFN_vkAllocateMemory allocate_memory{};
 // Image views destroyed: a decode image's go with it.
@@ -159,7 +184,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device, const VkBufferCreat
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateInfo* info,
                                            const VkAllocationCallbacks* callbacks, VkImage* image) {
-    if (no_storage_images && info->usage == VK_IMAGE_USAGE_STORAGE_BIT) {
+    if ((no_storage_images && info->usage == VK_IMAGE_USAGE_STORAGE_BIT) ||
+        (info->format == no_scaled_copies && info->extent.width > TargetSize)) {
         ++refusals;
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
@@ -281,6 +307,7 @@ struct Harness {
         lost_device = false;
         largest_buffer = VK_WHOLE_SIZE;
         no_storage_images = false;
+        no_scaled_copies = VK_FORMAT_UNDEFINED;
         watch = {};
     }
 
@@ -971,4 +998,95 @@ TEST_CASE("ETC2 and EAC images hold decoded texels on a device that can't sample
     h->scheduler->Finish();
     CHECK(std::memcmp(map.mapped_span.data(), expected.data(), expected.size()) == 0);
     h->runtime->FreeDeferredStagingBuffer(map);
+}
+
+TEST_CASE("Render targets keep the guest's size when a scaled copy gets no memory",
+          "[video_core][vulkan][texture_cache][rescaling]") {
+    using Access = VideoCommon::UploadMemoryTestAccess;
+    struct Case {
+        bool has_color;
+        Tegra::DepthFormat depth;
+        VkFormat refused;
+    };
+    const auto [has_color, depth, refused] =
+        GENERATE(Case{true, Tegra::DepthFormat::Z32_FLOAT, VK_FORMAT_A8B8G8R8_UNORM_PACK32},
+                 Case{true, Tegra::DepthFormat::Z32_FLOAT, VK_FORMAT_D32_SFLOAT},
+                 // A shadow map
+                 Case{false, Tegra::DepthFormat::Z16_UNORM, VK_FORMAT_D16_UNORM});
+    const bool without_memory = GENERATE(true, false);
+    CAPTURE(has_color, refused, without_memory);
+    const auto previous = Settings::values.resolution_info;
+    SCOPE_EXIT {
+        Settings::values.resolution_info = previous;
+    };
+    Settings::values.resolution_info = {
+        .up_scale = 2, .up_factor = 2.0f, .down_factor = 0.5f, .active = true};
+
+    // Every word is a depth between 0 and 1, as a float or as two integers.
+    constexpr u32 TargetBytes = TargetSize * TargetSize * 4;
+    std::vector<f32> guest(TargetBytes * 2 / sizeof(f32));
+    std::mt19937 rng{2694};
+    std::ranges::generate(guest, [&] { return static_cast<f32>(rng() % 0xFFFF) / 0xFFFF; });
+    const std::span guest_bytes{reinterpret_cast<const u8*>(guest.data()), TargetBytes * 2};
+    const auto h = std::make_unique<Harness>();
+    const auto textures = std::make_unique<GuestTextures>(*h, guest_bytes);
+    auto& cache = *textures->cache;
+
+    auto& regs = Access::Regs(cache);
+    if (has_color) {
+        regs.rt_control.count.Assign(1);
+        regs.rt[0].address_low = static_cast<u32>(GuestTextures::GpuAddr);
+        regs.rt[0].width = regs.rt[0].height = TargetSize;
+        regs.rt[0].format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
+        regs.rt[0].tile_mode.block_height.Assign(4);
+        regs.rt[0].depth.Assign(1);
+    }
+    regs.zeta_enable = 1;
+    regs.zeta.address_low = static_cast<u32>(GuestTextures::GpuAddr) + TargetBytes;
+    regs.zeta.format = depth;
+    regs.zeta.tile_mode.block_height.Assign(4);
+    regs.zeta_size.width = regs.zeta_size.height = TargetSize;
+    regs.zeta_size.depth.Assign(1);
+    regs.surface_clip.width.Assign(TargetSize);
+    regs.surface_clip.height.Assign(TargetSize);
+
+    no_scaled_copies = without_memory ? refused : VK_FORMAT_UNDEFINED;
+    refusals = 0;
+    const u32 size = without_memory ? TargetSize : TargetSize * 2;
+    u32 asked = 0;
+    for (u32 draw = 0; draw < 3; ++draw) {
+        CAPTURE(draw);
+        const Vulkan::Framebuffer& framebuffer = Access::Draw(cache);
+        CHECK(framebuffer.RenderArea().width == size);
+        CHECK(framebuffer.RenderArea().height == size);
+        CHECK(framebuffer.IsRescaled() == !without_memory);
+        const auto images = Access::BoundImages(cache);
+        REQUIRE(images.size() == (has_color ? 2 : 1));
+        for (const Vulkan::Image* image : images) {
+            CHECK(image->IsRescaled() == !without_memory);
+        }
+        if (draw == 0) {
+            asked = refusals;
+            CHECK((asked != 0) == without_memory);
+        }
+        // The later draws don't ask again.
+        CHECK(refusals == asked);
+        h->scheduler->Finish();
+        cache.TickFrame();
+    }
+    if (!without_memory) {
+        return;
+    }
+    for (Vulkan::Image* const image : Access::BoundImages(cache)) {
+        std::vector<u8> expected(image->unswizzled_size_bytes);
+        const auto copies = VideoCommon::UnswizzleImage(
+            *textures->memory, image->gpu_addr, image->info,
+            guest_bytes.subspan(image->gpu_addr - GuestTextures::GpuAddr, image->guest_size_bytes),
+            expected);
+        auto map = h->runtime->DownloadStagingBuffer(expected.size(), true);
+        image->DownloadMemory(map.buffer, map.offset, copies);
+        h->scheduler->Finish();
+        CHECK(std::memcmp(map.mapped_span.data(), expected.data(), expected.size()) == 0);
+        h->runtime->FreeDeferredStagingBuffer(map);
+    }
 }
