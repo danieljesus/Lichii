@@ -831,7 +831,11 @@ struct TextureCacheTestAccess {
     }
     template <class C>
     static bool TargetsDirty(const C& cache) {
-        return cache.maxwell3d->dirty.flags[Dirty::RenderTargets];
+        return cache.RenderTargetsDirty();
+    }
+    template <class C>
+    static auto& EngineFlags(C& cache) {
+        return cache.maxwell3d->dirty.flags;
     }
     /// As the deletion of an image that passed a refusal on does.
     template <class C>
@@ -5753,6 +5757,120 @@ TEST_CASE("A bound target that a join makes refuse goes back to its own size at 
     cache.TickFrame();
     CHECK(Access::Image(cache, target).RefusesScale());
     CHECK_FALSE(Access::TargetsDirty(cache));
+}
+
+TEST_CASE("Bound targets scale again at the first draw after the image that kept them down is gone",
+          "[video_core][texture_cache][rescaling]") {
+    const DoubleResolution scaling;
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    f.runtime.image_copies.emplace();
+    enum class Bound { Color, Depth, TwoColors };
+    const auto bound = GENERATE(Bound::Color, Bound::Depth, Bound::TwoColors);
+    // Whether another image that refuses is left, or the target refuses by itself too
+    enum class Left { Nothing, OtherAlias, Itself };
+    const auto left = GENERATE(Left::Nothing, Left::OtherAlias, Left::Itself);
+    CAPTURE(bound, left);
+    auto info = MakeScalableInfo();
+    info.native_tiling = true;
+    const auto refused = Access::Insert(cache, info, 0x108000, 0x18000);
+    const auto also_refused = Access::Insert(cache, info, 0x10c000, 0x1c000);
+    if (bound == Bound::Depth) {
+        info.format = VideoCore::Surface::PixelFormat::D32_FLOAT;
+    }
+    const auto target = Access::Insert(cache, info, 0x100000, 0x10000);
+    const auto second = Access::Insert(cache, info, 0x104000, 0x14000);
+    for (const auto id : {refused, also_refused}) {
+        Access::PrepareRead(cache, id);
+    }
+    f.runtime.refuses_scaled_copy = [&](const VideoCommon::ImageBase& base) {
+        return base.gpu_addr >= 0x108000;
+    };
+    auto& regs = Access::Regs(cache);
+    regs.surface_clip.width.Assign(64);
+    regs.surface_clip.height.Assign(64);
+    if (bound == Bound::Depth) {
+        regs.zeta_enable = 1;
+        regs.zeta.address_low = 0x100000;
+        regs.zeta.format = Tegra::DepthFormat::Z32_FLOAT;
+        regs.zeta_size.width = regs.zeta_size.height = 64;
+        regs.zeta_size.depth.Assign(1);
+    } else {
+        const u32 count = bound == Bound::TwoColors ? 2 : 1;
+        regs.rt_control.count.Assign(count);
+        regs.rt_control.target0.Assign(0);
+        regs.rt_control.target1.Assign(1);
+        for (u32 rt = 0; rt < count; ++rt) {
+            regs.rt[rt].address_low = 0x100000 + rt * 0x4000;
+            regs.rt[rt].format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
+            regs.rt[rt].width = regs.rt[rt].height = 64;
+            regs.rt[rt].depth.Assign(1);
+        }
+    }
+    const auto check_targets = [&](bool scaled) {
+        const auto& targets = Access::Targets(cache);
+        const auto check = [&](VideoCommon::ImageViewId view, VideoCommon::ImageId id) {
+            REQUIRE(view);
+            CHECK(cache.GetImageView(view).image_id == id);
+            CHECK(IsScaled(Access::Image(cache, id)) == scaled);
+        };
+        check(bound == Bound::Depth ? targets.depth_buffer_id : targets.color_buffer_ids[0],
+              target);
+        if (bound == Bound::TwoColors) {
+            check(targets.color_buffer_ids[1], second);
+        }
+        CHECK(targets.is_rescaled == scaled);
+    };
+    // Colour targets alone have to be drawn to in two frames first.
+    Access::Draw(cache);
+    cache.TickFrame();
+    Access::Draw(cache);
+    check_targets(true);
+
+    REQUIRE_FALSE(Access::ScaleUp(cache, refused));
+    Access::Alias(cache, target, refused);
+    if (left == Left::OtherAlias) {
+        REQUIRE_FALSE(Access::ScaleUp(cache, also_refused));
+        Access::Alias(cache, target, also_refused);
+    }
+    cache.UpdateRenderTargets(false);
+    check_targets(false);
+    if (left == Left::Itself) {
+        Access::Image(cache, target).scale_refused = true;
+    }
+    cache.TickFrame();
+    cache.UpdateRenderTargets(false);
+    check_targets(false);
+    REQUIRE_FALSE(Access::TargetsDirty(cache));
+
+    const bool fast_draw = VideoCommon::Nx2FastDraw::Enabled();
+    VideoCommon::Nx2FastDraw::SetEnabledForTest(true);
+    SCOPE_EXIT {
+        VideoCommon::Nx2FastDraw::SetEnabledForTest(fast_draw);
+    };
+    Access::Delete(cache, refused);
+    REQUIRE_FALSE(Access::TargetsDirty(cache));
+    const u64 fast_draws = VideoCommon::Nx2FastDraw::Serial();
+    const auto engine_flags = Access::EngineFlags(cache);
+    cache.TickFrame();
+    const bool lifted = left == Left::Nothing;
+    CHECK(Access::TargetsDirty(cache) == lifted);
+    CHECK((VideoCommon::Nx2FastDraw::Serial() != fast_draws) == lifted);
+    // Another thread may be writing them while a frame ends.
+    CHECK(Access::EngineFlags(cache) == engine_flags);
+    // The registers of the targets don't change.
+    const u32 scale_ups = Access::Image(cache, target).scale_ups;
+    const u32 scale_downs = Access::Image(cache, target).scale_downs;
+    for (u32 frame = 1; frame <= 4; ++frame) {
+        CAPTURE(frame);
+        cache.UpdateRenderTargets(false);
+        check_targets(lifted);
+        cache.TickFrame();
+        CHECK_FALSE(Access::TargetsDirty(cache));
+    }
+    CHECK(Access::Image(cache, target).scale_ups == scale_ups + (lifted ? 1 : 0));
+    CHECK(Access::Image(cache, target).scale_downs == scale_downs);
 }
 
 TEST_CASE("An image joined only to images that refuse to scale refuses too",

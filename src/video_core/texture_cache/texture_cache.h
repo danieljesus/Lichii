@@ -2996,6 +2996,7 @@ bool TextureCache<P>::RescaleRenderTargets() {
                             render_target_clip.Update(clip.x.Value() + clip.width.Value());
     do {
         flags[Dirty::RenderTargets] = false;
+        look_at_targets_again = false;
 
         has_deleted_images = false;
         // Render target control is used on all render targets, so force look ups when this one is
@@ -3158,7 +3159,7 @@ void TextureCache<P>::PrepareRenderTargets(bool is_clear, u32 clear_layers, u32 
     if (has_failed_render_target) [[unlikely]] {
         RetryFailedRenderTargets();
     }
-    if (!flags[Dirty::RenderTargets]) {
+    if (!RenderTargetsDirty()) {
         if (rt_active_mask == 0 && runtime.CutsAttachmentlessRenderArea()) {
             // What a pass without attachments needs changes with the scissors, without the
             // targets: its framebuffer grows to it (NextAttachmentlessSize).
@@ -4610,7 +4611,8 @@ bool TextureCache<P>::HasAsyncFlushWork() const noexcept {
 
 template <class P>
 bool TextureCache<P>::RenderTargetsDirty() const noexcept {
-    return maxwell3d != nullptr && maxwell3d->dirty.flags[VideoCommon::Dirty::RenderTargets];
+    return look_at_targets_again ||
+           (maxwell3d != nullptr && maxwell3d->dirty.flags[VideoCommon::Dirty::RenderTargets]);
 }
 
 template <class P>
@@ -6672,18 +6674,23 @@ bool TextureCache<P>::ScaleUp(Image& image) {
 
 template <class P>
 void TextureCache<P>::RefuseScaleOfAliases() noexcept {
-    if (SpreadScaleRefusals() && maxwell3d != nullptr) {
+    if (SpreadScaleRefusals().any_scaled) {
         // One may be a bound render target. Without newer contents in its aliases, nothing else
-        // would take it back to its own size: the next draw has to look at the targets again.
-        VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
-        maxwell3d->dirty.flags[Dirty::RenderTargets] = true;
+        // would take it back to its own size.
+        LookAtTargetsAgain();
     }
 }
 
 template <class P>
-bool TextureCache<P>::SpreadScaleRefusals() noexcept {
+void TextureCache<P>::LookAtTargetsAgain() noexcept {
+    VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
+    look_at_targets_again = true;
+}
+
+template <class P>
+typename TextureCache<P>::MarkedRefusals TextureCache<P>::SpreadScaleRefusals() noexcept {
     // Until a pass finds none left. It allocates nothing: memory has just run out.
-    bool any_rescaled = false;
+    MarkedRefusals marked;
     for (bool found = true; found;) {
         found = false;
         for (const auto [image_id, image] : slot_images) {
@@ -6694,25 +6701,32 @@ bool TextureCache<P>::SpreadScaleRefusals() noexcept {
                 Image& other = slot_images[alias.id];
                 if (!other.RefusesScale()) {
                     other.alias_scale_refused = true;
-                    any_rescaled |= True(other.flags & ImageFlagBits::Rescaled);
+                    ++marked.images;
+                    marked.any_scaled |= True(other.flags & ImageFlagBits::Rescaled);
                     found = true;
                 }
             }
         }
     }
-    return any_rescaled;
+    return marked;
 }
 
 template <class P>
 void TextureCache<P>::LiftAliasRefusals() noexcept {
     alias_refusals_stale = false;
+    size_t only_through_aliases = 0;
     for (const auto [image_id, image] : slot_images) {
+        only_through_aliases += image->alias_scale_refused && !image->scale_refused ? 1 : 0;
         image->alias_scale_refused = false;
     }
     // This only marks images that were marked until now: a refusal is passed on as soon as an image
-    // refuses or gets new aliases, so everything it reaches was marked already. The bound targets
-    // among them were looked at then, or the next draw is about to.
-    static_cast<void>(SpreadScaleRefusals());
+    // refuses or gets new aliases, so everything it reaches was marked already. If it marks fewer,
+    // the others can scale again. One may be a bound render target, which nothing else would take
+    // up. For those that still refuse, the targets were looked at when they were marked, or the
+    // next draw is about to.
+    if (SpreadScaleRefusals().images < only_through_aliases) {
+        LookAtTargetsAgain();
+    }
 }
 
 template <class P>
