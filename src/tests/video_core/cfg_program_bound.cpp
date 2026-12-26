@@ -77,6 +77,10 @@ constexpr u64 InstructionReads(u64 bytes) {
 // fails at once instead of walking the address space.
 constexpr u64 ReadCap = MAX_PROGRAM_SIZE / sizeof(u64) + 4096;
 
+/// The instructions the searches for a program's indirect branch tables may read, and the entries
+/// the tables may have, each on its own.
+constexpr u32 MaxTableReads = 4 * InstructionReads(MAX_PROGRAM_SIZE);
+
 // Guest memory filled with NOPs, with optional instructions at given addresses.
 class NopMemory final : public Shader::Environment {
 public:
@@ -357,7 +361,6 @@ TEST_CASE("Functions that overlap share one analysis limit", "[shader][control_f
 
 TEST_CASE("The searches for a program's indirect branch tables share a limit",
           "[shader][control_flow]") {
-    constexpr u64 MaxTableReads = 4 * InstructionReads(MAX_PROGRAM_SIZE);
     NopMemory env;
     env.read_cap = 2 * MaxTableReads;
     SECTION("a distant branch with no table") {
@@ -369,14 +372,16 @@ TEST_CASE("The searches for a program's indirect branch tables share a limit",
     }
     SECTION("branches that share a distant table") {
         // The first instructions load the table, then a jump leads to 63 branches at the given
-        // distance. Each goes to the next one, 32 bytes on, or to an EXIT after them all.
+        // distance. Each goes to the next one, 32 bytes on, or to an EXIT after them all. The
+        // searches come near their limit, and the entries of the tables don't count in it.
         const auto distance = GENERATE(0x10000u, 0x40000u);
-        CAPTURE(distance);
-        env.code = [distance](u32 address) -> std::optional<u64> {
+        const auto entries = GENERATE(2u, 4u);
+        CAPTURE(distance, entries);
+        env.code = [distance, entries](u32 address) -> std::optional<u64> {
             constexpr u64 PT = 7ULL << 16;
             switch (address) {
-            case 0x8: // IMNMX R3, R4, 1
-                return 0x3820000000000000ULL | PT | (1ULL << 20) | (4ULL << 8) | 3;
+            case 0x8: // IMNMX R3, R4, entries - 1
+                return 0x3820000000000000ULL | PT | (u64{entries - 1} << 20) | (4ULL << 8) | 3;
             case 0x10: // SHL R2, R3, 2
                 return 0x3848000000000000ULL | PT | (2ULL << 20) | (3ULL << 8) | 2;
             case 0x18: // LDC R1, c[0x0][R2]
@@ -399,6 +404,88 @@ TEST_CASE("The searches for a program's indirect branch tables share a limit",
             CHECK_THROWS_AS(Analyze(env, 0), Shader::RuntimeError);
             CHECK(env.reads <= MaxTableReads + 256);
         }
+    }
+}
+
+TEST_CASE("The indirect branch tables of a program share a limit of entries and targets",
+          "[shader][control_flow]") {
+    // Every 64 bytes, up to `end`, are a branch by a table of `entries`. EXITs follow.
+    const auto program = [](u32 entries, u32 end) {
+        return [entries, end](u32 address) -> std::optional<u64> {
+            constexpr u64 PT = 7ULL << 16;
+            if (address >= end) {
+                return Exit;
+            }
+            switch (address % 64) {
+            case 0x8: // IMNMX R3, R4, entries - 1
+                return 0x3820000000000000ULL | PT | (u64{entries - 1} << 20) | (4ULL << 8) | 3;
+            case 0x10: // SHL R2, R3, 2
+                return 0x3848000000000000ULL | PT | (2ULL << 20) | (3ULL << 8) | 2;
+            case 0x18: // LDC R1, c[0x0][R2]
+                return 0xEF90000000000000ULL | PT | (4ULL << 48) | (2ULL << 8) | 1;
+            case 0x28:
+                return IndirectBranch;
+            default:
+                return std::nullopt;
+            }
+        };
+    };
+    // Entry n leads to the nth instruction after the 64 bytes of the branch. It counts from the
+    // end of the branch.
+    const auto each_instruction = [](u32 offset) {
+        const u32 n = offset / 4;
+        return 64 + n / 3 * 32 + n % 3 * 8 + 8 - 0x30;
+    };
+    // Entry n leads to the table n + 1 times 64 bytes on.
+    const auto each_table = [](u32 offset) { return (offset / 4 + 1) * 64 - 0x28; };
+
+    u32 entries_read = 0;
+    NopMemory env;
+    const auto count = [&entries_read](auto targets) {
+        return [&entries_read, targets](u32 offset) {
+            if (++entries_read > MaxTableReads) {
+                throw std::runtime_error("the tables ran past the limit");
+            }
+            return targets(offset);
+        };
+    };
+    SECTION("as many targets as instructions fit the program") {
+        // The branch and the three instructions of its table count too.
+        constexpr u32 Targets = InstructionReads(MAX_PROGRAM_SIZE) - 4;
+        env.code = program(Targets, 64);
+        env.cbuf = count(each_instruction);
+        Shader::ObjectPool<Shader::Maxwell::Flow::Block> blocks{32};
+        const Shader::Maxwell::Flow::CFG cfg{env, blocks, 0};
+        REQUIRE(cfg.Functions().size() == 1);
+        CHECK(cfg.Functions().front().blocks.size() == 1 + Targets);
+        CHECK(entries_read == Targets);
+    }
+    SECTION("more targets than a program has instructions") {
+        env.code = program(InstructionReads(MAX_PROGRAM_SIZE) + 1, 64);
+        env.cbuf = count(each_instruction);
+        CHECK_THROWS_AS(Analyze(env, 0), Shader::RuntimeError);
+        // Refused at the branch, before any target is analyzed
+        CHECK(env.reads < 16);
+    }
+    SECTION("a table at the limit whose entries repeat a target") {
+        env.code = program(MaxTableReads, 64);
+        env.cbuf = count([](u32) { return 64 - 0x28; });
+        CHECK_NOTHROW(Analyze(env, 0));
+        CHECK(entries_read == MaxTableReads);
+    }
+    SECTION("a table past the limit") {
+        env.code = program(MaxTableReads + 1, 64);
+        env.cbuf = count(each_table);
+        CHECK_THROWS_AS(Analyze(env, 0), Shader::RuntimeError);
+        CHECK(entries_read == 0);
+    }
+    SECTION("tables that pass the limit together") {
+        STATIC_REQUIRE(MaxTableReads % 0x1000 == 0);
+        env.code = program(0x1000, MAX_PROGRAM_SIZE);
+        env.cbuf = count(each_table);
+        CHECK_THROWS_AS(Analyze(env, 0), Shader::RuntimeError);
+        // The searches don't count: the tables read take the whole limit.
+        CHECK(entries_read == MaxTableReads);
     }
 }
 

@@ -10,6 +10,7 @@
 #include <boost/container/small_vector.hpp>
 #include <boost/intrusive/set.hpp>
 
+#include "common/container/unordered_map.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/condition.h"
 #include "shader_recompiler/frontend/ir/reg.h"
@@ -91,7 +92,6 @@ struct Block : boost::intrusive::set_base_hook<
 struct Label {
     Location address;
     Block* block;
-    Stack stack;
 };
 
 struct Function {
@@ -99,6 +99,8 @@ struct Function {
 
     Location entrypoint;
     boost::container::small_vector<Label, 16> labels;
+    /// The blocks of the pending labels, by address: an indirect branch can add thousands
+    ::Common::unordered_map<u32, Block*> label_blocks;
     boost::intrusive::set<Block> blocks;
 };
 
@@ -159,7 +161,7 @@ private:
     AnalysisState AnalyzeEXIT(Block* block, FunctionId function_id, Location pc, Instruction inst);
 
     /// Return the branch target block id
-    Block* AddLabel(Block* block, Stack stack, Location pc, FunctionId function_id);
+    Block* AddLabel(Block* block, const Stack& stack, Location pc, FunctionId function_id);
 
     Environment& env;
     ObjectPool<Block>& block_pool;
@@ -169,8 +171,12 @@ private:
     /// How many more instructions the analysis may count. A predicated one can be read twice and
     /// counts once, so up to twice as many are read.
     u32 instructions_left{};
+    /// How many more labels the analysis may add, besides the entry of each function
+    u32 labels_left{};
     /// How many more instructions the searches for indirect branch tables may read, in all
     u32 table_reads_left{};
+    /// How many more entries those tables may have, in all
+    u32 table_entries_left{};
     bool exits_to_dispatcher{};
     bool has_local_memory_accesses{};
     Block* dispatch_block{};
