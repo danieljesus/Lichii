@@ -857,6 +857,7 @@ add_executable(shader_translation_tests
     video_core/tcs_builtin_outputs.cpp
     ../video_core/shader_jobs.cpp
     video_core/texture_handle_program_depth.cpp
+    video_core/texture_handle_program_stack.cpp
     video_core/storage_atomic_exchange64.cpp
     video_core/tess_indexed_attribute_load.cpp
     video_core/indexed_stores_direct_outputs.cpp
