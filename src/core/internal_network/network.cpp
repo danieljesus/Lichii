@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -1086,6 +1087,14 @@ std::pair<SocketBase::AcceptResult, Errno> Socket::Accept() {
         return {AcceptResult{}, ForDomain(socket_domain, GetAndLogLastError())};
     }
 
+#ifdef __APPLE__
+    // On macOS the new socket takes the listener's O_NONBLOCK, which it has only when asked for.
+    if (!EnableNonBlock(new_socket, false)) {
+        const Errno mode_errno = ForDomain(socket_domain, GetAndLogLastError());
+        closesocket(new_socket);
+        return {AcceptResult{}, mode_errno};
+    }
+#endif
     auto accepted = std::make_unique<Socket>(new_socket);
     accepted->socket_domain = socket_domain;
 #ifdef _WIN32
@@ -1238,8 +1247,16 @@ Errno Socket::Shutdown(ShutdownHow how) {
 }
 
 template <typename Operation>
-std::pair<s32, Errno> Socket::Transfer(int flags, Operation operation) {
-#ifdef _WIN32
+std::pair<s32, Errno> Socket::Transfer([[maybe_unused]] Direction direction, int flags,
+                                       Operation operation) {
+#if defined(_WIN32) || defined(__APPLE__)
+#ifdef __APPLE__
+    // Receives follow MSG_DONTWAIT. Sends of datagrams were never seen to wait for space.
+    if ((flags & FLAG_MSG_DONTWAIT) != 0 &&
+        (direction == Direction::Receive || socket_type == Type::DGRAM)) {
+        return operation(MSG_DONTWAIT);
+    }
+#endif
     if ((flags & FLAG_MSG_DONTWAIT) != 0) {
         if (const Errno begin_errno = BeginDontWait(); begin_errno != Errno::SUCCESS) {
             return {-1, begin_errno};
@@ -1248,10 +1265,23 @@ std::pair<s32, Errno> Socket::Transfer(int flags, Operation operation) {
         EndDontWait();
         return result;
     }
+#ifdef __APPLE__
+    const auto start = std::chrono::steady_clock::now();
+#endif
     while (true) {
         const u64 epoch = dont_wait_epoch;
         const std::pair<s32, Errno> result = operation(0);
-        if (result.second != Errno::AGAIN || is_non_blocking || !WaitOutDontWait(epoch)) {
+        if (result.second != Errno::AGAIN || is_non_blocking) {
+            return result;
+        }
+#ifdef __APPLE__
+        // A call that reaches the socket's timeout fails with EAGAIN too, and isn't retried.
+        if (const auto timeout = HostTimeout(direction);
+            timeout.count() != 0 && std::chrono::steady_clock::now() - start >= timeout) {
+            return result;
+        }
+#endif
+        if (!WaitOutDontWait(epoch)) {
             return result;
         }
     }
@@ -1260,7 +1290,7 @@ std::pair<s32, Errno> Socket::Transfer(int flags, Operation operation) {
 #endif
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 Errno Socket::BeginDontWait() {
     std::scoped_lock lock{mode_mutex};
     if (dont_wait_calls == 0 && !is_non_blocking) {
@@ -1298,6 +1328,17 @@ bool Socket::WaitOutDontWait(u64 epoch) {
 }
 #endif
 
+#ifdef __APPLE__
+std::chrono::microseconds Socket::HostTimeout(Direction direction) {
+    const int option = direction == Direction::Send ? SO_SNDTIMEO : SO_RCVTIMEO;
+    const auto [value, error] = GetSockOpt<timeval>(fd, SOL_SOCKET, option);
+    if (error != Errno::SUCCESS) {
+        return {};
+    }
+    return std::chrono::seconds{value.tv_sec} + std::chrono::microseconds{value.tv_usec};
+}
+#endif
+
 std::pair<s32, Errno> Socket::Recv(int flags, std::span<u8> message) {
     if (socket_type == Type::DGRAM && nextendo_connection) {
         return RecvFrom(flags, message, nullptr);
@@ -1305,7 +1346,7 @@ std::pair<s32, Errno> Socket::Recv(int flags, std::span<u8> message) {
     ASSERT((flags & ~FLAG_MSG_DONTWAIT) == 0);
     ASSERT(message.size() < static_cast<size_t>((std::numeric_limits<int>::max)()));
 
-    return Transfer(flags, [&](int host_flags) -> std::pair<s32, Errno> {
+    return Transfer(Direction::Receive, flags, [&](int host_flags) -> std::pair<s32, Errno> {
         const auto result = recv(fd, reinterpret_cast<char*>(message.data()),
                                  static_cast<int>(message.size()), host_flags);
         if (result != SOCKET_ERROR) {
@@ -1323,7 +1364,7 @@ std::pair<s32, Errno> Socket::RecvFrom(int flags, std::span<u8> message, SockAdd
     ASSERT((flags & ~FLAG_MSG_DONTWAIT) == 0);
     ASSERT(message.size() < static_cast<size_t>((std::numeric_limits<int>::max)()));
 
-    return Transfer(flags, [&](int host_flags) -> std::pair<s32, Errno> {
+    return Transfer(Direction::Receive, flags, [&](int host_flags) -> std::pair<s32, Errno> {
         sockaddr_storage addr_in{};
         socklen_t addrlen = sizeof(addr_in);
         const bool read_address = addr || (socket_type == Type::DGRAM && nextendo_connection);
@@ -1358,7 +1399,7 @@ std::pair<s32, Errno> Socket::RecvMsg(int flags, std::span<u8> message, SockAddr
 
     msg_flags = 0;
     const int peek_flags = (flags & FLAG_MSG_PEEK) != 0 ? MSG_PEEK : 0;
-    return Transfer(flags, [&](int host_flags) -> std::pair<s32, Errno> {
+    return Transfer(Direction::Receive, flags, [&](int host_flags) -> std::pair<s32, Errno> {
         const int native_flags = peek_flags | host_flags;
         sockaddr_storage addr_in{};
         const bool read_address = addr || (socket_type == Type::DGRAM && nextendo_connection);
@@ -1421,7 +1462,7 @@ std::pair<s32, Errno> Socket::Send(std::span<const u8> message, int flags) {
 #ifdef __unix__
     native_flags |= MSG_NOSIGNAL; // do not send us SIGPIPE
 #endif
-    return Transfer(flags, [&](int host_flags) -> std::pair<s32, Errno> {
+    return Transfer(Direction::Send, flags, [&](int host_flags) -> std::pair<s32, Errno> {
         const auto result = send(fd, reinterpret_cast<const char*>(message.data()),
                                  static_cast<int>(message.size()), native_flags | host_flags);
         if (result != SOCKET_ERROR) {
@@ -1451,7 +1492,8 @@ std::pair<s32, Errno> Socket::SendTo(u32 flags, std::span<const u8> message,
     const int to_len = static_cast<int>(host_addr_in.len);
     TrackDatagram(addr, true);
 
-    return Transfer(static_cast<int>(flags), [&](int host_flags) -> std::pair<s32, Errno> {
+    const int guest_flags = static_cast<int>(flags);
+    return Transfer(Direction::Send, guest_flags, [&](int host_flags) -> std::pair<s32, Errno> {
         const auto result = sendto(fd, reinterpret_cast<const char*>(message.data()),
                                    static_cast<int>(message.size()), host_flags, to, to_len);
         if (result != SOCKET_ERROR) {
@@ -1597,7 +1639,7 @@ std::pair<s32, Errno> Socket::GetIpv6Option(Ipv6Option option) {
 }
 
 Errno Socket::SetNonBlock(bool enable) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     std::scoped_lock lock{mode_mutex};
     if (dont_wait_calls > 0) {
         // The host socket stays nonblocking for the calls given FLAG_MSG_DONTWAIT, and the last

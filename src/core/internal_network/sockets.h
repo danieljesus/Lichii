@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <map>
 #include <memory>
@@ -72,7 +73,9 @@ public:
 
     // A receive or send given FLAG_MSG_DONTWAIT in flags does not wait, whatever the mode
     // SetNonBlock gave the socket, and leaves that mode alone: calls on the socket from other
-    // threads still wait or not as it has it.
+    // threads still wait or not as it has it. On Windows, and on macOS for the sends of a stream,
+    // the host socket is nonblocking meanwhile, so another thread's blocking send can end with
+    // part of its data sent and its connect can return early.
 
     virtual std::pair<s32, Errno> Recv(int flags, std::span<u8> message) = 0;
 
@@ -238,16 +241,18 @@ private:
     void TrackStreamEnd(Errno error, bool eof = false);
     std::optional<Common::Nextendo::GameConnection> nextendo_connection;
 
+    enum class Direction { Receive, Send };
     /// Runs operation, a host receive or send given the host flags to add to its own: those that
     /// keep it from waiting if flags holds FLAG_MSG_DONTWAIT, none otherwise.
     template <typename Operation>
-    std::pair<s32, Errno> Transfer(int flags, Operation operation);
+    std::pair<s32, Errno> Transfer(Direction direction, int flags, Operation operation);
 
-#ifdef _WIN32
-    // Winsock has no MSG_DONTWAIT, so a call given FLAG_MSG_DONTWAIT makes the host socket
-    // nonblocking while it runs. It stays nonblocking while any such call or the socket's mode
-    // needs it, so that no such call ever waits and none undoes SetNonBlock. A blocking call that
-    // failed with EAGAIN only because such a call ran meanwhile is retried once none runs.
+#if defined(_WIN32) || defined(__APPLE__)
+    // Winsock has no MSG_DONTWAIT, and on macOS a stream's send given it still waits for space, so
+    // such a call given FLAG_MSG_DONTWAIT makes the host socket nonblocking while it runs. It stays
+    // nonblocking while any such call or the socket's mode needs it, so that no such call ever
+    // waits and none undoes SetNonBlock. A blocking call that failed with EAGAIN only because such
+    // a call ran meanwhile is retried once none runs.
 
     /// Makes the host socket nonblocking for a call given FLAG_MSG_DONTWAIT
     Errno BeginDontWait();
@@ -268,7 +273,14 @@ private:
     /// Bumped each time the host socket starts or stops being nonblocking only for calls given
     /// FLAG_MSG_DONTWAIT, the socket's mode being blocking; odd while it is.
     std::atomic<u64> dont_wait_epoch{0};
+#endif
 
+#ifdef __APPLE__
+    /// How long a blocking call waits before it fails with EAGAIN, or zero if it always waits.
+    std::chrono::microseconds HostTimeout(Direction direction);
+#endif
+
+#ifdef _WIN32
     // Winsock has no SO_REUSEPORT. Its SO_REUSEADDR lets sockets share a port as the guest's
     // SO_REUSEPORT does, so the host option is set while the guest has either option set.
 
