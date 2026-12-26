@@ -1008,7 +1008,7 @@ TEST_CASE("Transform feedback over split pages doesn't keep a dispatch from an i
     target.address_high = static_cast<u32>(Split >> 32);
     target.address_low = static_cast<u32>(Split);
     target.size = 2 * ImageBytes;
-    regs.transform_feedback.controls[0].varying_count = 1; // The first generic output's x
+    regs.transform_feedback.controls[0].varying_count.Assign(1); // The first generic output's x
     regs.transform_feedback.controls[0].stride = sizeof(u32);
     regs.stream_out_layout[0][0].attribute0.Assign(0x80 / sizeof(u32));
     f.Draw(Storage, 2 * ImageWords);
