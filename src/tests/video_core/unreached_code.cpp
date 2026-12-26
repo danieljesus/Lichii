@@ -307,6 +307,24 @@ bool ReachesReturn(const std::vector<u32>& words) {
     return false;
 }
 
+/// How many demotes are inside a loop, whose blocks are between its header and its merge block
+std::size_t CountDemotesInLoops(const std::vector<u32>& words) {
+    std::vector<u32> merges; // Of the loops that aren't over
+    std::size_t count = 0;
+    for (std::size_t at = 5; at < words.size(); at += words[at] >> 16) {
+        REQUIRE(words[at] >> 16 != 0);
+        const auto opcode = static_cast<spv::Op>(words[at] & 0xFFFF);
+        if (opcode == spv::Op::OpLoopMerge) {
+            merges.push_back(words[at + 1]);
+        } else if (opcode == spv::Op::OpLabel) {
+            std::erase(merges, words[at + 1]);
+        } else if (opcode == spv::Op::OpDemoteToHelperInvocationEXT && !merges.empty()) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 /// Every operand that is an id of these instructions has to be one: 0 isn't.
 bool HasMissingIds(const std::vector<u32>& words) {
     for (std::size_t at = 5; at < words.size(); at += words[at] >> 16) {
@@ -715,6 +733,38 @@ TEST_CASE("Demotes stay where they are when the only return comes before one of 
     REQUIRE(emitted.refusal.empty());
     CHECK(CountOpcode(emitted.words, spv::Op::OpDemoteToHelperInvocationEXT) ==
           (one_before ? 2 : 1));
+    CHECK(ReachesReturn(emitted.words));
+    CHECK_FALSE(HasMissingIds(emitted.words));
+}
+
+TEST_CASE("Demotes stay where they are when an unreached exit comes with the reached one",
+          "[shader][unreached_code]") {
+    // Moved after the loop, the demote would only use the condition of the last iteration.
+    // do { if (lane != 0) discard; } while (c[0x3][0x10] != 0); exit(); do {} while (P0); exit();
+    const bool joins = GENERATE(false, true);
+    CAPTURE(joins);
+    Program program;
+    const u32 loop = program.Add(ReadLaneId);
+    program.Add(SetP1IfR0);
+    program.Add(WithPredicate(DiscardIfP0, 1));
+    program.Add(LoadConstant);
+    program.Add(SetP1IfR0);
+    program.Target(
+        program.AddTo([](u32 from, u32 to) { return WithPredicate(BranchIfP0(from, to), 1); }),
+        loop);
+    const u32 call = program.AddTo(Call);
+    const u32 inner = program.Add(Nop);
+    program.Target(program.AddTo(BranchIfP0), inner);
+    program.Add(Exit);
+    program.Target(call, program.Here());
+    program.Add(Exit);
+
+    const Emitted emitted = Emit(program.words, Shader::Stage::Fragment, joins);
+    CHECK(emitted.blocks > emitted.reached);
+    CAPTURE(emitted.refusal);
+    REQUIRE(emitted.refusal.empty());
+    CHECK(CountOpcode(emitted.words, spv::Op::OpDemoteToHelperInvocationEXT) == 1);
+    CHECK(CountDemotesInLoops(emitted.words) == 1);
     CHECK(ReachesReturn(emitted.words));
     CHECK_FALSE(HasMissingIds(emitted.words));
 }
