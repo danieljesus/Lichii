@@ -1624,6 +1624,10 @@ void BufferCache<P>::WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Land
                 }
                 later.write_ranges.ForEach([&](DAddr start, DAddr end) {
                     earlier.write_ranges.Subtract(start, end - start);
+                    // The later one cleans what it brings.
+                    if (earlier.speculative_clean_ranges) {
+                        earlier.speculative_clean_ranges->Subtract(start, end - start);
+                    }
                 });
                 if (earlier.write_ranges.Empty()) {
                     break;
@@ -1734,8 +1738,15 @@ void BufferCache<P>::WriteReadDownloads(u64 tick, VideoCore::AsyncReadback::Land
         if (download.early) {
             --pending_early_downloads;
         }
+        const auto landed_speculative = std::move(download.speculative_clean_ranges);
         read_downloads.pop_front();
         VideoCore::g_read_downloads.fetch_sub(1, std::memory_order_release);
+        // Later downloads can bring the same bytes again. A guest write to bytes that are no
+        // longer GPU-modified isn't collected, so those copies would land over it.
+        if (landed_speculative && !read_downloads.empty()) {
+            landed_speculative->ForEach(
+                [&](DAddr start, DAddr end) { ClearReplacedDownload(start, end - start); });
+        }
     }
 }
 
