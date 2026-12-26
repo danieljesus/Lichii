@@ -164,6 +164,7 @@ add_executable(tests
     core/parser_regressions.cpp
     core/error_applet_code.cpp
     core/applet_argument_sizes.cpp
+    core/async_ipc_buffer.cpp
     core/frontend_applet_launch.cpp
     core/guest_service_stop.cpp
     core/nx2_web_applet.cpp

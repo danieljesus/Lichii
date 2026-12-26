@@ -183,6 +183,12 @@ Result SendSyncRequestWithUserBuffer(Core::System& system, uint64_t message, uin
 Result SendAsyncRequestWithUserBuffer(Core::System& system, Handle* out_event_handle,
                                       uint64_t message, uint64_t buffer_size,
                                       Handle session_handle) {
+    // Validate that the message buffer is page aligned and does not overflow.
+    R_UNLESS(Common::IsAligned(message, PageSize), ResultInvalidAddress);
+    R_UNLESS(buffer_size > 0, ResultInvalidSize);
+    R_UNLESS(Common::IsAligned(buffer_size, PageSize), ResultInvalidSize);
+    R_UNLESS(message < message + buffer_size, ResultInvalidCurrentMemory);
+
     // Get the process and handle table.
     auto& process = GetCurrentProcess(system.Kernel());
     auto& handle_table = process.GetHandleTable();
