@@ -137,11 +137,17 @@ std::string NameOf(const Block& block) {
 }
 } // Anonymous namespace
 
-void Stack::Push(Token token, Location target) {
-    entries.push_back({
-        .token = token,
+void Stack::Push(ObjectPool<StackEntry>& pool, Token token, Location target) {
+    StackEntry* const entry{pool.Create(StackEntry{
         .target{target},
-    });
+        .below = top,
+        .nearest{},
+    })};
+    if (top) {
+        entry->nearest = top->nearest;
+    }
+    entry->nearest[static_cast<size_t>(token)] = entry;
+    top = entry;
 }
 
 std::pair<Location, Stack> Stack::Pop(Token token) const {
@@ -153,21 +159,19 @@ std::pair<Location, Stack> Stack::Pop(Token token) const {
 }
 
 std::optional<Location> Stack::Peek(Token token) const {
-    const auto it{std::find_if(entries.rbegin(), entries.rend(),
-                               [token](const auto& entry) { return entry.token == token; })};
-    if (it == entries.rend()) {
-        return std::nullopt;
-    }
-    return it->target;
+    const StackEntry* const entry{Find(token)};
+    return entry ? std::optional{entry->target} : std::nullopt;
 }
 
 Stack Stack::Remove(Token token) const {
-    const auto it{std::find_if(entries.rbegin(), entries.rend(),
-                               [token](const auto& entry) { return entry.token == token; })};
-    const auto pos{std::distance(entries.rbegin(), it)};
+    const StackEntry* const entry{Find(token)};
     Stack result;
-    result.entries.insert(result.entries.end(), entries.begin(), entries.end() - pos - 1);
+    result.top = entry ? entry->below : nullptr;
     return result;
+}
+
+const StackEntry* Stack::Find(Token token) const {
+    return top ? top->nearest[static_cast<size_t>(token)] : nullptr;
 }
 
 bool Block::Contains(Location pc) const noexcept {
@@ -237,6 +241,12 @@ CFG::CFG(Environment& env_, ObjectPool<Block>& block_pool_, Location start_addre
         dispatch_block->begin = last_block->end + 1;
         dispatch_block->end = last_block->end + 1;
         functions[0].blocks.insert(*dispatch_block);
+    }
+    // The blocks can outlive the entries of their stacks, and only the analysis reads them
+    for (Function& function : functions) {
+        for (Block& block : function.blocks) {
+            block.stack = {};
+        }
     }
 }
 
@@ -353,7 +363,7 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
     case Opcode::PEXIT:
     case Opcode::PLONGJMP:
     case Opcode::SSY:
-        block->stack.Push(OpcodeToken(opcode), BranchOffset(pc, inst));
+        block->stack.Push(stack_pool, OpcodeToken(opcode), BranchOffset(pc, inst));
         return AnalysisState::Continue;
     case Opcode::BRX:
     case Opcode::JMX:

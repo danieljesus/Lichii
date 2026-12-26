@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -486,6 +487,149 @@ TEST_CASE("The indirect branch tables of a program share a limit of entries and 
         CHECK_THROWS_AS(Analyze(env, 0), Shader::RuntimeError);
         // The searches don't count: the tables read take the whole limit.
         CHECK(entries_read == MaxTableReads);
+    }
+}
+
+TEST_CASE("A stack of pushed addresses finds the nearest of each token", "[shader][control_flow]") {
+    using Shader::Maxwell::Flow::Token;
+    Shader::ObjectPool<Shader::Maxwell::Flow::StackEntry> pool{2};
+    Shader::Maxwell::Flow::Stack stack;
+    CHECK_FALSE(stack.Peek(Token::SSY));
+    CHECK_FALSE(stack.Remove(Token::SSY).Peek(Token::SSY));
+
+    stack.Push(pool, Token::SSY, 0x108);
+    stack.Push(pool, Token::PBK, 0x208);
+    stack.Push(pool, Token::PCNT, 0x308);
+    // A copy goes on without changing the stack it comes from.
+    auto copy{stack};
+    copy.Push(pool, Token::SSY, 0x408);
+    CHECK(copy.Peek(Token::SSY)->Offset() == 0x408);
+    CHECK(copy.Remove(Token::SSY).Peek(Token::SSY)->Offset() == 0x108);
+
+    // Under entries of other tokens, which go with it when it is removed
+    CHECK(stack.Peek(Token::SSY)->Offset() == 0x108);
+    CHECK(stack.Peek(Token::PBK)->Offset() == 0x208);
+    const auto [target, rest]{stack.Pop(Token::PBK)};
+    CHECK(target.Offset() == 0x208);
+    CHECK(rest.Peek(Token::SSY)->Offset() == 0x108);
+    CHECK_FALSE(rest.Peek(Token::PBK));
+    CHECK_FALSE(rest.Peek(Token::PCNT));
+
+    // A token that isn't there: removing it leaves nothing.
+    CHECK_FALSE(stack.Peek(Token::PEXIT));
+    const auto none{stack.Remove(Token::PEXIT)};
+    CHECK_FALSE(none.Peek(Token::SSY));
+    CHECK_FALSE(none.Peek(Token::PCNT));
+    CHECK_THROWS_AS(stack.Pop(Token::PEXIT), Shader::LogicError);
+}
+
+TEST_CASE("Branches share the stack of pushed addresses", "[shader][control_flow]") {
+    // Every block keeps a stack, and a program can push as many addresses as it has instructions:
+    // a copy must not take memory for each of them. Required, for the program near the limit below
+    // would take 19 GB.
+    REQUIRE(std::is_trivially_copyable_v<Shader::Maxwell::Flow::Stack>);
+
+    constexpr u64 SSY = 0xE290000000000000ULL;
+    constexpr u64 PBK = 0xE2A0000000000000ULL;
+    constexpr u64 SYNC = 0xF0F800000007000FULL;
+    constexpr u64 BRK = 0xE34000000007000FULL;
+    const auto push = [](u64 opcode, u32 pc, u32 target) {
+        return opcode | (u64{(target - (pc + 8)) & 0xFFFFFF} << 20);
+    };
+    NopMemory env;
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> blocks{32};
+
+    SECTION("a deep stack and many targets") {
+        // An SSY under PBKs, then a branch to SYNCs that all go to its address
+        static constexpr u32 Depth = 49'000;
+        static constexpr u32 Targets = 49'000;
+        static constexpr u32 First = 0x200000, End = 0x400008;
+        const auto address_of = [](u32 n) { return n / 3 * 32 + n % 3 * 8 + 8; };
+        env.code = [&](u32 address) -> std::optional<u64> {
+            constexpr u64 PT = 7ULL << 16;
+            if (address >= First) {
+                return address < End ? SYNC : Exit;
+            }
+            const u32 slot = address / 32 * 3 + address % 32 / 8 - 1;
+            if (slot <= Depth) {
+                return push(slot == 0 ? SSY : PBK, address, End);
+            }
+            switch (slot - Depth) {
+            case 1: // IMNMX R3, R4, Targets - 1
+                return 0x3820000000000000ULL | PT | (u64{Targets - 1} << 20) | (4ULL << 8) | 3;
+            case 2: // SHL R2, R3, 2
+                return 0x3848000000000000ULL | PT | (2ULL << 20) | (3ULL << 8) | 2;
+            case 3: // LDC R1, c[0x0][R2]
+                return 0xEF90000000000000ULL | PT | (4ULL << 48) | (2ULL << 8) | 1;
+            default:
+                return IndirectBranch;
+            }
+        };
+        env.cbuf = [&](u32 offset) {
+            return First + address_of(offset / 4) - (address_of(Depth + 4) + 8);
+        };
+        const Shader::Maxwell::Flow::CFG cfg{env, blocks, 0};
+        REQUIRE(cfg.Functions().size() == 1);
+        // The branch's, one for each target and the one they go to
+        const auto& all = cfg.Functions().front().blocks;
+        CHECK(all.size() == Targets + 2);
+        CHECK(std::ranges::count_if(all, [](const auto& block) {
+                  return block.branch_true && block.branch_true->begin.Offset() == End;
+              }) == Targets);
+    }
+    SECTION("two paths that part") {
+        // They push their own address on the same stack and pop down to its start.
+        constexpr u32 Other = 0x108, FirstSync = 0x208, Break = 0x308;
+        constexpr u32 Sync = 0x408, OtherSync = 0x508;
+        env.code = [&](u32 address) -> std::optional<u64> {
+            switch (address) {
+            case 0x8:
+                return push(SSY, address, FirstSync);
+            case 0x10:
+                return push(PBK, address, Break);
+            case 0x18: // @P0
+                return Branch(address, Other) & ~0xF0000ULL;
+            case 0x28:
+                return push(SSY, address, Sync);
+            case 0x30:
+            case Sync:
+            case Break:
+                return SYNC;
+            case Other:
+                return push(SSY, address, OtherSync);
+            case Other + 8:
+                return SYNC;
+            case OtherSync:
+                return BRK;
+            case FirstSync:
+                return Exit;
+            default:
+                return std::nullopt;
+            }
+        };
+        const Shader::Maxwell::Flow::CFG cfg{env, blocks, 0};
+        REQUIRE(cfg.Functions().size() == 1);
+        // The entries go away with the analysis: no block keeps any.
+        for (const auto& block : cfg.Functions().front().blocks) {
+            CHECK_FALSE(block.stack.Peek(Shader::Maxwell::Flow::Token::SSY));
+        }
+        const auto next = [&cfg](u32 address) -> u32 {
+            for (const auto& block : cfg.Functions().front().blocks) {
+                if (block.begin.Offset() == address && block.branch_true) {
+                    return block.branch_true->begin.Offset();
+                }
+            }
+            return 0;
+        };
+        CHECK(next(0x8) == Other);
+        // The first SYNC takes the path's own address, the second drops the PBK above the shared
+        // one.
+        CHECK(next(0x28) == Sync);
+        CHECK(next(Sync) == FirstSync);
+        // The other path takes its own, then the shared PBK, then the shared SSY.
+        CHECK(next(Other) == OtherSync);
+        CHECK(next(OtherSync) == Break);
+        CHECK(next(Break) == FirstSync);
     }
 }
 

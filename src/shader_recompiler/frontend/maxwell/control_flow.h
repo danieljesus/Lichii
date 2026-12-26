@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -41,24 +42,31 @@ enum class Token {
     PRET,
     PCNT,
     PLONGJMP,
+    Count,
 };
 
 struct StackEntry {
-    auto operator<=>(const StackEntry&) const noexcept = default;
-
-    Token token;
     Location target;
+    const StackEntry* below;
+    /// The nearest entry of each token, from this one down
+    std::array<const StackEntry*, static_cast<size_t>(Token::Count)> nearest;
 };
 
+/// The addresses pushed on the way to an instruction. Entries never change once pushed, so stacks
+/// share those they have in common: every block keeps one, and a copy is a pointer.
 class Stack {
 public:
-    void Push(Token token, Location target);
+    /// The pool owns the entry and has to outlive every use of a stack that holds it
+    void Push(ObjectPool<StackEntry>& pool, Token token, Location target);
     [[nodiscard]] std::pair<Location, Stack> Pop(Token token) const;
     [[nodiscard]] std::optional<Location> Peek(Token token) const;
+    /// The entries below the nearest one of the token, none if there isn't one
     [[nodiscard]] Stack Remove(Token token) const;
 
 private:
-    std::vector<StackEntry> entries;
+    [[nodiscard]] const StackEntry* Find(Token token) const;
+
+    const StackEntry* top{};
 };
 
 struct IndirectBranch {
@@ -165,6 +173,8 @@ private:
 
     Environment& env;
     ObjectPool<Block>& block_pool;
+    /// The entries of the blocks' stacks, which are emptied once the analysis ends
+    ObjectPool<StackEntry> stack_pool{32};
     boost::container::small_vector<Function, 1> functions;
     Location program_start;
     u32 program_size_limit{};
