@@ -30,6 +30,9 @@ public:
     u32 format_reads{};
     u32 expected_handle{0xabc};
     std::map<std::pair<u32, u32>, u32> cbuf_values{{{0, 0}, 0xabc}};
+    /// Whether the texture of each handle is an integer one. When empty, expected_handle is the
+    /// only handle and integer_texture tells it.
+    std::map<u32, bool> integer_textures;
 
     u64 ReadInstruction(u32) override { throw std::logic_error("Unexpected instruction read"); }
     u32 ReadCbufValue(u32 index, u32 offset) override {
@@ -42,6 +45,12 @@ public:
         return Shader::TexturePixelFormat::A8B8G8R8_UNORM;
     }
     bool IsTexturePixelFormatInteger(u32 handle) override {
+        if (!integer_textures.empty()) {
+            const auto it = integer_textures.find(handle);
+            REQUIRE(it != integer_textures.end());
+            ++format_reads;
+            return it->second;
+        }
         REQUIRE(handle == expected_handle);
         ++format_reads;
         return integer_texture;
@@ -215,6 +224,40 @@ TEST_CASE("Computed handles do not share the static texture format cache",
         CHECK_FALSE(shader.Descriptor(dynamic_sample).is_integer);
         CHECK(shader.env.format_reads == 1);
     }
+}
+
+TEST_CASE("Textures that share the word of their sampler keep their own format",
+          "[video_core][texture_handles]") {
+    const bool integer_first{GENERATE(false, true)};
+    CAPTURE(integer_first);
+    HandleProgram shader;
+    shader.env.cbuf_values = {{{2, 0x10}, 0x5}, {{2, 0x20}, 0x123}, {{2, 0x24}, 0x456}};
+    shader.env.integer_textures = {{0x500123, integer_first}, {0x500456, !integer_first}};
+    // The sampler comes first in the descriptor: its word is before the textures'.
+    const auto handle = [&shader](u32 offset) {
+        const Value texture{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{offset}})};
+        const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x10U}})};
+        return shader.Emit(Opcode::BitwiseOr32, {texture, shader.Emit(Opcode::ShiftLeftLogical32,
+                                                                      {sampler, Value{20U}})});
+    };
+    const Value first{handle(0x20)};
+    const Value second{handle(0x24)};
+    const std::array samples{&shader.Sample(first), &shader.Sample(first), &shader.Sample(second),
+                             &shader.Sample(second)};
+    shader.Run();
+
+    REQUIRE(shader.program.info.texture_descriptors.size() == 2);
+    for (size_t i = 0; i < samples.size(); ++i) {
+        CAPTURE(i);
+        const auto& descriptor = shader.Descriptor(*samples[i]);
+        REQUIRE(descriptor.cbuf_offset == 0x10);
+        REQUIRE(descriptor.secondary_cbuf_offset == (i < 2 ? 0x20 : 0x24));
+        const bool integer{(i < 2) == integer_first};
+        CHECK((samples[i]->Flags<IR::TextureInstInfo>().is_integer != 0) == integer);
+        CHECK(descriptor.is_integer == integer);
+    }
+    // Once for each texture, though each is sampled twice
+    CHECK(shader.env.format_reads == 2);
 }
 
 TEST_CASE("A sampled handle keeps a storage-indexed cbuf texture with its sampler",
