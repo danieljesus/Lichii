@@ -187,6 +187,10 @@ Build BuildFromJson(const json& build) {
     return build.is_object() ? Build{build.value("tag", ""), build.value("date", s64{})} : Build{};
 }
 
+/// Held while records are read, replaced or removed. Windows refuses to replace a file that is
+/// open.
+std::mutex record_files;
+
 /// A report as its queue file keeps it. A sent one stays as the player's list of report IDs.
 struct Entry {
     std::filesystem::path record;
@@ -252,6 +256,7 @@ struct Entry {
         return out;
     }
 
+    /// With `record_files` held.
     static std::optional<Entry> Load(const std::filesystem::path& record) {
         std::ifstream file{record, std::ios::binary};
         const json data = json::parse(file, nullptr, false);
@@ -304,6 +309,7 @@ struct Entry {
     }
 
     void RemoveRecord() const {
+        std::scoped_lock lock{record_files};
         std::error_code error;
         std::filesystem::remove(record, error);
         std::filesystem::remove(CancelMark(), error);
@@ -315,6 +321,7 @@ struct Entry {
         }
         auto partial = record;
         partial += ".partial";
+        std::scoped_lock lock{record_files};
         {
             std::ofstream file{partial, std::ios::binary | std::ios::trunc};
             file << ToJson().dump(2, ' ', false, json::error_handler_t::replace);
@@ -332,6 +339,7 @@ struct Entry {
 std::vector<Entry> LoadEntries(const std::filesystem::path& directory) {
     std::vector<Entry> entries;
     std::error_code error;
+    std::scoped_lock lock{record_files};
     for (const auto& item : std::filesystem::directory_iterator{directory, error}) {
         if (item.path().extension() == ".json") {
             if (auto entry = Entry::Load(item.path())) {
@@ -957,7 +965,7 @@ private:
             std::erase_if(sent, [](const Entry& other) { return other.sent == 0; });
             std::ranges::sort(sent, std::ranges::greater{}, &Entry::sent);
             for (size_t i = KeptSentReports; i < sent.size(); ++i) {
-                std::filesystem::remove(sent[i].record, error);
+                sent[i].RemoveRecord();
             }
         }
         Tell({.zip = entry->zip,
@@ -1162,7 +1170,11 @@ private:
         std::error_code error;
         if (std::filesystem::file_size(entry->zip, error) != entry->bytes || error) {
             // Another Lichii that runs on the same data may have sent it.
-            if (const auto now = Entry::Load(entry->record); now && now->sent != 0) {
+            const auto now = [&] {
+                std::scoped_lock lock{record_files};
+                return Entry::Load(entry->record);
+            }();
+            if (now && now->sent != 0) {
                 std::scoped_lock lock{mutex};
                 std::erase(entries, entry);
                 return;
