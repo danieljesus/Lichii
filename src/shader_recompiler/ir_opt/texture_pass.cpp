@@ -2146,8 +2146,10 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         }
     }
     DropImageWritesIndexedByDropped(to_replace, to_drop);
-    // Sort instructions to visit textures by constant buffer index, then by offset
-    std::ranges::sort(to_replace, [](const auto& a, const auto& b) {
+    // Sort instructions to visit textures by constant buffer index, then by offset. The ones that
+    // share both stay in order: the numbers of their descriptors and the type of a size query
+    // depend on it, and must not on the standard library.
+    std::ranges::stable_sort(to_replace, [](const auto& a, const auto& b) {
         if (a.cbuf.index != b.cbuf.index) return a.cbuf.index < b.cbuf.index;
         return a.cbuf.offset < b.cbuf.offset;
     });

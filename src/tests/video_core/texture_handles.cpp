@@ -1746,6 +1746,57 @@ TEST_CASE("A size query of a table shares the texture array of its sample",
     }
 }
 
+TEST_CASE("Textures that share a handle word keep the order they are found in",
+          "[video_core][texture_handles]") {
+    // Standard libraries sort by insertion, which keeps equal elements in order, up to 16 elements
+    // in libstdc++, 23 in libc++ and 32 in MSVC's. Above that the equal ones may move, in libc++
+    // only among others: the first textures have a larger word.
+    constexpr u32 Larger = 3;
+    constexpr u32 Shared = 37;
+    HandleProgram shader;
+    const auto sample_larger = [&shader] {
+        for (u32 i = 1; i <= Larger; ++i) {
+            shader.env.cbuf_values.insert({{0, 4 * i}, 0xabc});
+            shader.Sample(shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{4 * i}}));
+        }
+    };
+    SECTION("their descriptors are numbered in it") {
+        sample_larger();
+        const Value texture{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+        std::vector<u32> expected;
+        for (u32 i = 0; i < Shared; ++i) {
+            const u32 offset{0x100 + 4 * i};
+            shader.env.cbuf_values.insert({{2, offset}, 0});
+            const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{offset}})};
+            shader.Sample(shader.Emit(Opcode::BitwiseOr32, {texture, sampler}));
+            expected.push_back(offset);
+        }
+        shader.Run();
+        const auto& descriptors{shader.program.info.texture_descriptors};
+        REQUIRE(descriptors.size() == Shared + Larger);
+        std::vector<u32> offsets;
+        for (u32 i = 0; i < Shared; ++i) {
+            REQUIRE(descriptors[i].cbuf_offset == 0);
+            offsets.push_back(descriptors[i].secondary_cbuf_offset);
+        }
+        CHECK(offsets == expected);
+    }
+    SECTION("a size query takes the type of the first") {
+        sample_larger();
+        const Value handle{shader.Storage(0)};
+        shader.Sample(handle, Shader::TextureType::Color2D);
+        IR::IREmitter ir{*shader.insertion_block};
+        auto& query{*ir.ImageQueryDimension(handle, ir.Imm32(0), ir.Imm1(true)).Inst()};
+        for (u32 i = 2; i < Shared; ++i) {
+            shader.Sample(handle, Shader::TextureType::ColorArray2D);
+        }
+        shader.Run();
+        REQUIRE(shader.program.info.handle_programs.size() == 1);
+        REQUIRE(shader.program.info.texture_descriptors.size() == Larger + 2);
+        CHECK(query.Flags<IR::TextureInstInfo>().type == Shader::TextureType::Color2D);
+    }
+}
+
 TEST_CASE("Storage handle words are read from the host-aligned buffer base",
           "[video_core][texture_handles]") {
     // The program's storage offsets are relative to the buffer address aligned down to the host
