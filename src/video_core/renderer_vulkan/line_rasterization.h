@@ -49,4 +49,60 @@ struct LineRasterization {
            ChooseLineRasterization(support, true, true).stipple;
 }
 
+/// Whether the multisample state allows smooth lines, which need alpha-to-coverage, alpha-to-one
+/// and sample shading off: when a pipeline is made with them
+/// (VUID-VkGraphicsPipelineCreateInfo-lineRasterizationMode-02766), and in a draw whose line mode
+/// is dynamic (VUID-vkCmdDraw-None-10608). The draw's rule is for what is rasterized as lines,
+/// which includes triangles with the line polygon mode.
+[[nodiscard]] constexpr bool AllowsSmoothLines(bool alpha_to_coverage, bool alpha_to_one,
+                                               bool sample_shading) {
+    return !alpha_to_coverage && !alpha_to_one && !sample_shading;
+}
+
+/// AllowsSmoothLines for a draw with `pipeline` that asks for these alpha states. They are off in a
+/// pipeline whose fragment shader doesn't write color 0 (SupportsAlphaToCoverage,
+/// SupportsAlphaToOne), so there they don't count. With no pipeline (null) they do.
+template <typename Pipeline>
+[[nodiscard]] constexpr bool PipelineAllowsSmoothLines(const Pipeline* pipeline,
+                                                       bool alpha_to_coverage, bool alpha_to_one) {
+    if (pipeline == nullptr) {
+        return AllowsSmoothLines(alpha_to_coverage, alpha_to_one, false);
+    }
+    return AllowsSmoothLines(alpha_to_coverage && pipeline->SupportsAlphaToCoverage(),
+                             alpha_to_one && pipeline->SupportsAlphaToOne(),
+                             pipeline->UsesSampleShading());
+}
+
+/// The sample shading percentage of a pipeline: `setting`, or none if its line state makes its
+/// lines smooth. Those are what the game asks for, the setting is extra quality.
+[[nodiscard]] constexpr unsigned LineSampleShading(unsigned setting, bool line_state,
+                                                   const LineRasterization& line) {
+    const bool smooth = line.mode == VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT;
+    return line_state && smooth ? 0 : setting;
+}
+
+/// Whether `topology` draws lines.
+[[nodiscard]] constexpr bool IsLineTopology(VkPrimitiveTopology topology) {
+    return topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST ||
+           topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+}
+
+/// The input assembly topology of a pipeline made for the draw topology `topology`: tessellation
+/// stages take a patch list, and a patch list without them is drawn as points.
+[[nodiscard]] constexpr VkPrimitiveTopology PipelineInputAssemblyTopology(
+    VkPrimitiveTopology topology, bool tessellation) {
+    if (topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
+        return tessellation ? topology : VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+    }
+    return tessellation ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : topology;
+}
+
+/// The input assembly topology of a mesh pipeline drawn through the compute emulation, whose
+/// primitives have `primitive_vertices` vertices: 1 points, 2 lines, otherwise triangles.
+[[nodiscard]] constexpr VkPrimitiveTopology EmulatedMeshTopology(unsigned primitive_vertices) {
+    return primitive_vertices == 1   ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
+           : primitive_vertices == 2 ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
+                                     : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+}
+
 } // namespace Vulkan

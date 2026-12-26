@@ -56,6 +56,7 @@
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/framebuffer_clear_layers.h"
+#include "video_core/renderer_vulkan/line_rasterization.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/mesh_fallback.h"
 #include "video_core/renderer_vulkan/vk_ocarina_camera_motion.h"
@@ -7276,6 +7277,25 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         flags[Dirty::DepthBiasEnable] = true;
         flags[Dirty::PrimitiveRestartEnable] = true;
     }
+    // The dynamic line stipple enable follows the bound pipeline's line state, not the draw's
+    // topology: a line draw with tessellation has a patch list pipeline, and the topology of an
+    // emulated mesh draw is not tracked.
+    const bool line_state = pipeline != nullptr && pipeline->HasLineState();
+    if (line_state != line_state_draw) {
+        line_state_draw = line_state;
+        flags[Dirty::LineStippleEnable] = true;
+    }
+    // Likewise the line mode follows the multisample state, which can rule out smooth lines. This
+    // reads what the draw asks for. The alpha enables in the command buffer can still be older:
+    // they aren't recorded again for every change of their register or of the pipeline.
+    const auto& alpha_control = regs.anti_alias_alpha_control;
+    const bool smooth_allowed = PipelineAllowsSmoothLines(
+        pipeline, alpha_control.alpha_to_coverage != 0,
+        device.SupportsAlphaToOne() && alpha_control.alpha_to_one != 0);
+    if (smooth_allowed != smooth_allowed_draw) {
+        smooth_allowed_draw = smooth_allowed;
+        flags[Dirty::LineRasterizationMode] = true;
+    }
     const bool far_plane = pipeline != nullptr && pipeline->OnFarPlane() &&
                            !PolygonOffsetEnabled(regs, topology) && ViewportKeepsDepth(regs);
     if (far_plane || far_plane != far_plane_draw) {
@@ -7831,7 +7851,9 @@ void RasterizerVulkan::UpdateLineStippleEnable(Tegra::Engines::Maxwell3D::Regs& 
         return;
     }
 
-    RecordDynamic([enable = regs.line_stipple_enable](vk::CommandBuffer cmdbuf) {
+    // Only a pipeline with line rasterization state has a stipple factor and pattern.
+    const bool enable = line_state_draw && regs.line_stipple_enable != 0;
+    RecordDynamic([enable](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetLineStippleEnableEXT(enable);
     });
 }
@@ -7854,7 +7876,7 @@ void RasterizerVulkan::UpdateLineRasterizationMode(Tegra::Engines::Maxwell3D::Re
         return;
     }
 
-    const bool wants_smooth = regs.line_anti_alias_enable != 0;
+    const bool wants_smooth = smooth_allowed_draw && regs.line_anti_alias_enable != 0;
     VkLineRasterizationModeEXT mode = VK_LINE_RASTERIZATION_MODE_RECTANGULAR_EXT;
     if (wants_smooth) {
         if (device.SupportsSmoothLines()) {

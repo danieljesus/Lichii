@@ -26,6 +26,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/evicted_pointer_slots.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
+#include "video_core/renderer_vulkan/line_rasterization.h"
 #include "video_core/renderer_vulkan/pipeline_build.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -206,6 +207,30 @@ public:
     bool OnFarPlane() const noexcept {
         return on_far_plane;
     }
+
+    /// Chains its line rasterization state, the only place its line stipple factor and pattern
+    /// come from: without it the pipeline never stipples.
+    [[nodiscard]] bool HasLineState() const noexcept {
+        return chains_line_state;
+    }
+
+    /// Built with sample shading on, which is never dynamic.
+    [[nodiscard]] bool UsesSampleShading() const noexcept {
+        return sample_shading > 0;
+    }
+
+    /// Whether `infos` has a tessellation control or evaluation stage.
+    [[nodiscard]] static bool HasTessellation(
+        const std::array<const Shader::Info*, NUM_STAGES>& infos) noexcept {
+        return infos[1] != nullptr || infos[2] != nullptr;
+    }
+
+    /// Whether a pipeline with this input assembly topology chains its line rasterization state:
+    /// the device has VK_EXT_line_rasterization and the topology is a line one. A mesh pipeline
+    /// drawn through `mesh_emulation` (null if none) has the emulation's topology instead.
+    [[nodiscard]] static bool LineStateFor(const Device& device,
+                                           VkPrimitiveTopology input_assembly_topology,
+                                           const MeshEmulationSetup* mesh_emulation);
 
     /// Color components of a render target the fragment shader writes, as VkColorComponentFlags
     VkColorComponentFlags ColorOutputMask(size_t render_target) const noexcept {
@@ -735,6 +760,13 @@ private:
     /// the texture cache cuts them (CutsAttachmentlessRenderArea).
     u32 bounding_scissors{};
     bool on_far_plane{};
+    /// From the key's topology. A mesh pipeline isn't assembled with it, but a native one's line
+    /// state follows it all the same (LineStateFor).
+    VkPrimitiveTopology input_assembly_topology{};
+    bool chains_line_state{}; ///< HasLineState
+    /// How its lines are rasterized, used only with line state
+    LineRasterization line_rasterization{};
+    u32 sample_shading{}; ///< percentage, from the setting when this was made (LineSampleShading)
     u32 color_output_mask{};
     /// Generic attributes the vertex stage loads, and with static vertex input the vertex
     /// buffers they read.
