@@ -192,6 +192,15 @@ Result SendAsyncRequestWithUserBuffer(Core::System& system, Handle* out_event_ha
     // Get the process and handle table.
     auto& process = GetCurrentProcess(system.Kernel());
     auto& handle_table = process.GetHandleTable();
+    auto& page_table = process.GetPageTable();
+
+    // Lock the message buffer. The end of the request unlocks it.
+    R_TRY(page_table.LockForIpcUserBuffer(nullptr, message, buffer_size));
+
+    // If we fail to send the request, unlock the message buffer.
+    ON_RESULT_FAILURE {
+        page_table.UnlockForIpcUserBuffer(message, buffer_size);
+    };
 
     // Reserve a new event from the process resource limit.
     KScopedResourceReservation event_reservation(system.Kernel(), std::addressof(process), Svc::LimitableResource::EventCountMax);
@@ -228,7 +237,7 @@ Result SendAsyncRequestWithUserBuffer(Core::System& system, Handle* out_event_ha
     R_TRY(handle_table.Add(system.Kernel(), out_event_handle, std::addressof(event->GetReadableEvent())));
 
     // Ensure that if we fail to send the request, we close the readable handle.
-    ON_RESULT_FAILURE {
+    ON_RESULT_FAILURE_2 {
         handle_table.Remove(system.Kernel(), *out_event_handle);
     };
 
