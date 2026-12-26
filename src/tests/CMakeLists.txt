@@ -130,6 +130,7 @@ add_executable(tests
     video_core/vulkan_address_map.cpp
     video_core/texture_rect_descriptor.cpp
     video_core/compute_handle_banks.cpp
+    video_core/compute_storage_images.cpp
     video_core/join_whole_copy.cpp
     video_core/padded_square.cpp
     audio_core/command_generator_bounds.cpp

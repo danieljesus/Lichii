@@ -2101,6 +2101,10 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
         return false;
     }
     const size_t size = static_cast<size_t>(amount) * sizeof(u32);
+    // Guest memory isn't written at all by a range that leaves the address space
+    if (size != 0 && !gpu_memory->IsWithinGPUAddressRange(dst_address + size - 1)) {
+        return false;
+    }
     // GPU pages that follow each other can be apart in device memory: each run is cleared on its
     // own, as the guest memory write is.
     auto device_runs = gpu_memory->GetSubmappedDeviceRange(dst_address, size);
@@ -2145,6 +2149,9 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainBuffer(GPUVAddr gpu_ad
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
     if (!device_addr) {
         return {&slot_buffers[NULL_BUFFER_ID], 0};
+    }
+    if (post_op == ObtainBufferOperation::MarkAsWritten) {
+        NoteStrayWrite(gpu_addr, *device_addr, size);
     }
     return ObtainCPUBuffer(*device_addr, size, sync_info, post_op);
 }
@@ -2820,6 +2827,16 @@ void BufferCache<P>::ForEachWrittenComputeStorageBuffer(Func&& func) const {
         func(buffer, buffer.Offset(binding.device_addr), binding.device_addr, binding.gpu_addr,
              mark, exact);
     }
+}
+
+template <class P>
+template <typename Func>
+void BufferCache<P>::TakeStrayWrites(Func&& func) {
+    if (stray_writes.Empty()) {
+        return;
+    }
+    stray_writes.ForEach([&func](DAddr begin, DAddr end) { func(begin, end - begin); });
+    stray_writes.Clear();
 }
 
 template <class P>
@@ -4119,6 +4136,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
             buffer.MarkUsage(offset, size);
             if (is_written) {
                 MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
+                NoteStrayWrite(binding.gpu_addr, binding.device_addr, size);
             } else if (bind_memo != nullptr) {
                 BindMemoNote(*bind_memo, binding.buffer_id, binding.device_addr, size,
                              ext_cpu_before, tracked_before, true,
@@ -4151,6 +4169,7 @@ void BufferCache<P>::BindHostGraphicsTextureBuffers(size_t stage) {
         const bool is_written = ((channel_state->written_texture_buffers[stage] >> index) & 1) != 0;
         if (is_written) {
             MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
+            NoteStrayWrite(binding.gpu_addr, binding.device_addr, size);
         }
 
         const u32 offset = buffer.Offset(binding.device_addr);
@@ -4189,6 +4208,7 @@ void BufferCache<P>::BindHostTransformFeedbackBuffers() {
             size = binding.size;
             SynchronizeBuffer(buffer, binding.device_addr, size);
             MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
+            NoteStrayWrite(binding.gpu_addr, binding.device_addr, size);
             offset = buffer.Offset(binding.device_addr);
             buffer.MarkUsage(offset, size);
             host_buffer = &buffer;
@@ -4378,6 +4398,7 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
                 is_written ? static_cast<u32>(std::min<u64>(size, write_mark_limit)) : 0;
             if (mark != 0) {
                 MarkWrittenBuffer(binding.buffer_id, binding.device_addr, mark, true);
+                NoteStrayWrite(binding.gpu_addr, binding.device_addr, mark);
             } else if (bind_memo != nullptr) {
                 BindMemoNote(*bind_memo, binding.buffer_id, binding.device_addr, size,
                              ext_cpu_before, tracked_before, true,
@@ -4411,6 +4432,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
             ((channel_state->written_compute_texture_buffers >> index) & 1) != 0;
         if (is_written) {
             MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
+            NoteStrayWrite(binding.gpu_addr, binding.device_addr, size);
         }
 
         const u32 offset = buffer.Offset(binding.device_addr);
@@ -4767,6 +4789,7 @@ void BufferCache<P>::UpdateTransformFeedbackBuffer(u32 index) {
     const BufferId buffer_id = FindBuffer(*device_addr, size, false);
     channel_state->transform_feedback_buffers[index] = Binding{
         .device_addr = *device_addr,
+        .gpu_addr = gpu_addr,
         .size = size,
         .buffer_id = buffer_id,
     };
@@ -4858,6 +4881,14 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
     QueueFenceDownload(device_addr, size);
     if (ampere) {
         Nx2NoteListWrite(buffer_id, device_addr, size);
+    }
+}
+
+template <class P>
+void BufferCache<P>::NoteStrayWrite(GPUVAddr gpu_addr, DAddr device_addr, u32 size) {
+    const size_t together = gpu_memory->MaxContinuousRange(gpu_addr, size);
+    if (together < size) {
+        stray_writes.Add(device_addr + together, size - together);
     }
 }
 
@@ -6491,6 +6522,7 @@ TextureBufferBinding BufferCache<P>::GetTextureBufferBinding(GPUVAddr gpu_addr, 
         binding.format = binding.split_size != 0 ? format : PixelFormat::Invalid;
     } else {
         binding.device_addr = *device_addr;
+        binding.gpu_addr = gpu_addr;
         binding.size = size;
         binding.buffer_id = BufferId{};
         binding.format = format;
