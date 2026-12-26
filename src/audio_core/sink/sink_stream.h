@@ -285,6 +285,13 @@ protected:
         output_requests.fetch_add(1, std::memory_order_relaxed);
     }
 
+    /**
+     * Called on the renderer's thread, with the stream's release lock held, as it starts to wait
+     * for queue space with no limit: until whatever plays the stream frees some, the stream is
+     * paused, or the renderer is stopped. For tests that need a renderer parked there.
+     */
+    virtual void WaitingForSpace() {}
+
 protected:
     /// Core system
     Core::System& system;

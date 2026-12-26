@@ -80,6 +80,7 @@ public:
      * Resets the state of the Memory system.
      */
     void Reset();
+    void Release();
 
     /**
      * Changes the currently active page table to that of the given process instance.
