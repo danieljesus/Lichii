@@ -12,6 +12,7 @@
 
 #include "audio_core/adsp/apps/audio_renderer/audio_renderer.h"
 #include "audio_core/renderer/command/command_list_header.h"
+#include "audio_core/sink/stream_standby.h"
 #include "tests/audio_core/sysmix_test_context.h"
 
 namespace {
@@ -49,12 +50,48 @@ private:
     }
 };
 
+/// The same with a stream that checks every `StallCheckMs` for a backend that stopped asking for
+/// audio, as cubeb's does. Its backend opens once, never asks nor reports an error, and once found
+/// stalled does not open again, so the stream stands in for it from then on.
+template <int StallCheckMs>
+class StalledStandbyStream final : public AudioCore::Sink::StandbySinkStream {
+public:
+    StalledStandbyStream(Core::System& emu_system, AudioCore::Sink::StreamType stream_type)
+        : StandbySinkStream{
+              emu_system, stream_type, {50ms, 200ms, std::chrono::milliseconds{StallCheckMs}}} {
+        device_channels = 2;
+        OpenInitialBackend();
+    }
+    ~StalledStandbyStream() override {
+        Finalize();
+    }
+    using StandbySinkStream::IsStandingIn;
+    std::atomic<u32> parked{};
+
+private:
+    void* OpenBackend(u32 attempt) override {
+        return attempt == 0 ? &backend : nullptr;
+    }
+    bool StartBackend(void*) override {
+        return true;
+    }
+    bool StopBackend(void*) override {
+        return true;
+    }
+    void DestroyBackend(void*) override {}
+    void WaitingForSpace() override {
+        ++parked;
+    }
+    int backend{};
+};
+
 /// Closing a stream keeps it, so that a watchdog can still release it.
-class StalledSink final : public AudioCore::Sink::Sink {
+template <typename Stream>
+class StalledSinkOf final : public AudioCore::Sink::Sink {
 public:
     AudioCore::Sink::SinkStream* AcquireSinkStream(Core::System& system, u32 channels,
         const std::string&, AudioCore::Sink::StreamType type) override {
-        auto& stream = streams.emplace_back(std::make_unique<StalledStream>(system, type));
+        auto& stream = streams.emplace_back(std::make_unique<Stream>(system, type));
         stream->SetSystemChannels(channels);
         return stream.get();
     }
@@ -64,8 +101,9 @@ public:
     void SetDeviceVolume(f32) override {}
     void SetSystemVolume(f32) override {}
 
-    std::vector<std::unique_ptr<StalledStream>> streams;
+    std::vector<std::unique_ptr<Stream>> streams;
 };
+using StalledSink = StalledSinkOf<StalledStream>;
 
 template <typename Predicate>
 bool WaitFor(Predicate predicate, std::chrono::milliseconds deadline = Deadline) {
@@ -90,8 +128,9 @@ struct alignas(16) CommandList {
 
 /// Have session 0 render `list` into a started renderer's first stream, whose queue is full past
 /// where a render waits for space, and wait until that render is parked there. Returns the stream.
-StalledStream& ParkRender(SysmixTests::Context& context, StalledSink& sink,
-                          AudioRenderer& renderer, CommandList& list) {
+template <typename Stream>
+Stream& ParkRender(SysmixTests::Context& context, StalledSinkOf<Stream>& sink,
+                   AudioRenderer& renderer, CommandList& list) {
     REQUIRE(!sink.streams.empty());
     auto& stream = *sink.streams[0];
     stream.Start();
@@ -110,7 +149,7 @@ StalledStream& ParkRender(SysmixTests::Context& context, StalledSink& sink,
 
 /// Stop the renderer on a thread of its own. False if it is still stopping after the deadline:
 /// a watchdog then releases the render, so that Stop, and the test, end.
-bool StopsPromptly(AudioRenderer& renderer, StalledStream& stream) {
+bool StopsPromptly(AudioRenderer& renderer, AudioCore::Sink::SinkStream& stream) {
     std::atomic<bool> stopped{};
     std::jthread stopper([&] {
         renderer.Stop();
@@ -196,4 +235,32 @@ TEST_CASE("Nothing of a render the stop ended reaches the next start",
     CHECK(responded);
     CHECK(renderer.GetRemainCommandCount(0) == 0);
     renderer.Stop();
+}
+
+TEST_CASE("Stopping the audio renderer releases a render on a stream that checks for a stall",
+          "[audio_core][renderer_stalled_stream]") {
+    SysmixTests::Context context;
+    // Its first check comes long after the deadline, so only the stop can release the render.
+    StalledSinkOf<StalledStandbyStream<60'000>> sink;
+    AudioRenderer renderer{context.system, sink};
+    renderer.Start();
+    CommandList list{0};
+    auto& stream = ParkRender(context, sink, renderer, list);
+    CHECK(StopsPromptly(renderer, stream));
+    CHECK_FALSE(stream.IsStandingIn());
+}
+
+TEST_CASE("The audio renderer stops while a stream stands in for its stalled backend",
+          "[audio_core][renderer_stalled_stream]") {
+    SysmixTests::Context context;
+    StalledSinkOf<StalledStandbyStream<20>> sink;
+    AudioRenderer renderer{context.system, sink};
+    renderer.Start();
+    CommandList list{0};
+    auto& stream = ParkRender(context, sink, renderer, list);
+    // The parked render finds the backend stalled, and the stand-in then plays what is queued.
+    CHECK(WaitFor([&] { return stream.IsStandingIn(); }));
+    CHECK(WaitFor([&] { return stream.GetQueueSize() == 0; }));
+    CHECK(StopsPromptly(renderer, stream));
+    CHECK(stream.IsStandingIn());
 }
