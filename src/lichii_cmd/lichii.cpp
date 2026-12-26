@@ -36,6 +36,7 @@
 #include "common/literals.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
+#include "common/net/broken_pipe.h"
 #include "common/nextendo.h"
 #include "common/npln_patch_catalog.h"
 #include "common/scm_rev.h"
@@ -645,6 +646,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         LOG_CRITICAL(Frontend, "Failed to load ROM: No ROM specified");
         return SDL_APP_FAILURE;
     }
+
+    Common::Net::IgnoreBrokenPipes();
 
     state->network_initialized = Network::Init();
     if (!state->network_initialized) {

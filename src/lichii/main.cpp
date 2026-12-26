@@ -15,6 +15,7 @@
 
 #include "common/fs/fs_paths.h"
 #include "common/fs/path_util.h"
+#include "common/net/broken_pipe.h"
 #include "core/launch_params.h"
 #include "nx2_switches.h"
 #include "startup_checks.h"
@@ -232,6 +233,7 @@ int main(int argc, char* argv[]) {
     SetUpNvidiaShaderDiskCache();
 #endif
     LoadNx2Switches(argv[0]);
+    Common::Net::IgnoreBrokenPipes();
 #if LICHII_ROOM
     bool launch_room = false;
     for (int i = 1; i < argc; i++) {

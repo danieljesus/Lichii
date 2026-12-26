@@ -174,6 +174,7 @@ add_library(
     cpu_features.cpp
     cpu_features.h
     httplib.h
+    net/broken_pipe.h
     net/ca_store.h net/net.h net/net.cpp
     nextendo.cpp
     nextendo.h

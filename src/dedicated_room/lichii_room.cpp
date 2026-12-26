@@ -27,6 +27,7 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/net/broken_pipe.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
 #include "common/string_util.h"
@@ -171,6 +172,8 @@ static void SaveBanList(const Network::Room::BanList& ban_list, const std::strin
 
 /// Application entry point
 void LaunchRoom(int argc, char** argv, bool called_by_option) {
+    Common::Net::IgnoreBrokenPipes();
+
     int option_index = 0;
     char* endarg;
 
