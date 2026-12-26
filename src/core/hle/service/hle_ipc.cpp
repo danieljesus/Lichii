@@ -317,22 +317,33 @@ Result HLERequestContext::WriteToOutgoingCommandBuffer() {
         }
     }
 
-    for (auto& object : outgoing_copy_objects) {
+    delivery_result = ResultSuccess;
+    const auto add_handle = [&](Kernel::KAutoObject* object) {
         Handle handle{};
-        if (object) {
-            R_TRY(handle_table.Add(kernel, &handle, object));
+        if (object && R_SUCCEEDED(delivery_result)) {
+            delivery_result = handle_table.Add(kernel, &handle, object);
         }
         cmd_buf[current_offset++] = handle;
+    };
+    for (auto* const object : outgoing_copy_objects) {
+        add_handle(object);
     }
     for (auto& object : outgoing_move_objects) {
-        Handle handle{};
+        add_handle(object);
         if (object) {
-            R_TRY(handle_table.Add(kernel, &handle, object));
-
-            // Close our reference to the object, as it is being moved to the caller.
-            object->Close(kernel);
+            // Close our reference to the object. It has been moved to the caller, or there was no
+            // room for it.
+            std::exchange(object, nullptr)->Close(kernel);
         }
-        cmd_buf[current_offset++] = handle;
+    }
+    if (R_FAILED(delivery_result)) {
+        // As the kernel does with a reply it can't deliver: the caller keeps none of its handles.
+        for (u32 offset = handles_offset; offset < current_offset; ++offset) {
+            if (cmd_buf[offset] != 0) {
+                handle_table.Remove(kernel, cmd_buf[offset]);
+            }
+        }
+        return delivery_result;
     }
 
     // Write the domain objects to the command buffer, these go after the raw untranslated data.

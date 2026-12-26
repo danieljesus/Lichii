@@ -230,8 +230,14 @@ public:
     /// Populates this context with data from the requesting process/thread.
     Result PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf);
 
-    /// Writes data from this context back to the requesting process/thread.
+    /// Writes data from this context back to the requesting process/thread. Fails, and leaves the
+    /// caller's message as it is, when the caller has no room for the handles.
     Result WriteToOutgoingCommandBuffer();
+
+    /// The result of the last WriteToOutgoingCommandBuffer. The caller's request ends with it.
+    [[nodiscard]] Result GetDeliveryResult() const {
+        return delivery_result;
+    }
 
     [[nodiscard]] u32_le GetHipcCommand() const {
         return command;
@@ -461,6 +467,7 @@ private:
     u32 data_payload_offset{};
     u32 handles_offset{};
     bool out_of_sessions{};
+    Result delivery_result{ResultSuccess};
     u32 domain_offset{};
     bool is_deferred = false;
 };
