@@ -50,6 +50,7 @@ struct PortabilitySubsetFeatures {
 
 VK_DEFINE_HANDLE(VmaAllocator)
 VK_DEFINE_HANDLE(VmaPool)
+struct VmaBudget;
 
 // Define all features which may be used by the implementation here.
 // Vulkan version in the macro describes the minimum version required for feature availability.
@@ -1593,6 +1594,9 @@ private:
     void SaveStaticPipelineCache() const;
 
 private:
+    u64 HeapMemoryBudget(const VkPhysicalDeviceMemoryBudgetPropertiesEXT& budget,
+                         std::span<const VmaBudget> heap_budgets) const;
+
     VkInstance instance;         ///< Vulkan instance.
     VmaAllocator allocator{};    ///< VMA allocator.
     mutable std::mutex separate_pools_mutex;

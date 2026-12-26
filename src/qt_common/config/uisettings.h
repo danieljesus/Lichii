@@ -120,6 +120,9 @@ struct Values {
     /// player was asked.
     Setting<bool> automatic_reports{linkage, false, "automatic_reports", Category::Ui};
     Setting<bool> automatic_reports_asked{linkage, false, "automatic_reports_asked", Category::Ui};
+    /// Whether the player was told that they have memory and graphics numbers.
+    Setting<bool> automatic_reports_numbers_told{linkage, false, "automatic_reports_numbers_told",
+                                                 Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,

@@ -27,6 +27,7 @@
 #include "common/alignment.h"
 #include "common/bit_util.h"
 #include "common/div_ceil.h"
+#include "common/host_memory.h"
 #include "common/literals.h"
 #include "common/memory_detect.h"
 #include "common/scope_exit.h"
@@ -3898,9 +3899,15 @@ VkImage TextureCacheRuntime::AcquireMsaaScratchImage(const VkImageCreateInfo& im
         scratch.unused_frames = 0;
         return *scratch.image;
     }
+    // Not CreateImage: without memory that gives an image with none behind it, whose contents
+    // nothing keeps.
+    vk::Image image = memory_allocator.TryCreateImage(image_ci);
+    if (!image) {
+        return VK_NULL_HANDLE;
+    }
     MsaaScratchImage scratch{
         .key = key,
-        .image = memory_allocator.CreateImage(image_ci),
+        .image = std::move(image),
         .tick = (std::numeric_limits<u64>::max)(),
         .unused_frames = 0,
     };
@@ -3926,7 +3933,7 @@ bool TextureCacheRuntime::DepthImageReuseEnabled() const {
 
 bool TextureCacheRuntime::PrepareDepthImageRetirement(bool under_pressure) {
     using namespace Common::Literals;
-    const auto commit_room = Common::GetProcessCommitRoom();
+    const auto commit_room = Common::HostMemory::SpareCommitRoom();
     const bool clear_pool = under_pressure || (commit_room && *commit_room < 1_GiB);
     decltype(depth_image_pool->TakeEntries()) evicted;
     {
@@ -4111,7 +4118,8 @@ void TextureCacheRuntime::TickFrame() {
         const bool check_transient =
             !transient_image_reuse_checked || transient_image_pool_frames % 60 == 0;
         const u64 budget = check_transient && CanReportMemoryUsage() ? GetDeviceMemoryBudget() : 0;
-        const auto commit_room = check_transient ? Common::GetProcessCommitRoom() : std::nullopt;
+        const auto commit_room =
+            check_transient ? Common::HostMemory::SpareCommitRoom() : std::nullopt;
         std::scoped_lock lk{transient_pool_mutex};
         if (depth_enabled) {
             if (!depth_image_pool) {
@@ -4537,18 +4545,32 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
             return;
     }
 
+    const bool msaa_upload_is_depth = (aspect_mask & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
+    const bool wants_msaa_upload = info.num_samples > 1
+        && ((aspect_mask & VK_IMAGE_ASPECT_COLOR_BIT) != 0 || msaa_upload_is_depth);
+    VkImage msaa_scratch{};
+    if (wants_msaa_upload) {
+        // Before anything is recorded or scaled: the texture cache keeps the image for a later try.
+        msaa_scratch = runtime->AcquireMsaaScratchImage(MakeMsaaScratchImageCreateInfo(
+            runtime->device, info, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
+        if (msaa_scratch == VK_NULL_HANDLE) {
+            throw std::bad_alloc{};
+        }
+    }
+    SCOPE_EXIT {
+        if (msaa_scratch != VK_NULL_HANDLE) {
+            runtime->ReleaseMsaaScratchImage(msaa_scratch);
+        }
+    };
     // TODO: Move this to another API
     if (ENABLE_MSAA_RESOLVE_CONSUME && runtime != nullptr) {
         runtime->InvalidateResolveShadow(Handle());
     }
+
     const bool is_rescaled = True(flags & ImageFlagBits::Rescaled);
     if (is_rescaled) {
         ScaleDown(true);
     }
-
-    const bool msaa_upload_is_depth = (aspect_mask & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
-    const bool wants_msaa_upload = info.num_samples > 1
-        && ((aspect_mask & VK_IMAGE_ASPECT_COLOR_BIT) != 0 || msaa_upload_is_depth);
 
     if (wants_msaa_upload) {
         const bool msaa_upload_copies_stencil =
@@ -4561,9 +4583,7 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
                 upload_aspect_mask |= VK_IMAGE_ASPECT_STENCIL_BIT;
             }
         }
-        const VkImageCreateInfo image_ci = MakeMsaaScratchImageCreateInfo(
-            runtime->device, info, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-        const VkImage temp_vk_image = runtime->AcquireMsaaScratchImage(image_ci);
+        const VkImage temp_vk_image = msaa_scratch;
 
         scheduler->RequestOutsideRenderPassOperationContext();
         auto vk_copies = TransformBufferImageCopies(copies, offset, upload_aspect_mask);
@@ -4607,10 +4627,8 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
             }
         } catch (...) {
             initialized = was_initialized;
-            runtime->ReleaseMsaaScratchImage(temp_vk_image);
             throw;
         }
-        runtime->ReleaseMsaaScratchImage(temp_vk_image);
 
         if (is_rescaled) {
             ScaleUp();
@@ -4852,27 +4870,36 @@ bool Image::TryDownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t
             runtime->staging_buffer_pool.FreeDeferred(scratch);
         }
     };
+    VkImage msaa_scratch{};
+    if (info.num_samples > 1 && runtime->CanDownloadMsaa(info)) {
+        // As early as the buffer above, for the same reason.
+        const VkImageUsageFlags attachment = (aspect_mask & VK_IMAGE_ASPECT_DEPTH_BIT) != 0
+                                                 ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                                 : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        msaa_scratch = runtime->AcquireMsaaScratchImage(MakeMsaaScratchImageCreateInfo(
+            runtime->device, info, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | attachment));
+        if (msaa_scratch == VK_NULL_HANDLE) {
+            return false;
+        }
+    }
+    SCOPE_EXIT {
+        if (msaa_scratch != VK_NULL_HANDLE) {
+            runtime->ReleaseMsaaScratchImage(msaa_scratch);
+        }
+    };
     const bool is_rescaled = True(flags & ImageFlagBits::Rescaled);
     if (is_rescaled) {
         ScaleDown();
     }
 
     if (info.num_samples > 1) {
-        if (runtime->CanDownloadMsaa(info)) {
+        if (msaa_scratch != VK_NULL_HANDLE) {
             const bool msaa_download_is_depth =
                 (aspect_mask & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
             const bool msaa_download_copies_stencil =
                 msaa_download_is_depth && (aspect_mask & VK_IMAGE_ASPECT_STENCIL_BIT) != 0 &&
                 runtime->device.IsExtShaderStencilExportSupported();
-            VkImageUsageFlags scratch_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            if (msaa_download_is_depth) {
-                scratch_usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-            } else {
-                scratch_usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            }
-            const VkImageCreateInfo image_ci =
-                MakeMsaaScratchImageCreateInfo(runtime->device, info, scratch_usage);
-            const VkImage temp_vk_image = runtime->AcquireMsaaScratchImage(image_ci);
+            const VkImage temp_vk_image = msaa_scratch;
 
             const VkImageAspectFlags temp_aspect_mask = aspect_mask;
             const VkAccessFlags attachment_access =
@@ -5000,7 +5027,6 @@ bool Image::TryDownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t
                 cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
                                        0, memory_write_barrier, nullptr, image_write_barrier);
             });
-            runtime->ReleaseMsaaScratchImage(temp_vk_image);
         }
         if (is_rescaled) {
             ScaleUp(true);

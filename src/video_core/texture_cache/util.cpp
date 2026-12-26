@@ -2313,6 +2313,18 @@ bool IsPaddedWidth(const ImageInfo& info, u32 width) noexcept {
     return IsBlockLinearSizeCompatible(info, narrow, 0, 0, false);
 }
 
+bool IsResizedTarget(const ImageInfo& lhs, const ImageInfo& rhs) noexcept {
+    const auto is_plain = [](const ImageInfo& info) {
+        return info.type == ImageType::e2D && info.num_samples == 1 &&
+               info.resources == SubresourceExtent{.levels = 1, .layers = 1};
+    };
+    return is_plain(lhs) && is_plain(rhs) && lhs.format == rhs.format &&
+           lhs.tile_width_spacing == rhs.tile_width_spacing &&
+           lhs.native_tiling == rhs.native_tiling &&
+           lhs.maxwell_gob_layout == rhs.maxwell_gob_layout &&
+           BlockLinearAlignedSize(lhs, 0).width != BlockLinearAlignedSize(rhs, 0).width;
+}
+
 bool IsPaddedSquare(const ImageInfo& info) noexcept {
     return IsPaddedWidth(info, info.size.height);
 }

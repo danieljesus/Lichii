@@ -68,6 +68,7 @@ add_executable(tests
     core/window_system.cpp
     core/applet_system_data.cpp
     core/native_home_bootstrap.cpp
+    core/guest_memory_commit.cpp
     core/kernel_core_threads.cpp
     core/kernel_finish_termination.cpp
     core/kernel_starved_worker.cpp
@@ -94,6 +95,7 @@ add_executable(tests
     core/ldn_scan_cap.cpp
     core/perf_stats.cpp
     core/service_auto_stub.cpp
+    core/service_sessions.cpp
     core/ipc_latency.cpp
     core/key_derivation.cpp
     core/profile_manager_reset.cpp
@@ -159,6 +161,7 @@ add_executable(tests
     core/nx2_web_applet.cpp
     core/swkbd_config_140010.cpp
     core/system_test_context.cpp
+    core/kernel_start_commits.h
     core/system_test_context.h
     video_core/ampere_branch_modifiers.cpp
     video_core/ampere_capture_end.cpp
@@ -275,6 +278,7 @@ add_executable(tests
     video_core/command_fetch_order.cpp
     video_core/gpu_busy_sample.cpp
     video_core/gpu_trace.cpp
+    video_core/gpu_trace_replay.cpp
     video_core/nx2_render_follower.cpp
     video_core/nx2_lend_stats.cpp
     video_core/buffer_arena.cpp
@@ -289,9 +293,11 @@ add_executable(tests
     video_core/nx2_list_slot_reads.cpp
     video_core/render_follower_sessions.cpp
     video_core/buffer_write_waits.cpp
+    video_core/rasterizer_lend_hooks.cpp
     video_core/safe_command_reads.cpp
     video_core/pending_maps.cpp
     video_core/maxwell_fast_method.cpp
+    video_core/dma_copy_split.cpp
     video_core/dma_line_tail.cpp
     video_core/minecraft_visual_fixes.cpp
     video_core/maxwell_dma_const_a.cpp
@@ -403,6 +409,7 @@ add_executable(tests
     common/game_presets.cpp
     common/host_memory.cpp
     common/host_memory_failure.cpp
+    common/committed_guest_memory.h
     common/host_memory_test_access.h
     core/host_memory_failure.cpp
     common/input_device_callback.cpp
@@ -457,6 +464,7 @@ add_executable(tests
     core/nifm_request.cpp
     core/prepo_async_context.cpp
     core/acc_licence_kind_async.cpp
+    core/friend_profile_image_url.cpp
     core/npns_listen_ipc.cpp
     core/cmif_out_buffer.cpp
     core/time_zone_fallback.cpp
@@ -870,6 +878,20 @@ if (NOT ANDROID)
                                                     Catch2::Catch2WithMain)
         add_test(NAME renhdrum_tests COMMAND renhdrum_tests)
     endif()
+
+    # Its own program, because it starts and stops SDL's joysticks.
+    add_executable(two_controllers_tests
+        input_common/two_controllers.cpp
+        ../lichii/util/controller_auto_assign.cpp)
+    target_link_libraries(two_controllers_tests PRIVATE common core frontend_common hid_core
+        input_common video_core
+        SDL3::SDL3 Catch2::Catch2WithMain ${PLATFORM_LIBRARIES})
+    # needed for vma
+    if (NOT MSVC)
+        target_compile_options(two_controllers_tests PRIVATE -Wno-conversion -Wno-unused-variable
+            -Wno-unused-parameter -Wno-missing-field-initializers)
+    endif()
+    add_test(NAME two_controllers_tests COMMAND two_controllers_tests)
 
     add_executable(config_tests
         common/first_run_config.cpp

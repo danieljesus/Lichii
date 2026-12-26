@@ -29,6 +29,7 @@
 #include "common/literals.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
+#include "common/memory_numbers.h"
 #include <ranges>
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -1115,6 +1116,7 @@ Device::~Device() {
         }
     }
     vmaDestroyAllocator(allocator);
+    Common::MemoryNumbers::ForgetGraphics();
 }
 
 VideoCommon::Fsr4PortDevice Device::Fsr4PortDevice() const {
@@ -2602,6 +2604,9 @@ u64 Device::GetDeviceMemoryUsage() const {
     for (const size_t heap : valid_heap_memory) {
         result += AllocatedUsage(budget.heapUsage[heap], heap_budgets[heap]);
     }
+    if (extensions.memory_budget) {
+        Common::MemoryNumbers::NoteGraphics(result, HeapMemoryBudget(budget, heap_budgets));
+    }
     return result;
 }
 
@@ -2638,6 +2643,11 @@ u64 Device::GetDeviceHeapMemoryBudget() const {
     if (allocator != nullptr) {
         vmaGetHeapBudgets(allocator, heap_budgets.data());
     }
+    return HeapMemoryBudget(budget, heap_budgets);
+}
+
+u64 Device::HeapMemoryBudget(const VkPhysicalDeviceMemoryBudgetPropertiesEXT& budget,
+                             std::span<const VmaBudget> heap_budgets) const {
     // Only the main heap's budget: summing every heap's counted VRAM twice on AMD (an 8 GB card
     // reported 8.5 GB) and kept the collector's thresholds above the heap the images fill. What
     // the other heaps use is added the way GetDeviceMemoryUsage() counts it, so the usage reaches

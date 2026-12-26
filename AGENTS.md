@@ -109,6 +109,20 @@ Users report game bugs with Lichii logs (`eden_log.txt`, `eden_log.txt.old`). Ea
 | 0100000000001000 | HOME Menu |
 | 0100000000001009 | Mii editor applet |
 | 01008EC006BE2000 | Art of Balance (Switch 1) |
+| 0400D1E0237CC000 | Monster Hunter Stories 3: Twisted Reflection |
+| 0100A3D008C5C000 | Pokémon Scarlet (Switch 1) |
+| 0400A3D008C5C000 | Pokémon Scarlet - Nintendo Switch 2 Edition |
+| 010028600EBDA000 | Super Mario 3D World + Bowser's Fury (Switch 1) |
+| 0100559011740000 | Monster Hunter Rise (Switch 1) |
+| 0100F3400A432000 | Toki (Switch 1) |
+| 01009EA00B714000 | Horizon Chase Turbo (Switch 1) |
+| 0400000000010000 | Super Mario Odyssey - Nintendo Switch 2 Edition |
+| 0100D2F00D5C0000 | Nintendo Switch Sports (Switch 1) |
+| 01005AC025FDC000 | 70s-style Robot Anime Geppy-X (Switch 1) |
+| 0400DCD01F306000 | Mina the Hollower |
+| 01002C9022770000 | Trails in the Sky 1st Chapter (Switch 1) |
+| 04007EF00011E001 | The Legend of Zelda: Breath of the Wild - Nintendo Switch 2 Edition |
+| 01001AE005166000 | Worms W.M.D (Switch 1) |
 
 Add ids here when a report identifies a new game.
 

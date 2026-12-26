@@ -206,6 +206,7 @@ public:
 
     bool CanDownloadMsaa(const VideoCommon::ImageInfo& info) const;
 
+    /// Null when the device has no memory for it.
     [[nodiscard]] VkImage AcquireMsaaScratchImage(const VkImageCreateInfo& image_ci);
 
     void ReleaseMsaaScratchImage(VkImage image);

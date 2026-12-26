@@ -212,6 +212,10 @@ void SwizzleImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, const Ima
 /// takes the same guest memory with the same layout.
 [[nodiscard]] bool IsPaddedWidth(const ImageInfo& info, u32 width) noexcept;
 
+/// Whether two block-linear 2D images of one level and layer differ in the length of their rows in
+/// guest memory, and in nothing else but their height: a resized target, not a padded one.
+[[nodiscard]] bool IsResizedTarget(const ImageInfo& lhs, const ImageInfo& rhs) noexcept;
+
 /// Whether a block-linear 2D image is wider than tall by padding only.
 [[nodiscard]] bool IsPaddedSquare(const ImageInfo& info) noexcept;
 
