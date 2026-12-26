@@ -87,6 +87,7 @@ option(ENABLE_UPDATE_CHECKER "Enable update checker (for Qt and Android)" OFF)
 set(LICHII_BUILD_TAG "" CACHE STRING "Published build-N release tag, or nightly for the nightly channel; empty for local builds")
 set(LICHII_BUILD_LABEL "" CACHE STRING "Player-facing release title, independent of the update tag")
 set(LICHII_BUILD_PLATFORM "" CACHE STRING "Release asset platform and variant, such as linux-x86_64-pgo")
+set(LICHII_BUG_REPORT_URL "" CACHE STRING "Server that Report a Bug sends to, such as https://bugs.example.org; empty to only save reports on the PC")
 cmake_dependent_option(LICHII_USE_QT_MULTIMEDIA "Use QtMultimedia for Camera"  OFF "NOT LICHII_USE_BUNDLED_QT" OFF)
 cmake_dependent_option(LICHII_USE_QT_WEB_ENGINE "Use QtWebEngine for web applet implementation" OFF "NOT LICHII_USE_BUNDLED_QT" OFF)
 cmake_dependent_option(LICHII_USE_BUNDLED_QT "Download bundled Qt binaries" "${MSVC}" "ENABLE_QT" OFF)
@@ -226,6 +227,19 @@ if (CXX_CLANG_CL)
             $<$<COMPILE_LANGUAGE:C,CXX>:-msse4.1>
             $<$<COMPILE_LANGUAGE:C,CXX>:-mcx16>
         )
+    endif()
+
+    # LLVM 21 to 23 turn a string length loop in a catch block into a call without the funclet it
+    # belongs to. WinEHPrepare then drops the call and the rest of the block, so handling the
+    # exception crashes. LLVM 24 fixes it and has no such options. ThinLTO runs the pass again when
+    # it links.
+    if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 21 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 24)
+        foreach (option IN ITEMS -disable-loop-idiom-strlen -disable-loop-idiom-wcslen)
+            add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-mllvm ${option}>")
+            if (CMAKE_LINKER MATCHES "lld-link")
+                add_link_options(/mllvm:${option})
+            endif()
+        endforeach()
     endif()
 endif()
 

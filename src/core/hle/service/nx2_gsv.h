@@ -75,6 +75,7 @@
 #include "video_core/host1x/nx2_video_decoder.h"
 #include "video_core/nx2.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/textures/texture.h"
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
@@ -100,24 +101,16 @@
 
 namespace Service {
 
-// Creates a session served by `iface` and returns its client end. Unlike PushIpcInterface this
-// works from a domain too, for callers that want a raw session handle.
+// Creates a session served by `iface`. Unlike PushIpcInterface this works from a domain too, for
+// callers that want a raw session handle.
 template <class T>
-inline Kernel::KClientSession* CreateRawSession(Core::System& system, HLERequestContext& ctx,
-                                                std::shared_ptr<T> iface) {
+inline Result CreateRawSession(Kernel::KClientSession** out_client, Core::System& system,
+                               HLERequestContext& ctx, std::shared_ptr<T> iface) {
     auto& kernel = system.Kernel();
-    ASSERT(Kernel::GetCurrentProcess(kernel).GetResourceLimit()->Reserve(
-        kernel, Kernel::LimitableResource::SessionCountMax, 1));
-
-    auto* session = Kernel::KSession::Create(kernel);
-    session->Initialize(kernel, nullptr, 0);
-    Kernel::KSession::Register(kernel, session);
-
-    auto manager =
-        std::make_shared<SessionRequestManager>(kernel, ctx.GetManager()->GetServerManager());
+    auto& server_manager = ctx.GetManager()->GetServerManager();
+    auto manager = std::make_shared<SessionRequestManager>(kernel, server_manager);
     manager->SetSessionHandler(std::move(iface));
-    ctx.GetManager()->GetServerManager().RegisterSession(&session->GetServerSession(), manager);
-    return &session->GetClientSession();
+    R_RETURN(CreateSession(out_client, kernel, server_manager, std::move(manager)));
 }
 
 // Replies to a TIPC request with success and raw u32 data words. ResponseBuilder::Push(Result)
@@ -149,13 +142,17 @@ inline void TipcHandshake(HLERequestContext& ctx, std::string_view session) {
     TipcReplyWords(ctx, {w[2], w[3]});
 }
 
-// Replies with success and a copied handle to a new session served by `iface`.
+// Replies with a copied handle to a new session served by `iface`, or with the kernel's error and
+// no handle.
 template <class T>
 inline void ReturnRawSession(Core::System& system, HLERequestContext& ctx, std::shared_ptr<T> iface) {
-    auto* client = CreateRawSession(system, ctx, std::move(iface));
+    Kernel::KClientSession* client{};
+    const Result result = CreateRawSession(&client, system, ctx, std::move(iface));
     IPC::ResponseBuilder rb{ctx, 2, 1, 0};
-    rb.Push(ResultSuccess);
-    rb.PushCopyObjects(ctx, *client);
+    rb.Push(result);
+    // Moved, though the reply calls the handle copied: a copy keeps our reference, and the kernel
+    // session then stays in use after the game closes its handle.
+    ctx.AddMoveObject(client);
 }
 
 // Placeholder for the Switch 2 NVIDIA driver server (nn::nvsrv). It has no handlers, so every
@@ -626,8 +623,13 @@ private:
     // Signals a job slot's event once the GPU thread has run everything queued so far, as the
     // console's graphics server completes unmap jobs behind the submitted work.
     void SignalAfterGpu(u32 slot) {
+        // The session may be closed before the GPU thread gets there: the job keeps the event.
+        auto& kernel = system.Kernel();
         auto* const event = EventFor(slot);
-        system.GPU().RunInOrder([this, event] { event->Signal(system.Kernel()); });
+        event->Open(kernel);
+        const std::shared_ptr<Kernel::KEvent> kept{
+            event, [&kernel](Kernel::KEvent* e) { e->Close(kernel); }};
+        system.GPU().RunInOrder([&kernel, kept] { kept->Signal(kernel); });
     }
 
     // Sub 102: word 2 is the memory handle 101 returned, word 3 the job slot. The game frees the
@@ -2124,6 +2126,12 @@ inline std::optional<Nx2DecoderImageLayout> Nx2CheckedDecoderPool(const u32* pre
     return layout;
 }
 
+// The GOB order the GPU reads the application's block-linear surfaces in.
+inline bool Nx2NativeGobOrder(Core::System& system) {
+    const auto* const process = system.ApplicationProcess();
+    return process == nullptr || !Tegra::Texture::UsesMaxwellGobOrder(process->GetProgramId());
+}
+
 // Rewrites a decoder image holding a pitch-linear frame in the layout GPU reads use (RGBA,
 // native block-linear, 16-GOB blocks). For frames decoded before the client's first 428/426.
 inline void Nx2RelayoutDecoderImage(Core::System& system, u64 address,
@@ -2142,7 +2150,7 @@ inline void Nx2RelayoutDecoderImage(Core::System& system, u64 address,
     }
     std::vector<u8> tiled(layout.size);
     Tegra::Texture::SwizzleTexture(tiled, linear, 4, static_cast<u32>(layout.pitch / 4),
-                                   layout.height, 1, 4, 0, 1, true);
+                                   layout.height, 1, 4, 0, 1, Nx2NativeGobOrder(system));
     memory.WriteBlock(address, tiled.data(), tiled.size());
     if (const auto device = Nvidia::Devices::Nx2GpuMemoryRegistry::Get().DeviceAddressOf(address)) {
         system.GPU().InvalidateRegion(*device, tiled.size());
@@ -2227,7 +2235,7 @@ public:
             {230, &INx2Vi2Session::StubReplyZeroed, "Unknown230"},
             {231, &INx2Vi2Session::StubReplyZeroed, "Unknown231"},
             {232, &INx2Vi2Session::StubReplyZeroed, "Unknown232"},
-            {251, &INx2Vi2Session::StubReplyZeroed, "Unknown251"},
+            {251, &INx2Vi2Session::AttachLayer, "AttachLayer"},
             {252, &INx2Vi2Session::StubReplyZeroed, "Unknown252"},
             {301, &INx2Vi2Session::SetDisplayModeCapability, "SetDisplayModeCapability"},
             {302, &INx2Vi2Session::StubReplyZeroed, "Unknown302"},
@@ -2273,11 +2281,32 @@ private:
         TipcHandshake(ctx, "nx2:vi2");
     }
 
+    // 251(u64 layer token, u64 display name). The pictures nn::vi presents on its "cpyrght" display
+    // are the game's copyright notice, which the console adds to screenshots and never shows.
+    void AttachLayer(HLERequestContext& ctx) {
+        constexpr u64 CopyrightDisplayName = 0x0074686772797063ULL; // "cpyrght"
+        const auto* const w = ctx.CommandBuffer();
+        const u64 layer = u64{w[2]} | (u64{w[3]} << 32);
+        const u64 display = u64{w[4]} | (u64{w[5]} << 32);
+        if (display == CopyrightDisplayName) {
+            m_copyright_layers.insert(layer);
+        } else {
+            m_copyright_layers.erase(layer);
+        }
+        StubReplyZeroed(ctx);
+    }
+
+    std::set<u64> m_copyright_layers;
+
     // 229(u64 client token, u32 slot, u32 image, ...fences): result, u64 mask of buffer slots the
     // client may acquire next (changes.patch's default mask is 0x7fff), then the presented
     // buffer's release fence (~syncpoint, 0, value, 0), or four zero words when it is free now.
     void PresentClientBuffer(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
+        if (m_copyright_layers.contains(u64{w[2]} | (u64{w[3]} << 32))) {
+            CancelClientBuffer(ctx);
+            return;
+        }
         ++m_presents;
         if (Kernel::Nx2ThreadStats::g_enabled) {
             Kernel::Nx2ThreadStats::OnPresent(&ctx.GetThread());
@@ -3175,7 +3204,7 @@ private:
                                                          : android::BufferTransformFlags::Unset,
             .crop_rect = {0, 0, static_cast<int>(crop_width), static_cast<int>(crop_height)},
             .blending = Tegra::BlendMode::Opaque,
-            .native_tiling = true,
+            .native_tiling = Nx2NativeGobOrder(system),
             .color_space = Nx2NativeImageColorSpace(image_format, m_hdr_notifications.ToldHdr()),
             .linear_unit_luminance = image_format == Nx2NativeImageFormat::Rgba16Float
                                          ? static_cast<u16>((image_word7 >> 8) & 0xFFFF)
@@ -3805,6 +3834,9 @@ public:
         if (m_event != nullptr) {
             m_context.CloseEvent(m_event);
         }
+        if (m_late_fences) {
+            CompleteHandedFences();
+        }
         if (m_syncpoint != NoSyncpoint) {
             NvdrvSyncpoints().FreeSyncpoint(m_syncpoint);
         }
@@ -3878,7 +3910,13 @@ private:
         if (Nx2VideoTraceEnabled()) {
             LOG_INFO(Service, "nx2:vdec trace start syncpoint={}", m_syncpoint);
         }
-        m_ready->SetRunning(system.Kernel(), true);
+        {
+            std::scoped_lock lk{m_mutex};
+            if (std::exchange(m_late_fences, false)) {
+                CompleteHandedFences();
+            }
+            m_ready->SetRunning(system.Kernel(), true);
+        }
         m_ready->Signal(system.Kernel());
         TipcReplyWords(ctx, {});
     }
@@ -3983,7 +4021,11 @@ private:
         u32 value;
         {
             std::scoped_lock lk{m_mutex};
-            m_free.push_back(image);
+            const bool stopped = release_fence && !m_ready->IsRunning();
+            const bool repeated = stopped && std::ranges::find(m_free, image) != m_free.end();
+            if (!repeated) {
+                m_free.push_back(image);
+            }
             m_registered.insert(image);
             if (release_fence) {
                 m_release_fences[image] = *release_fence;
@@ -4010,7 +4052,11 @@ private:
                 // Kirby Air Riders keeps releasing images after Stop, and its GPU work waits on
                 // their fences before it calls Finalize: no frame will fill them, so complete
                 // them now as Stop does for the images already out (else the GPU deadlocks).
-                if (release_fence && !m_ready->IsRunning()) {
+                // It gives the same images back again as soon as their fences complete, until it
+                // calls Finalize seconds later: DecodeLoop completes those a little later.
+                if (repeated) {
+                    m_late_fences = true;
+                } else if (stopped) {
                     CompleteHandedFences();
                 }
             }
@@ -4296,13 +4342,18 @@ private:
     // images, in order.
     void DecodeLoop() {
         Common::SetCurrentThreadName("nx2:vdec");
+        Common::Nx2Activity::Meter activity{
+            "video decoder", "nx2:vdec",
+            {"inputs", "pictures decoded", "frames out", "frames dropped", "images held by the game",
+             "streams ended"}};
         std::unique_ptr<Tegra::Host1x::Nx2VideoDecoder> decoder;
         std::vector<Tegra::Host1x::Nx2Picture> pictures;
         std::vector<u8> bytes;
         std::unique_lock lk{m_mutex};
         while (true) {
             m_cv.wait(lk, [&] {
-                return m_quit || m_flush || (!m_decoded.empty() && !m_free.empty()) ||
+                return m_quit || m_flush || m_late_fences ||
+                       (!m_decoded.empty() && !m_free.empty()) ||
                        (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead);
             });
             if (m_quit) {
@@ -4318,6 +4369,14 @@ private:
                     lk.unlock();
                     decoder->Reset();
                     lk.lock();
+                }
+                continue;
+            }
+            if (m_late_fences) {
+                m_cv.wait_for(lk, std::chrono::milliseconds{4},
+                              [&] { return m_quit || !m_late_fences; });
+                if (std::exchange(m_late_fences, false)) {
+                    CompleteHandedFences();
                 }
                 continue;
             }
@@ -4360,6 +4419,11 @@ private:
                     DrainFreeAsEndOfStream();
                 }
                 ++m_frames_out;
+                activity.Set(2, m_frames_out);
+                activity.Set(3, m_frames_dropped);
+                activity.Set(4, ClientHeldImages());
+                activity.Add(5, frame.end ? 1 : 0);
+                activity.Touch();
                 const s64 written_us = HostTimeUs();
                 if (!m_stream_start) {
                     m_stream_start = {written_us, frame.pts};
@@ -4411,13 +4475,21 @@ private:
                                           " "));
                 }
                 decoder = std::make_unique<Tegra::Host1x::Nx2VideoDecoder>(codec);
+                activity.Rename("nx2:vdec " + codec);
             }
             pictures.clear();
+            activity.Add(0);
             const auto decode_start = std::chrono::steady_clock::now();
-            decoder->Decode(input.data, input.pts, pictures, config_prefix);
-            if (input.end) {
-                decoder->Drain(pictures);
+            {
+                const Common::Nx2Activity::WorkScope decoding{
+                    Common::Nx2Activity::Work::VideoDecode, input.pts};
+                decoder->Decode(input.data, input.pts, pictures, config_prefix);
+                if (input.end) {
+                    decoder->Drain(pictures);
+                }
             }
+            activity.Add(1, pictures.size());
+            activity.Touch();
             const auto decode_us = std::chrono::duration_cast<std::chrono::microseconds>(
                                        std::chrono::steady_clock::now() - decode_start)
                                        .count();
@@ -4452,8 +4524,13 @@ private:
             }
             if (input.end) {
                 // The client stops at the frame marked end of stream; give it one even when the
-                // last input held no picture.
-                if (m_decoded.empty()) {
+                // last input held no picture. Kirby Air Riders never shows the marked frame, and
+                // when it comes ahead of its time the movie never finishes, so it always gets an
+                // empty one after the last picture.
+                if (system.GetApplicationProcessProgramID() == Settings::KirbyAirRidersProgramId) {
+                    m_decoded.push_back(
+                        {std::nullopt, m_last_decoded_pts.value_or(input.pts), true});
+                } else if (m_decoded.empty()) {
                     m_decoded.push_back({std::nullopt, input.pts, true});
                 } else {
                     m_decoded.back().end = true;
@@ -4597,7 +4674,7 @@ private:
             DumpFrame(image_id, bytes, layout, width, height);
             m_tiled.resize(layout.size);
             Tegra::Texture::SwizzleTexture(m_tiled, bytes, 4, static_cast<u32>(layout.pitch / 4),
-                                           layout.height, 1, 4, 0, 1, true);
+                                           layout.height, 1, 4, 0, 1, Nx2NativeGobOrder(system));
             memory.WriteBlock(address, m_tiled.data(), m_tiled.size());
             if (const auto device =
                     Nvidia::Devices::Nx2GpuMemoryRegistry::Get().DeviceAddressOf(address)) {
@@ -4691,6 +4768,7 @@ private:
     std::deque<u32> m_free;            ///< Output images, in the order the client acquires them
     std::map<u32, Fence> m_release_fences;
     std::set<u32> m_completed_free;    ///< Free images whose fences CompleteHandedFences passed
+    bool m_late_fences{};              ///< DecodeLoop completes the fences handed out, after a wait
     bool m_writing{};                  ///< DecodeLoop is writing an image it took from m_free
     bool m_writing_completed{};        ///< CompleteHandedFences passed that image's fence
     std::deque<Output> m_outputs;      ///< Finished, for 213
@@ -5659,10 +5737,14 @@ private:
     // nn::gs::sdk::ReadUserImage* (behind nn::codec::ReadDecoderOutputImage*) copy an image out
     // with: u8 kind at +0; for the pitch-linear kinds (8 RGBA, 9 BGRA, 10 NV12) the plane's
     // offset into the pool memory (u32 +0x8) and row pitch (u64 +0x10), NV12's chroma plane at
-    // +0x18/+0x20. 11-13 are the block-linear kinds, not used here.
+    // +0x18/+0x20. 361 and 861 (u32 pool id, u32 index) are the same for the images of a native
+    // pool, block-linear here: kind 11 (RGBA8), the plane's offset and size (u32 +0x8, +0xc), its
+    // width in blocks (u32 +0x10) and a block's width and height in pixels (u16 +0x14, +0x16).
+    // The SDK gives up on an image of a kind it doesn't know (2243-0128).
     void GetCpuImageDescriptor(HLERequestContext& ctx) {
         using Tegra::Host1x::Nx2PictureFormat;
         const u32 id = ctx.CommandBuffer()[2];
+        const u32 index = ctx.GetCommand() == 961 ? 0 : ctx.CommandBuffer()[3];
         std::array<u32, 32> words{};
         {
             std::scoped_lock lk{m_objects->mutex};
@@ -5679,11 +5761,24 @@ private:
                     words[6] = static_cast<u32>(offset + layout.chroma_offset);
                     words[8] = static_cast<u32>(layout.pitch);
                 }
+            } else if (image != m_objects->images.end() && index < image->second.count &&
+                       Nx2IsRgba8Image(image->second.preference)) {
+                const auto layout = Nx2CalculateImageLayout(image->second.preference.data());
+                constexpr u32 BlockWidth = 64 / 4;
+                constexpr u32 GobHeightLog2 = 3;
+                // The SDK writes whole GOBs, which a lower block has no room for.
+                if (layout.block_height_log2 >= GobHeightLog2) {
+                    words[0] = 0xb;
+                    words[2] = static_cast<u32>(image->second.offset + index * layout.size);
+                    words[3] = static_cast<u32>(layout.size);
+                    words[4] = static_cast<u32>(layout.pitch / 64);
+                    words[5] = BlockWidth | (1U << (layout.block_height_log2 + 16));
+                }
             }
         }
         if (Nx2FirstVideoCommand("nx2:gsv", 961) || words[0] == 0) {
-            LOG_INFO(Service, "nx2:gsv 961 image {} -> kind {:#x} offset {:#x} pitch {:#x}", id,
-                     words[0], words[2], words[4]);
+            LOG_INFO(Service, "nx2:gsv {} image {} index {} -> kind {:#x} offset {:#x} pitch {:#x}",
+                     ctx.GetCommand(), id, index, words[0], words[2], words[4]);
         }
         TipcReplyWords(ctx, words);
     }
