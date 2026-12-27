@@ -21,13 +21,18 @@ struct PlainServer {
         server.set_read_timeout(1);
         server.Post("/jwt/internal",
                     [this](const httplib::Request& request, httplib::Response& response) {
-                        ++requests;
                         username = request.get_header_value("x-username");
-                        response.set_content("a-jwt", "text/html");
+                        ++requests; // Last, so that whoever reads it can read the rest
+                        response.status = login_status;
+                        response.set_content(login_reply.load(), "text/html");
                     });
         server.Post("/lobby", [this](const httplib::Request& request, httplib::Response& response) {
-            ++requests;
             authorization = request.get_header_value("Authorization");
+            ++requests;
+            if (expired) {
+                response.status = 401;
+                login_status = 404;
+            }
             response.set_content("{}", "application/json");
         });
         port = server.bind_to_any_port("127.0.0.1");
@@ -40,6 +45,9 @@ struct PlainServer {
 
     httplib::Server server;
     int port{};
+    std::atomic<int> login_status{200};
+    std::atomic<const char*> login_reply{"a-jwt"};
+    std::atomic<bool> expired{}; ///< The login is good only until it is used
     std::atomic<int> requests{};
     std::string username;
     std::string authorization;
@@ -82,6 +90,9 @@ TEST_CASE("Client: an address that names no server is an invalid URL", "[web_ser
         Client client{address, "", ""};
         CHECK(client.GetJson("/lobby", true).result_code == WebResult::Code::InvalidURL);
         CHECK(client.GetJson("/lobby", true).result_code == WebResult::Code::InvalidURL);
+        Client with_account{address, "invalid-user", "token"};
+        CHECK(with_account.GetJson("/lobby", false).result_code == WebResult::Code::InvalidURL);
+        CHECK(with_account.GetJson("/lobby", true).result_code == WebResult::Code::InvalidURL);
     }
 }
 
@@ -99,6 +110,25 @@ TEST_CASE("Client: the account goes unencrypted only to an http address", "[web_
         Client client{fmt::format("127.0.0.1:{}", server.port), "tls-user", "token"};
         CHECK(client.PostJson("/lobby", "{}", false).result_code != WebResult::Code::Success);
         CHECK(server.requests == 0);
+    }
+}
+
+TEST_CASE("Client: a login that fails is not an error of the request", "[web_service]") {
+    PlainServer server;
+    Client client{fmt::format("http://127.0.0.1:{}", server.port), "failed-user", "token"};
+    SECTION("An empty reply") {
+        server.login_reply = "";
+        const WebResult result = client.PostJson("/lobby", "{}", false);
+        CHECK(result.result_code == WebResult::Code::WrongContent);
+        CHECK(result.result_string == "Login failed: Empty reply");
+        CHECK(server.requests == 1);
+    }
+    SECTION("A new login after the last one expired") {
+        server.expired = true;
+        const WebResult result = client.PostJson("/lobby", "{}", false);
+        CHECK(result.result_code == WebResult::Code::HttpError);
+        CHECK(result.result_string == "Login failed: 404");
+        CHECK(server.requests == 3); // The request is not sent again
     }
 }
 

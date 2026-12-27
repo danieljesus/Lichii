@@ -58,18 +58,24 @@ struct Client::Impl {
                              const std::string& data, bool allow_anonymous,
                              const std::string& accept) {
         if (jwt.empty()) {
-            UpdateJWT();
-        }
-
-        if (jwt.empty() && !allow_anonymous) {
-            LOG_ERROR(WebService, "Credentials must be provided for authenticated requests");
-            return WebResult{WebResult::Code::CredentialsMissing, "Credentials needed", ""};
+            const WebResult login = UpdateJWT();
+            if (login.result_code != WebResult::Code::Success && !allow_anonymous) {
+                LOG_ERROR(WebService, "{} {}: {}", method, path, login.result_string);
+                return login;
+            }
         }
 
         auto result = GenericRequest(method, path, data, accept, jwt);
         if (result.result_string == "401") {
             // Try again with new JWT
-            UpdateJWT();
+            const WebResult login = UpdateJWT();
+            if (login.result_code != WebResult::Code::Success) {
+                if (allow_anonymous) {
+                    return result;
+                }
+                LOG_ERROR(WebService, "{} {}: {}", method, path, login.result_string);
+                return login;
+            }
             result = GenericRequest(method, path, data, accept, jwt);
         }
 
@@ -155,7 +161,7 @@ struct Client::Impl {
 
         if (content_type == response.headers.end()) {
             LOG_ERROR(WebService, "{} to {} returned no content", method, host + path);
-            return WebResult{WebResult::Code::WrongContent, "", ""};
+            return WebResult{WebResult::Code::WrongContent, "No content", ""};
         }
 
         if (content_type->second.find(accept) == std::string::npos) {
@@ -167,20 +173,25 @@ struct Client::Impl {
     }
 
     // Retrieve a new JWT from given username and token
-    void UpdateJWT() {
+    WebResult UpdateJWT() {
         if (username.empty() || token.empty()) {
-            return;
+            return WebResult{WebResult::Code::CredentialsMissing, "Credentials needed", ""};
         }
 
         auto result = GenericRequest("POST", "/jwt/internal", "", "text/html", "", username, token);
+        if (result.result_code == WebResult::Code::Success && result.returned_data.empty()) {
+            result = WebResult{WebResult::Code::WrongContent, "Empty reply", ""};
+        }
         if (result.result_code != WebResult::Code::Success) {
-            LOG_ERROR(WebService, "UpdateJWT failed");
+            // Not just the number of an HTTP error, which would seem to be about the request
+            result.result_string = fmt::format("Login failed: {}", result.result_string);
         } else {
             std::scoped_lock lock{jwt_cache.mutex};
             jwt_cache.username = username;
             jwt_cache.token = token;
             jwt_cache.jwt = jwt = result.returned_data;
         }
+        return result;
     }
 
     std::string host;
