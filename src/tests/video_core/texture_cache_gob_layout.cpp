@@ -16,6 +16,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -196,7 +197,13 @@ struct TestRuntime {
     void TickFrame() {}
     u64 CurrentTick() const { return current_tick; }
     bool IsFree(u64 tick) const { return completed_tick >= tick; }
-    void FlushDeferredClear() {}
+    void FlushDeferredClear() {
+        deferred_clear_thread = std::this_thread::get_id();
+        ++deferred_clear_flushes;
+    }
+    std::thread::id deferred_clear_thread{};
+    u32 deferred_clear_flushes{};
+    bool allow_framebuffers{};
     void Finish() {
         if (!allow_finish) {
             FAIL("A texture lookup must not wait for the GPU");
@@ -225,8 +232,19 @@ struct TestRuntime {
               (src.flags & VideoCommon::ImageFlagBits::Rescaled));
         image_copies->insert(image_copies->end(), copies.begin(), copies.end());
     }
-    void CopyImageMSAA(auto&, auto&, auto) {
-        FAIL("Unexpected multisampled image copy");
+    struct MsaaCopy {
+        u32 dst_samples;
+        u32 src_samples;
+        VideoCommon::Extent3D extent;
+    };
+    std::optional<std::vector<MsaaCopy>> msaa_copies;
+    void CopyImageMSAA(auto& dst, auto& src, std::span<const VideoCommon::ImageCopy> copies) {
+        if (!msaa_copies.has_value()) {
+            FAIL("Unexpected multisampled image copy");
+        }
+        for (const auto& copy : copies) {
+            msaa_copies->push_back({dst.info.num_samples, src.info.num_samples, copy.extent});
+        }
     }
     bool ShouldReinterpret(auto&, auto&) {
         return false;
@@ -463,8 +481,10 @@ struct TestImageAlloc {
 
 struct TestFramebuffer {
     TestFramebuffer() = default;
-    TestFramebuffer(TestRuntime&, auto, auto, auto) {
-        FAIL("Unexpected framebuffer");
+    TestFramebuffer(TestRuntime& runtime, auto, auto, auto) {
+        if (!runtime.allow_framebuffers) {
+            FAIL("Unexpected framebuffer");
+        }
     }
 };
 
@@ -779,6 +799,12 @@ struct TextureCacheTestAccess {
         return cache.FindOrEmplaceImageView(id, ImageViewInfo{type, info.format});
     }
     template <class C>
+    static void MakeFramebuffer(C& cache, const std::array<ImageViewId, NUM_RT>& colors) {
+        RenderTargets key{};
+        key.color_buffer_ids = colors;
+        (void)cache.GetFramebufferId(key);
+    }
+    template <class C>
     static auto& Regs(C& cache) {
         return cache.maxwell3d->regs;
     }
@@ -841,6 +867,14 @@ struct TextureCacheTestAccess {
         flags[Dirty::RenderTargets] = true;
         flags[Dirty::RenderTargetControl] = true;
         cache.UpdateRenderTargets(false);
+    }
+    /// A clear's UpdateRenderTargets, with every target looked up from the registers.
+    template <class C>
+    static void Clear(C& cache) {
+        auto& flags = cache.maxwell3d->dirty.flags;
+        flags[Dirty::RenderTargets] = true;
+        flags[Dirty::RenderTargetControl] = true;
+        cache.UpdateRenderTargets(true, 1);
     }
     template <class C>
     static const RenderTargets& Targets(const C& cache) {
@@ -928,7 +962,7 @@ struct Fixture {
 };
 
 struct RemapRasterizer final : NullRasterizer {
-    explicit RemapRasterizer(Cache& cache_) : cache{cache_} {}
+    explicit RemapRasterizer(Cache& cache_, Tegra::GPU& gpu_) : cache{cache_}, gpu{gpu_} {}
     void ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) override {
         if (!Access::TryUnmap(cache, as_id, addr, size, false)) {
             ++handoffs;
@@ -936,9 +970,10 @@ struct RemapRasterizer final : NullRasterizer {
         }
     }
     void UnmapMemory(DAddr addr, u64 size) override {
-        cache.UnmapMemory(addr, size);
+        cache.UnmapMemory(gpu, addr, size);
     }
     Cache& cache;
+    Tegra::GPU& gpu;
     u32 handoffs{};
 };
 
@@ -1027,7 +1062,7 @@ TEST_CASE("Partial GMMU remaps preserve GPU-written texture tiles",
     constexpr DAddr old = 0x10000;
     DAddr replacement = old + 3 * tile;
     Fixture f{5 * tile};
-    RemapRasterizer rasterizer{*f.cache};
+    RemapRasterizer rasterizer{*f.cache, f.gpu};
     f.memory->BindRasterizer(&rasterizer);
     f.runtime.immediate_downloads = true;
     f.runtime.allow_finish = true;
@@ -1181,7 +1216,7 @@ TEST_CASE("A descriptor finds the image made over a remapped one",
     constexpr DAddr before = 0x10000 + tile;
     constexpr DAddr after = before + tile;
     Fixture f{3 * tile};
-    RemapRasterizer rasterizer{*f.cache};
+    RemapRasterizer rasterizer{*f.cache, f.gpu};
     f.memory->BindRasterizer(&rasterizer);
     f.runtime.allow_cpu_uploads = true;
     f.memory->Map(base, before, tile, Tegra::PTEKind::PITCH, true);
@@ -1638,7 +1673,7 @@ TEST_CASE("Deleting an image with refused sparse layers forgets them",
     f.Image().refused_layer_binds = 1;
     Access::PrepareRead(*f.cache, f.id);
     REQUIRE(Access::RetriesRefusedLayers(*f.cache, f.id));
-    f.cache->UnmapMemory(f.cpu_addr, f.stride * 3);
+    f.cache->UnmapMemory(f.gpu, f.cpu_addr, f.stride * 3);
     CHECK_FALSE(Access::RetriesRefusedLayers(*f.cache, f.id));
     f.Frames(120);
 }
@@ -2404,6 +2439,45 @@ TEST_CASE("A guest write ends the draw history that lets a draw into a target be
     CHECK(cache.ColorTargetWrittenBeforeThisFrame(0));
 }
 
+TEST_CASE("An unmap off the GPU thread leaves images in a framebuffer to the GPU thread",
+          "[video_core][texture_cache][memory_manager]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    Tegra::GPU gpu{f.system, true, false};
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    const auto info = MakeInfo();
+    const auto id = Access::Insert(cache, info, gpu_addr, cpu_addr);
+    Access::RegisterAllocation(cache, id);
+    std::array<VideoCommon::ImageViewId, VideoCommon::NUM_RT> colors{};
+    colors[0] = Access::View(cache, id);
+    const bool in_framebuffer = GENERATE(false, true);
+    CAPTURE(in_framebuffer);
+    if (in_framebuffer) {
+        f.runtime.allow_framebuffers = true;
+        Access::MakeFramebuffer(cache, colors);
+    }
+    f.runtime.deferred_clear_flushes = 0;
+
+    std::jthread gpu_thread{[&](std::stop_token stop) {
+        VideoCommon::GpuSplit::MarkGpuThread();
+        while (!stop.stop_requested()) {
+            gpu.TickWork();
+            std::this_thread::yield();
+        }
+    }};
+    const auto gpu_thread_id = gpu_thread.get_id();
+    std::thread{[&] { cache.UnmapMemory(gpu, cpu_addr, 0x4000); }}.join();
+    gpu_thread.request_stop();
+    gpu_thread.join();
+
+    CHECK_FALSE(Access::Find(cache, info, gpu_addr));
+    CHECK((f.runtime.deferred_clear_flushes != 0) == in_framebuffer);
+    if (in_framebuffer) {
+        CHECK(f.runtime.deferred_clear_thread == gpu_thread_id);
+    }
+}
+
 TEST_CASE("A clear refreshes a target bound at a slot it does not name and a 3D target",
           "[video_core][texture_cache]") {
     Fixture f;
@@ -2768,6 +2842,172 @@ TEST_CASE("Without memory for a download's helper, an overlapped image goes with
     CHECK(f.runtime.reserved_downloads == 0);
     CHECK(Access::WaitingWritebacks(cache) == 0);
     CHECK(std::all_of(f.bytes, f.bytes + GuestSize, [](u8 byte) { return byte == 0; }));
+}
+
+TEST_CASE("A render target made again at another size", "[video_core][texture_cache][writeback]") {
+    using namespace VideoCommon;
+    using namespace VideoCommon::WritebackSwitches;
+    const u64 saved_program_id = Settings::GetCurrentProgramID();
+    const auto saved_backend = Settings::values.renderer_backend.GetValue();
+    const bool ampere = Tegra::g_nx2_ampere.load();
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramID(saved_program_id);
+        Settings::values.renderer_backend.SetValue(saved_backend);
+        Tegra::g_nx2_ampere = ampere;
+    };
+    Settings::SetCurrentProgramID(KirbyForgottenLandNs2eProgramId);
+    Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
+    Tegra::g_nx2_ampere = true;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    f.runtime.immediate_downloads = true;
+    f.runtime.separate_downloads = true;
+    f.runtime.allow_cpu_uploads = true;
+
+    auto& regs = Access::Regs(cache);
+    regs.rt_control.count.Assign(1);
+    regs.rt_control.target0.Assign(0);
+    regs.rt[0].address_low = static_cast<u32>(gpu_addr);
+    regs.rt[0].format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
+    regs.rt[0].depth.Assign(1);
+    regs.surface_clip.width.Assign(128);
+    regs.surface_clip.height.Assign(128);
+    regs.color_mask_common = 1;
+    regs.color_mask[0].raw = 0x1111;
+    // The pixel shader's header, whose word at 0x48 names the components it outputs.
+    constexpr GPUVAddr shader_addr = 0x140000;
+    f.memory->Map(shader_addr, cpu_addr + 0x10000, 0x10000, Tegra::PTEKind::PITCH, true);
+    const auto shader_outputs = [&](u32 outputs) {
+        std::memcpy(f.bytes + 0x10000 + 0x48, &outputs, sizeof(outputs));
+    };
+    regs.pipelines[5].enable.Assign(1);
+    regs.pipelines[5].offset = static_cast<u32>(shader_addr);
+    shader_outputs(0xF);
+    const auto draw = [&](u32 width, u32 height) {
+        regs.rt[0].width = width;
+        regs.rt[0].height = height;
+        Access::Draw(cache);
+        const auto view = Access::Targets(cache).color_buffer_ids[0];
+        REQUIRE(view);
+        const auto id = cache.GetImageView(view).image_id;
+        auto& image = Access::Image(cache, id);
+        CHECK(image.info.size == Extent3D{width, height, 1});
+        return id;
+    };
+    const auto fill = [&](ImageId id, u8 value) {
+        auto& image = Access::Image(cache, id);
+        image.gpu_bytes.assign(image.unswizzled_size_bytes, value);
+    };
+    const auto guest_filled = [&](size_t begin, size_t end, u8 value) {
+        return std::all_of(f.bytes + begin, f.bytes + end,
+                           [value](u8 byte) { return byte == value; });
+    };
+    const auto old = draw(64, 64);
+    fill(old, 0xA1);
+
+    SECTION("The old one is neither saved nor waited for") {
+        draw(128, 128);
+        CHECK(f.runtime.downloads == 0);
+        CHECK(f.runtime.finishes == 0);
+        CHECK(Access::WaitingWritebacks(cache) == 0);
+        CHECK(True(Access::Image(cache, old).flags & ImageFlagBits::GpuModified));
+
+        SECTION("A smaller one does not either") {
+            draw(96, 64);
+            CHECK(f.runtime.downloads == 0);
+            CHECK(f.runtime.finishes == 0);
+        }
+    }
+    SECTION("A CPU read still gets what the new one does not cover") {
+        const auto large = draw(128, 128);
+        fill(large, 0xB2);
+        const auto small = draw(64, 64);
+        REQUIRE(small == old);
+        fill(small, 0xC3);
+        cache.DownloadMemory(cpu_addr, 0x10000);
+        CHECK(guest_filled(0, 0x4000, 0xC3));
+        CHECK(guest_filled(0x4000, 0x10000, 0xB2));
+    }
+    SECTION("The collector still saves the old one when it drops it") {
+        const auto large = draw(128, 128);
+        fill(large, 0xB2);
+        Access::Image(cache, old).flags |= ImageFlagBits::BadOverlap;
+        Access::CollectOutOfMemory(cache);
+        f.runtime.completed_tick = f.runtime.current_tick;
+        Access::PollWritebacks(cache);
+        CHECK(Access::ImagesIn(cache, cpu_addr, 0x10000) == 0);
+        CHECK(f.runtime.downloads == 2);
+        CHECK(guest_filled(0, 0x10000, 0xB2));
+    }
+    SECTION("A sampled image over it still gets its bytes") {
+        auto info = Access::Image(cache, old).info;
+        info.size = {128, 128, 1};
+        bool retry = false;
+        const auto sampled = Access::FindOrInsert(cache, info, gpu_addr, retry);
+        REQUIRE(sampled != old);
+        CHECK(f.runtime.downloads == 1);
+        CHECK(Access::WaitingWritebacks(cache) == 1);
+        f.runtime.completed_tick = f.runtime.current_tick;
+        Access::PollWritebacks(cache);
+        CHECK(guest_filled(0, 0x4000, 0xA1));
+        CHECK(True(Access::Image(cache, sampled).flags & ImageFlagBits::CpuModified));
+    }
+    SECTION("One that was not drawn as a target is still saved") {
+        Access::Image(cache, old).first_written_frame = 0;
+        draw(128, 128);
+        CHECK(f.runtime.downloads == 1);
+        CHECK(f.runtime.finishes == 1);
+        CHECK(guest_filled(0, 0x4000, 0xA1));
+    }
+    SECTION("One is still saved when the first draw reads it or leaves a channel out") {
+        SECTION("By its mask") {
+            regs.color_mask[0].raw = 0x0111;
+        }
+        SECTION("By its shader") {
+            shader_outputs(0x7);
+        }
+        SECTION("By having no pixel shader") {
+            regs.pipelines[5].enable.Assign(0);
+        }
+        SECTION("By blending with it") {
+            regs.blend.enable[0] = 1;
+        }
+        draw(128, 128);
+        CHECK(f.runtime.downloads == 1);
+        CHECK(f.runtime.finishes == 1);
+        CHECK(guest_filled(0, 0x4000, 0xA1));
+    }
+    SECTION("One is still saved when the first clear leaves a channel out") {
+        const bool alpha = GENERATE(false, true);
+        CAPTURE(alpha);
+        regs.rt[0].width = regs.rt[0].height = 128;
+        // Not the whole target, so the clear alone does not stand in for its contents.
+        regs.surface_clip.width.Assign(120);
+        regs.clear_surface.R.Assign(1);
+        regs.clear_surface.G.Assign(1);
+        regs.clear_surface.B.Assign(1);
+        regs.clear_surface.A.Assign(alpha ? 1 : 0);
+        Access::Clear(cache);
+        CHECK(f.runtime.downloads == (alpha ? 0U : 1U));
+    }
+    SECTION("One in another format is still saved") {
+        regs.rt[0].format = Tegra::RenderTargetFormat::R16G16B16A16_FLOAT;
+        draw(64, 128);
+        CHECK(f.runtime.downloads == 1);
+        CHECK(f.runtime.finishes == 1);
+        CHECK(guest_filled(0, 0x4000, 0xA1));
+    }
+    SECTION("The other titles still save it") {
+        Settings::SetCurrentProgramID(
+            GENERATE(DuskbloodsNetworkTestProgramId, FireEmblemFortunesWeaveProgramId));
+        draw(128, 128);
+        CHECK(f.runtime.downloads == 1);
+        CHECK(f.runtime.finishes == 1);
+        CHECK(guest_filled(0, 0x4000, 0xA1));
+    }
 }
 
 TEST_CASE("Hinted BC7 lookup waits while there is no memory to read its bytes back",
@@ -5462,4 +5702,153 @@ TEST_CASE("Render targets stay at one scale when a target's alias gets no memory
         CHECK(f.runtime.image_copies->size() == draw);
         CHECK(f.runtime.refused_scaled_copies == 1);
     }
+}
+
+TEST_CASE("A texture of a multisampled target's samples gets what each frame drew",
+          "[video_core][texture_cache][msaa_alias]") {
+    using namespace VideoCommon;
+    // Minecraft for Nintendo Switch 1.26.70 draws its last pass with two samples into a target
+    // whose height is padded to whole blocks, then samples it at its own height without them.
+    constexpr GPUVAddr gpu_addr = 0x4000000;
+    constexpr DAddr cpu_addr = 0x10000;
+    constexpr u32 size = 3840 * 1152 * 4;
+    Fixture f{size};
+    f.memory->Map(gpu_addr, cpu_addr, size, Tegra::PTEKind::PITCH, true);
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    f.runtime.msaa_copies.emplace();
+
+    auto& regs = Access::Regs(cache);
+    regs.rt_control.count.Assign(1);
+    regs.rt_control.target0.Assign(0);
+    regs.rt[0].address_low = static_cast<u32>(gpu_addr);
+    regs.rt[0].format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
+    regs.rt[0].width = 3840;
+    regs.rt[0].height = 1152;
+    regs.rt[0].tile_mode.block_height.Assign(4);
+    regs.rt[0].depth.Assign(1);
+    regs.rt[0].array_pitch = size / 4;
+    regs.surface_clip.width.Assign(1920);
+    regs.surface_clip.height.Assign(1080);
+    regs.anti_alias_samples_mode = Tegra::Texture::MsaaMode::Msaa2x1_D3D;
+
+    ImageInfo texture = MakeInfo();
+    texture.size = {3840, 1080, 1};
+    texture.block = {0, 4, 0};
+    texture.layer_stride = CalculateLayerStride(texture);
+    texture.maybe_unaligned_layer_stride = CalculateLayerSize(texture);
+
+    ImageId target{};
+    ImageId sampled{};
+    for (u32 frame = 1; frame <= 3; ++frame) {
+        CAPTURE(frame);
+        Access::Draw(cache);
+        const auto view = Access::Targets(cache).color_buffer_ids[0];
+        REQUIRE(view);
+        const ImageId drawn = cache.GetImageView(view).image_id;
+        CHECK(Access::Image(cache, drawn).info.num_samples == 2);
+
+        bool retry = false;
+        const ImageId read = Access::FindOrInsert(cache, texture, gpu_addr, retry);
+        REQUIRE(read);
+        Access::PrepareRead(cache, read);
+        Access::PrepareRead(cache, read);
+        CHECK(Access::Image(cache, read).info.num_samples == 1);
+        CHECK(Access::Image(cache, read).modification_tick ==
+              Access::Image(cache, drawn).modification_tick);
+        REQUIRE(f.runtime.msaa_copies->size() == frame);
+        const auto& copy = f.runtime.msaa_copies->back();
+        CHECK(copy.dst_samples == 1);
+        CHECK(copy.src_samples == 2);
+        CHECK(copy.extent == Extent3D{3840, 1080, 1});
+
+        // Both stay cached.
+        CHECK((frame == 1 || (drawn == target && read == sampled)));
+        target = drawn;
+        sampled = read;
+    }
+
+    // What is written to the texture reaches the target, whose copies count pixels.
+    Access::MarkWritten(cache, sampled);
+    Access::PrepareWrite(cache, target);
+    REQUIRE(f.runtime.msaa_copies->size() == 4);
+    const auto& copy = f.runtime.msaa_copies->back();
+    CHECK(copy.dst_samples == 2);
+    CHECK(copy.src_samples == 1);
+    CHECK(copy.extent == Extent3D{1920, 1080, 1});
+}
+
+TEST_CASE("A texture the CPU loads over an old multisampled target keeps the load",
+          "[video_core][texture_cache][msaa_alias]") {
+    using namespace VideoCommon;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    f.runtime.msaa_copies.emplace();
+    ImageInfo target_info = MakeInfo();
+    target_info.block = {0, 3, 0};
+    target_info.num_samples = 2;
+    ImageInfo texture_info = target_info;
+    texture_info.size.height = 60;
+    texture_info.num_samples = 1;
+    const ImageId target = Access::Insert(cache, target_info, gpu_addr, cpu_addr);
+    Access::RegisterAllocation(cache, target);
+    Access::WriteGpu(cache, target, {});
+    const ImageId texture = Access::Join(cache, texture_info, gpu_addr, cpu_addr);
+    REQUIRE(texture);
+    REQUIRE(f.runtime.msaa_copies->size() == 1);
+
+    Access::PrepareWrite(cache, target);
+    cache.WriteMemory(cpu_addr, CalculateGuestSizeInBytes(target_info));
+    f.runtime.uploaded.clear();
+    for (u32 draw = 0; draw < 2; ++draw) {
+        Access::PrepareRead(cache, texture);
+        CHECK(f.runtime.uploaded.size() == 1);
+        CHECK(f.runtime.msaa_copies->size() == 1);
+    }
+
+    // The target's next draw is newer than the load.
+    Access::PrepareWrite(cache, target);
+    Access::PrepareRead(cache, texture);
+    CHECK(f.runtime.msaa_copies->size() == 2);
+}
+
+TEST_CASE("Only colour images of one format share a multisampled target's samples",
+          "[video_core][texture_cache][msaa_alias]") {
+    using namespace VideoCommon;
+    using VideoCore::Surface::PixelFormat;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    f.runtime.msaa_copies.emplace();
+    ImageInfo target = MakeInfo();
+    target.size = {64, 64, 1};
+    target.block = {0, 3, 0};
+    target.num_samples = 2;
+    ImageInfo texture = target;
+    texture.size.height = 60;
+    texture.num_samples = 1;
+    SECTION("Another format of the same size") {
+        texture.format = PixelFormat::R32_FLOAT;
+    }
+    SECTION("Depth") {
+        target.format = texture.format = PixelFormat::D32_FLOAT;
+    }
+    SECTION("Another number of samples") {
+        texture.num_samples = 4;
+    }
+    SECTION("A part of a pixel's samples") {
+        texture.size.width = 63;
+    }
+    const ImageId drawn = Access::Insert(cache, target, gpu_addr, cpu_addr);
+    Access::RegisterAllocation(cache, drawn);
+    Access::WriteGpu(cache, drawn, {});
+    const ImageId read = Access::Join(cache, texture, gpu_addr, cpu_addr);
+    REQUIRE(read);
+    CHECK(f.runtime.msaa_copies->empty());
+    CHECK(Access::Image(cache, read).aliased_images.empty());
 }
