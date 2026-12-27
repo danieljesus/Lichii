@@ -1845,10 +1845,10 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
         Profile::Scope scope{Profile::Zone::SyncDescriptors};
         texture_cache.SynchronizeDescriptors(false);
     }
-    u64 uniform_resolve_tick{};
+    u64 resolve_tick{};
     const auto resolve_deferred_uniforms = [&] {
+        resolve_tick = scheduler.CurrentTick();
         if (!half.stream_uniforms.empty()) {
-            uniform_resolve_tick = scheduler.CurrentTick();
             buffer_cache.runtime.ResolveDeferredUniforms(
                 half.channel_id, half.stream_uniforms, half.entries, uses_descriptor_buffer,
                 buffer_cache.DeviceMemory(), buffer_cache.runtime.RenderInlineSpan());
@@ -2086,8 +2086,7 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
             }
         }
         rescaling.Assign(hit_entry->rescaling);
-        buffer_cache.runtime.Arena().PlayCollected(half.commands, half.stamp,
-                                                   half.ensure_vertex_mask);
+        buffer_cache.runtime.Arena().PlayDrawCommands(half.commands, half.ensure_vertex_mask);
         view_span = std::span<const VideoCommon::ImageViewInOut>{hit_entry->views.data(),
                                                                  hit_entry->views.size()};
     } else {
@@ -2245,8 +2244,7 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
                 }
             }
         }
-        buffer_cache.runtime.Arena().PlayCollected(half.commands, half.stamp,
-                                                   half.ensure_vertex_mask);
+        buffer_cache.runtime.Arena().PlayDrawCommands(half.commands, half.ensure_vertex_mask);
         if (!BindSeparateSet(render_separate_refs)) {
             return false;
         }
@@ -2274,9 +2272,9 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
             scheduler.RequestOutsideRenderPassOperationContext();
         }
     }
-    if (!half.stream_uniforms.empty() && scheduler.CurrentTick() != uniform_resolve_tick)
-        [[unlikely]] {
-        buffer_cache.runtime.ExtendRenderUniformsTick(uniform_resolve_tick);
+    if (scheduler.CurrentTick() != resolve_tick) [[unlikely]] {
+        buffer_cache.runtime.ExtendRenderUniformsTick(resolve_tick);
+        buffer_cache.runtime.Arena().BindDrawBuffersAgain(half.commands, half.ensure_vertex_mask);
     }
     if (IsBuilt() && (!pipeline || build->Failed())) {
         return false;
@@ -4332,7 +4330,8 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
         .pNext = nullptr,
         .lineRasterizationMode = line_rasterization.mode,
         .stippledLineEnable = line_rasterization.stipple ? VK_TRUE : VK_FALSE,
-        .lineStippleFactor = key.state.line_stipple_factor,
+        .lineStippleFactor =
+            FixedPipelineState::UnpackLineStippleFactor(key.state.line_stipple_factor),
         .lineStipplePattern = static_cast<uint16_t>(key.state.line_stipple_pattern),
     };
     VkPipelineRasterizationConservativeStateCreateInfoEXT conservative_raster{

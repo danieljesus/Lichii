@@ -126,7 +126,7 @@ struct GpuSplitTestAccess {
     }
 
     static bool FrontWaitRegistered(const GpuSplit& split) {
-        return split.front_waiting.load();
+        return split.front_sleep.Waiting();
     }
 
     static u64 Execute(GpuSplit& split, u64 position, u64 available) {
@@ -305,10 +305,12 @@ u32 RandomArgument(std::mt19937& rng, u32 method, const Maxwell3D& engine) {
     }
     if (method == DrawBegin) {
         // Instance id in bits 26-27: first, subsequent (an instanced loop) or unchanged.
-        return (static_cast<u32>(rng() % 3) << 26) | (rng() % 8);
+        const u32 instance_id = rng() % 3;
+        return (instance_id << 26) | (rng() % 8);
     }
     if (method == Maxwell3D::RootTables::SelectMethod) {
-        return (rng() % 8) | ((rng() % 64 * 4) << 8);
+        const u32 table = rng() % 8;
+        return table | ((rng() % 64 * 4) << 8);
     }
     return rng() % 64;
 }
@@ -429,12 +431,15 @@ TEST_CASE("Maxwell3D fast method dispatch matches CallMethod on random method st
             const u32 kind = rng() % 100;
             if (kind < 45) {
                 const u32 method = f.state_methods[rng() % f.state_methods.size()];
-                f.Call(method, RandomArgument(rng, method, f.slow), rng() % 2 == 0);
+                const u32 argument = RandomArgument(rng, method, f.slow);
+                f.Call(method, argument, rng() % 2 == 0);
             } else if (kind < 75) {
                 const u32 method = executable_methods[rng() % executable_methods.size()];
-                f.Call(method, RandomArgument(rng, method, f.slow), rng() % 2 == 0);
+                const u32 argument = RandomArgument(rng, method, f.slow);
+                f.Call(method, argument, rng() % 2 == 0);
             } else if (kind < 85) {
-                f.Call(CbData + rng() % 16, rng(), true);
+                const u32 method = CbData + rng() % 16;
+                f.Call(method, rng(), true);
             } else if (kind < 88) {
                 f.Call(CbOffset, (rng() % 0x4000) * 4, true);
             } else if (kind < 92) {
@@ -1061,7 +1066,8 @@ TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]
     std::mt19937 rng{1};
     for (u32 draw = 0; draw < 4096; ++draw) {
         for (u32 i = 0; i < 12; ++i) {
-            stream.emplace_back(f.state_methods[rng() % 512], rng() % 8);
+            const u32 method = f.state_methods[rng() % 512];
+            stream.emplace_back(method, rng() % 8);
         }
         stream.emplace_back(CbOffset, 0x640);
         stream.emplace_back(CbData, draw);
