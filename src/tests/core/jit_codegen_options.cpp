@@ -854,7 +854,8 @@ void CheckFPMemoryFaults() {
         const u32 rn = rand(6) << 5;
         const u32 pair = rand(128) << 15 | rt2 << 10 | rn | rt;
         const u32 single = rand(32) << 10 | rn | rt;
-        const u32 regs = rand(8) << 16 | rand(8) << 5 | rt;
+        const u32 rm = rand(8) << 16;
+        const u32 regs = rm | rand(8) << 5 | rt;
         switch (rand(16)) {
         case 0: return 0xBD400000 | single; // ldr s
         case 1: return 0xBD000000 | single; // str s
@@ -868,10 +869,19 @@ void CheckFPMemoryFaults() {
         case 9: return 0x3D800000 | single; // str q
         case 10: return 0x0EA08400 | regs;  // add v.2s
         case 11: return 0x4EE08400 | regs;  // add v.2d
-        case 12: return 0x1E260000 | rand(8) << 5 | (8 + rand(8)); // fmov w, s
+        case 12: { // fmov w, s
+            const u32 source = rand(8) << 5;
+            return 0x1E260000 | source | (8 + rand(8));
+        }
         case 13: return 0x9E670000 | (8 + rand(8)) << 5 | rt;      // fmov d, x
-        case 14: return 0xF9400000 | rand(32) << 10 | rn | (8 + rand(8)); // ldr x
-        default: return 0xF9000000 | rand(32) << 10 | rn | (8 + rand(8)); // str x
+        case 14: { // ldr x
+            const u32 offset = rand(32) << 10;
+            return 0xF9400000 | offset | rn | (8 + rand(8));
+        }
+        default: { // str x
+            const u32 offset = rand(32) << 10;
+            return 0xF9000000 | offset | rn | (8 + rand(8));
+        }
         }
     };
     for (size_t iteration = 0; iteration < 200; ++iteration) {

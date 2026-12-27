@@ -151,9 +151,12 @@ Result CreateSession(Kernel::KClientSession** out_client, Kernel::KernelCore& ke
     R_SUCCEED();
 }
 
-HLERequestContext::HLERequestContext(Kernel::KernelCore& kernel_, Core::Memory::Memory& memory_, Kernel::KServerSession* server_session_, Kernel::KThread* thread_)
+HLERequestContext::HLERequestContext(Kernel::KernelCore& kernel_, Core::Memory::Memory& memory_,
+                                     Kernel::KServerSession* server_session_,
+                                     Kernel::KThread* thread_, u64 message_address_)
     : server_session(server_session_)
     , thread(thread_)
+    , message_address(message_address_)
     , kernel{kernel_}
     , memory{memory_}
 {
@@ -361,8 +364,10 @@ Result HLERequestContext::WriteToOutgoingCommandBuffer() {
         }
     }
 
-    // Copy the translated command buffer back into the thread's command buffer area.
-    memory.WriteBlock(thread->GetTlsAddress(), cmd_buf.data(), write_size * sizeof(u32));
+    // Copy the translated command buffer back to where the request's message was.
+    const u64 address =
+        message_address != 0 ? message_address : GetInteger(thread->GetTlsAddress());
+    memory.WriteBlock(address, cmd_buf.data(), write_size * sizeof(u32));
 
     return ResultSuccess;
 }

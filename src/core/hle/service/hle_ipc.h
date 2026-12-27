@@ -205,10 +205,13 @@ Result CreateSession(Kernel::KClientSession** out_client, Kernel::KernelCore& ke
 class HLERequestContext {
 public:
     /// Takes a reference to the requesting thread, which keeps the thread and its process from
-    /// being destroyed for as long as the context, deferred or not: the thread's TLS, where the
-    /// reply goes, and the process' memory stay valid. It does not keep the process from
-    /// terminating, which finalizes its handle table.
-    explicit HLERequestContext(Kernel::KernelCore& kernel, Core::Memory::Memory& memory, Kernel::KServerSession* session, Kernel::KThread* thread);
+    /// being destroyed for as long as the context, deferred or not: the thread's TLS and the
+    /// process' memory stay valid. It does not keep the process from terminating, which finalizes
+    /// its handle table. The reply goes to message_address, where the request came from, or to the
+    /// thread's TLS if that is 0.
+    explicit HLERequestContext(Kernel::KernelCore& kernel, Core::Memory::Memory& memory,
+                               Kernel::KServerSession* session, Kernel::KThread* thread,
+                               u64 message_address = 0);
     ~HLERequestContext();
 
     HLERequestContext(const HLERequestContext&) = delete;
@@ -438,6 +441,7 @@ private:
     Kernel::KServerSession* server_session{};
     Kernel::KHandleTable* client_handle_table{};
     Kernel::KThread* thread{};
+    u64 message_address{};
 
     boost::container::static_vector<IPC::BufferDescriptorX, IPC::MAX_BUFFER_DESCRIPTORS> buffer_x_descriptors;
     boost::container::static_vector<IPC::BufferDescriptorABW, IPC::MAX_BUFFER_DESCRIPTORS> buffer_a_descriptors;
