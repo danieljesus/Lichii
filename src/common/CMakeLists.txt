@@ -43,6 +43,7 @@ add_library(
     display_hdr.cpp
     display_hdr.h
     div_ceil.h
+    driver_shader_cache.h
     dkb_cpu_trace.cpp
     dkb_cpu_trace.h
     jit_symbols.cpp
@@ -96,6 +97,8 @@ add_library(
     math_util.h
     memory_detect.cpp
     memory_detect.h
+    memory_numbers.cpp
+    memory_numbers.h
     multi_level_page_table.cpp
     multi_level_page_table.h
     overflow.h
