@@ -57,6 +57,8 @@ add_library(core STATIC
     debugger/nx2_debug_tools.h
     debugger/nx2_freeze_watch.cpp
     debugger/nx2_freeze_watch.h
+    debugger/nx2_stall_watch.cpp
+    debugger/nx2_stall_watch.h
     debugger/nx2_report_parts.cpp
     debugger/nx2_report_parts.h
     debugger/nx2_report_text.cpp
@@ -1249,6 +1251,14 @@ add_library(core STATIC
     tools/freezer.h
     tools/renderdoc.cpp
     tools/renderdoc.h)
+
+if (LICHII_ENABLE_VTX_HLE)
+    target_sources(core PRIVATE
+        memory/page_tracker.h
+        memory/page_tracker_state.cpp
+        memory/page_tracker_state.h
+        memory/read_traps.h)
+endif()
 
 if (ENABLE_WIFI_SCAN)
     target_sources(core PRIVATE internal_network/wifi_scanner.cpp)
