@@ -176,13 +176,15 @@ u64 HLERequestContext::GetCallerProcessId() const {
     return thread->GetOwnerProcess()->GetProcessId();
 }
 
-void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
-    IPC::RequestParser rp(src_cmdbuf);
+Result HLERequestContext::ParseCommandBuffer(bool incoming) {
+    // Every count and size here comes from the guest
+    bool overrun = false;
+    IPC::RequestParser rp(cmd_buf, overrun);
     command_header = rp.PopRaw<IPC::CommandHeader>();
 
     if (command_header->IsCloseCommand()) {
         // Close does not populate the rest of the IPC header
-        return;
+        return ResultSuccess;
     }
 
     // If handle descriptor is present, add size of it
@@ -221,7 +223,9 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
         buffer_w_descriptors.push_back(rp.PopRaw<IPC::BufferDescriptorABW>());
     }
 
+    // The kernel refuses a message that doesn't fit in its buffer
     const auto buffer_c_offset = rp.GetCurrentOffset() + command_header->data_size;
+    R_UNLESS(IPC::IsInCommandBuffer(buffer_c_offset, 0), Kernel::ResultInvalidCombination);
 
     if (!command_header->IsTipc()) {
         // Padding to align to 16 bytes
@@ -242,6 +246,8 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
             }
         }
 
+        R_UNLESS(!overrun, Kernel::ResultInvalidCombination);
+
         data_payload_header = rp.PopRaw<IPC::DataPayloadHeader>();
 
         data_payload_offset = rp.GetCurrentOffset();
@@ -250,8 +256,9 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
             domain_message_header->command ==
                 IPC::DomainMessageHeader::CommandType::CloseVirtualHandle) {
             // CloseVirtualHandle command does not have SFC* or any data
-            return;
+            return ResultSuccess;
         }
+        R_UNLESS(!overrun, Kernel::ResultInvalidCombination);
 
         if (incoming) {
             ASSERT(data_payload_header->magic == Common::MakeMagic('S', 'F', 'C', 'I'));
@@ -287,24 +294,41 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
 
     command = rp.Pop<u32_le>();
     rp.Skip(1, false); // The command is actually an u64, but we don't use the high part.
+    R_UNLESS(!overrun, Kernel::ResultInvalidCombination);
+    return ResultSuccess;
 }
 
 Result HLERequestContext::PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf) {
     client_handle_table = &thread->GetOwnerProcess()->GetHandleTable();
 
-    ParseCommandBuffer(src_cmdbuf, true);
-
-    if (command_header->IsCloseCommand()) {
-        // Close does not populate the rest of the IPC header
-        return ResultSuccess;
-    }
-
+    // Parse the copy: the guest can change its own at any time
     std::copy_n(src_cmdbuf, IPC::COMMAND_BUFFER_LENGTH, cmd_buf.begin());
+    const Result result = ParseCommandBuffer(true);
+    if (R_FAILED(result)) {
+        LOG_DEBUG(IPC, "Refused a request that doesn't fit in the command buffer");
+    }
+    return result;
+}
 
-    return ResultSuccess;
+void HLERequestContext::RefuseRequest() {
+    // Nothing of the handler's reply reaches the caller
+    for (auto* const object : outgoing_move_objects) {
+        if (object) {
+            object->Close(kernel);
+        }
+    }
+    outgoing_move_objects.clear();
+    outgoing_copy_objects.clear();
+    outgoing_domain_objects.clear();
+    IPC::ResponseBuilder rb{*this, 2};
+    rb.Push(IPC::ResultInvalidCmifRequest);
 }
 
 Result HLERequestContext::WriteToOutgoingCommandBuffer() {
+    if (request_overrun && !is_deferred) {
+        RefuseRequest();
+    }
+
     auto current_offset = handles_offset;
     auto& owner_process = *thread->GetOwnerProcess();
     auto& handle_table = owner_process.GetHandleTable();

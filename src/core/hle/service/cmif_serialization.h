@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "common/alignment.h"
 #include "common/div_ceil.h"
 
 #include "core/hle/service/cmif_types.h"
@@ -242,6 +243,24 @@ constexpr RequestLayout GetReplyOutLayout(bool is_domain) {
     return is_domain ? GetDomainReplyOutLayout<MethodArguments>() : GetNonDomainReplyOutLayout<MethodArguments>();
 }
 
+/// The words a request's raw data takes: the arguments, then the ids of the domain objects.
+template <typename MethodArguments>
+constexpr u32 GetInRawDataWords() {
+    return Common::DivCeil(GetInRawDataSize<MethodArguments>(), static_cast<u32>(sizeof(u32))) +
+           GetArgumentTypeCount<ArgumentType::InInterface, MethodArguments>();
+}
+
+/// The words of the longest reply, which is one on a domain: the message header, the handles, the
+/// alignment, the domain and payload headers, the result, the arguments and the domain objects.
+template <typename MethodArguments>
+constexpr u32 GetMaxReplyWords() {
+    constexpr RequestLayout layout = GetDomainReplyOutLayout<MethodArguments>();
+    constexpr u32 handles = layout.copy_handle_count + layout.move_handle_count;
+    return Common::AlignUp(2 + (handles != 0 ? 1 + handles : 0), 4) + 4 + 2 + 2 +
+           Common::DivCeil(layout.cmif_raw_data_size, static_cast<u32>(sizeof(u32))) +
+           layout.domain_interface_count;
+}
+
 using OutTemporaryBuffers = std::array<Common::ScratchBuffer<u8>, 3>;
 
 template <typename MethodArguments, typename CallArguments, size_t PrevAlign = 1, size_t DataOffset = 0, size_t HandleIndex = 0, size_t InBufferIndex = 0, size_t OutBufferIndex = 0, bool RawDataFinished = false, size_t ArgIndex = 0>
@@ -469,8 +488,21 @@ void CmifReplyWrapImpl(HLERequestContext& ctx, T& t, Result (T::*f)(A...)) {
     OutTemporaryBuffers buffers{};
     auto call_arguments = std::tuple<typename UnwrapArg<A>::Type...>();
 
+    // The shortest request has eight words before its arguments
+    static_assert(IPC::IsInCommandBuffer(8, GetInRawDataWords<MethodArguments>()),
+                  "No request holds these arguments");
+    static_assert(IPC::IsInCommandBuffer(0, GetMaxReplyWords<MethodArguments>()),
+                  "No reply holds these arguments");
+
     // Read inputs.
     const size_t offset_plus_command_id = ctx.GetDataPayloadOffset() + 2;
+    if (!IPC::IsInCommandBuffer(offset_plus_command_id, GetInRawDataWords<MethodArguments>())) {
+        LOG_ERROR(IPC, "Command {} of {} is too short for its arguments", ctx.GetCommand(),
+                  t.GetServiceName());
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(IPC::ResultInvalidCmifRequest);
+        return;
+    }
     ReadInArgument<MethodArguments>(is_domain, call_arguments, reinterpret_cast<u8*>(ctx.CommandBuffer() + offset_plus_command_id), ctx, buffers);
 
     // Call.

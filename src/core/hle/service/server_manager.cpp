@@ -384,6 +384,14 @@ Result ServerManager::OnSessionEvent(Session* session) {
         R_SUCCEED();
     }
 
+    // There is no request to handle. If the kernel refused one, it has told the client. Wait for
+    // the next. (The kernel has this result for a session that is serving a request too, but
+    // asserts that it isn't one of ours.)
+    if (res == Kernel::ResultNotFound) {
+        this->LinkToDeferredList(session);
+        R_SUCCEED();
+    }
+
     R_ASSERT(res);
 
     // Complete the sync request with deferral handling.
@@ -409,6 +417,9 @@ Result ServerManager::CompleteSyncRequest(Session* session) {
 
         service_res =
             session->GetManager()->CompleteSyncRequest(server_session, *session->GetContext());
+        if (session->GetContext()->GetIsDeferred() && session->GetContext()->IsOverrun()) {
+            this->RefuseDeferredRequest(session);
+        }
         if (!session->GetContext()->GetIsDeferred()) {
             break;
         }
@@ -496,6 +507,20 @@ Result ServerManager::OnDeferralEvent() {
     this->LinkToDeferredList(std::addressof(*m_deferral_holder));
 
     R_SUCCEED();
+}
+
+void ServerManager::RefuseDeferredRequest(Session* session) {
+    // The request is too short for the arguments its handler wants to wait with. The client gets
+    // that error now, so the handler forgets the request.
+    auto& context = *session->GetContext();
+    if (m_deferral_cancel_handler) {
+        m_deferral_cancel_handler(context);
+    }
+    context.SetIsDeferred(false);
+    // As in HandleSyncRequest: on shutdown, the memory may be going too
+    if (m_system.IsPoweredOn()) {
+        context.WriteToOutgoingCommandBuffer();
+    }
 }
 
 void ServerManager::RetireDeferredRequest(Session* session) {

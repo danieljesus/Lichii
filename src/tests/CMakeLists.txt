@@ -499,6 +499,7 @@ add_executable(tests
     core/friend_profile_image_url.cpp
     core/npns_listen_ipc.cpp
     core/cmif_out_buffer.cpp
+    core/ipc_request_bounds.cpp
     core/time_zone_fallback.cpp
     video_core/memory_tracker.cpp
     video_core/invalidation_accumulator.cpp

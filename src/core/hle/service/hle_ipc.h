@@ -32,6 +32,7 @@ class Memory;
 }
 
 namespace IPC {
+struct RequestParser;
 struct ResponseBuilder;
 }
 
@@ -230,7 +231,9 @@ public:
         return server_session;
     }
 
-    /// Populates this context with data from the requesting process/thread.
+    /// Populates this context with data from the requesting process/thread. Fails for a message
+    /// larger than the command buffer, and for one whose headers or command id go past its end.
+    /// There is nothing to handle then.
     Result PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf);
 
     /// Writes data from this context back to the requesting process/thread. Fails, and leaves the
@@ -432,10 +435,17 @@ public:
         is_deferred = is_deferred_;
     }
 
+    /// Whether the handler read past the end of the request.
+    bool IsOverrun() const {
+        return request_overrun;
+    }
+
 private:
+    friend struct IPC::RequestParser;
     friend struct IPC::ResponseBuilder;
 
-    void ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming);
+    Result ParseCommandBuffer(bool incoming);
+    void RefuseRequest();
 
     std::array<u32, IPC::COMMAND_BUFFER_LENGTH> cmd_buf;
     Kernel::KServerSession* server_session{};
@@ -474,6 +484,8 @@ private:
     Result delivery_result{ResultSuccess};
     u32 domain_offset{};
     bool is_deferred = false;
+    /// The handler read past the end of the request. It got zeros, and the reply is an error.
+    bool request_overrun = false;
 };
 
 } // namespace Service

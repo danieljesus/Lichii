@@ -35,9 +35,10 @@ class Session;
 
 class ServerManager {
 public:
-    /// Called on a server thread with the context of a deferred request that is retired because
-    /// its client closed the session, before the context and session go. The request is never
-    /// retried again.
+    /// Called on a server thread with the context of a deferred request that is never retried
+    /// again: its client closed the session, and the context and session go after this, or the
+    /// request is refused for arguments it doesn't have, and the session goes on. So forget the
+    /// request, but not what belongs to its session.
     using DeferralCancelHandler = std::function<void(const HLERequestContext&)>;
 
     explicit ServerManager(Core::System& system);
@@ -54,8 +55,8 @@ public:
     Result ManageNamedPort(const std::string& service_name,
                            SessionRequestHandlerFactory&& handler_factory, u32 max_sessions = 64);
     Result ManageDeferral(Kernel::KEvent** out_event);
-    /// Sets what has the handlers of deferred requests forget those retired. To be called before
-    /// any thread processes requests, StartAdditionalHostThreads included.
+    /// Sets what has the handlers of deferred requests forget those not retried. To be called
+    /// before any thread processes requests, StartAdditionalHostThreads included.
     void SetDeferralCancelHandler(DeferralCancelHandler&& handler);
 
     Result LoopProcess();
@@ -78,6 +79,7 @@ private:
     Result OnSessionEvent(Session* session);
     Result OnDeferralEvent();
     Result CompleteSyncRequest(Session* session);
+    void RefuseDeferredRequest(Session* session);
     void RetireDeferredRequest(Session* session);
 
 private:

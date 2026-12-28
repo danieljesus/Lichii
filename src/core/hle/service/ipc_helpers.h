@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <memory>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include "common/assert.h"
@@ -24,6 +25,7 @@ namespace IPC {
 
 constexpr Result ResultNotSupported{ErrorModule::HIPC, 1};
 constexpr Result ResultSessionClosed{ErrorModule::HIPC, 301};
+constexpr Result ResultInvalidCmifRequest{ErrorModule::HIPC, 420};
 
 struct ResponseBuilder {
     /// Flags used for customizing the behavior of ResponseBuilder
@@ -279,10 +281,14 @@ inline void ResponseBuilder::PushMoveObjects(Service::HLERequestContext& ctx, O&
     }
 }
 
+/// Reads a request. What is past the end of the command buffer reads as zeros and sets `overrun`,
+/// which for a handler's request makes the reply an error.
 struct RequestParser {
-    inline explicit RequestParser(u32* command_buffer) : cmdbuf(command_buffer) {}
+    inline explicit RequestParser(std::span<u32, COMMAND_BUFFER_LENGTH> command_buffer,
+                                  bool& overrun_)
+        : cmdbuf(command_buffer.data()), overrun(overrun_) {}
     inline explicit RequestParser(Service::HLERequestContext& ctx)
-        : cmdbuf(ctx.CommandBuffer())
+        : RequestParser(ctx.cmd_buf, ctx.request_overrun)
     {
         // TIPC does not have data payload offset
         if (!ctx.IsTipc()) {
@@ -295,13 +301,24 @@ struct RequestParser {
     }
 
     inline void Skip(u32 size_in_words, bool set_to_null) {
-        if (set_to_null) std::memset(cmdbuf + index, 0, size_in_words * sizeof(u32));
+        if (CheckWords(size_in_words) && set_to_null) {
+            std::memset(cmdbuf + index, 0, size_in_words * sizeof(u32));
+        }
         index += size_in_words;
     }
     /// @brief Aligns the current position forward to a 16-byte boundary, padding with zeros.
     inline void AlignWithPadding() { if (index & 3) Skip(u32(4 - (index & 3)), true); }
     inline u32 GetCurrentOffset() const { return index; }
     inline void SetCurrentOffset(u32 offset) { index = offset; }
+
+    /// Whether the next `size_in_words` words are part of the request.
+    inline bool CheckWords(std::size_t size_in_words) {
+        if (IsInCommandBuffer(index, size_in_words)) [[likely]] {
+            return true;
+        }
+        overrun = true;
+        return false;
+    }
 
     template <typename T> T Pop();
     template <typename T> void Pop(T& value);
@@ -329,6 +346,7 @@ struct RequestParser {
     }
 
     u32* cmdbuf;
+    bool& overrun;
     u32 index = 0;
 };
 
@@ -336,7 +354,9 @@ struct RequestParser {
 
 template <>
 inline u32 RequestParser::Pop() {
-    return cmdbuf[index++];
+    const u32 value = CheckWords(1) ? cmdbuf[index] : 0;
+    ++index;
+    return value;
 }
 
 template <>
@@ -352,8 +372,14 @@ inline s32 RequestParser::Pop() {
 template <typename T>
 void RequestParser::PopRaw(T& value) {
     static_assert(std::is_trivially_copyable_v<T>, "It's undefined behavior to use memcpy with non-trivially copyable objects");
-    std::memcpy(&value, cmdbuf + index, sizeof(T));
-    index += (sizeof(T) + 3) / 4; // round up to word length
+    constexpr u32 size_in_words = (sizeof(T) + 3) / 4; // round up to word length
+    static_assert(size_in_words <= COMMAND_BUFFER_LENGTH, "No request has room for this");
+    if (CheckWords(size_in_words)) {
+        std::memcpy(&value, cmdbuf + index, sizeof(T));
+    } else {
+        std::memset(&value, 0, sizeof(T));
+    }
+    index += size_in_words;
 }
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__INTEL_COMPILER)
 #pragma GCC diagnostic pop
