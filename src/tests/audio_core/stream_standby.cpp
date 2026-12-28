@@ -118,6 +118,8 @@ public:
 
     /// Runs on the renderer's thread for each idle check it counted, before the stream judges it.
     std::function<void(u32)> on_idle;
+    /// The same, once the stream has judged it and left the backend alone.
+    std::function<void(u32)> after_idle;
     /// The checks counted when a backend was last found stalled.
     std::atomic<u32> stalled_at{};
 
@@ -132,6 +134,9 @@ private:
         if (StandbySinkStream::BackendIdle(idle_checks, requests)) {
             stalled_at = idle_checks;
             return true;
+        }
+        if (after_idle) {
+            after_idle(idle_checks);
         }
         const u32 generation = published;
         if (generation < device_from || !IsPublished(Only()) ||
@@ -313,7 +318,8 @@ TEST_CASE("A stream that lost its device plays into nothing and reopens with bac
     auto& stream = *owned;
     stream.Start();
     REQUIRE(stream.Running());
-    stream.failures_left = 2;
+    // No reopen succeeds before the renderer is done: the reopened backend plays nothing here.
+    stream.failures_left = 1000;
     const auto lost = Clock::now();
     stream.ReportLost();
     REQUIRE(stream.IsReady());
@@ -321,18 +327,25 @@ TEST_CASE("A stream that lost its device plays into nothing and reopens with bac
     // The renderer keeps its pace and is never left waiting for queue space no device frees.
     REQUIRE(Render(stream, 40));
 
+    REQUIRE(WaitFor([&] { return stream.ReopenAttempts() >= 3; }));
+    stream.failures_left = 0;
     REQUIRE(WaitFor([&] { return stream.Reopens() == 1; }));
     CHECK(stream.destroyed == 1);
     CHECK(stream.Live() == 1);
     CHECK(stream.Running());
     CHECK_FALSE(stream.IsStandingIn());
     CHECK(stream.IsReady());
-    CHECK(stream.AttemptNumbers() == std::vector<u32>{1, 2, 3});
+    const auto numbers = stream.AttemptNumbers();
     const auto attempts = stream.AttemptTimes();
-    REQUIRE(attempts.size() == 3);
+    REQUIRE(attempts.size() >= 3);
+    REQUIRE(numbers.size() == attempts.size());
     CHECK(attempts[0] - lost >= 50ms);
     CHECK(attempts[1] - attempts[0] >= 100ms);
-    CHECK(attempts[2] - attempts[1] >= 200ms);
+    for (std::size_t i = 0; i < attempts.size(); ++i) {
+        CHECK(numbers[i] == i + 1);
+        // The longest delay from the third on
+        CHECK((i < 2 || attempts[i] - attempts[i - 1] >= 200ms));
+    }
 
     // Once reopened, only the device consumes the stream.
     const u32 queued = stream.GetQueueSize();
@@ -529,7 +542,7 @@ TEST_CASE("A stream its owner faulted stays faulted when its device is lost",
         std::this_thread::sleep_for(300ms);
         CHECK(stream.ReopenAttempts() == attempts);
         CHECK(stream.Reopens() == 0);
-        CHECK(stream.Live() == 0);
+        CHECK(WaitFor([&] { return stream.Live() == 0; }));
     }
 }
 
@@ -950,34 +963,80 @@ std::jthread KeepRendering(LosableStream& stream) {
     });
 }
 
+/// The first backend's callbacks. The test says when they come: in the renderer's thread, once the
+/// stream has counted, and judged, a number of checks in a row without one. No thread has to keep
+/// up with the checks, so their interval only sets how long a test takes.
+class FirstBackendCallbacks {
+public:
+    explicit FirstBackendCallbacks(LosableStream& stream_)
+        : stream{stream_}, backend{stream_.Only()} {
+        stream.after_idle = [this](u32 idle_checks) {
+            std::scoped_lock lock{mutex};
+            if (call_after != 0 && idle_checks >= call_after) {
+                call_after = call_after_next;
+                CallLocked();
+            }
+        };
+    }
+    /// From now on, one after `checks` checks without any, and then one after each `next`. None
+    /// for zero.
+    void CallAfter(u32 checks, u32 next) {
+        std::scoped_lock lock{mutex};
+        call_after = checks;
+        call_after_next = next;
+    }
+    void CallAfter(u32 checks) {
+        CallAfter(checks, checks);
+    }
+    /// One now, from the test's thread.
+    void Call() {
+        std::scoped_lock lock{mutex};
+        CallLocked();
+    }
+    /// Waits for that many more. False if the backend was found stalled instead.
+    bool WaitForCalls(u32 count) {
+        const u32 until = calls + count;
+        WaitFor([&] { return calls >= until || stream.stalled_at != 0; });
+        return calls >= until && stream.stalled_at == 0;
+    }
+
+private:
+    /// Asks for a block. Not once a reopened backend, which may have the same address, is
+    /// published.
+    void CallLocked() {
+        std::array<s16, 480> output{};
+        if (stream.published == 1 && stream.RenderFromBackend(backend, output, 240)) {
+            ++calls;
+        }
+    }
+
+    LosableStream& stream;
+    void* const backend;
+    std::atomic<u32> calls{};
+    /// The stream has one consumer at a time. Guards the fields below too.
+    std::mutex mutex;
+    u32 call_after{};
+    u32 call_after_next{};
+};
+
 TEST_CASE("A stream whose backend is reconfigured and never restarted reopens",
           "[audio_core][stream_standby]") {
     // As cubeb's WASAPI backend did when a removed headset's reconfigure raced the default
     // device's: the stream was set up again and never restarted, so its callbacks stopped and
     // nothing reported an error.
     SysmixTests::Context context;
-    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 50ms);
+    auto stream =
+        std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 20ms);
     stream->Start();
     REQUIRE(stream->published == 1);
     // The first backend asks for audio for a while, then stops calling back and reports nothing:
     // the renderer, waiting for space, finds that it stopped, and the stand-in plays the stream
     // until it reopens. The reopened backend calls back as a working device does.
-    // Its callbacks end before the renderer can find it stalled, and only while it is the first
-    // published: a reopened backend may reuse its address, and the stream has one consumer.
-    std::atomic<bool> first_stops{};
-    std::jthread first_callbacks([&](std::stop_token stop_token) {
-        std::array<s16, 480> output{};
-        auto* const first = stream->Only();
-        while (!stop_token.stop_requested() && !first_stops && stream->published == 1) {
-            stream->RenderFromBackend(first, output, 240);
-            std::this_thread::sleep_for(5ms);
-        }
-    });
+    FirstBackendCallbacks first{*stream};
+    first.CallAfter(stream->StallThreshold(true, 0) - 1);
     DeviceCallbacks device{*stream, 0, 1};
     CHECK(Render(*stream, 16));
-    first_stops = true;
-    first_callbacks.request_stop();
-    first_callbacks.join();
+    first.CallAfter(0);
     CHECK(stream->published == 1);
     CHECK(Render(*stream, 64));
     CHECK(WaitFor([&] { return device.played.load() > 0; }));
@@ -989,21 +1048,15 @@ TEST_CASE("A stream whose backend is reconfigured and never restarted reopens",
 TEST_CASE("A stream whose backend asks for audio slowly is not reopened",
           "[audio_core][stream_standby]") {
     SysmixTests::Context context;
-    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 100ms);
+    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 5ms);
     stream->Start();
     auto* const backend = stream->Only();
     REQUIRE(backend != nullptr);
-    // A callback every 10 ms against three checks of 100 ms: thirty times the margin.
-    std::jthread callback([&](std::stop_token stop_token) {
-        std::array<s16, 480> output{};
-        while (!stop_token.stop_requested()) {
-            stream->RenderFromBackend(backend, output, 240);
-            std::this_thread::sleep_for(10ms);
-        }
-    });
-    CHECK(Render(*stream, 64));
-    callback.request_stop();
-    callback.join();
+    // As slowly as it may: each callback comes one check before the backend counts as stalled.
+    FirstBackendCallbacks callbacks{*stream};
+    callbacks.CallAfter(stream->StallThreshold(true, 0) - 1);
+    CHECK(Render(*stream, 32));
+    CHECK(stream->stalled_at == 0);
     CHECK(stream->ReopenAttempts() == 0);
     CHECK_FALSE(stream->IsStandingIn());
     CHECK(stream->Only() == backend);
@@ -1115,32 +1168,28 @@ TEST_CASE("A backend that never asks for audio is reopened at each threshold and
 TEST_CASE("A reopened backend's grace starts when it is published",
           "[audio_core][stream_standby]") {
     SysmixTests::Context context;
-    constexpr auto Check = 20ms;
-    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, Check);
+    // Before the stream, whose worker runs on_start: it outlives it however the test ends.
+    std::atomic<u32> counted{};
+    auto stream =
+        std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 20ms);
     stream->Start();
-    // The reopen's start takes far longer than the reopened backend's grace (12 checks after one
-    // stall), while nothing plays the stream and the renderer counts checks; once published, it
-    // calls back at the second check.
-    stream->on_start = [Check] { std::this_thread::sleep_for(20 * Check); };
+    // The reopen's start takes longer than the reopened backend's grace, by the checks that the
+    // renderer counts while nothing plays the stream; once published, it calls back at the second
+    // check. The first backend is found stalled long before that count.
+    const u32 grace = stream->StallThreshold(false, 1);
+    stream->on_idle = [&](u32 idle_checks) { counted = idle_checks; };
+    stream->on_start = [&] { WaitFor([&] { return counted > grace; }); };
     DeviceCallbacks device{*stream, 2, 1};
-    // A renderer that keeps the queue full, so that it waits, and counts checks, throughout the
-    // reopen's start.
-    std::jthread renderer([&](std::stop_token stop_token) {
-        SinkBuffer block{240, 0, 0, false};
-        std::array<s16, 480> samples{};
-        while (!stop_token.stop_requested()) {
-            stream->AppendBuffer(block, samples);
-            stream->WaitFreeSpace(stop_token, false);
-        }
-    });
+    std::jthread renderer = KeepRendering(*stream);
     CHECK(WaitFor([&] { return device.played.load() > 0; }));
-    // Past the reopened backend's first checks.
-    std::this_thread::sleep_for(6 * Check);
+    // The reopen is counted once its backend is published, which can play first.
+    CHECK(WaitFor([&] { return stream->Reopens() >= 1; }));
     renderer.request_stop();
     renderer.join();
     // Found stalled once, the first backend; not the reopened one at its first check.
     CHECK(stream->Reopens() == 1);
     CHECK(stream->published == 2);
+    CHECK(stream->stalled_at == stream->StallThreshold(false, 0));
 }
 
 TEST_CASE("A stall count from before a backend was published does not judge it",
@@ -1249,49 +1298,28 @@ std::jthread KeepQueueFull(LosableStream& stream, std::atomic<bool>& rendering) 
     });
 }
 
-/// The first backend's callbacks every 5 ms while `mode` says so: Play takes a block's worth,
-/// Silence asks for nothing, as a callback while the emulation is paused returns before taking
-/// any, and Off makes none. Only while the first backend is the published one.
-enum class Device { Off, Play, Silence };
-std::jthread FirstBackendCallbacks(LosableStream& stream, std::atomic<Device>& mode) {
-    return std::jthread([&stream, &mode](std::stop_token stop_token) {
-        std::array<s16, 480> output{};
-        auto* const first = stream.Only();
-        while (!stop_token.stop_requested() && stream.published == 1) {
-            const Device now = mode;
-            if (now != Device::Off) {
-                stream.RenderFromBackend(first, output, now == Device::Play ? 240 : 0);
-            }
-            std::this_thread::sleep_for(5ms);
-        }
-    });
-}
-
 } // Anonymous namespace
 
 TEST_CASE("Pausing the emulation does not reopen a stream", "[audio_core][stream_standby]") {
     SysmixTests::Context context;
-    constexpr auto Check = 20ms;
-    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, Check);
+    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 5ms);
     stream->Start();
-    std::atomic<Device> device{Device::Play};
-    std::atomic<bool> rendering{true};
-    auto callbacks = FirstBackendCallbacks(*stream, device);
-    auto renderer = KeepQueueFull(*stream, rendering);
-    std::this_thread::sleep_for(10 * Check);
+    // Each callback comes one check before the backend counts as stalled.
+    FirstBackendCallbacks callbacks{*stream};
+    callbacks.CallAfter(stream->StallThreshold(true, 0) - 1);
+    auto renderer = KeepRendering(*stream);
+    CHECK(callbacks.WaitForCalls(10));
     // Paused, the device keeps calling back but takes nothing: the renderer waits throughout,
     // checking, and finds the backend still asking. Briefly, and for over a minute, a check
-    // standing for a second.
-    for (const u32 checks : {2u, 61u}) {
-        device = Device::Silence;
-        std::this_thread::sleep_for(checks * Check);
-        device = Device::Play;
-        std::this_thread::sleep_for(10 * Check);
+    // standing for a second: three of them pass for each callback.
+    for (const u32 calls : {2u, 21u}) {
+        context.system.Pause();
+        CHECK(callbacks.WaitForCalls(calls));
+        context.system.Run();
+        CHECK(callbacks.WaitForCalls(10));
     }
     renderer.request_stop();
     renderer.join();
-    callbacks.request_stop();
-    callbacks.join();
     CHECK(stream->ReopenAttempts() == 0);
     CHECK(stream->published == 1);
 }
@@ -1299,29 +1327,29 @@ TEST_CASE("Pausing the emulation does not reopen a stream", "[audio_core][stream
 TEST_CASE("A stall of the emulation during a load does not reopen a stream",
           "[audio_core][stream_standby]") {
     SysmixTests::Context context;
-    constexpr auto Check = 100ms;
-    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, Check);
+    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 5ms);
     stream->Start();
-    std::atomic<Device> device{Device::Play};
+    FirstBackendCallbacks callbacks{*stream};
+    callbacks.CallAfter(1);
     std::atomic<bool> rendering{true};
-    auto callbacks = FirstBackendCallbacks(*stream, device);
     auto renderer = KeepQueueFull(*stream, rendering);
-    std::this_thread::sleep_for(5 * Check);
+    CHECK(callbacks.WaitForCalls(10));
     // The emulation stalls for a few seconds: no block is rendered, and the device plays the
     // queue out and underruns, still asking.
     rendering = false;
-    std::this_thread::sleep_for(5 * Check);
+    CHECK(WaitFor([&] {
+        callbacks.Call();
+        return stream->GetQueueSize() == 0;
+    }));
+    for (int i = 0; i < 100; ++i) {
+        callbacks.Call();
+    }
+    // The host stalls the device too, for one check less than the rule allows.
+    callbacks.CallAfter(stream->StallThreshold(true, 0) - 1);
     rendering = true;
-    std::this_thread::sleep_for(5 * Check);
-    // The host stalls the device too, for less than the three checks of the rule.
-    device = Device::Off;
-    std::this_thread::sleep_for(3 * Check / 2);
-    device = Device::Play;
-    std::this_thread::sleep_for(5 * Check);
+    CHECK(callbacks.WaitForCalls(10));
     renderer.request_stop();
     renderer.join();
-    callbacks.request_stop();
-    callbacks.join();
     CHECK(stream->ReopenAttempts() == 0);
     CHECK(stream->published == 1);
 }
@@ -1329,36 +1357,29 @@ TEST_CASE("A stall of the emulation during a load does not reopen a stream",
 TEST_CASE("A stream paused and resumed keeps the grace of a backend that has not asked",
           "[audio_core][stream_standby]") {
     SysmixTests::Context context;
-    constexpr auto Check = 100ms;
-    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, Check);
+    auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 5ms);
     stream->Start();
-    std::atomic<Device> device{Device::Play};
+    FirstBackendCallbacks callbacks{*stream};
+    callbacks.CallAfter(1);
     std::atomic<bool> rendering{true};
-    auto callbacks = FirstBackendCallbacks(*stream, device);
     auto renderer = KeepQueueFull(*stream, rendering);
-    std::this_thread::sleep_for(5 * Check);
+    CHECK(callbacks.WaitForCalls(10));
     // Paused: the backend stops.
     stream->Stop();
-    device = Device::Off;
-    std::this_thread::sleep_for(2 * Check);
     // Resumed, a callback trailing the stop arrives while it starts, as a backend can still make
-    // one; then it takes four and a half checks to call back: past the three of a backend that
-    // asked since it started, within the six of one that has not. The trailing callback does not
-    // count as asking.
-    auto* const backend = stream->Only();
-    stream->on_start = [&stream, backend] {
-        std::array<s16, 480> output{};
-        stream->RenderFromBackend(backend, output, 240);
-    };
+    // one; then it calls back one check before it counts as stalled: past the threshold of a
+    // backend that asked since it started, within that of one that has not. The trailing callback
+    // does not count as asking.
+    const u32 grace = stream->StallThreshold(false, 0);
+    REQUIRE(grace - 1 > stream->StallThreshold(true, 0));
+    callbacks.CallAfter(grace - 1, 1);
+    stream->on_start = [&callbacks] { callbacks.Call(); };
     stream->Start();
     stream->on_start = nullptr;
-    std::this_thread::sleep_for(9 * Check / 2);
-    device = Device::Play;
-    std::this_thread::sleep_for(5 * Check);
+    // That one, and the next ones as before.
+    CHECK(callbacks.WaitForCalls(10));
     renderer.request_stop();
     renderer.join();
-    callbacks.request_stop();
-    callbacks.join();
     CHECK(stream->ReopenAttempts() == 0);
     CHECK(stream->published == 1);
 }
