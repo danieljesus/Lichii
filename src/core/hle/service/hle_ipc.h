@@ -143,9 +143,10 @@ public:
             std::scoped_lock lk{domain_mutex};
             if (index < domain_handlers.size()) {
                 closed = std::move(domain_handlers[index]);
-            } else {
-                ASSERT_MSG(false, "Unexpected handler index {}", index);
             }
+        }
+        if (!closed) {
+            LOG_DEBUG(IPC, "No object at index {} to close", index);
         }
     }
 
@@ -170,8 +171,6 @@ public:
         session_handler = std::move(handler);
     }
 
-    bool HasSessionRequestHandler(const HLERequestContext& context) const;
-
     Result HandleDomainSyncRequest(Kernel::KServerSession* server_session,
                                    HLERequestContext& context);
     Result CompleteSyncRequest(Kernel::KServerSession* server_session, HLERequestContext& context);
@@ -192,8 +191,8 @@ public:
     }
 
 private:
-    /// Answers a request to an object that the domain doesn't have.
-    void RefuseMissingTarget(HLERequestContext& context);
+    /// Answers a request to an object that the domain doesn't have, or with an unknown command.
+    void RefuseDomainRequest(HLERequestContext& context, Result error);
 
     bool convert_to_domain{};
     std::atomic<bool> is_domain{};

@@ -737,14 +737,10 @@ TEST_CASE("Object ids that no object has are answered", "[ipc][ipc_bounds]") {
     CAPTURE(missing);
     CHECK(f.manager->DomainHandler(size_t{missing} - 1).expired());
     SECTION("as the target") {
-        // As when another session closes the object once this one has found it
-        const bool found_before = GENERATE(false, true);
-        CAPTURE(found_before);
         Message message = MessageTo(missing, 0, 0);
         const auto request = f.Context();
         REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
-        CHECK((found_before ? f.manager->HandleDomainSyncRequest(nullptr, *request)
-                            : f.manager->CompleteSyncRequest(nullptr, *request)) == ResultSuccess);
+        CHECK(f.manager->CompleteSyncRequest(nullptr, *request) == ResultSuccess);
         CHECK(request->CommandBuffer()[8] == OutMagic);
         CHECK(request->CommandBuffer()[10] == IPC::ResultTargetNotFound.raw);
         CHECK(f.service->calls == 0);
@@ -815,7 +811,8 @@ TEST_CASE("A command that takes an object isn't run outside a domain", "[ipc][ip
     CHECK(f.service->calls == 0);
 }
 
-TEST_CASE("The caller gets the error for an object that doesn't exist", "[ipc][ipc_bounds]") {
+TEST_CASE("The caller gets the error for a request that its domain can't serve",
+          "[ipc][ipc_bounds]") {
     BasicFixture<PoweredContext> f;
     f.manager->ConvertToDomain();
     const auto object = std::make_shared<Interface>(f.context.system);
@@ -851,6 +848,16 @@ TEST_CASE("The caller gets the error for an object that doesn't exist", "[ipc][i
         CAPTURE(target);
         CHECK(send(target, id) == std::array<u32, 2>{OutMagic, IPC::ResultTargetNotFound.raw});
         CHECK(reply == expected);
+    }
+    // So is a command that is neither a request nor a close, whatever its target
+    expected[10] = IPC::ResultInvalidInHeader.raw;
+    for (const u32 target : {0U, 1U, closed}) {
+        for (const u32 command : {0U, 3U, 0xFFU}) {
+            CAPTURE(target, command);
+            CHECK(send(target, id, Type{command}) ==
+                  std::array<u32, 2>{OutMagic, IPC::ResultInvalidInHeader.raw});
+            CHECK(reply == expected);
+        }
     }
     CHECK(f.service->calls == 0);
     // The session goes on

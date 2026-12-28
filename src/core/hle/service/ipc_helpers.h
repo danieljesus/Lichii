@@ -26,6 +26,7 @@ namespace IPC {
 constexpr Result ResultNotSupported{ErrorModule::HIPC, 1};
 constexpr Result ResultSessionClosed{ErrorModule::HIPC, 301};
 constexpr Result ResultInvalidCmifRequest{ErrorModule::HIPC, 420};
+constexpr Result ResultInvalidInHeader{ErrorModule::CMIF, 211};
 constexpr Result ResultInvalidNumInObjects{ErrorModule::CMIF, 235};
 constexpr Result ResultInvalidInObject{ErrorModule::CMIF, 239};
 constexpr Result ResultTargetNotFound{ErrorModule::CMIF, 261};

@@ -45,31 +45,17 @@ SessionRequestManager::SessionRequestManager(Kernel::KernelCore& kernel_,
 
 SessionRequestManager::~SessionRequestManager() = default;
 
-bool SessionRequestManager::HasSessionRequestHandler(const HLERequestContext& context) const {
-    if (IsDomain() && context.HasDomainMessageHeader()) {
-        return !DomainHandler(context.GetDomainMessageHeader().object_id - 1).expired();
-    } else {
-        return session_handler != nullptr;
-    }
-}
-
 Result SessionRequestManager::CompleteSyncRequest(Kernel::KServerSession* server_session,
                                                   HLERequestContext& context) {
     Result result = ResultSuccess;
 
     // If the session has been converted to a domain, handle the domain request
-    if (this->HasSessionRequestHandler(context)) {
-        if (IsDomain() && context.HasDomainMessageHeader()) {
-            result = HandleDomainSyncRequest(server_session, context);
-            // If there is no domain header, the regular session handler is used
-        } else if (this->HasSessionHandler()) {
-            // If this manager has an associated HLE handler, forward the request to it.
-            result = this->SessionHandler().HandleSyncRequest(*server_session, context);
-        }
-    } else if (IsDomain() && context.HasDomainMessageHeader() &&
-               context.GetDomainMessageHeader().command ==
-                   IPC::DomainMessageHeader::CommandType::SendMessage) {
-        this->RefuseMissingTarget(context);
+    if (IsDomain() && context.HasDomainMessageHeader()) {
+        result = HandleDomainSyncRequest(server_session, context);
+        // If there is no domain header, the regular session handler is used
+    } else if (this->HasSessionHandler()) {
+        // If this manager has an associated HLE handler, forward the request to it.
+        result = this->SessionHandler().HandleSyncRequest(*server_session, context);
     } else {
         ASSERT_MSG(false, "Session handler is invalid, stubbing response!");
         IPC::ResponseBuilder rb(context, 2);
@@ -103,7 +89,11 @@ Result SessionRequestManager::HandleDomainSyncRequest(Kernel::KServerSession* se
             return strong_ptr->HandleSyncRequest(*server_session, context);
         }
         // A session cloned from this one can close the object at any time
-        this->RefuseMissingTarget(context);
+        LOG_ERROR(IPC,
+                  "No object has id {}. A recent service call may have had to return a new "
+                  "interface",
+                  object_id);
+        this->RefuseDomainRequest(context, IPC::ResultTargetNotFound);
         return ResultSuccess;
 
     case IPC::DomainMessageHeader::CommandType::CloseVirtualHandle: {
@@ -117,20 +107,17 @@ Result SessionRequestManager::HandleDomainSyncRequest(Kernel::KServerSession* se
     }
     }
 
-    LOG_CRITICAL(IPC, "Unknown domain command={}", domain_message_header.command.Value());
-    ASSERT(false);
+    LOG_ERROR(IPC, "Unknown domain command={}", domain_message_header.command.Value());
+    this->RefuseDomainRequest(context, IPC::ResultInvalidInHeader);
     return ResultSuccess;
 }
 
-void SessionRequestManager::RefuseMissingTarget(HLERequestContext& context) {
-    LOG_ERROR(IPC,
-              "No object has id {}. A recent service call may have had to return a new interface",
-              context.GetDomainMessageHeader().object_id);
+void SessionRequestManager::RefuseDomainRequest(HLERequestContext& context, Result error) {
     // It may have waited, and the object was closed before this retry
     server_manager.CancelDeferredRequest(context);
-    // The reference closes the session on this error. Here only the request fails.
+    // The reference closes the session on these errors. Here only the request fails.
     IPC::ResponseBuilder rb{context, 2};
-    rb.Push(IPC::ResultTargetNotFound);
+    rb.Push(error);
     // As in ServiceFrameworkBase::HandleSyncRequest: on shutdown, the memory may be going too
     if (kernel.System().IsPoweredOn()) {
         context.WriteToOutgoingCommandBuffer();
