@@ -26,6 +26,8 @@ namespace IPC {
 constexpr Result ResultNotSupported{ErrorModule::HIPC, 1};
 constexpr Result ResultSessionClosed{ErrorModule::HIPC, 301};
 constexpr Result ResultInvalidCmifRequest{ErrorModule::HIPC, 420};
+constexpr Result ResultInvalidNumInObjects{ErrorModule::CMIF, 235};
+constexpr Result ResultInvalidInObject{ErrorModule::CMIF, 239};
 
 struct ResponseBuilder {
     /// Flags used for customizing the behavior of ResponseBuilder
@@ -338,12 +340,6 @@ struct RequestParser {
     /// @brief Reads the next normal parameters as a struct, by copying it into a new value
     /// @note: The output class must be correctly packed/padded to fit hardware layout.
     template <typename T> T PopRaw();
-
-    template <class T> [[nodiscard]] std::weak_ptr<T> PopIpcInterface(Service::HLERequestContext& ctx) {
-        ASSERT(ctx.GetManager()->IsDomain());
-        ASSERT(ctx.GetDomainMessageHeader().input_object_count > 0);
-        return ctx.GetDomainHandler<T>(Pop<u32>() - 1);
-    }
 
     u32* cmdbuf;
     bool& overrun;

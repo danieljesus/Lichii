@@ -128,6 +128,11 @@ struct Large {
     std::array<u32, 40> words;
 };
 
+struct Pair {
+    u32 first;
+    u32 second;
+};
+
 class Interface final : public Service::ServiceFramework<Interface> {
 public:
     explicit Interface(Core::System& system_) : ServiceFramework{system_, "test:interface"} {}
@@ -143,6 +148,8 @@ public:
             {3, &TestService::ReadFar, "ReadFar"},
             {4, &TestService::MoveObject, "MoveObject"},
             {5, &TestService::WaitOnce, "WaitOnce"},
+            {6, D<&TestService::TakeObject>, "TakeObject"},
+            {7, D<&TestService::TakeObjectAndMore>, "TakeObjectAndMore"},
         };
         RegisterHandlers(functions);
     }
@@ -150,6 +157,7 @@ public:
     std::atomic<u32> calls{};
     Large read{};
     std::weak_ptr<Interface> returned;
+    std::shared_ptr<Interface> taken;
     Kernel::KAutoObject* moved{};
     Kernel::KEvent* deferral_event{};
 
@@ -167,6 +175,21 @@ private:
         ++calls;
         read = in;
         *out = in;
+        R_SUCCEED();
+    }
+
+    Result TakeObject(Service::SharedPointer<Interface> object) {
+        ++calls;
+        taken = object;
+        R_SUCCEED();
+    }
+
+    /// Its other arguments can't be tested as an object can.
+    Result TakeObjectAndMore(Service::Out<Pair> out, Pair in,
+                             Service::SharedPointer<Interface> object) {
+        ++calls;
+        taken = object;
+        *out = {in.second, in.first};
         R_SUCCEED();
     }
 
@@ -363,7 +386,10 @@ struct BasicFixture {
 
     /// Sends a request and waits for the answer, as a guest thread does. Nothing if none comes.
     std::optional<Result> Send(Kernel::KClientSession& session, const Shape& shape, u32 command) {
-        const Message message = Make(shape, command);
+        return Send(session, Make(shape, command));
+    }
+
+    std::optional<Result> Send(Kernel::KClientSession& session, const Message& message) {
         std::memcpy(context.backing, message.words.data(), sizeof(message.words));
         Result result = ResultSuccess;
         std::atomic<bool> answered{};
@@ -645,6 +671,20 @@ TEST_CASE("The caller gets the error of a request that can't wait", "[ipc][ipc_b
     CHECK(f.service->calls == 2);
 }
 
+using Type = IPC::DomainMessageHeader::CommandType;
+
+/// A request to an object of a domain, with a count of input objects. The domain header is eight
+/// words before the arguments.
+static Message MessageTo(u32 target, u32 objects, u32 command, Type type = Type::SendMessage) {
+    Message message = Make({.domain = true}, command);
+    IPC::DomainMessageHeader header{};
+    header.command.Assign(type);
+    header.input_object_count.Assign(objects);
+    header.object_id = target;
+    std::memcpy(message.words.data() + message.arguments - 8, &header, sizeof(header));
+    return message;
+}
+
 TEST_CASE("Object ids that no object has are answered", "[ipc][ipc_bounds]") {
     Fixture f;
     f.manager->ConvertToDomain();
@@ -656,21 +696,8 @@ TEST_CASE("Object ids that no object has are answered", "[ipc][ipc_bounds]") {
     const u32 missing = GENERATE_COPY(0U, closed, closed + 1, 0x8000'0000U, 0xFFFF'FFFFU);
     CAPTURE(missing);
     CHECK(f.manager->DomainHandler(size_t{missing} - 1).expired());
-    // The domain header is eight words before the arguments: the command and the count of input
-    // objects, then the id of the object that gets the request.
-    using Type = IPC::DomainMessageHeader::CommandType;
-    const auto message_to = [](u32 target, u32 objects, u32 command,
-                               Type type = Type::SendMessage) {
-        Message message = Make({.domain = true}, command);
-        IPC::DomainMessageHeader header{};
-        header.command.Assign(type);
-        header.input_object_count.Assign(objects);
-        header.object_id = target;
-        std::memcpy(message.words.data() + message.arguments - 8, &header, sizeof(header));
-        return message;
-    };
     SECTION("as the target") {
-        Message message = message_to(missing, 0, 0);
+        Message message = MessageTo(missing, 0, 0);
         const auto request = f.Context();
         REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
         CHECK(f.manager->CompleteSyncRequest(nullptr, *request) == ResultSuccess);
@@ -685,7 +712,7 @@ TEST_CASE("Object ids that no object has are answered", "[ipc][ipc_bounds]") {
         for (const u32 target : {missing, id}) {
             CAPTURE(target);
             CHECK_FALSE(f.manager->DomainHandler(id - 1).expired());
-            Message message = message_to(target, 0, 0, Type::CloseVirtualHandle);
+            Message message = MessageTo(target, 0, 0, Type::CloseVirtualHandle);
             const auto request = f.Context();
             REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
             CHECK(f.manager->CompleteSyncRequest(nullptr, *request) == ResultSuccess);
@@ -697,4 +724,80 @@ TEST_CASE("Object ids that no object has are answered", "[ipc][ipc_bounds]") {
         CHECK_FALSE(f.manager->DomainHandler(0).expired());
         CHECK(object.use_count() == 1);
     }
+    SECTION("as an argument, for a command that isn't run") {
+        const auto call = [&](u32 argument, u32 objects) {
+            Message message = MessageTo(1, objects, 6);
+            message.words[message.arguments] = argument;
+            const auto request = f.Context();
+            REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
+            f.service->InvokeRequest(*request);
+            CHECK(request->CommandBuffer()[8] == OutMagic);
+            return request->CommandBuffer()[10];
+        };
+        CHECK(call(missing, 1) == IPC::ResultInvalidInObject.raw);
+        CHECK(call(missing, 0) == IPC::ResultInvalidNumInObjects.raw);
+        CHECK(call(id, 0) == IPC::ResultInvalidNumInObjects.raw);
+        CHECK(f.service->calls == 0);
+        CHECK(call(id, 1) == ResultSuccess.raw);
+        CHECK(f.service->calls == 1);
+        CHECK(f.service->taken == object);
+        // More than the command takes are accepted
+        CHECK(call(id, 2) == ResultSuccess.raw);
+        CHECK(f.service->calls == 2);
+    }
+    SECTION("next to other arguments") {
+        const auto call = [&](u32 argument) {
+            Message message = MessageTo(1, 1, 7);
+            message.words[message.arguments] = 3;
+            message.words[message.arguments + 1] = 4;
+            message.words[message.arguments + 2] = argument;
+            const auto request = f.Context();
+            REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
+            f.service->InvokeRequest(*request);
+            return std::array<u32, 3>{request->CommandBuffer()[10], request->CommandBuffer()[12],
+                                      request->CommandBuffer()[13]};
+        };
+        CHECK(call(missing)[0] == IPC::ResultInvalidInObject.raw);
+        CHECK(f.service->calls == 0);
+        CHECK(call(id) == std::array<u32, 3>{ResultSuccess.raw, 4, 3});
+        CHECK(f.service->taken == object);
+    }
+}
+
+TEST_CASE("A command that takes an object isn't run outside a domain", "[ipc][ipc_bounds]") {
+    Fixture f;
+    REQUIRE_FALSE(f.manager->IsDomain());
+    CHECK(f.Call({}, 6)[6] == IPC::ResultInvalidNumInObjects.raw);
+    CHECK(f.Call({}, 7)[6] == IPC::ResultInvalidNumInObjects.raw);
+    CHECK(f.service->calls == 0);
+}
+
+TEST_CASE("The caller gets the error for an object that doesn't exist", "[ipc][ipc_bounds]") {
+    BasicFixture<PoweredContext> f;
+    f.manager->ConvertToDomain();
+    const auto object = std::make_shared<Interface>(f.context.system);
+    const u32 id = static_cast<u32>(f.manager->AppendDomainHandler(std::shared_ptr{object}));
+    auto& client = f.Session().GetClientSession();
+    SCOPE_EXIT {
+        client.Close(f.kernel);
+    };
+    const auto send = [&](u32 target, u32 argument) {
+        Message message = MessageTo(target, 1, 6);
+        message.words[message.arguments] = argument;
+        const auto answer = f.Send(client, message);
+        REQUIRE(answer.has_value());
+        CHECK(*answer == ResultSuccess);
+        std::array<u32, BufferWords> reply;
+        std::memcpy(reply.data(), f.context.backing, sizeof(reply));
+        return std::array<u32, 2>{reply[8], reply[10]};
+    };
+    CHECK(send(1, id + 1) == std::array<u32, 2>{OutMagic, IPC::ResultInvalidInObject.raw});
+    CHECK(send(1, 0) == std::array<u32, 2>{OutMagic, IPC::ResultInvalidInObject.raw});
+    // Without a target, the caller goes on, as with a closed one
+    send(id + 1, id);
+    CHECK(f.service->calls == 0);
+    // The session goes on
+    CHECK(send(1, id) == std::array<u32, 2>{OutMagic, ResultSuccess.raw});
+    CHECK(f.service->calls == 1);
+    CHECK(f.service->taken == object);
 }
