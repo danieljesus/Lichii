@@ -317,3 +317,20 @@ TEST_CASE("Half results of two full-precision operands are packed as halves",
     }
     CHECK(half_vectors == 1);
 }
+
+TEST_CASE("The levels of a buffer texture are not queried", "[shader][spirv][types]") {
+    // TXQ.DIMENSION R0, R0 with every component: the mode (1) from bit 22, the mask from bit 31,
+    // the handle's constant buffer word from bit 36.
+    const u64 txq = 0xDF48000000000000ULL | (u64{2} << 36) | (u64{0xF} << 31) | (u64{1} << 22) |
+                    Always | (u64{255} << 8);
+    const std::vector<u64> program{txq, StsB32(0), StsB32(3), Exit};
+    const std::vector<u32> buffer_words = Emit("txq_buffer", program, Shader::TextureType::Buffer);
+    const std::vector<Instruction> buffer{Instructions(buffer_words)};
+    CHECK(Count(buffer, spv::Op::OpImageQuerySize) == 1);
+    CHECK(Count(buffer, spv::Op::OpImageQueryLevels) == 0);
+
+    const std::vector<u32> image_words = Emit("txq_2d", program);
+    const std::vector<Instruction> image{Instructions(image_words)};
+    CHECK(Count(image, spv::Op::OpImageQuerySizeLod) == 1);
+    CHECK(Count(image, spv::Op::OpImageQueryLevels) == 1);
+}

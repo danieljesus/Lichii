@@ -827,18 +827,17 @@ Id EmitImageQueryDimensions(EmitContext& ctx, IR::Inst* inst, const IR::Value& i
     const Id image{TextureImage(ctx, info, index)};
     const Id zero{ctx.u32_zero_value};
     const bool skip_mips{skip_mips_val.U1()};
-    const bool is_msaa{IsTextureMsaa(ctx, info)};
-    // OpImageQueryLevels requires MS 0, and a multisampled image has a single level.
+    const bool has_levels{!IsTextureMsaa(ctx, info) && info.type != TextureType::Buffer};
+    // OpImageQueryLevels takes neither a multisampled image nor a buffer: they have a single level.
     const auto mips{[&] {
         if (skip_mips) {
             return zero;
         }
-        return is_msaa ? ctx.Const(1U) : ctx.OpImageQueryLevels(ctx.U32[1], image);
+        return has_levels ? ctx.OpImageQueryLevels(ctx.U32[1], image) : ctx.Const(1U);
     }};
-    const bool uses_lod{!is_msaa && info.type != TextureType::Buffer};
     const auto query{[&](Id type) {
-        return uses_lod ? ctx.OpImageQuerySizeLod(type, image, lod)
-                        : ctx.OpImageQuerySize(type, image);
+        return has_levels ? ctx.OpImageQuerySizeLod(type, image, lod)
+                          : ctx.OpImageQuerySize(type, image);
     }};
     switch (info.type) {
     case TextureType::Color1D:
