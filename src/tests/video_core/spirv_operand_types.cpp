@@ -225,3 +225,61 @@ TEST_CASE("The absolute value of a 64-bit integer uses the type on its own",
     Shader::Optimization::CollectShaderInfoPass(env, program);
     CHECK(program.info.uses_int64);
 }
+
+TEST_CASE("Signed constant buffer reads extend the sign of an unsigned load",
+          "[shader][spirv][types]") {
+    // LDC.<size> R0, c[0][32] and LDC.IS.<size> R0, c[0][R1]: the size in bits 48..50 (1 S8,
+    // 3 S16), the mode in bits 44..45. In the segmented mode (2) the register's high half picks
+    // the buffer, which takes a function to read. R1 comes from a buffer itself.
+    const auto ldc = [](u64 size, u64 mode, u64 offset, u32 source, u32 dest) {
+        return 0xEF90000000000000ULL | (size << 48) | (mode << 44) | (offset << 20) | Always |
+               (u64{source} << 8) | dest;
+    };
+    struct Form {
+        const char* name;
+        u64 size;
+        u32 width;
+        bool picked_by_register;
+    };
+    const Form forms[]{
+        {"ldc_s8_fixed", 1, 8, false},
+        {"ldc_s16_fixed", 3, 16, false},
+        {"ldc_s8", 1, 8, true},
+        {"ldc_s16", 3, 16, true},
+    };
+    for (const Form& form : forms) {
+        INFO(form.name);
+        const u64 read =
+            form.picked_by_register ? ldc(form.size, 2, 0, 1, 0) : ldc(form.size, 0, 32, 255, 0);
+        const std::vector<u32> words =
+            Emit(form.name, {ldc(4, 0, 16, 255, 1), read, StsB32(0), Exit});
+        const std::vector<Instruction> module{Instructions(words)};
+        std::map<u32, u32> unsigned_widths;
+        std::map<u32, u32> return_types;
+        for (const Instruction& instruction : module) {
+            if (instruction.opcode == spv::Op::OpTypeInt && instruction.operands[2] == 0) {
+                unsigned_widths[instruction.operands[0]] = instruction.operands[1];
+            } else if (instruction.opcode == spv::Op::OpFunction) {
+                return_types[instruction.operands[1]] = instruction.operands[0];
+            }
+        }
+        const spv::Op read_opcode =
+            form.picked_by_register ? spv::Op::OpFunctionCall : spv::Op::OpLoad;
+        std::map<u32, u32> read_types;
+        std::size_t extensions = 0;
+        for (const Instruction& instruction : module) {
+            if (instruction.opcode == spv::Op::OpFunctionCall) {
+                CHECK(instruction.operands[0] == return_types[instruction.operands[2]]);
+            }
+            if (instruction.opcode == read_opcode) {
+                read_types[instruction.operands[1]] = instruction.operands[0];
+            } else if (instruction.opcode == spv::Op::OpSConvert) {
+                ++extensions;
+                CHECK(unsigned_widths[instruction.operands[0]] == 32);
+                CHECK(unsigned_widths[read_types[instruction.operands[2]]] == form.width);
+            }
+        }
+        CHECK(extensions == 1);
+        CHECK(Count(module, spv::Op::OpUConvert) == 0);
+    }
+}
