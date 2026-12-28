@@ -1105,6 +1105,7 @@ add_library(core STATIC
     hle/service/nx2_image_layout.h
     hle/service/nx2_present_pacer.h
     hle/service/nx2_present_queue.h
+    hle/service/nx2_present_settings.h
     hle/service/nx2_video_ready.h
     hle/service/services.cpp
     hle/service/services.h
@@ -1203,6 +1204,8 @@ add_library(core STATIC
     internal_network/emu_net_state.h
     internal_network/local_redirect.cpp
     internal_network/local_redirect.h
+    internal_network/loopback.cpp
+    internal_network/loopback.h
     internal_network/network.cpp
     internal_network/network.h
     internal_network/network_interface.cpp
@@ -1238,6 +1241,7 @@ add_library(core STATIC
     loader/xci.h
     memory.cpp
     memory.h
+    nx2_protect_stats.h
     memory/cheat_engine.cpp
     memory/cheat_engine.h
     memory/dmnt_cheat_types.h
@@ -1251,6 +1255,14 @@ add_library(core STATIC
     tools/freezer.h
     tools/renderdoc.cpp
     tools/renderdoc.h)
+
+if (LICHII_ENABLE_VTX_HLE)
+    target_sources(core PRIVATE
+        memory/page_tracker.h
+        memory/page_tracker_state.cpp
+        memory/page_tracker_state.h
+        memory/read_traps.h)
+endif()
 
 if (ENABLE_WIFI_SCAN)
     target_sources(core PRIVATE internal_network/wifi_scanner.cpp)
@@ -1411,3 +1423,48 @@ if (ENABLE_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
 endif()
 
 create_target_directory_groups(core)
+
+if (LICHII_ENABLE_VTX_HLE)
+    target_sources(core PRIVATE
+        arm/dynarmic/nvn_scalar_svc.h
+        hle/nvn/aapcs64.h
+        hle/nvn/bridge.cpp
+        hle/nvn/bridge.h
+        hle/nvn/config.h
+        hle/nvn/dynsym.cpp
+        hle/nvn/dynsym.h
+        hle/nvn/function_table.cpp
+        hle/nvn/function_table.h
+        hle/nvn/functions_buffer.cpp
+        hle/nvn/functions_cmdbuf.cpp
+        hle/nvn/functions_cmdbuf_bind.cpp
+        hle/nvn/functions_device.cpp
+        hle/nvn/functions_dlss.cpp
+        hle/nvn/functions_event.cpp
+        hle/nvn/functions_native_image.cpp
+        hle/nvn/functions_nv.cpp
+        hle/nvn/functions_pool.cpp
+        hle/nvn/functions_program.cpp
+        hle/nvn/functions_queue.cpp
+        hle/nvn/functions_sampler.cpp
+        hle/nvn/functions_state.cpp
+        hle/nvn/functions_sync.cpp
+        hle/nvn/functions_texture.cpp
+        hle/nvn/functions_window.cpp
+        hle/nvn/hle_call.h
+        hle/nvn/hle_running.h
+        hle/nvn/hle_runtime.cpp
+        hle/nvn/hle_runtime.h
+        hle/nvn/present_pacing.h
+        hle/nvn/sdk_device_info.cpp
+        hle/nvn/sdk_device_info.h
+        hle/nvn/sdk_dlss_layout.cpp
+        hle/nvn/sdk_dlss_layout.h
+        hle/nvn/sdk_impl_table.cpp
+        hle/nvn/sdk_impl_table.h
+        hle/nvn/thunk_encoding.cpp
+        hle/nvn/thunk_encoding.h
+        hle/service/nx2_frame_interval_driver.h
+        hle/service/nx2_native_image_directory.h
+    )
+endif()

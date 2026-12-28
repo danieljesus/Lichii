@@ -448,6 +448,59 @@ struct UnlentPolicy : Policy {
 
 using UnlentCache = VideoCommon::BufferCache<UnlentPolicy>;
 
+struct UsageRuntime;
+
+/// Keeps the ranges marked as used, each with the stamp at that time.
+struct UsageBuffer : Buffer {
+    UsageBuffer(UsageRuntime& runtime_, VideoCommon::NullBufferParams params);
+    UsageBuffer(UsageRuntime& runtime_, DAddr address, u32 size, bool mapped);
+    void MarkUsage(u64 offset, u64 size);
+
+    UsageRuntime* runtime;
+    std::vector<std::array<u64, 3>> marks; ///< Stamp, offset and size
+};
+
+/// Draws posted to GPURender each have a stamp, while its tick stays what it was.
+struct UsageRuntime : Runtime {
+    u64 UsageStamp() const {
+        return stamp;
+    }
+    void BindVertexBuffers(const VideoCommon::HostBindings<UsageBuffer>& bindings) {
+        vertex_binds += static_cast<u32>(bindings.buffers.size());
+    }
+    using Regs = Tegra::Engines::Maxwell3D::Regs;
+    void BindIndexBuffer(Regs::PrimitiveTopology, Regs::IndexFormat, u32, u32, UsageBuffer&,
+                         u32, u32, u32 restart = ~0U) {
+        bound_restart = restart;
+    }
+    using Runtime::CopyBuffer;
+    void CopyBuffer(UsageBuffer& dst, Buffer* src, std::span<const VideoCommon::BufferCopy> copies,
+                    bool) {
+        Runtime::CopyBuffer(dst, src, copies, true, true);
+    }
+    void BindUniformBuffer(UsageBuffer&, u32, u32) {}
+    void BindStorageBuffer(UsageBuffer&, u32, u32, bool) {}
+
+    u64 stamp{1};
+    u32 vertex_binds{};
+    u32 bound_restart{~0U};
+};
+
+UsageBuffer::UsageBuffer(UsageRuntime& runtime_, VideoCommon::NullBufferParams params)
+    : Buffer{runtime_, params}, runtime{&runtime_} {}
+UsageBuffer::UsageBuffer(UsageRuntime& runtime_, DAddr address, u32 size, bool mapped)
+    : Buffer{runtime_, address, size, mapped}, runtime{&runtime_} {}
+void UsageBuffer::MarkUsage(u64 offset, u64 size) {
+    marks.push_back({runtime->stamp, offset, size});
+}
+
+struct UsagePolicy : Policy {
+    using Runtime = ::UsageRuntime;
+    using Buffer = ::UsageBuffer;
+};
+
+using UsageCache = VideoCommon::BufferCache<UsagePolicy>;
+
 } // namespace
 
 namespace VideoCommon {
@@ -660,7 +713,8 @@ struct BufferCacheTestAccess {
     static void Delete(Cache& cache, BufferId id) {
         cache.DeleteBuffer(id);
     }
-    static void UpdateIndex(Cache& cache) {
+    template <typename C>
+    static void UpdateIndex(C& cache) {
         cache.UpdateIndexBuffer();
     }
     static BufferId InlineIndexBuffer(Cache& cache) {
@@ -671,6 +725,23 @@ struct BufferCacheTestAccess {
     }
     static u64 CachingPageSize() {
         return Cache::CACHING_PAGESIZE;
+    }
+    /// Vertex stream 0 is `vertices`, bound anew by the next draw.
+    static void SetVertices(UsageCache& cache, const Binding& vertices) {
+        cache.UpdateVertexBufferSlot(0, vertices);
+        cache.maxwell3d->dirty.flags[Dirty::VertexBuffer0] = true;
+    }
+    static void DrawVertices(UsageCache& cache) {
+        cache.BindHostVertexBuffers();
+    }
+    static void DrawIndices(UsageCache& cache) {
+        cache.BindHostIndexBuffer();
+    }
+    static void DrawStorage(UsageCache& cache) {
+        cache.BindHostGraphicsStorageBuffers(0);
+    }
+    static void DispatchStorage(UsageCache& cache) {
+        cache.BindHostComputeStorageBuffers();
     }
     static void UpdateUniforms(Cache& cache, size_t stage) {
         cache.UpdateUniformBuffers(stage);
@@ -4116,4 +4187,94 @@ TEST_CASE("A DMA clear leaves the device memory between its runs alone", "[buffe
         f.cache->ObtainCPUBuffer(0x30000, page_size, no_sync, no_operation);
     REQUIRE(std::ranges::all_of(std::span{kept->bytes}.subspan(kept_offset, page_size),
                                 [](u8 byte) { return byte == 0x42; }));
+}
+
+TEST_CASE("Index bindings follow the guest restart marker even when the buffer stays bound",
+          "[buffer_ports][restart]") {
+    using Regs = Tegra::Engines::Maxwell3D::Regs;
+    using Format = Regs::IndexFormat;
+    using Topology = Regs::PrimitiveTopology;
+    BasicFixture<UsageRuntime, UsageCache> f;
+    Tegra::Control::ChannelState state{0};
+    state.memory_manager = &*f.memory;
+    state.payload.emplace(f.system, *f.memory, state);
+    VideoCommon::BufferCacheChannelInfo channel{state};
+    Access::UseChannel(*f.cache, channel);
+    const auto id = Access::Add(*f.cache, 0x10000, 0x10000);
+    channel.index_buffer = {.device_addr = 0x10800, .size = 0x100, .buffer_id = id};
+    auto& draw = channel.maxwell3d.draw_manager.draw_state;
+    auto& restart = channel.maxwell3d.regs.primitive_restart;
+    for (auto format : {Format::UnsignedByte, Format::UnsignedShort, Format::UnsignedInt}) {
+        draw.index_buffer.format = format;
+        const u32 mask = ~0U >> (32 - 8 * draw.index_buffer.FormatSizeInBytes());
+        for (auto topology : {Topology::TriangleStrip, Topology::TriangleFan, Topology::LineStrip}) {
+            draw.topology = topology;
+            for (u32 marker : {8U, mask, 0U, 0x12340008U, ~0U}) {
+                CAPTURE(format, topology, marker);
+                restart = {.enabled = 1, .index = marker};
+                Access::DrawIndices(*f.cache);
+                CHECK(f.runtime.bound_restart == ((marker & mask) == mask ? ~0U : marker & mask));
+                restart.enabled = 0;
+                Access::DrawIndices(*f.cache);
+                CHECK(f.runtime.bound_restart == ~0U);
+            }
+        }
+    }
+    draw.topology = Topology::TriangleStrip;
+    draw.index_buffer.format = Format::UnsignedInt;
+    constexpr std::array<u32, 7> inline_indices{0, 1, 2, 8, 3, 4, ~0U};
+    draw.index_buffer.count = inline_indices.size();
+    auto& bytes = draw.inline_index_draw_indexes;
+    bytes.resize(sizeof(inline_indices));
+    std::memcpy(bytes.data(), inline_indices.data(), bytes.size());
+    channel.maxwell3d.dirty.flags[VideoCommon::Dirty::IndexBuffer] = true;
+    Access::UpdateIndex(*f.cache);
+    restart = {.enabled = 1, .index = 8};
+    Access::DrawIndices(*f.cache);
+    CHECK(f.runtime.bound_restart == 8);
+    const auto& uploaded = Access::Get(*f.cache, channel.index_buffer.buffer_id).bytes;
+    REQUIRE(uploaded.size() >= bytes.size());
+    CHECK(std::ranges::equal(bytes, std::span{uploaded}.first(bytes.size())));
+}
+
+TEST_CASE("Every posted draw marks the buffers it keeps from an earlier one as used",
+          "[buffer_ports]") {
+    BasicFixture<UsageRuntime, UsageCache> f;
+    Tegra::Control::ChannelState state{0};
+    state.memory_manager = &*f.memory;
+    state.payload.emplace(f.system, *f.memory, state);
+    VideoCommon::BufferCacheChannelInfo channel{state};
+    Access::UseChannel(*f.cache, channel);
+    const auto id = Access::Add(*f.cache, 0x10000, 0x10000);
+    auto& buffer = static_cast<UsageBuffer&>(Access::Get(*f.cache, id));
+    const VideoCommon::Binding range{.device_addr = 0x10800, .size = 0x100, .buffer_id = id};
+    const auto expect_marks = [&](auto&& draw) {
+        for (u64 stamp = 1; stamp <= 4; ++stamp) {
+            // The third draw is in another submission: the back may see that late, or never.
+            f.runtime.submitted_tick = stamp >= 3 ? 1 : 0;
+            f.runtime.stamp = stamp;
+            draw();
+            REQUIRE(!buffer.marks.empty());
+            CHECK(buffer.marks.back() == std::array<u64, 3>{stamp, 0x800, 0x100});
+        }
+    };
+    SECTION("vertices") {
+        Access::SetVertices(*f.cache, range);
+        expect_marks([&] { Access::DrawVertices(*f.cache); });
+        CHECK(f.runtime.vertex_binds == 1);
+    }
+    SECTION("indices") {
+        channel.index_buffer = range;
+        expect_marks([&] { Access::DrawIndices(*f.cache); });
+    }
+    SECTION("storage") {
+        channel.enabled_storage_buffers[0] = 1;
+        channel.storage_buffers[0][0] = range;
+        expect_marks([&] { Access::DrawStorage(*f.cache); });
+    }
+    SECTION("compute storage") {
+        channel.enabled_compute_storage_buffers = 1;
+        channel.compute_storage_buffers[0] = range;
+        expect_marks([&] { Access::DispatchStorage(*f.cache); });
+    }
 }

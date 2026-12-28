@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 
@@ -17,8 +18,10 @@
 #include "lichii/game/game_list.h"
 #include "lichii/shader_warm_dialog.h"
 #include "lichii/spotlight/hero_art.h"
+#include "lichii/spotlight/ingame_bar.h"
 #include "qt_common/config/qt_config.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/qt_common.h"
 
 using Mode = Settings::GameListMode;
 
@@ -41,6 +44,24 @@ class GameListTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void GraphicsPathInStatusBar() {
+        QtCommon::system = std::make_unique<Core::System>();
+        SCOPE_EXIT { QtCommon::system.reset(); };
+        Spotlight::InGameBar bar(nullptr);
+        const auto tooltip = QStringLiteral("VTX-HLE only supports Switch 2 games.");
+        bar.SetConfiguration(QStringLiteral("Vulkan"), QStringLiteral("Docked"),
+                             QStringLiteral("Emulated GPU"), tooltip);
+        const auto labels = bar.findChildren<QWidget*>();
+        const auto label = std::ranges::find_if(labels, [&](const QWidget* widget) {
+            return widget->toolTip().endsWith(tooltip);
+        });
+        QVERIFY(label != labels.end());
+        QCOMPARE((*label)->toolTip(), QStringLiteral("Vulkan · Docked · Emulated GPU\n") + tooltip);
+        bar.SetConfiguration(QStringLiteral("Vulkan"), QStringLiteral("Handheld"),
+                             QStringLiteral("NVN"), {});
+        QCOMPARE((*label)->toolTip(), QStringLiteral("Vulkan · Handheld · NVN"));
+    }
+
     void BigPictureViewRemembered() {
         QTemporaryDir temp_dir;
         QVERIFY(temp_dir.isValid());

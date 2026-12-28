@@ -108,7 +108,7 @@ std::string ToUtf8(const fs::path& path) {
 }
 
 fs::path FromUtf8(const std::string& value) {
-    return fs::path{std::u8string{value.begin(), value.end()}};
+    return fs::path{std::u8string{value.begin(), value.end()}}.make_preferred();
 }
 
 std::string Lower(std::string value) {
@@ -129,21 +129,21 @@ bool IsFile(const fs::path& path) {
 
 fs::path FindDirectory(const fs::path& parent, std::string_view name) {
     std::error_code ec;
-    if (parent.empty() || !fs::is_directory(parent, ec)) {
+    if (parent.empty() || !fs::is_directory(Common::FS::NativePath(parent), ec)) {
         return {};
     }
     const auto wanted = Lower(std::string{name});
     fs::path folded_match;
-    for (const auto& entry : fs::directory_iterator(parent, ec)) {
+    for (const auto& entry : fs::directory_iterator(Common::FS::NativePath(parent), ec)) {
         if (!entry.is_directory(ec)) {
             continue;
         }
         const auto filename = ToUtf8(entry.path().filename());
         if (filename == name) {
-            return entry.path();
+            return parent / entry.path().filename();
         }
         if (folded_match.empty() && Lower(filename) == wanted) {
-            folded_match = entry.path();
+            folded_match = parent / entry.path().filename();
         }
     }
     return folded_match;
@@ -1597,13 +1597,13 @@ private:
 } // namespace
 
 bool IsLooseDump(const fs::path& dir) {
-    return HasBootableExeFS(dir);
+    return HasBootableExeFS(Common::FS::NativePath(dir, Common::FS::PathUsage::Tree));
 }
 
 std::optional<fs::path> DumpRootFromMain(const fs::path& main) {
     // The Qt game list stores the exefs folder rather than exefs/main.
     std::error_code ec;
-    const auto exefs = fs::is_directory(main, ec) ? main : main.parent_path();
+    const auto exefs = fs::is_directory(Common::FS::NativePath(main), ec) ? main : main.parent_path();
     if (Lower(ToUtf8(exefs.filename())) != "exefs") {
         return std::nullopt;
     }
@@ -1633,7 +1633,8 @@ std::optional<fs::path> DumpRootFromMain(const fs::path& main) {
     return root;
 }
 
-Metadata ProbeMetadata(const fs::path& dump_root) {
+Metadata ProbeMetadata(const fs::path& root) {
+    const auto dump_root = Common::FS::NativePath(root, Common::FS::PathUsage::Tree);
     RealVfsFilesystem vfs;
     const auto base = FindDirectory(dump_root, "base");
     const auto updates = FindDirectory(dump_root, "updates");
@@ -1716,14 +1717,16 @@ fs::path DefaultArchivePath(const fs::path& dump_root) {
 
 bool HasResumableJournal(const fs::path& archive) {
     std::error_code ec;
-    return fs::exists(WithSuffix(archive, ".part"), ec) &&
-           fs::exists(WithSuffix(archive, ".journal"), ec);
+    return fs::exists(Common::FS::NativePath(WithSuffix(archive, ".part")), ec) &&
+           fs::exists(Common::FS::NativePath(WithSuffix(archive, ".journal")), ec);
 }
 
 PackResult PackDump(const fs::path& dump_root, const fs::path& archive, const PackOptions& options,
                     const std::function<void(const PackProgress&)>& progress,
                     const std::atomic_bool* cancel, std::string* error_out) {
-    Packer packer{dump_root, archive, options, progress, cancel};
+    Packer packer{Common::FS::NativePath(dump_root, Common::FS::PathUsage::Tree),
+                  Common::FS::NativePath(archive, Common::FS::PathUsage::Tree), options, progress,
+                  cancel};
     try {
         return packer.Run();
     } catch (const PackError& e) {
@@ -1741,8 +1744,9 @@ PackResult PackDump(const fs::path& dump_root, const fs::path& archive, const Pa
     }
 }
 
-PackResult UpdateMetadata(const fs::path& archive, const MetadataUpdate& update,
+PackResult UpdateMetadata(const fs::path& path, const MetadataUpdate& update,
                           std::string* error_out) try {
+    const auto archive = Common::FS::NativePath(path, Common::FS::PathUsage::Tree);
     constexpr u64 MaxTocSize = 64ULL * 1024 * 1024;
     constexpr u64 MaxMetadataSize = 64ULL * 1024 * 1024;
     constexpr u64 MaxIconSize = 16ULL * 1024 * 1024;
@@ -2146,9 +2150,10 @@ std::filesystem::path DefaultExtractPath(const std::filesystem::path& archive) {
     return parent / stem;
 }
 
-ExtractResult ExtractNup(const std::filesystem::path& archive, const std::filesystem::path& out_dir,
+ExtractResult ExtractNup(const std::filesystem::path& archive, const std::filesystem::path& output,
                          const std::function<void(const PackProgress&)>& progress_cb,
                          const std::atomic_bool* cancel, std::string* error_out) {
+    const auto out_dir = Common::FS::NativePath(output, Common::FS::PathUsage::Tree);
     // True once this call has claimed out_dir by creating it or verifying that it is
     // empty. Cleanup only removes output this call can safely claim; failures before that
     // point (missing archive, uncreatable or non-empty output) leave everything untouched.
@@ -2170,7 +2175,7 @@ ExtractResult ExtractNup(const std::filesystem::path& archive, const std::filesy
     };
     try {
         std::error_code ec;
-        if (!fs::is_regular_file(archive, ec)) {
+        if (!fs::is_regular_file(Common::FS::NativePath(archive), ec)) {
             throw ExtractError(ExtractResult::InvalidSource, "not a file: " + ToUtf8(archive));
         }
         if (fs::exists(out_dir, ec)) {
@@ -2393,7 +2398,7 @@ EditResult EditNupMetadata(const fs::path& archive, const MetadataEdit& edit,
         return EditResult::NoChange;
     }
     std::error_code ec;
-    if (!fs::is_regular_file(archive, ec)) {
+    if (!fs::is_regular_file(Common::FS::NativePath(archive), ec)) {
         return fail(EditResult::InvalidSource, "not a file: " + ToUtf8(archive));
     }
     // The probe objects hold the archive open; release them before rewriting it so the
@@ -2639,8 +2644,9 @@ EditResult EditNupMetadata(const fs::path& archive, const MetadataEdit& edit,
     if (RAND_bytes(reinterpret_cast<unsigned char*>(random.data()), sizeof(random)) != 1) {
         return fail(EditResult::IoError, "cannot create a unique metadata transaction");
     }
-    const fs::path staging =
-        archive.parent_path() / fmt::format(".nup-edit-{:016x}{:016x}", random[0], random[1]);
+    const auto staging = Common::FS::NativePath(
+        archive.parent_path() / fmt::format(".nup-edit-{:016x}{:016x}", random[0], random[1]),
+        Common::FS::PathUsage::Tree);
     if (!fs::create_directory(staging, ec)) {
         return fail(EditResult::IoError, "cannot create " + ToUtf8(staging));
     }

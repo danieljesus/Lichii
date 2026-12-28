@@ -24,6 +24,7 @@
 #include "common/bit_field.h"
 #include "common/cityhash.h"
 #include "common/zstd_compression.h"
+#include "video_core/fire_emblem_upscale.h"
 #include "video_core/renderer_vulkan/fast_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
@@ -48,6 +49,7 @@
 #include "shader_recompiler/exception.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_render_progress.h"
 
 #if defined(__clang__) && defined(NDEBUG)
 #define LAMBDA_FORCEINLINE __attribute__((always_inline))
@@ -905,6 +907,16 @@ GraphicsPipeline::GraphicsPipeline(
                    return desc.handle_program == ~0U && !desc.has_secondary;
                });
     });
+    // Fortune's Weave repeatedly binds a 1,024-entry table in the plaza.
+    // Let cached_handle_array validate it in bulk instead of checking each memo entry.
+    if (texture_memo_eligible && num_textures >= 1024 &&
+        Settings::GetCurrentProgramID() == VideoCommon::FireEmblemUpscale::ProgramId) {
+        texture_memo_eligible = !std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
+            return std::ranges::any_of(info.texture_descriptors, [](const auto& desc) {
+                return desc.count == 1024 && desc.size_shift >= 2 && desc.size_shift <= 4;
+            });
+        });
+    }
     writes_images = std::ranges::any_of(stage_infos, [&](const Shader::Info& info) {
         return any_written(info.image_descriptors) || any_written(info.image_buffer_descriptors);
     });
@@ -1819,10 +1831,10 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
         Profile::Scope scope{Profile::Zone::SyncDescriptors};
         texture_cache.SynchronizeDescriptors(false);
     }
-    u64 uniform_resolve_tick{};
+    u64 resolve_tick{};
     const auto resolve_deferred_uniforms = [&] {
+        resolve_tick = scheduler.CurrentTick();
         if (!half.stream_uniforms.empty()) {
-            uniform_resolve_tick = scheduler.CurrentTick();
             buffer_cache.runtime.ResolveDeferredUniforms(
                 half.channel_id, half.stream_uniforms, half.entries, uses_descriptor_buffer,
                 buffer_cache.DeviceMemory(), buffer_cache.runtime.RenderInlineSpan());
@@ -2060,8 +2072,7 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
             }
         }
         rescaling.Assign(hit_entry->rescaling);
-        buffer_cache.runtime.Arena().PlayCollected(half.commands, half.stamp,
-                                                   half.ensure_vertex_mask);
+        buffer_cache.runtime.Arena().PlayDrawCommands(half.commands, half.ensure_vertex_mask);
         view_span = std::span<const VideoCommon::ImageViewInOut>{hit_entry->views.data(),
                                                                  hit_entry->views.size()};
     } else {
@@ -2219,8 +2230,7 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
                 }
             }
         }
-        buffer_cache.runtime.Arena().PlayCollected(half.commands, half.stamp,
-                                                   half.ensure_vertex_mask);
+        buffer_cache.runtime.Arena().PlayDrawCommands(half.commands, half.ensure_vertex_mask);
         if (!BindSeparateSet(render_separate_refs)) {
             return false;
         }
@@ -2248,9 +2258,9 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
             scheduler.RequestOutsideRenderPassOperationContext();
         }
     }
-    if (!half.stream_uniforms.empty() && scheduler.CurrentTick() != uniform_resolve_tick)
-        [[unlikely]] {
-        buffer_cache.runtime.ExtendRenderUniformsTick(uniform_resolve_tick);
+    if (scheduler.CurrentTick() != resolve_tick) [[unlikely]] {
+        buffer_cache.runtime.ExtendRenderUniformsTick(resolve_tick);
+        buffer_cache.runtime.Arena().BindDrawBuffersAgain(half.commands, half.ensure_vertex_mask);
     }
     if (IsBuilt() && (!pipeline || build->Failed())) {
         return false;
@@ -3898,6 +3908,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 scheduler.Record([this](vk::CommandBuffer) {
                     const VideoCommon::Nx2Profile::Scope scope{
                         VideoCommon::Nx2Profile::Zone::PipelineWait};
+                    const VideoCommon::Nx2PipelineHold hold;
                     build->Wait(!worker_only_build);
                 });
             }
@@ -3978,6 +3989,7 @@ void GraphicsPipeline::RecordBinding(const PreparedBinding& binding,
         // Wait for the pipeline to be built
         scheduler.Record([this](vk::CommandBuffer) {
             const VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::PipelineWait};
+            const VideoCommon::Nx2PipelineHold hold;
             const auto begin = std::chrono::steady_clock::now();
             build->Wait(!worker_only_build);
             hold_time_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -4322,7 +4334,8 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
         .pNext = nullptr,
         .lineRasterizationMode = line.mode,
         .stippledLineEnable = line.stipple ? VK_TRUE : VK_FALSE,
-        .lineStippleFactor = key.state.line_stipple_factor,
+        .lineStippleFactor =
+            FixedPipelineState::UnpackLineStippleFactor(key.state.line_stipple_factor),
         .lineStipplePattern = static_cast<uint16_t>(key.state.line_stipple_pattern),
     };
     VkPipelineRasterizationConservativeStateCreateInfoEXT conservative_raster{

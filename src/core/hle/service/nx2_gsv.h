@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -48,6 +49,7 @@
 #include "core/perf_stats.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
+#include "video_core/nx2_render_progress.h"
 #include "video_core/framebuffer_config.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_client_session.h"
@@ -90,10 +92,16 @@
 #include "core/hle/service/nx2_frames_ahead.h"
 #include "core/hle/service/nx2_hdr_notifications.h"
 #include "core/hle/service/nx2_image_layout.h"
+#ifdef LICHII_ENABLE_VTX_HLE
+#include "core/hle/nvn/hle_running.h"
+#include "core/hle/nvn/hle_runtime.h"
+#include "core/hle/service/nx2_native_image_directory.h"
+#endif
 #include "core/hle/service/nx2_movie_clock.h"
 #include "core/hle/service/nx2_video_input_queue.h"
 #include "core/hle/service/nx2_present_pacer.h"
 #include "core/hle/service/nx2_present_queue.h"
+#include "core/hle/service/nx2_present_settings.h"
 #include "core/hle/service/nx2_video_ready.h"
 #include "core/hle/service/sm/sm.h"
 #include "core/hle/service/server_manager.h"
@@ -185,6 +193,17 @@ private:
     }
 };
 
+/// What Nx2FrameWaitLimit looks at.
+inline Nx2FrameWaitLimit::Activity Nx2GpuActivity(Core::System& system) {
+    const auto& progress = VideoCommon::g_nx2_render_progress;
+    return {
+        .building = progress.building.load(std::memory_order_relaxed) != 0,
+        .suspended = system.GPU().HasSuspendedChannels(),
+        .built = progress.built.load(std::memory_order_relaxed),
+        .chunks = progress.chunks.load(std::memory_order_relaxed),
+    };
+}
+
 // Placeholder for the Switch 2 syncpoint server (nn::syncpt), handed out by gsv 202. TIPC 1
 // returns a u32 the SDK requires to be < 0x400 and then passes min(value, 63) to TIPC 21.
 // Everything else is auto-stubbed through the nx2: prefix.
@@ -262,6 +281,8 @@ private:
     // Map nodes are stable, so a registered action can hold a reference to its request.
     struct SlotRequest {
         u32 syncpoint{};
+        u32 value{};
+        std::chrono::steady_clock::time_point first_asked{};
         std::atomic<bool> pending{};
         Tegra::Host1x::SyncpointManager::ActionHandle handle{};
     };
@@ -298,9 +319,21 @@ private:
         // movie player got slot 0 after NVN's fence waits had left it signalled, took that as a
         // decoded frame and aborted when the decoder had none.
         event->Clear(system.Kernel());
-        request.syncpoint = syncpoint;
-        request.pending = true;
         auto& manager = system.Host1x().GetSyncpointManager();
+        request.syncpoint = syncpoint;
+        request.value = static_cast<u32>(value);
+        // The SDK asks for the same value again every 100 ms while it waits. Only FinishLongWait
+        // looks at the time of the first request.
+        if (Nx2PatientPresent(system.GetApplicationProcessProgramID())) {
+            std::erase_if(m_first_asked, [&manager](const auto& asked) {
+                return manager.IsReadyGuest(asked.first.first, asked.first.second);
+            });
+            request.first_asked = m_first_asked
+                                      .try_emplace({syncpoint, request.value},
+                                                   std::chrono::steady_clock::now())
+                                      .first->second;
+        }
+        request.pending = true;
         // The action runs on the thread that reaches the value, or inline if it is already
         // reached.
         request.handle = manager.RegisterGuestAction(
@@ -320,6 +353,7 @@ private:
         const u32 slot = ctx.CommandBuffer()[2];
         LOG_DEBUG(Service, "nx2:syncpt TIPC 202 slot={:#x}", slot);
         if (auto it = m_requests.find(slot); it != m_requests.end()) {
+            FinishLongWait(it->second, *m_events[slot]);
             Cancel(it->second);
         }
         // nn::syncpt::sdk's cancel always waits on the slot's event after this reply, so a cancel
@@ -334,6 +368,38 @@ private:
         }
         event->Signal(system.Kernel());
         TipcReplyWords(ctx, {});
+    }
+
+    /// Kirby Air Riders waits at most 3 s for its frame, then writes over data the GPU has not read
+    /// yet. While the GPU side still moves, a cancel close to that limit waits for the fence
+    /// instead: the client checks the counter again after the reply and finds it reached.
+    void FinishLongWait(const SlotRequest& request, Kernel::KEvent& event) {
+        const auto start = std::chrono::steady_clock::now();
+        if (!request.pending || !Nx2HoldsCancel(system.GetApplicationProcessProgramID(),
+                                                start - request.first_asked)) {
+            return;
+        }
+        auto& kernel = system.Kernel();
+        Nx2FrameWaitLimit limit{true, start, start, Nx2GpuActivity(system)};
+        Kernel::KSynchronizationObject* object = &event.GetReadableEvent();
+        while (request.pending && system.IsPoweredOn() &&
+               !limit.Expired(std::chrono::steady_clock::now(), Nx2GpuActivity(system))) {
+            s32 index = -1;
+            const auto timeout = kernel.HardwareTimer().GetTick() + 50'000'000;
+            const Result result =
+                Kernel::KSynchronizationObject::Wait(kernel, &index, &object, 1, timeout);
+            if (result == ResultSuccess || result == Kernel::ResultTerminationRequested) {
+                break;
+            }
+        }
+        if (m_long_waits++ < 256) {
+            const auto now = std::chrono::steady_clock::now();
+            LOG_INFO(Service, "nx2:syncpt fence ({}, {}) {} after {:.1f} s, {:.1f} s of it held here",
+                     request.syncpoint, request.value,
+                     request.pending ? "not reached" : "reached",
+                     std::chrono::duration<double>(now - request.first_asked).count(),
+                     std::chrono::duration<double>(now - start).count());
+        }
     }
 
     /// Returns true if the request was still pending.
@@ -353,6 +419,9 @@ private:
     KernelHelpers::ServiceContext m_context;
     std::map<u32, Kernel::KEvent*> m_events;
     std::map<u32, SlotRequest> m_requests;
+    /// When a (syncpoint, value) that is not reached yet was first asked for.
+    std::map<std::pair<u32, u32>, std::chrono::steady_clock::time_point> m_first_asked;
+    u32 m_long_waits{};
     std::shared_ptr<SharedState> m_shared = std::make_shared<SharedState>();
 };
 
@@ -2161,27 +2230,9 @@ inline void Nx2RelayoutDecoderImage(Core::System& system, u64 address,
 // shapes read from the SDK: TIPC 1 -> u32 < 0x400, TIPC 3 -> u32 < 8, TIPC 11/31(u32) and
 // 32(handle, u32) -> one handle at word 3 then the result. Handles returned here are events (a
 // guess); everything else is auto-stubbed through the nx2: prefix.
-/// Rate of the nx2:vi2 vsync event the game starts frames on: Settings frame_rate_limit, or
-/// EDEN_NX2_VSYNC_HZ=<rate> for experiments.
-inline u32 Nx2VsyncRateHz(bool online_locked) {
-    if (online_locked) {
-        return Settings::OnlineFrameRate;
-    }
-    static const long long forced = [] {
-        const char* text = std::getenv("EDEN_NX2_VSYNC_HZ");
-        return text ? (std::max)(std::strtoll(text, nullptr, 10), 1LL) : 0LL;
-    }();
-    return forced != 0 ? static_cast<u32>(forced)
-                       : (std::max<u32>)(Settings::values.frame_rate_limit.GetValue(), 1);
-}
-
-/// TotK's Switch 2 Edition asks for swap interval 2 once a frame, its present included, takes
-/// about 16 ms, and waits for its buffers' release fences outside that time. Held in the present
-/// until its deadline, it measured every frame at 33 ms and stayed at 30 fps: its presents return
-/// at once and the release fence paces it, as on the console. It doesn't start frames on the vsync
-/// event either.
-inline bool Nx2ReleasePaced(u64 program_id) {
-    return program_id == 0x0400F2C0115B6001ULL;
+constexpr Settings::HdrMode Nx2DisplayHdrMode(Settings::RendererBackend backend,
+                                              Settings::HdrMode mode, bool vtx) {
+    return backend == Settings::RendererBackend::Vulkan && !vtx ? mode : Settings::HdrMode::Off;
 }
 
 class INx2Vi2Session final : public ServiceFramework<INx2Vi2Session> {
@@ -2338,7 +2389,9 @@ private:
                                      ? 0
                                      : Nx2FramesAhead(frames_ahead_setting, app_program_id);
         const bool ahead_wait_yields = Nx2AheadWaitYields(frames_ahead_setting, app_program_id);
+        m_patient_waits = Nx2PatientPresent(app_program_id);
         const auto entered = std::chrono::steady_clock::now();
+        m_present_start = entered;
         static const bool fence_trace = [] {
             const char* value = std::getenv("EDEN_NX2_PRESENT_FENCE_TRACE");
             return value != nullptr && value[0] == '1';
@@ -2567,6 +2620,9 @@ private:
     // waits on the CPU) until Eden's GPU thread has processed the frame. Otherwise the game laps
     // the GPU thread and rewrites command memory it hasn't read yet.
     u32 m_wait_timeouts{};
+    u32 m_long_waits{};
+    bool m_patient_waits{};
+    std::chrono::steady_clock::time_point m_present_start{};
     struct PresentStats {
         long long frame_us{}, fence_us{}, composite_us{}, pace_us{}, max_fence_us{};
         long long max_frame_us{}, hitches{}, vblanks{}, requested_us{};
@@ -2584,44 +2640,7 @@ private:
     bool m_unpaced_cap_logged{};
     u64 m_swap_word{};
 
-    // Mario Kart World's 60 FPS mode with the 30 FPS fallback (loader/nso.cpp): the game reads its
-    // frame mode from `address` each frame. Three frames in a row over 19 ms at 60 switch it to 30
-    // (one 1/30 s step a frame, so it keeps normal speed); 60 is tried again after 2 s, and after
-    // up to 16 s while tries keep failing within 5 s. A single hitch doesn't switch.
-    struct MkwFrameMode {
-        u32 mode{1};
-        u32 late{};
-        std::chrono::steady_clock::time_point last_present{};
-        std::chrono::steady_clock::time_point since{};
-        std::chrono::steady_clock::time_point retry{};
-        std::chrono::seconds backoff{2};
-    } m_mkw{};
-
-    void UpdateMkwFrameMode(u64 address) {
-        using namespace std::chrono_literals;
-        const auto now = std::chrono::steady_clock::now();
-        const auto gap = now - std::exchange(m_mkw.last_present, now);
-        if (m_mkw.mode == 1) {
-            m_mkw.late = gap > 19ms ? m_mkw.late + 1 : 0;
-            if (m_mkw.late < 3) {
-                return;
-            }
-            m_mkw.backoff = now - m_mkw.since < 5s
-                                ? (std::min)(m_mkw.backoff * 2, std::chrono::seconds{16})
-                                : std::chrono::seconds{2};
-            m_mkw.mode = 2;
-            m_mkw.late = 0;
-            m_mkw.retry = now + m_mkw.backoff;
-        } else if (now >= m_mkw.retry) {
-            m_mkw.mode = 1;
-        } else {
-            return;
-        }
-        m_mkw.since = now;
-        system.ApplicationMemory().Write32(address, m_mkw.mode);
-        LOG_INFO(Service, "nx2:vi2 Mario Kart World frame mode {} FPS (present #{})",
-                 m_mkw.mode == 1 ? 60 : 30, m_presents);
-    }
+    Nx2FrameInterval::MkwFrameMode m_mkw;
 
     Nx2FrameInterval::Controller m_frame_interval;
     std::optional<u32> m_game_frame_interval; ///< The game's value while Eden owns the interval
@@ -2860,7 +2879,11 @@ private:
             process->IsMkwDynamicFpsPatchApplied();
         if (process != nullptr && process->GetProgramId() == Settings::MarioKartWorldProgramId) {
             if (const u64 address = process->GetMkwFrameModeAddress(); address != 0) {
-                UpdateMkwFrameMode(address);
+                if (const auto mode = m_mkw.Update(std::chrono::steady_clock::now())) {
+                    system.ApplicationMemory().Write32(address, *mode);
+                    LOG_INFO(Service, "nx2:vi2 Mario Kart World frame mode {} FPS (present #{})",
+                             *mode == 1 ? 60 : 30, m_presents);
+                }
             }
         }
         u32 swap_interval = std::clamp<u32>(timing >> 16, 1, 4);
@@ -2875,7 +2898,7 @@ private:
         if (forced_interval != 0 && !online_locked) {
             swap_interval = forced_interval;
         }
-        const u32 configured_fps_limit = ConfiguredFpsLimit();
+        const u32 configured_fps_limit = Nx2ConfiguredFpsLimit();
         const u32 fps_limit = online_locked ? Settings::OnlineFrameRate : configured_fps_limit;
         UpdateDisplayRefreshRate(fps_limit, online_locked);
         const u32 requested_refresh =
@@ -2999,8 +3022,12 @@ private:
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         const auto start = std::chrono::steady_clock::now();
         // Long enough to cover shader/pipeline compile stalls: a game that gets more than a few
-        // command buffers ahead misses the equal-value gates its other channels acquire.
-        const auto deadline = start + std::chrono::milliseconds{4000};
+        // command buffers ahead misses the equal-value gates its other channels acquire. Where
+        // that isn't long enough: Nx2PatientPresent.
+        const auto activity = [this] { return Nx2GpuActivity(system); };
+        const u64 built_before =
+            VideoCommon::g_nx2_render_progress.built.load(std::memory_order_relaxed);
+        Nx2FrameWaitLimit limit{m_patient_waits, m_present_start, start, activity()};
         if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
             // Fixed waits suspend the guest service thread so its core can run other work.
             // Adaptive waits retain their semaphore escape path below.
@@ -3013,9 +3040,9 @@ private:
                     });
                 Kernel::KSynchronizationObject* event = &m_frame_wait_event->GetReadableEvent();
                 while (!syncpoints.IsReadyGuest(fence_id, fence_value) && system.IsPoweredOn() &&
-                       std::chrono::steady_clock::now() < deadline) {
+                       !limit.Expired(std::chrono::steady_clock::now(), activity())) {
                     s32 index = -1;
-                    // Retain bounded shutdown checks and the existing four-second deadline.
+                    // Retain bounded shutdown checks and the wait's time limit.
                     const auto timeout = kernel.HardwareTimer().GetTick() + 50'000'000;
                     const Result result =
                         Kernel::KSynchronizationObject::Wait(kernel, &index, &event, 1, timeout);
@@ -3047,7 +3074,7 @@ private:
                 // suspension counts, not only an unbroken one.
                 bool gpu_waited = false;
                 while (!wake->done && system.IsPoweredOn() &&
-                       std::chrono::steady_clock::now() < deadline) {
+                       !limit.Expired(std::chrono::steady_clock::now(), activity())) {
                     if (unless_gpu_waits) {
                         gpu_waited |= system.GPU().HasSuspendedChannels();
                         if (gpu_waited &&
@@ -3062,9 +3089,23 @@ private:
         if (unless_gpu_waits && !syncpoints.IsReadyGuest(fence_id, fence_value)) {
             return false;
         }
-        if (!syncpoints.IsReadyGuest(fence_id, fence_value) && m_wait_timeouts++ < 64) {
-            LOG_WARNING(Service, "nx2:vi2 present #{} fence ({}, {}) not reached in 4 s (now {})",
-                        m_presents, fence_id, fence_value, syncpoints.GetGuestSyncpointValue(fence_id));
+        const auto waited_s =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const u64 built_since =
+            VideoCommon::g_nx2_render_progress.built.load(std::memory_order_relaxed) - built_before;
+        if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
+            if (m_wait_timeouts++ < 64) {
+                LOG_WARNING(Service,
+                            "nx2:vi2 present #{} fence ({}, {}) not reached in {:.0f} s (now {}), "
+                            "{} pipelines built meanwhile",
+                            m_presents, fence_id, fence_value, waited_s,
+                            syncpoints.GetGuestSyncpointValue(fence_id), built_since);
+            }
+        } else if (waited_s >= 4.0 && m_long_waits++ < 256) {
+            LOG_INFO(Service,
+                     "nx2:vi2 present #{} fence ({}, {}) reached after a long wait of {:.1f} s, {} "
+                     "pipelines built meanwhile",
+                     m_presents, fence_id, fence_value, waited_s, built_since);
         }
         if (m_presents <= 8 || (m_presents % 600) == 0) {
             LOG_INFO(Service, "nx2:vi2 present #{} fence ({}, {}) now {}, waited {} us",
@@ -3319,14 +3360,6 @@ private:
         return allow;
     }
 
-    static u32 ConfiguredFpsLimit() {
-        static const u32 forced_fps_limit = [] {
-            const char* value = std::getenv("EDEN_NX2_FPS_LIMIT");
-            return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 0U;
-        }();
-        return forced_fps_limit != 0 ? forced_fps_limit : Settings::values.fps_limit.GetValue();
-    }
-
     u32 ComputeDisplayRefreshRateHz(u32 fps_limit, bool online_locked) const {
         const bool cap_120hz = (m_display_capabilities & Nx2DisplayCapability120Hz) != 0;
         return Nx2DisplayRefreshRateHz(cap_120hz, Allow120HzDisplay(), online_locked, fps_limit,
@@ -3353,7 +3386,7 @@ private:
     void UpdateDisplayRefreshRate() {
         const bool online_locked = Settings::OnlineSpeedLocked();
         const u32 fps_limit =
-            online_locked ? Settings::OnlineFrameRate : ConfiguredFpsLimit();
+            online_locked ? Settings::OnlineFrameRate : Nx2ConfiguredFpsLimit();
         UpdateDisplayRefreshRate(fps_limit, online_locked);
     }
 
@@ -3385,13 +3418,18 @@ private:
     // or surface gets an SDR frame and an HDR one the game's own HDR.
     Common::HdrOutput ResolveHostHdrOutput(std::optional<Common::DisplayHdrInfo>& display) {
         auto& monitor = Common::DisplayHdrMonitor::Instance();
-        monitor.Watch(system.GPU().Renderer().GetRenderWindow().GetWindowInfo().render_surface);
+        auto& renderer = system.GPU().Renderer();
+        monitor.Watch(renderer.GetRenderWindow().GetWindowInfo().render_surface);
         display = monitor.Current();
-        const bool vulkan =
-            Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
+#ifdef LICHII_ENABLE_VTX_HLE
+        const bool vtx = renderer.NvnSink() != nullptr;
+#else
+        constexpr bool vtx = false;
+#endif
+        const auto mode = Nx2DisplayHdrMode(Settings::values.renderer_backend.GetValue(),
+                                            Settings::values.hdr_mode.GetValue(), vtx);
         return Common::ResolveGuestHdrOutput(
-            display, vulkan ? Settings::values.hdr_mode.GetValue() : Settings::HdrMode::Off,
-            Settings::values.hdr_peak_luminance.GetValue(),
+            display, mode, Settings::values.hdr_peak_luminance.GetValue(),
             Settings::values.hdr_reference_white.GetValue(), monitor.PresentingHdr());
     }
 
@@ -4680,6 +4718,11 @@ private:
                     Nvidia::Devices::Nx2GpuMemoryRegistry::Get().DeviceAddressOf(address)) {
                 system.GPU().InvalidateRegion(*device, m_tiled.size());
             }
+#ifdef LICHII_ENABLE_VTX_HLE
+            if (Core::NvnHle::HleRunning()) {
+                Core::NvnHle::Hle::Runtime::Instance().NotifyHostWrite(address, m_tiled.size());
+            }
+#endif
             trace_write();
             return {width, height};
         }
@@ -4709,6 +4752,11 @@ private:
         if (relayout) {
             Nx2RelayoutDecoderImage(system, address, layout);
         }
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (Core::NvnHle::HleRunning()) {
+            Core::NvnHle::Hle::Runtime::Instance().NotifyHostWrite(address, layout.size);
+        }
+#endif
         return {width, height};
     }
 
@@ -4781,6 +4829,75 @@ private:
     bool m_quit{};
     std::thread m_worker;
 };
+
+#ifdef LICHII_ENABLE_VTX_HLE
+inline std::optional<Nx2NativeImageInfo> Nx2DescribeNativeImage(Nx2NativeObjects& objects,
+                                                                u32 handle) {
+    std::scoped_lock lk{objects.mutex};
+    if (const auto decoder = objects.images.find(handle);
+        decoder != objects.images.end() && decoder->second.decoder) {
+        auto& image = decoder->second;
+        const auto memory = objects.memories.find(image.memory);
+        if (memory == objects.memories.end() || memory->second.address == 0 ||
+            !Nx2NativeObjects::Holds(memory->second, image.offset, image.size)) {
+            LOG_WARNING(Service, "nx2:gsv decoder image {}: memory {} is not bound or too small",
+                        handle, image.memory);
+            return std::nullopt;
+        }
+        image.gpu_read = true;
+        Nx2NativeImageInfo info;
+        info.address = memory->second.address;
+        info.size = image.size;
+        info.descriptor[0] = 1;
+        info.descriptor[2] = image.preference[2];
+        info.descriptor[8] = 0x01000001;
+        info.descriptor[9] = 1;
+        info.descriptor[10] = static_cast<u32>(image.offset);
+        info.descriptor[11] = static_cast<u32>(image.size);
+        return info;
+    }
+    auto it = objects.images.upper_bound(handle);
+    if (it == objects.images.begin()) {
+        LOG_WARNING(Service, "nx2:gsv native image {} is not in the table", handle);
+        return std::nullopt;
+    }
+    --it;
+    const auto& image = it->second;
+    const u64 index = handle - it->first;
+    if (index >= image.count || image.size == 0 || image.decoder ||
+        index > (std::numeric_limits<u64>::max() - image.offset) / image.size) {
+        LOG_WARNING(Service, "nx2:gsv native image {} is not a user image of pool {} (count {})",
+                    handle, it->first, image.count);
+        return std::nullopt;
+    }
+    const u64 image_offset = image.offset + index * image.size;
+    const auto layout = Nx2CalculateImageLayout(image.preference.data());
+    const auto memory_it = objects.memories.find(image.memory);
+    if (memory_it == objects.memories.end() || memory_it->second.address == 0) {
+        LOG_WARNING(Service, "nx2:gsv native image {}: memory {} is not bound", handle, image.memory);
+        return std::nullopt;
+    }
+    if (layout.size != image.size ||
+        !Nx2NativeObjects::Holds(memory_it->second, image_offset, layout.size)) {
+        LOG_WARNING(Service, "nx2:gsv native image {} ({:#x}+{:#x}) does not fit memory {} ({:#x})",
+                    handle, image_offset, layout.size, image.memory, memory_it->second.size);
+        return std::nullopt;
+    }
+    Nx2NativeImageInfo info;
+    info.address = memory_it->second.address + image_offset;
+    info.size = layout.size;
+    info.descriptor[0] = 1;
+    info.descriptor[1] = image.preference[1];
+    info.descriptor[2] = image.preference[2];
+    info.descriptor[4] = layout.block_height_log2;
+    info.descriptor[5] = static_cast<u32>(layout.pitch / 64);
+    info.descriptor[8] = 1;
+    info.descriptor[9] = 1;
+    info.descriptor[11] = static_cast<u32>(layout.size);
+    return info;
+}
+
+#endif
 
 // Placeholder for the Switch 2 graphics-system server that nn::gsv::BootWithRemoteMemory talks
 // to over TIPC. Nothing behind it is emulated: commands succeed and are logged, so boot can show
@@ -4917,9 +5034,23 @@ public:
             {1612, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyFeatureImagePool1612"},
             {1691, &INx2GraphicsSystemSession::CalculateChatImagePoolSize, "CalculateFeatureImagePoolSize1691"},
         });
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (m_nvn_registered) {
+            Nx2NativeImageDirectory::Get().Add(
+                this, [objects = std::weak_ptr<Nx2NativeObjects>{m_objects}](u32 handle) {
+                    const auto locked = objects.lock();
+                    return locked ? Nx2DescribeNativeImage(*locked, handle) : std::nullopt;
+                });
+        }
+#endif
     }
 
     ~INx2GraphicsSystemSession() override {
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (m_nvn_registered) {
+            Nx2NativeImageDirectory::Get().Remove(this);
+        }
+#endif
         if (m_syncpt_memory != nullptr) {
             system.Host1x().GetSyncpointManager().SetGuestMirror({});
         }
@@ -5867,6 +5998,9 @@ private:
     static constexpr std::chrono::nanoseconds SyncptPollInterval{std::chrono::microseconds{500}};
 
     std::shared_ptr<Nx2NativeObjects> m_objects{std::make_shared<Nx2NativeObjects>()};
+#ifdef LICHII_ENABLE_VTX_HLE
+    const bool m_nvn_registered{Core::NvnHle::HleRunning()};
+#endif
     KernelHelpers::ServiceContext m_context;
     std::array<Kernel::KEvent*, 2> m_syncpt_events{};
     Core::Memory::Memory* m_syncpt_memory{};

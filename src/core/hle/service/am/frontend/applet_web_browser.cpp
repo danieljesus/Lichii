@@ -30,6 +30,7 @@
 #include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/hle/service/ns/platform_service_manager.h"
+#include "core/internal_network/local_redirect.h"
 #include "core/loader/loader.h"
 
 namespace Service::AM::Frontend {
@@ -270,9 +271,9 @@ void WebBrowser::Initialize() {
     LOG_DEBUG(Service_AM, "WebArgHeader: total_tlv_entries={}, shim_kind={}",
               web_arg_header.total_tlv_entries, web_arg_header.shim_kind);
 
-    if (Settings::values.disable_web_applet &&
-        web_arg_header.shim_kind != ShimKind::Web &&
-        web_arg_header.shim_kind != ShimKind::Lhub) {
+    if (Network::LocalRedirect::Isolated() ||
+        (Settings::values.disable_web_applet && web_arg_header.shim_kind != ShimKind::Web &&
+         web_arg_header.shim_kind != ShimKind::Lhub)) {
         return;
     }
 
@@ -318,6 +319,11 @@ void WebBrowser::ExecuteInteractive() {
 }
 
 void WebBrowser::Execute() {
+    if (Network::LocalRedirect::Isolated()) {
+        WebBrowserExit(WebExitReason::WindowClosed);
+        return;
+    }
+
     if (web_arg_header.shim_kind == ShimKind::Web) {
         ExecuteWeb();
         return;
@@ -496,6 +502,7 @@ void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url)
 }
 
 Result WebBrowser::RequestExit() {
+    IgnoreWindowReplies();
     frontend.Close();
     R_SUCCEED();
 }
@@ -609,10 +616,11 @@ void WebBrowser::ExecuteOffline() {
              Common::FS::PathToUTF8String(offline_document));
 
     frontend.OpenLocalWebPage(
-        Common::FS::PathToUTF8String(offline_document), [this] { ExtractOfflineRomFS(); },
-        [this](WebExitReason exit_reason, std::string last_url) {
+        Common::FS::PathToUTF8String(offline_document),
+        WindowReply([this] { ExtractOfflineRomFS(); }),
+        WindowReply([this](WebExitReason exit_reason, std::string last_url) {
             WebBrowserExit(exit_reason, last_url);
-        });
+        }));
 }
 
 void WebBrowser::ExecuteShare() {
@@ -622,14 +630,14 @@ void WebBrowser::ExecuteShare() {
 
 void WebBrowser::ExecuteWeb() {
     LOG_INFO(Service_AM, "Opening external URL at {}", external_url);
-    frontend.OpenExternalWebPage(external_url, [this](WebExitReason exit_reason, std::string last_url) {
+    frontend.OpenExternalWebPage(external_url, WindowReply([this](WebExitReason exit_reason, std::string last_url) {
         // Offline and web applets must be explicitly exited from because they respect exit state
         // Unlike the other web stuffs
         if (exit_reason == WebExitReason::ExitRequested || exit_reason == WebExitReason::EndButtonPressed)
             exit_reason = (web_arg_header.shim_kind == ShimKind::Web || web_arg_header.shim_kind == ShimKind::Offline)
                 ? WebExitReason::ExitRequested : WebExitReason::EndButtonPressed;
         WebBrowserExit(exit_reason, last_url);
-    });
+    }));
 }
 
 void WebBrowser::ExecuteWifi() {

@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -86,6 +90,7 @@ struct VmaBudget;
     FEATURE(EXT, BorderColorSwizzle, BORDER_COLOR_SWIZZLE, border_color_swizzle)                   \
     FEATURE(EXT, ColorWriteEnable, COLOR_WRITE_ENABLE, color_write_enable)                         \
     FEATURE(KHR, ComputeShaderDerivatives, COMPUTE_SHADER_DERIVATIVES, compute_shader_derivatives) \
+    FEATURE(EXT, ConditionalRendering, CONDITIONAL_RENDERING, conditional_rendering)               \
     FEATURE(EXT, CustomBorderColor, CUSTOM_BORDER_COLOR, custom_border_color)                      \
     FEATURE(EXT, DepthBiasControl, DEPTH_BIAS_CONTROL, depth_bias_control)                         \
     FEATURE(EXT, DepthClipControl, DEPTH_CLIP_CONTROL, depth_clip_control)                         \
@@ -99,6 +104,7 @@ struct VmaBudget;
     FEATURE(EXT, IndexTypeUint8, INDEX_TYPE_UINT8, index_type_uint8)                               \
     FEATURE(EXT, LineRasterization, LINE_RASTERIZATION, line_rasterization)                        \
     FEATURE(EXT, MeshShader, MESH_SHADER, mesh_shader)                                             \
+    FEATURE(EXT, PrimitiveRestartIndex, PRIMITIVE_RESTART_INDEX, primitive_restart_index)          \
     FEATURE(EXT, PrimitiveTopologyListRestart, PRIMITIVE_TOPOLOGY_LIST_RESTART,                    \
             primitive_topology_list_restart)                                                       \
     FEATURE(EXT, ProvokingVertex, PROVOKING_VERTEX, provoking_vertex)                              \
@@ -125,7 +131,6 @@ struct VmaBudget;
 // Define miscellaneous extensions which may be used by the implementation here.
 #define FOR_EACH_VK_EXTENSION(EXTENSION)                                                           \
     EXTENSION(EXT, ASTC_DECODE_MODE, astc_decode_mode)                                             \
-    EXTENSION(EXT, CONDITIONAL_RENDERING, conditional_rendering)                                   \
     EXTENSION(EXT, CONSERVATIVE_RASTERIZATION, conservative_rasterization)                         \
     EXTENSION(EXT, DEPTH_RANGE_UNRESTRICTED, depth_range_unrestricted)                             \
     EXTENSION(EXT, HDR_METADATA, hdr_metadata)                                                     \
@@ -246,7 +251,8 @@ struct VmaBudget;
 // These features are not required but can be helpful for drivers that can use it.
 #define FOR_EACH_VK_OPTIONAL_FEATURE(FEATURE_NAME)                                                 \
     FEATURE_NAME(bit16_storage, uniformAndStorageBuffer16BitAccess)                                \
-    FEATURE_NAME(bit8_storage, uniformAndStorageBuffer8BitAccess)
+    FEATURE_NAME(bit8_storage, uniformAndStorageBuffer8BitAccess)                                  \
+    FEATURE_NAME(primitive_restart_index, primitiveRestartIndex)
 
 namespace VideoCommon {
 struct FramebufferTestAccess;
@@ -382,10 +388,86 @@ public:
         return dld;
     }
 
+#ifdef LICHII_ENABLE_VTX_HLE
+    [[nodiscard]] bool VtxRequested() const {
+        return vtx_requested;
+    }
+
+    bool SupportsExperimentalGeometry() const {
+        const VkDriverIdKHR id = GetDriverID();
+        return id != VK_DRIVER_ID_AMD_PROPRIETARY && id != VK_DRIVER_ID_AMD_OPEN_SOURCE &&
+               id != VK_DRIVER_ID_MESA_RADV;
+    }
+
+    VkDeviceSize GetMinTexelBufferOffsetAlignment() const {
+        return properties.properties.limits.minTexelBufferOffsetAlignment;
+    }
+
+    VkDeviceSize GetMaxUniformBufferRange() const {
+        return properties.properties.limits.maxUniformBufferRange;
+    }
+
+    u32 GetDefaultSubgroupSize() const {
+        return properties.subgroup_properties.subgroupSize;
+    }
+
+    bool IsMultiDrawIndirectSupported() const {
+        return features.features.multiDrawIndirect;
+    }
+
+    bool IsKhrDrawIndirectCountSupported() const {
+        return extensions.draw_indirect_count;
+    }
+
+    bool IsExtGraphicsPipelineLibrarySupported() const {
+        return extensions.graphics_pipeline_library;
+    }
+
+    const VkPhysicalDeviceMeshShaderPropertiesEXT& MeshShaderProperties() const {
+        return properties.mesh_shader;
+    }
+
+    bool IsExtExternalMemoryHostSupported() const {
+        return loaded_extensions.contains(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+    }
+
+    bool SupportsDynamicState2PatchControlPoints() const {
+        return extensions.extended_dynamic_state2 &&
+               features.extended_dynamic_state2.extendedDynamicState2PatchControlPoints;
+    }
+
+    bool SupportsDynamicState3PolygonMode() const {
+        return extensions.extended_dynamic_state3 &&
+               features.extended_dynamic_state3.extendedDynamicState3PolygonMode;
+    }
+
+    bool SupportsDynamicState3ProvokingVertexMode() const {
+        return extensions.extended_dynamic_state3 &&
+               features.extended_dynamic_state3.extendedDynamicState3ProvokingVertexMode;
+    }
+
+    u64 GetMainHeapSize() const {
+        return main_heap_size;
+    }
+
+    bool IsBindlessTableSupported() const;
+
+    struct DeviceMemoryPressure {
+        u64 budget{};
+        u64 occupied{};
+        u64 replay_allocator_slack{};
+    };
+
+    [[nodiscard]] DeviceMemoryPressure GetDeviceMemoryPressure(
+        VmaAllocator replay_allocator = nullptr) const;
+#endif
+
     /// Returns the VMA allocator.
     VmaAllocator GetAllocator() const {
         return allocator;
     }
+
+    [[nodiscard]] VmaAllocator CreateThreadSafeAllocator() const;
 
     /// Allocations kept out of the default blocks, which then hold images only: churned buffers
     /// and long-lived sparse pages left holes the texture cache's collector couldn't drain.
@@ -483,6 +565,12 @@ public:
     /// 2D images whose memory can be bound in parts, on the graphics queue.
     bool IsSparseResidencyImage2DSupported() const {
         return IsSparseBindingSupported() && features.features.sparseResidencyImage2D;
+    }
+
+    bool IsSparseResidencyImageSupported(VkImageType type) const {
+        return type == VK_IMAGE_TYPE_2D ? IsSparseResidencyImage2DSupported()
+                                        : type == VK_IMAGE_TYPE_3D && IsSparseBindingSupported() &&
+                                              features.features.sparseResidencyImage3D;
     }
 
     /// Whether a sparse image may bind the same memory to several of its blocks.
@@ -946,6 +1034,12 @@ FN_MAX_LIMIT_LIST
     /// Returns true if the device supports VK_KHR_image_format_list.
     bool IsKhrImageFormatListSupported() const {
         return extensions.image_format_list || instance_version >= VK_API_VERSION_1_2;
+    }
+
+    // Adapted from Eglantine src/video_core/vulkan_common/vulkan_device.h at d8eb780f8a (kraibse).
+    bool IsExtPrimitiveRestartIndexSupported() const {
+        return features.primitive_restart_index.primitiveRestartIndex &&
+               dld.vkCmdSetPrimitiveRestartIndexEXT != nullptr;
     }
 
     /// Returns true if the device supports VK_EXT_primitive_topology_list_restart.
@@ -1601,6 +1695,9 @@ private:
                          std::span<const VmaBudget> heap_budgets) const;
 
     VkInstance instance;         ///< Vulkan instance.
+#ifdef LICHII_ENABLE_VTX_HLE
+    bool vtx_requested{};
+#endif
     VmaAllocator allocator{};    ///< VMA allocator.
     mutable std::mutex separate_pools_mutex;
     mutable std::array<std::array<VmaPool, VK_MAX_MEMORY_TYPES>, 2> separate_pools{};
@@ -1651,6 +1748,9 @@ private:
 
     struct Properties {
         VkPhysicalDeviceDriverProperties driver{};
+#ifdef LICHII_ENABLE_VTX_HLE
+        VkPhysicalDeviceMeshShaderPropertiesEXT mesh_shader{};
+#endif
         VkPhysicalDeviceSubgroupProperties subgroup_properties{};
         VkPhysicalDeviceFloatControlsProperties float_controls{};
         VkPhysicalDevicePushDescriptorPropertiesKHR push_descriptor{};

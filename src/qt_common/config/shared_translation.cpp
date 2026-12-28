@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -19,6 +22,73 @@
 #include "qt_common/config/uisettings.h"
 
 namespace ConfigurationShared {
+
+QString GraphicsPathDescription() {
+    return QCoreApplication::translate(
+        "ConfigurationShared",
+        "VTX-HLE is experimental and currently often slower than Emulated GPU. It requires a "
+        "Switch 2 game and a Vulkan GPU with buffer device addresses and 64-bit shader integers. "
+        "It skips the game's DLSS network, HDR, frame generation and post-processing. "
+        "Restart the game to switch paths.");
+}
+
+GraphicsPathStatus GetGraphicsPathStatus(std::optional<bool> vtx_active) {
+    const bool selected = Settings::values.graphics_path.GetValue(!vtx_active.has_value()) ==
+                          Settings::GraphicsPath::Hle;
+    const bool nvn = vtx_active.value_or(selected);
+    const auto name = nvn ? QCoreApplication::translate("ConfigurationShared", "NVN")
+                          : QCoreApplication::translate("ConfigurationShared", "Emulated GPU");
+    if (!vtx_active.has_value()) {
+        return {name, QCoreApplication::translate(
+                          "ConfigurationShared", "Switch graphics paths for the next game launch.")};
+    }
+    if (nvn == selected) {
+        return {name, QCoreApplication::translate(
+                          "ConfigurationShared", "Change the graphics path before starting a game.")};
+    }
+    if (nvn) {
+        return {name, QCoreApplication::translate(
+                          "ConfigurationShared", "EDEN_NX2_NVN_HLE=1 forces NVN for this game.")};
+    }
+    auto reason = NvnFallbackMessage();
+    if (reason.startsWith(QStringLiteral("VTX-HLE initialization failed:"))) {
+        reason = QCoreApplication::translate("ConfigurationShared", "NVN could not start.");
+    } else if (reason.isEmpty()) {
+        reason = QCoreApplication::translate("ConfigurationShared",
+                                             "NVN is unavailable for this game or GPU.");
+    }
+    return {name, reason};
+}
+
+QString NvnFallbackMessage() {
+    const auto choice = Settings::ResolveNvnHle();
+    if (choice.reason == Settings::NvnHleReason::SettingEmulated) {
+        return {};
+    }
+    if (choice.reason == Settings::NvnHleReason::EnvironmentOff) {
+        if (Settings::values.graphics_path.GetValue() != Settings::GraphicsPath::Hle) {
+            return {};
+        }
+        return QCoreApplication::translate("ConfigurationShared",
+                                           "EDEN_NX2_NVN_HLE=0 disables VTX-HLE.");
+    }
+    if (auto reason = Settings::GetNvnFallbackReason(); !reason.empty()) {
+        return QString::fromStdString(reason);
+    }
+#ifndef LICHII_ENABLE_VTX_HLE
+    return QCoreApplication::translate("ConfigurationShared",
+                                       "This build of Lichii does not include VTX-HLE.");
+#else
+    if (!Settings::CurrentProgramIsSwitch2()) {
+        return QCoreApplication::translate("ConfigurationShared",
+                                           "VTX-HLE only supports Switch 2 games.");
+    }
+    if (Settings::values.renderer_backend.GetValue() != Settings::RendererBackend::Vulkan) {
+        return QCoreApplication::translate("ConfigurationShared", "VTX-HLE requires Vulkan.");
+    }
+    return {};
+#endif
+}
 
 /**
  * Builds the label and tooltip every settings widget shows, keyed by setting id.
@@ -182,6 +252,16 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Changes the output graphics API.\nVulkan is recommended."));
     INSERT(Settings, vulkan_device, tr("Device:"),
            tr("This setting selects the GPU to use (Vulkan only)."));
+#ifdef LICHII_ENABLE_VTX_HLE
+    INSERT(Settings, graphics_path, tr("Graphics path:"), GraphicsPathDescription());
+    INSERT(Settings, nvn_in_pass_queries, QString(), QString());
+    INSERT(Settings, nvn_pipeline_library, QString(), QString());
+    INSERT(Settings, nvn_sync_diet, QString(), QString());
+    INSERT(Settings, nvn_shader_refresh, QString(), QString());
+    INSERT(Settings, nvn_smart_bc, QString(), QString());
+#else
+    INSERT(Settings, graphics_path, QString(), QString());
+#endif
     INSERT(Settings, resolution_setup, tr("Resolution:"),
            tr("Forces to render at a different resolution.\n"
               "Higher resolutions require more VRAM and bandwidth.\n"
@@ -324,9 +404,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, bg_blue, QString(), QString());
 
     INSERT(Settings, frame_gen, tr("Enable Frame Generation"),
-           tr("Generates intermediate frames for smoother motion. Requires Vulkan.\n"
-              "Optical Flow Interpolation is built in. LSFG requires Lossless.dll in the "
-              "user directory's lossless folder."));
+           tr("Adds frames for smoother motion. This does not speed up the game and can delay "
+              "your inputs. Requires Vulkan.\n"
+              "Optical Flow Interpolation is built in. For LSFG, import Lossless.dll in Graphics. "
+              "If there is no import button, put the file in the user directory's lossless folder."));
     INSERT(Settings, frame_gen_type, tr("Frame Generation Type"),
            tr("Lichii Optical Flow Frame Generation is built in and runs on any GPU.\nFlyHigh needs a compatible Vulkan driver and a one-time model "
               "download. It falls back to Lichii Optical Flow when unavailable.\nNVIDIA "
@@ -559,7 +640,11 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     // Debugging Graphics
 
     // Network
-    INSERT(Settings, airplane_mode, tr("Airplane mode"), tr("Games see no network at all"));
+    INSERT(Settings, airplane_mode, tr("Airplane mode"),
+           tr("Tells games you're offline unless you're in a room"));
+    INSERT(Settings, block_game_network, tr("Block game network access"),
+           tr("Blocks internet, LAN and local wireless access the next time a game starts. "
+              "You can still join rooms in Lichii, but games can't use them."));
 
     // Web Service
 
@@ -676,6 +761,13 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                           {
                               PAIR(RendererBackend, Vulkan, tr("Vulkan")),
                           }});
+#ifdef LICHII_ENABLE_VTX_HLE
+    translations->insert({Settings::EnumMetadata<Settings::GraphicsPath>::Index(),
+                          {
+                              PAIR(GraphicsPath, Emulated, tr("Emulated GPU")),
+                              PAIR(GraphicsPath, Hle, tr("NVN (VTX-HLE)")),
+                          }});
+#endif
     translations->insert({Settings::EnumMetadata<Settings::GpuAccuracy>::Index(),
                           {
                               PAIR(GpuAccuracy, Low, tr("Fast")),
@@ -752,6 +844,7 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
              PAIR(FrameGenType, OpticalFlow, tr("Lichii Optical Flow Frame Generation")),
              PAIR(FrameGenType, NvidiaDlssG, tr("NVIDIA DLSS Frame Generation")),
              PAIR(FrameGenType, FlyHigh, tr("FlyHigh")),
+             PAIR(FrameGenType, Lsfg4, tr("Lossless Scaling (LSFG 4.0)")),
          }});
     translations->insert({Settings::EnumMetadata<Settings::ScalingFilter>::Index(),
                           {

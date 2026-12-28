@@ -109,7 +109,9 @@ std::optional<u64> LooseDumpFolderSize(const std::string& physical_name,
                                        const std::atomic_bool& stop_requested) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::recursive_directory_iterator it(LooseDumpContentDir(physical_name),
+    const auto root = Common::FS::NativePath(LooseDumpContentDir(physical_name),
+                                              Common::FS::PathUsage::Tree);
+    fs::recursive_directory_iterator it(root,
                                         fs::directory_options::skip_permission_denied, ec);
     u64 total = 0;
     for (; !ec && it != fs::recursive_directory_iterator{}; it.increment(ec)) {
@@ -496,7 +498,8 @@ GameListDiscovery::DirectoryEntries ReadLibraryDirectory(const fs::path& path, S
     std::erase_if(result.files, [&](const fs::path& file) {
         std::error_code ec;
         return Scan::ToString(file.filename()).startsWith(name) &&
-               fs::equivalent(path, cache.parent_path(), ec);
+               fs::equivalent(Common::FS::NativePath(path),
+                              Common::FS::NativePath(cache.parent_path()), ec);
     });
     return result;
 }
@@ -1252,7 +1255,7 @@ void GameListWorker::run() {
         if (source.watch_paths.isEmpty() && !stopped()) {
             auto ancestor = fs::path{source.path.toStdU16String()}.parent_path();
             for (std::error_code ec; !ancestor.empty();) {
-                if (fs::is_directory(ancestor, ec)) {
+                if (fs::is_directory(Common::FS::NativePath(ancestor), ec)) {
                     source.watch_paths.append(Scan::ToString(ancestor));
                     break;
                 }

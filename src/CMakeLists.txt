@@ -297,6 +297,25 @@ else()
     endif()
 endif()
 
+set(LICHII_ENABLE_VTX_HLE OFF)
+if (ARCHITECTURE_x86_64 AND (WIN32 OR LINUX) AND NOT ANDROID)
+    set(LICHII_ENABLE_VTX_HLE ON)
+    add_compile_definitions(LICHII_ENABLE_VTX_HLE=1)
+    set(vtx_notices "${PROJECT_SOURCE_DIR}/vtx-hle/NOTICE"
+                    "${PROJECT_SOURCE_DIR}/vtx-hle/CREDITS.md"
+                    "${PROJECT_SOURCE_DIR}/vtx-hle/README.md"
+                    "${PROJECT_SOURCE_DIR}/LICENSE.txt")
+    set(vtx_notice_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/licenses/vtx-hle")
+    if (IS_MULTI_CONFIG)
+        set(vtx_notice_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/licenses/vtx-hle")
+    endif()
+    add_custom_target(vtx_notices
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${vtx_notice_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${vtx_notices} "${vtx_notice_dir}"
+        VERBATIM)
+    install(FILES ${vtx_notices} DESTINATION share/licenses/vtx-hle)
+endif()
+
 add_subdirectory(common)
 add_subdirectory(network)
 
@@ -351,6 +370,28 @@ function(lichii_add_version_info target description file_name)
     configure_file(${PROJECT_SOURCE_DIR}/dist/version_info.rc.in ${rc} @ONLY)
     target_sources(${target} PRIVATE ${rc})
 endfunction()
+
+if (ENABLE_LSFG4)
+    get_target_property(lsfg4_source lsfg4 SOURCE_DIR)
+    get_target_property(lsfg4_notices lsfg4 LICHII_NOTICES)
+    set(lsfg4_bin "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if (multi_config)
+        string(APPEND lsfg4_bin "/$<CONFIG>")
+    endif()
+    add_custom_target(lsfg4_notices)
+    foreach(notice IN LISTS lsfg4_notices)
+        get_filename_component(subdir "${notice}" DIRECTORY)
+        set(dest "licenses/lsfg4-vk/${subdir}")
+        add_custom_command(TARGET lsfg4_notices POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${lsfg4_bin}/${dest}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${lsfg4_source}/${notice}" "${lsfg4_bin}/${dest}"
+            VERBATIM)
+        install(FILES "${lsfg4_source}/${notice}" DESTINATION "share/${dest}")
+    endforeach()
+    add_dependencies(lsfg4 lsfg4_notices)
+endif()
 
 if (LICHII_CMD)
     add_subdirectory(lichii_cmd)

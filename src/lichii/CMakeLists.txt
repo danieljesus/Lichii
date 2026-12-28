@@ -152,6 +152,7 @@ add_executable(lichii
     configuration/configure_per_game.cpp
     configuration/configure_per_game.h
     configuration/configure_per_game.ui
+    configuration/per_game_artwork_policy.h
     configuration/configure_per_game_addons.cpp
     configuration/configure_per_game_addons.h
     configuration/configure_per_game_addons.ui
@@ -348,6 +349,8 @@ add_executable(lichii
     configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp
 
     render/performance_overlay.h render/performance_overlay.cpp
+    render/screenshot.h render/screenshot.cpp
+    render/screenshot_feedback.cpp
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     game/common.h
     game/carousel.h game/carousel.cpp
@@ -626,6 +629,15 @@ if (FLYHIGH_DIR)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${FLYHIGH_DIR}/LICENSE" "${FLYHIGH_DIR}/NOTICE" "${FLYHIGH_LICENSE_DIR}"
         VERBATIM)
+endif()
+
+if (ENABLE_LSFG4)
+    target_sources(lichii PRIVATE
+        configuration/lsfg4_panel.cpp
+        configuration/lsfg4_panel.h
+        configuration/lsfg4_steam.cpp
+        configuration/lsfg4_steam.h
+    )
 endif()
 
 if (ENABLE_WEB_SERVICE)

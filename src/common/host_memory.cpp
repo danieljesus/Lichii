@@ -31,6 +31,9 @@
 #if defined(__linux__)
 #include <sys/random.h>
 #include <sys/stat.h>
+#ifdef LICHII_ENABLE_VTX_HLE
+#include <vector>
+#endif
 #elif defined(__APPLE__)
 #include <sys/types.h>
 #include <sys/random.h>
@@ -1069,6 +1072,11 @@ public:
     {}
 
 #ifdef __linux__
+#ifdef LICHII_ENABLE_VTX_HLE
+    std::mutex pin_mutex;
+    std::vector<u32> import_counts;
+#endif
+
     bool PunchHole(size_t offset, size_t length) {
         return fd >= 0 &&
                fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(offset),
@@ -1120,37 +1128,27 @@ public:
 #else
         fd = memfd_create("HostMemory", 0);
 #endif
-        bool use_anon = false;
-#ifdef HAS_NCE
+        // Fastmem aliases must share a valid, sized backing object. A private anonymous
+        // backing cannot be mirrored through Map(). Let HostMemory use its non-fastmem
+        // fallback instead, and leave the descriptor owned by Release() on failure.
         if (fd < 0) {
-#else
-        if (fd <= 0) {
-#endif
             LOG_WARNING(Common_Memory, "memfd_create: {}", strerror(errno));
-            use_anon = true;
-        }
-        if (!use_anon) {
-            // Defined to extend the file with zeros
-            int ret = ftruncate(fd, backing_size);
-            if (ret != 0) {
-                LOG_WARNING(Common_Memory, "ftruncate: {} (likely out-of-emory)", strerror(errno));
-                use_anon = true;
-            }
-        }
-        if (use_anon) {
-#ifdef HAS_NCE
             return false;
-#else
-            LOG_WARNING(Common_Memory, "Using private mappings instead of shared ones");
-            backing_base = static_cast<u8*>(mmap(nullptr, backing_size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NOCORE, -1, 0));
-            if (fd > 0) {
-                fd = -1;
-                close(fd);
-            }
-#endif
-        } else {
-            backing_base = static_cast<u8*>(mmap(nullptr, backing_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_NOCORE, fd, 0));
         }
+        // Defined to extend the file with zeros.
+        off_t requested_size = static_cast<off_t>(backing_size);
+        if (allocation_test_control) {
+            ++allocation_test_control->posix_backing_resize_attempts;
+            if (allocation_test_control->fail_posix_backing_resize) {
+                requested_size = -1;
+            }
+        }
+        if (ftruncate(fd, requested_size) != 0) {
+            LOG_WARNING(Common_Memory, "ftruncate: {} (likely out-of-memory)", strerror(errno));
+            return false;
+        }
+        backing_base = static_cast<u8*>(mmap(nullptr, backing_size, PROT_READ | PROT_WRITE,
+                                             MAP_SHARED | MAP_NOCORE, fd, 0));
         if (backing_base == MAP_FAILED) {
             LOG_CRITICAL(HW_Memory, "mmap failed: {}", strerror(errno));
             return false;
@@ -1201,7 +1199,7 @@ public:
                 return nullptr;
             }
         }
-        auto* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+        auto* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NOCORE, -1, 0);
         if (ptr == MAP_FAILED) {
             LOG_CRITICAL(HW_Memory, "Failed to allocate fallback buffer with size {:#x}, {}", size, strerror(errno));
             return nullptr;
@@ -1238,8 +1236,8 @@ public:
         if (True(perms & MemoryPermission::Execute))
             prot_flags |= PROT_EXEC;
 #endif
-        int flags = (fd >= 0 ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED;
-        void* ret = mmap(virtual_base + virtual_offset, length, prot_flags, flags, fd, host_offset);
+        void* ret = mmap(virtual_base + virtual_offset, length, prot_flags, MAP_SHARED | MAP_FIXED,
+                         fd, host_offset);
         ASSERT_MSG(ret != MAP_FAILED, "mmap: {} {}", strerror(errno), fd);
     }
 
@@ -1779,6 +1777,53 @@ std::pair<size_t, size_t> HostMemory::TrimZeroPages(std::stop_token stop) const 
 #endif
 }
 
+#ifdef LICHII_ENABLE_VTX_HLE
+bool HostMemory::PinHostRange(const void* host, size_t length) {
+    const auto offset = reinterpret_cast<uintptr_t>(host) - reinterpret_cast<uintptr_t>(backing_base);
+    if (!backing_base || length == 0 || offset >= backing_size || length > backing_size - offset) {
+        return false;
+    }
+#ifdef __linux__
+    if (impl) {
+        std::scoped_lock lock{impl->pin_mutex};
+        if (impl->import_counts.empty()) {
+            impl->import_counts.resize(num_granules);
+        }
+        const size_t last = (offset + length - 1) >> GranuleShift;
+        for (size_t i = offset >> GranuleShift; i <= last; ++i) {
+            if (++impl->import_counts[i] != 1) {
+                continue;
+            }
+            // An import must see the physical page left behind by any in-flight punch.
+            u8 state = granules[i].fetch_or(GranulePinned, std::memory_order_acq_rel) | GranulePinned;
+            while ((state & GranulePunching) != 0) {
+                granules[i].wait(state, std::memory_order_acquire);
+                state = granules[i].load(std::memory_order_acquire);
+            }
+        }
+    }
+#endif
+    return true;
+}
+
+void HostMemory::UnpinHostRange(const void* host, size_t length) {
+#ifdef __linux__
+    const auto offset = reinterpret_cast<uintptr_t>(host) - reinterpret_cast<uintptr_t>(backing_base);
+    if (!impl || length == 0 || offset >= backing_size || length > backing_size - offset) {
+        return;
+    }
+    std::scoped_lock lock{impl->pin_mutex};
+    const size_t last = (offset + length - 1) >> GranuleShift;
+    for (size_t i = offset >> GranuleShift; i <= last; ++i) {
+        ASSERT(impl->import_counts[i] != 0);
+        if (--impl->import_counts[i] == 0) {
+            granules[i].fetch_and(static_cast<u8>(~GranulePinned), std::memory_order_release);
+        }
+    }
+#endif
+}
+#endif
+
 void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value) {
     if (length == 0) {
         return;
@@ -1813,12 +1858,33 @@ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 f
             const bool whole = offset == granule_begin && clear_end == granule_end;
             bool cleared = false;
 #ifdef __linux__
+#ifdef LICHII_ENABLE_VTX_HLE
+            // Reserve the granule for the syscall instead of taking the import mutex on every
+            // clear. Pinned granules are zeroed in place to keep the GPU and CPU on the same page.
+            u8 expected = GranuleUsed | GranuleDirty;
+            const bool punching = whole && punch && impl &&
+                                  granules[index].compare_exchange_strong(
+                                      expected, GranuleUsed | GranulePunching, std::memory_order_acq_rel);
+            if (punching) {
+                cleared = impl->PunchHole(granule_begin, granule_end - granule_begin);
+            }
+#else
             cleared = whole && punch && impl && impl->PunchHole(granule_begin, granule_end - granule_begin);
+#endif
 #endif
             if (!cleared) {
                 std::memset(backing_base + offset, 0, clear_end - offset);
                 g_zero_filled_bytes.fetch_add(clear_end - offset, std::memory_order_relaxed);
             }
+#if defined(LICHII_ENABLE_VTX_HLE) && defined(__linux__)
+            if (punching) {
+                const auto state = granules[index].fetch_and(static_cast<u8>(~GranulePunching),
+                                                             std::memory_order_release);
+                if ((state & GranulePinned) != 0) {
+                    granules[index].notify_one();
+                }
+            } else
+#endif
             if (whole) {
                 granules[index].fetch_and(static_cast<u8>(~GranuleDirty), std::memory_order_release);
             }

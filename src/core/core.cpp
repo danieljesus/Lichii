@@ -18,6 +18,7 @@
 #include "common/cpu_features.h"
 #include "audio_core/audio_core.h"
 #include "common/fs/fs.h"
+#include "common/game_presets.h"
 #include "common/literals.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
@@ -62,6 +63,11 @@
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_system_control.h"
 #include "core/hle/kernel/kernel.h"
+#ifdef LICHII_ENABLE_VTX_HLE
+#include "core/hle/nvn/bridge.h"
+#include "core/hle/nvn/hle_running.h"
+#include "core/hle/nvn/hle_runtime.h"
+#endif
 #include "core/hle/kernel/nx2_thread_stats.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/service/acc/profile_manager.h"
@@ -88,6 +94,7 @@
 #include "core/internal_network/network_interface.h"
 #include "core/loader/deconstructed_rom_directory.h"
 #include "core/loader/loader.h"
+#include "core/loader/nup.h"
 #include "core/loader/nx.h"
 #include "core/memory.h"
 #include "core/memory/cheat_engine.h"
@@ -609,14 +616,24 @@ struct System::Impl {
         }
 
         const auto file = GetGameFileFromPath(virtual_filesystem, filepath);
-        const auto switch2_program_id =
+        auto switch2_program_id =
             FindSwitch2Program(system, file, params.program_id, params.program_index);
+        std::unique_ptr<Loader::AppLoader> prepared_loader;
+        if (switch2_program_id == Settings::MarioPartyJamboreeNx2ProgramId &&
+            (params.program_index == 0 || params.program_index == 1) &&
+            FileSys::NupContainer::IsNupFile(file)) {
+            prepared_loader = std::make_unique<Loader::AppLoader_NUP>(file, params.program_index);
+            switch2_program_id = prepared_loader->ReadSwitch2ProgramId(params.program_id);
+        }
         const bool switch2_program = switch2_program_id.has_value();
         Common::Nx2Activity::BeginSession(fmt::format(
             "Started loading {:016X}", switch2_program_id.value_or(params.program_id)));
         Nx2Debug::NoteSettings();
         Kernel::KSystemControl::SetApplicationProgramId(switch2_program_id.value_or(0));
         Settings::SetCurrentProgramIsSwitch2(switch2_program);
+#ifdef LICHII_ENABLE_VTX_HLE
+        Settings::SetNvnFallbackReason({});
+#endif
         Settings::SetAstcRecompressionOverride(std::nullopt);
         Network::LocalRedirect::Configure();
 
@@ -690,6 +707,7 @@ struct System::Impl {
         // Create the application process
         Loader::ResultStatus load_result{};
         std::vector<u8> control;
+        app_loader = std::move(prepared_loader);
         auto process = Service::AM::CreateApplicationProcess(control, app_loader, load_result, system, file, params.program_id, params.program_index);
         if (load_result != Loader::ResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to load ROM (Error {})!", load_result);
@@ -710,6 +728,13 @@ struct System::Impl {
         }
 
         kernel.SetApplicationProcess(process->GetHandle());
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (Settings::ResolveNvnHle().hle && !NvnHle::HleRenderEntryReady()) {
+            const char* reason = "This game has no supported NVN graphics entry point.";
+            Settings::SetNvnFallbackReason(reason);
+            LOG_WARNING(Core, "[nvn] Using the emulated GPU: {}", reason);
+        }
+#endif
 #ifdef HAS_HYPERVISOR
         const bool has_hypervisor = static_cast<bool>(process->GetHandle()->GetMemory().GetHypervisor());
         if (has_hypervisor && !cpu_manager.Initialize(process->GetHandle())) {
@@ -762,6 +787,11 @@ struct System::Impl {
             ShutdownMainProcess();
             return init_result;
         }
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (NvnHle::HleRenderEntryReady() && gpu_core->Renderer().NvnSink()) {
+            process->GetHandle()->GetMemory().EnablePageTracker();
+        }
+#endif
         // Waiting for GPU before initializing CPU
 #ifdef HAS_HYPERVISOR
         if (!has_hypervisor)
@@ -800,7 +830,8 @@ struct System::Impl {
         }
 
         GameSettings::LoadOverrides(program_id, gpu_core->Renderer());
-        if (auto room_member = Network::GetRoomMember().lock()) {
+        if (auto room_member = Network::GetRoomMember().lock();
+            room_member && !Network::LocalRedirect::Isolated()) {
             Network::GameInfo game_info;
             game_info.name = name;
             game_info.id = params.program_id;
@@ -842,6 +873,12 @@ struct System::Impl {
         // every stop). Keep guest threads from running again first; the wait for running ones
         // comes after the GPU has released any that it holds in host code.
         kernel.RequestSuspendEmulation();
+#ifdef LICHII_ENABLE_VTX_HLE
+        const bool nvn_active = NvnHle::Bridge::Shutdown();
+        if (nvn_active) {
+            NvnHle::Hle::Runtime::Instance().Shutdown();
+        }
+#endif
         is_powered_on = false;
         exit_locked = false;
         exit_requested = false;
@@ -899,6 +936,11 @@ struct System::Impl {
         audio_core.reset();
         Common::NoteShutdownProgress();
         gpu_core.reset();
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (nvn_active) {
+            NvnHle::Hle::Runtime::Instance().Release();
+        }
+#endif
         Common::NoteShutdownProgress();
         host1x_core.reset();
         perf_stats.reset();
