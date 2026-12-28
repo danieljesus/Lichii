@@ -317,7 +317,7 @@ struct RequestParser {
 
     /// Whether the next `size_in_words` words are part of the request.
     inline bool CheckWords(std::size_t size_in_words) {
-        if (IsInCommandBuffer(index, size_in_words)) [[likely]] {
+        if (IsInCommandBuffer(index, size_in_words)) {
             return true;
         }
         overrun = true;
