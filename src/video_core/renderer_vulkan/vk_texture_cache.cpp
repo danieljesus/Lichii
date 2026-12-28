@@ -5989,6 +5989,13 @@ bool Image::ScaleUp(bool ignore) {
     }
 
     if (!scaled_image) {
+        // The scale helper draws color and depth only. Stencil alone that can't be scaled with a
+        // blit stays at its own size, and so do the targets it is bound with.
+        constexpr VkImageAspectFlags drawn = VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT;
+        if ((ImageAspectMask(info.format) & drawn) == 0 && NeedsScaleHelper()) {
+            scale_refused = true;
+            return false;
+        }
         const bool is_2d = info.type == ImageType::e2D;
         const u32 scaled_width = resolution.ScaleUp(info.size.width);
         const u32 scaled_height = is_2d ? resolution.ScaleUp(info.size.height) : info.size.height;
@@ -6022,10 +6029,8 @@ bool Image::ScaleUp(bool ignore) {
         aspect_mask = ImageAspectMask(info.format);
     }
     if (NeedsScaleHelper()) {
-        // The helper takes it in the general layout. BlitScale moves it there itself. The helper
-        // draws color and depth only: it turns stencil alone down, and there is nothing to record.
-        constexpr VkImageAspectFlags drawn = VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT;
-        if (!scaled_has_layout && (aspect_mask & drawn) != 0) {
+        // The helper takes it in the general layout. BlitScale moves it there itself.
+        if (!scaled_has_layout) {
             scheduler->RequestOutsideRenderPassOperationContext();
             scheduler->Record(
                 [image = *scaled_image, aspect = aspect_mask](vk::CommandBuffer cmdbuf) {
