@@ -142,10 +142,14 @@ public:
         }
     }
 
+    /// The handler of the object whose id is one more than the index. Empty for an object that was
+    /// closed, and for an id that no object has: the guest chooses it.
     SessionRequestHandlerWeakPtr DomainHandler(std::size_t index) const {
         std::scoped_lock lk{domain_mutex};
-        ASSERT_MSG(index < domain_handlers.size(), "Unexpected handler index {}", index);
-        return domain_handlers.at(index);
+        if (index >= domain_handlers.size()) {
+            return {};
+        }
+        return domain_handlers[index];
     }
 
     /// Returns the new handler's object id.

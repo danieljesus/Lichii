@@ -12,6 +12,7 @@
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/alignment.h"
 #include "common/page_table.h"
@@ -642,4 +643,58 @@ TEST_CASE("The caller gets the error of a request that can't wait", "[ipc][ipc_b
     CHECK(served[6] == ResultSuccess.raw);
     CHECK(served[8] == Pattern + 24);
     CHECK(f.service->calls == 2);
+}
+
+TEST_CASE("Object ids that no object has are answered", "[ipc][ipc_bounds]") {
+    Fixture f;
+    f.manager->ConvertToDomain();
+    const auto object = std::make_shared<Interface>(f.context.system);
+    const u32 id = static_cast<u32>(f.manager->AppendDomainHandler(std::shared_ptr{object}));
+    const u32 closed = static_cast<u32>(
+        f.manager->AppendDomainHandler(std::make_shared<Interface>(f.context.system)));
+    f.manager->CloseDomainHandler(closed - 1);
+    const u32 missing = GENERATE_COPY(0U, closed, closed + 1, 0x8000'0000U, 0xFFFF'FFFFU);
+    CAPTURE(missing);
+    CHECK(f.manager->DomainHandler(size_t{missing} - 1).expired());
+    // The domain header is eight words before the arguments: the command and the count of input
+    // objects, then the id of the object that gets the request.
+    using Type = IPC::DomainMessageHeader::CommandType;
+    const auto message_to = [](u32 target, u32 objects, u32 command,
+                               Type type = Type::SendMessage) {
+        Message message = Make({.domain = true}, command);
+        IPC::DomainMessageHeader header{};
+        header.command.Assign(type);
+        header.input_object_count.Assign(objects);
+        header.object_id = target;
+        std::memcpy(message.words.data() + message.arguments - 8, &header, sizeof(header));
+        return message;
+    };
+    SECTION("as the target") {
+        Message message = message_to(missing, 0, 0);
+        const auto request = f.Context();
+        REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
+        CHECK(f.manager->CompleteSyncRequest(nullptr, *request) == ResultSuccess);
+        CHECK(request->CommandBuffer()[8] == OutMagic);
+        // As for a closed object
+        CHECK(request->CommandBuffer()[10] == ResultSuccess.raw);
+        CHECK(f.service->calls == 0);
+    }
+    // Already so before ids were checked
+    SECTION("to close it") {
+        const auto count = f.manager->DomainHandlerCount();
+        for (const u32 target : {missing, id}) {
+            CAPTURE(target);
+            CHECK_FALSE(f.manager->DomainHandler(id - 1).expired());
+            Message message = message_to(target, 0, 0, Type::CloseVirtualHandle);
+            const auto request = f.Context();
+            REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
+            CHECK(f.manager->CompleteSyncRequest(nullptr, *request) == ResultSuccess);
+            CHECK(request->CommandBuffer()[8] == OutMagic);
+            CHECK(request->CommandBuffer()[10] == ResultSuccess.raw);
+        }
+        CHECK(f.manager->DomainHandlerCount() == count);
+        // Only the object that was there is closed
+        CHECK_FALSE(f.manager->DomainHandler(0).expired());
+        CHECK(object.use_count() == 1);
+    }
 }
