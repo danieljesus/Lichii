@@ -119,13 +119,13 @@ bool StandbySinkStream::RenderFromBackend(const void* backend, std::span<s16> ou
         backend_asked.store(true, std::memory_order_release);
         if (left_to_start.exchange(false)) {
             // It started after all: should it stall again, it is reopened once more.
-            stall_level.store(max_stall_level, std::memory_order_relaxed);
+            stall_level.store(max_stall_level, std::memory_order_release);
         }
     } else if (const u32 level = stall_level.load(std::memory_order_relaxed); level != 0) {
         const auto sustained = timing.stall_check * StallThreshold(true, level);
         if (now - first_ask.load(std::memory_order_relaxed) >=
             std::chrono::duration_cast<std::chrono::nanoseconds>(sustained).count()) {
-            stall_level.store(0, std::memory_order_relaxed);
+            stall_level.store(0, std::memory_order_release);
         }
     }
     ProcessAudioOutAndRender(output, num_frames);
@@ -205,7 +205,7 @@ void StandbySinkStream::BackendLost() {
     wake.notify_all();
 }
 
-bool StandbySinkStream::BackendIdle(u32 idle_checks) {
+bool StandbySinkStream::BackendIdle(u32 idle_checks, u64 requests) {
     {
         // The check and the transition under one lock: a loss reported meanwhile finds the
         // stream lost already, or this finds it no longer live.
@@ -217,6 +217,12 @@ bool StandbySinkStream::BackendIdle(u32 idle_checks) {
         }
         const bool asked = backend_asked.load();
         const u32 level = stall_level.load();
+        // The backend is asking for audio, or a request, or a reopen, which restarts the count
+        // under this lock, came after the checks. Looked at in this order, after what a callback
+        // changes above: one that changed it is still under way here, or was counted.
+        if (rendering.load() != 0 || CountedSince(requests)) {
+            return false;
+        }
         if (idle_checks < StallThreshold(asked, level)) {
             return false;
         }

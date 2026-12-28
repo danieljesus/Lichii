@@ -116,12 +116,21 @@ public:
     /// Callbacks of the device that played the stream.
     std::atomic<u64> device_played{};
 
+    /// Runs on the renderer's thread for each idle check it counted, before the stream judges it.
+    std::function<void(u32)> on_idle;
+    /// The checks counted when a backend was last found stalled.
+    std::atomic<u32> stalled_at{};
+
 private:
     /// The device goes by the checks the stream counts, not by a clock of its own, which a loaded
     /// machine delays more or less than the checks: the renderer waits here, between two checks,
     /// until a device that has to have started calls back.
-    bool BackendIdle(u32 idle_checks) override {
-        if (StandbySinkStream::BackendIdle(idle_checks)) {
+    bool BackendIdle(u32 idle_checks, u64 requests) override {
+        if (on_idle) {
+            on_idle(idle_checks);
+        }
+        if (StandbySinkStream::BackendIdle(idle_checks, requests)) {
+            stalled_at = idle_checks;
             return true;
         }
         const u32 generation = published;
@@ -1067,11 +1076,18 @@ TEST_CASE("A stalled backend whose destroy blocks does not hold the stand-in or 
 TEST_CASE("A backend that never asks for audio is reopened at each threshold and then left to start",
           "[audio_core][stream_standby]") {
     SysmixTests::Context context;
+    std::atomic<u32> last_checks{};
     auto stream = std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 20ms);
     // Retries of 50 to 200 ms: two doublings, so thresholds of 6, 12 and 24 checks, then none.
     REQUIRE(stream->StallThreshold(false, 0) == 6);
     REQUIRE(stream->StallThreshold(false, 2) == 24);
     stream->Start();
+    // Checks of the last backend.
+    stream->on_idle = [&](u32 idle_checks) {
+        if (stream->published == 4) {
+            last_checks = idle_checks;
+        }
+    };
     // A renderer that no backend ever paces: it waits for space throughout.
     std::jthread renderer([&](std::stop_token stop_token) {
         SinkBuffer block{240, 0, 0, false};
@@ -1083,16 +1099,17 @@ TEST_CASE("A backend that never asks for audio is reopened at each threshold and
     });
     REQUIRE(WaitFor([&] { return stream->Reopens() == 3; }));
     // Left to start: past twice the longest threshold, no further reopen.
-    std::this_thread::sleep_for(2 * 24 * 20ms);
+    CHECK(WaitFor([&] { return last_checks >= 2 * stream->StallThreshold(false, 2); }));
     CHECK(stream->ReopenAttempts() == 3);
     CHECK_FALSE(stream->IsStandingIn());
-    // Its first request clears that, with one stall left at the longest threshold.
-    REQUIRE(stream->StallLevel() == 3);
-    DeviceCallbacks device{*stream, 0, 3};
-    REQUIRE(WaitFor([&] { return device.played.load() > 0; }));
-    CHECK(stream->StallLevel() == 2);
     renderer.request_stop();
     renderer.join();
+    // Its first request clears that, with one stall left at the longest threshold. Only one, and
+    // with no renderer counting checks: neither can change the level again before it is read.
+    REQUIRE(stream->StallLevel() == 3);
+    std::array<s16, 480> output{};
+    REQUIRE(stream->RenderFromBackend(stream->Only(), output, 240));
+    CHECK(stream->StallLevel() == 2);
 }
 
 TEST_CASE("A reopened backend's grace starts when it is published",
@@ -1124,6 +1141,93 @@ TEST_CASE("A reopened backend's grace starts when it is published",
     // Found stalled once, the first backend; not the reopened one at its first check.
     CHECK(stream->Reopens() == 1);
     CHECK(stream->published == 2);
+}
+
+TEST_CASE("A stall count from before a backend was published does not judge it",
+          "[audio_core][stream_standby]") {
+    SysmixTests::Context context;
+    // Before the stream, whose worker runs on_start: they outlive it however the test ends.
+    std::atomic<bool> starting{};
+    std::atomic<bool> held{};
+    auto stream =
+        std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 20ms);
+    stream->Start();
+    const u32 grace = stream->StallThreshold(false, 1);
+    // The first backend never asks for audio and is reopened. The renderer counts checks while the
+    // reopened one starts, up to the grace that one gets, and is held there, on its way to judge
+    // the count, until it is published.
+    stream->on_start = [&] {
+        starting = true;
+        WaitFor([&] { return held.load(); });
+    };
+    stream->on_idle = [&](u32 idle_checks) {
+        if (starting && !held && idle_checks >= grace) {
+            held = true;
+            WaitFor([&] { return stream->published >= 2; });
+        }
+    };
+    // The reopened backend calls back from its second check on.
+    DeviceCallbacks device{*stream, 2, 1};
+    std::jthread renderer = KeepRendering(*stream);
+    CHECK(WaitFor([&] { return device.played.load() > 0; }));
+    CHECK(held);
+    renderer.request_stop();
+    renderer.join();
+    CHECK(WaitFor([&] { return stream->Reopens() >= 1; }));
+    CHECK(stream->ReopenAttempts() == 1);
+    CHECK(stream->Reopens() == 1);
+    CHECK(stream->published == 2);
+    // The first backend, which was stalled, at its threshold.
+    CHECK(stream->stalled_at == stream->StallThreshold(false, 0));
+}
+
+TEST_CASE("A stall count from before a request does not judge the backend that made it",
+          "[audio_core][stream_standby]") {
+    SysmixTests::Context context;
+    auto stream =
+        std::make_unique<LosableStream>(context.system, StreamType::Render, 0, true, 20ms);
+    stream->Start();
+    const u32 asked_threshold = stream->StallThreshold(true, 0);
+    REQUIRE(asked_threshold < stream->StallThreshold(false, 0));
+    // The backend asks for the first time between the check that reaches the threshold of one that
+    // has asked and the judgement of that count.
+    auto* const first = stream->Only();
+    std::atomic<bool> asked{};
+    stream->on_idle = [&](u32 idle_checks) {
+        if (!asked && idle_checks == asked_threshold) {
+            std::array<s16, 480> output{};
+            asked = stream->RenderFromBackend(first, output, 240);
+        }
+    };
+    SECTION("and goes on asking") {
+        DeviceCallbacks device{*stream, asked_threshold, 0};
+        std::jthread renderer = KeepRendering(*stream);
+        CHECK(WaitFor([&] { return device.played.load() > 0; }));
+        renderer.request_stop();
+        renderer.join();
+        CHECK(asked);
+        CHECK(stream->stalled_at == 0);
+        CHECK(stream->ReopenAttempts() == 0);
+        CHECK(stream->published == 1);
+    }
+    SECTION("and stops: it is found stalled at that threshold, counted from the request") {
+        std::atomic<u32> judged{};
+        // It never reopens: another backend, which would stall too, is not what this looks at.
+        stream->failures_left = 1000;
+        stream->on_idle = [&, ask = stream->on_idle](u32 idle_checks) {
+            if (asked && stream->stalled_at == 0) {
+                ++judged;
+            }
+            ask(idle_checks);
+        };
+        std::jthread renderer = KeepRendering(*stream);
+        CHECK(WaitFor([&] { return stream->stalled_at > 0; }));
+        renderer.request_stop();
+        renderer.join();
+        CHECK(asked);
+        CHECK(stream->stalled_at == asked_threshold);
+        CHECK(judged == asked_threshold);
+    }
 }
 
 namespace {

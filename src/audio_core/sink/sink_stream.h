@@ -271,11 +271,14 @@ protected:
 
     /**
      * A renderer waiting for queue space found that nothing asked for audio during the last
-     * `idle_checks` checks in a row. Called on the renderer's thread without the stream's locks.
+     * `idle_checks` checks in a row. Called on the renderer's thread without the stream's locks,
+     * so a request, or a backend published or started, can come before it judges the count: then
+     * CountedSince(requests) is true and the count no longer applies.
      *
+     * @param requests - The requests counted at the last of those checks.
      * @return Whether the stream took it as a stalled backend, which starts the count again.
      */
-    virtual bool BackendIdle([[maybe_unused]] u32 idle_checks) {
+    virtual bool BackendIdle([[maybe_unused]] u32 idle_checks, [[maybe_unused]] u64 requests) {
         return false;
     }
 
@@ -283,6 +286,11 @@ protected:
     /// again: for a backend just published or started, which the checks before were not about.
     void RestartStallCount() {
         output_requests.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    /// Whether a request, or a restart of the count, came after `requests` were counted.
+    bool CountedSince(u64 requests) const {
+        return output_requests.load(std::memory_order_relaxed) != requests;
     }
 
     /**

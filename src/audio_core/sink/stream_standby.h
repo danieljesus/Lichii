@@ -169,7 +169,7 @@ protected:
     /// A published backend that stopped asking for audio for StallThreshold checks is treated as
     /// one that lost its device, except that it is destroyed off the stream's locks while the
     /// stand-in plays, as it may not respond.
-    bool BackendIdle(u32 idle_checks) override;
+    bool BackendIdle(u32 idle_checks, u64 requests) override;
 
     /// The backend lost its device. Takes no lock held around backend calls, so its callbacks can
     /// report it. Ignored once the stream is finalized.
@@ -271,7 +271,7 @@ private:
     std::jthread retiring;
     std::atomic<bool> retired{true};
     /// Callbacks of the published backend playing the stream, so that a stalled one's last
-    /// callback has ended before the stand-in plays it.
+    /// callback has ended before the stand-in plays it, and one under way is not found stalled.
     std::atomic<u32> rendering{};
     /// The published backend asked for audio since it was published or started, first at
     /// `first_ask` (steady clock, nanoseconds).

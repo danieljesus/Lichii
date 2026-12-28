@@ -376,7 +376,7 @@ void SinkStream::WaitFreeSpace(std::stop_token stop_token, bool pace_bursts) {
                 seen = requests;
                 if (idle_checks > 0) {
                     lk.unlock();
-                    const bool stalled = BackendIdle(idle_checks);
+                    const bool stalled = BackendIdle(idle_checks, requests);
                     lk.lock();
                     if (stalled) {
                         idle_checks = 0;
