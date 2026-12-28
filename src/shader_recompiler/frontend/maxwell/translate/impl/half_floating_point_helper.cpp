@@ -43,7 +43,9 @@ IR::U32 MergeResult(IR::IREmitter& ir, IR::Reg dest, const IR::F16& lhs, const I
                     Merge merge) {
     switch (merge) {
     case Merge::H1_H0:
-        return ir.PackFloat2x16(ir.CompositeConstruct(lhs, rhs));
+        // Two full-precision operands give full-precision results
+        return ir.PackFloat2x16(
+            ir.CompositeConstruct(IR::F16{ir.FPConvert(16, lhs)}, IR::F16{ir.FPConvert(16, rhs)}));
     case Merge::F32:
         return ir.BitCast<IR::U32, IR::F32>(ir.FPConvert(32, lhs));
     case Merge::MRG_H0:

@@ -283,3 +283,37 @@ TEST_CASE("Signed constant buffer reads extend the sign of an unsigned load",
         CHECK(Count(module, spv::Op::OpUConvert) == 0);
     }
 }
+
+TEST_CASE("Half results of two full-precision operands are packed as halves",
+          "[shader][spirv][types]") {
+    // LDC.B32 R1, c[0][16] and HADD2.H1_H0 R0, R1.F32, R1.F32: the swizzles in bits 47..48 and
+    // 28..29 (1 is F32), the merge in bits 49..50 (0 is H1_H0).
+    const u64 ldc =
+        0xEF90000000000000ULL | (u64{4} << 48) | (u64{16} << 20) | Always | (u64{255} << 8) | 1;
+    const u64 hadd2 = 0x5D10000000000000ULL | (u64{1} << 47) | (u64{1} << 28) | (u64{1} << 20) |
+                      Always | (u64{1} << 8);
+    const std::vector<u32> words = Emit("hadd2_f32_f32", {ldc, hadd2, StsB32(0), Exit});
+    const std::vector<Instruction> module{Instructions(words)};
+    std::map<u32, u32> float_widths;
+    std::map<u32, u32> components;
+    std::size_t half_vectors = 0;
+    for (const Instruction& instruction : module) {
+        if (instruction.opcode == spv::Op::OpTypeFloat) {
+            float_widths[instruction.operands[0]] = instruction.operands[1];
+        } else if (instruction.opcode == spv::Op::OpTypeVector) {
+            components[instruction.operands[0]] = instruction.operands[1];
+        }
+    }
+    std::map<u32, u32> types;
+    for (const Instruction& instruction : module) {
+        if (instruction.opcode == spv::Op::OpFConvert || instruction.opcode == spv::Op::OpSelect) {
+            types[instruction.operands[1]] = instruction.operands[0];
+        } else if (instruction.opcode == spv::Op::OpCompositeConstruct &&
+                   float_widths[components[instruction.operands[0]]] == 16) {
+            ++half_vectors;
+            CHECK(float_widths[types[instruction.operands[2]]] == 16);
+            CHECK(float_widths[types[instruction.operands[3]]] == 16);
+        }
+    }
+    CHECK(half_vectors == 1);
+}
