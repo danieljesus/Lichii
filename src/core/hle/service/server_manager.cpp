@@ -255,6 +255,12 @@ void ServerManager::SetDeferralCancelHandler(DeferralCancelHandler&& handler) {
     m_deferral_cancel_handler = std::move(handler);
 }
 
+void ServerManager::CancelDeferredRequest(const HLERequestContext& context) const {
+    if (m_deferral_cancel_handler) {
+        m_deferral_cancel_handler(context);
+    }
+}
+
 void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_threads) {
     for (size_t i = 0; i < num_threads; i++) {
         auto thread_name = fmt::format("{}:{}", name, i + 1);
@@ -513,9 +519,7 @@ void ServerManager::RefuseDeferredRequest(Session* session) {
     // The request is too short for the arguments its handler wants to wait with. The client gets
     // that error now, so the handler forgets the request.
     auto& context = *session->GetContext();
-    if (m_deferral_cancel_handler) {
-        m_deferral_cancel_handler(context);
-    }
+    this->CancelDeferredRequest(context);
     context.SetIsDeferred(false);
     // As in HandleSyncRequest: on shutdown, the memory may be going too
     if (m_system.IsPoweredOn()) {
@@ -526,9 +530,7 @@ void ServerManager::RefuseDeferredRequest(Session* session) {
 void ServerManager::RetireDeferredRequest(Session* session) {
     // The client closed the session, so the request is never retried: its handler forgets it,
     // the client gets the session closed as the result, and the session goes.
-    if (m_deferral_cancel_handler) {
-        m_deferral_cancel_handler(*session->GetContext());
-    }
+    this->CancelDeferredRequest(*session->GetContext());
 
     auto* server_session = static_cast<Kernel::KServerSession*>(session->GetNativeHandle());
     server_session->SendReplyHLE(m_system.Kernel(), true);

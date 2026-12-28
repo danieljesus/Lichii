@@ -15,6 +15,7 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/scratch_buffer.h"
+#include "core/core.h"
 #include "core/guest_memory.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_handle_table.h"
@@ -46,14 +47,7 @@ SessionRequestManager::~SessionRequestManager() = default;
 
 bool SessionRequestManager::HasSessionRequestHandler(const HLERequestContext& context) const {
     if (IsDomain() && context.HasDomainMessageHeader()) {
-        const auto& message_header = context.GetDomainMessageHeader();
-        const auto object_id = message_header.object_id;
-
-        if (object_id > DomainHandlerCount()) {
-            LOG_CRITICAL(IPC, "object_id {} is too big!", object_id);
-            return false;
-        }
-        return !DomainHandler(object_id - 1).expired();
+        return !DomainHandler(context.GetDomainMessageHeader().object_id - 1).expired();
     } else {
         return session_handler != nullptr;
     }
@@ -72,6 +66,10 @@ Result SessionRequestManager::CompleteSyncRequest(Kernel::KServerSession* server
             // If this manager has an associated HLE handler, forward the request to it.
             result = this->SessionHandler().HandleSyncRequest(*server_session, context);
         }
+    } else if (IsDomain() && context.HasDomainMessageHeader() &&
+               context.GetDomainMessageHeader().command ==
+                   IPC::DomainMessageHeader::CommandType::SendMessage) {
+        this->RefuseMissingTarget(context);
     } else {
         ASSERT_MSG(false, "Session handler is invalid, stubbing response!");
         IPC::ResponseBuilder rb(context, 2);
@@ -101,20 +99,12 @@ Result SessionRequestManager::HandleDomainSyncRequest(Kernel::KServerSession* se
     const u32 object_id{domain_message_header.object_id};
     switch (domain_message_header.command) {
     case IPC::DomainMessageHeader::CommandType::SendMessage:
-        if (object_id > this->DomainHandlerCount()) {
-            LOG_CRITICAL(IPC,
-                         "object_id {} is too big! This probably means a recent service call "
-                         "needed to return a new interface!",
-                         object_id);
-            ASSERT(false);
-            return ResultSuccess; // Ignore error if asserts are off
-        }
         if (auto strong_ptr = this->DomainHandler(object_id - 1).lock()) {
             return strong_ptr->HandleSyncRequest(*server_session, context);
-        } else {
-            ASSERT(false);
-            return ResultSuccess;
         }
+        // A session cloned from this one can close the object at any time
+        this->RefuseMissingTarget(context);
+        return ResultSuccess;
 
     case IPC::DomainMessageHeader::CommandType::CloseVirtualHandle: {
         LOG_DEBUG(IPC, "CloseVirtualHandle, object_id={:#08x}", object_id);
@@ -130,6 +120,21 @@ Result SessionRequestManager::HandleDomainSyncRequest(Kernel::KServerSession* se
     LOG_CRITICAL(IPC, "Unknown domain command={}", domain_message_header.command.Value());
     ASSERT(false);
     return ResultSuccess;
+}
+
+void SessionRequestManager::RefuseMissingTarget(HLERequestContext& context) {
+    LOG_ERROR(IPC,
+              "No object has id {}. A recent service call may have had to return a new interface",
+              context.GetDomainMessageHeader().object_id);
+    // It may have waited, and the object was closed before this retry
+    server_manager.CancelDeferredRequest(context);
+    // The reference closes the session on this error. Here only the request fails.
+    IPC::ResponseBuilder rb{context, 2};
+    rb.Push(IPC::ResultTargetNotFound);
+    // As in ServiceFrameworkBase::HandleSyncRequest: on shutdown, the memory may be going too
+    if (kernel.System().IsPoweredOn()) {
+        context.WriteToOutgoingCommandBuffer();
+    }
 }
 
 Result CreateSession(Kernel::KClientSession** out_client, Kernel::KernelCore& kernel,

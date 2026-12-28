@@ -192,6 +192,9 @@ public:
     }
 
 private:
+    /// Answers a request to an object that the domain doesn't have.
+    void RefuseMissingTarget(HLERequestContext& context);
+
     bool convert_to_domain{};
     std::atomic<bool> is_domain{};
     bool is_initialized_for_sm{};

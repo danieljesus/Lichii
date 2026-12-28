@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -189,6 +190,7 @@ public:
     std::shared_ptr<Interface> taken;
     Kernel::KAutoObject* moved{};
     Kernel::KEvent* deferral_event{};
+    std::function<void()> on_wait;
 
 private:
     void Echo(Service::HLERequestContext& ctx) {
@@ -267,6 +269,9 @@ private:
         read = rp.PopRaw<Large>();
         if (++calls == 1) {
             ctx.SetIsDeferred();
+            if (on_wait) {
+                on_wait();
+            }
             if (deferral_event != nullptr) {
                 deferral_event->Signal(kernel);
             }
@@ -732,13 +737,16 @@ TEST_CASE("Object ids that no object has are answered", "[ipc][ipc_bounds]") {
     CAPTURE(missing);
     CHECK(f.manager->DomainHandler(size_t{missing} - 1).expired());
     SECTION("as the target") {
+        // As when another session closes the object once this one has found it
+        const bool found_before = GENERATE(false, true);
+        CAPTURE(found_before);
         Message message = MessageTo(missing, 0, 0);
         const auto request = f.Context();
         REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
-        CHECK(f.manager->CompleteSyncRequest(nullptr, *request) == ResultSuccess);
+        CHECK((found_before ? f.manager->HandleDomainSyncRequest(nullptr, *request)
+                            : f.manager->CompleteSyncRequest(nullptr, *request)) == ResultSuccess);
         CHECK(request->CommandBuffer()[8] == OutMagic);
-        // As for a closed object
-        CHECK(request->CommandBuffer()[10] == ResultSuccess.raw);
+        CHECK(request->CommandBuffer()[10] == IPC::ResultTargetNotFound.raw);
         CHECK(f.service->calls == 0);
     }
     // Already so before ids were checked
@@ -812,29 +820,78 @@ TEST_CASE("The caller gets the error for an object that doesn't exist", "[ipc][i
     f.manager->ConvertToDomain();
     const auto object = std::make_shared<Interface>(f.context.system);
     const u32 id = static_cast<u32>(f.manager->AppendDomainHandler(std::shared_ptr{object}));
+    const u32 closed = static_cast<u32>(
+        f.manager->AppendDomainHandler(std::make_shared<Interface>(f.context.system)));
     auto& client = f.Session().GetClientSession();
     SCOPE_EXIT {
         client.Close(f.kernel);
     };
-    const auto send = [&](u32 target, u32 argument) {
-        Message message = MessageTo(target, 1, 6);
+    std::array<u32, BufferWords> reply;
+    const auto send = [&](u32 target, u32 argument, Type type = Type::SendMessage) {
+        Message message = MessageTo(target, 1, 6, type);
         message.words[message.arguments] = argument;
         const auto answer = f.Send(client, message);
         REQUIRE(answer.has_value());
         CHECK(*answer == ResultSuccess);
-        std::array<u32, BufferWords> reply;
         std::memcpy(reply.data(), f.context.backing, sizeof(reply));
         return std::array<u32, 2>{reply[8], reply[10]};
     };
-    CHECK(send(1, id + 1) == std::array<u32, 2>{OutMagic, IPC::ResultInvalidInObject.raw});
+    CHECK(send(1, closed + 1) == std::array<u32, 2>{OutMagic, IPC::ResultInvalidInObject.raw});
     CHECK(send(1, 0) == std::array<u32, 2>{OutMagic, IPC::ResultInvalidInObject.raw});
-    // Without a target, the caller goes on, as with a closed one
-    send(id + 1, id);
+    // The errors differ in the code only. Past them is what the request had there, its argument
+    auto expected = reply;
+    expected[MessageTo(1, 1, 6).arguments] = id;
+    expected[10] = IPC::ResultTargetNotFound.raw;
+    // A close is answered without a reply of its own, whether or not the object is there: the
+    // request's magic and command stay
+    constexpr std::array<u32, 2> untouched{InMagic, 6};
+    CHECK(send(closed, 0, Type::CloseVirtualHandle) == untouched);
+    CHECK(send(closed, 0, Type::CloseVirtualHandle) == untouched);
+    for (const u32 target : {0U, closed, closed + 1, 0xFFFF'FFFFU}) {
+        CAPTURE(target);
+        CHECK(send(target, id) == std::array<u32, 2>{OutMagic, IPC::ResultTargetNotFound.raw});
+        CHECK(reply == expected);
+    }
     CHECK(f.service->calls == 0);
     // The session goes on
     CHECK(send(1, id) == std::array<u32, 2>{OutMagic, ResultSuccess.raw});
     CHECK(f.service->calls == 1);
     CHECK(f.service->taken == object);
+}
+
+TEST_CASE("A request whose object is closed while it waits is answered and forgotten",
+          "[ipc][ipc_bounds]") {
+    BasicFixture<PoweredContext> f{false};
+    f.manager->ConvertToDomain();
+    std::atomic<u32> cancelled{};
+    f.server->SetDeferralCancelHandler([&](const Service::HLERequestContext&) { ++cancelled; });
+    Kernel::KEvent* event{};
+    REQUIRE(f.server->ManageDeferral(&event).IsSuccess());
+    f.Serve();
+    const auto target = std::make_shared<TestService>(f.context.system);
+    const u32 id = static_cast<u32>(f.manager->AppendDomainHandler(std::shared_ptr{target}));
+    auto& client = f.Session().GetClientSession();
+    SCOPE_EXIT {
+        client.Close(f.kernel);
+        target->deferral_event = nullptr;
+        event->Close(f.kernel);
+    };
+    target->deferral_event = event;
+    const bool closes = GENERATE(false, true);
+    CAPTURE(closes);
+    if (closes) {
+        // As a session cloned from this one can do in the meantime
+        target->on_wait = [&] { f.manager->CloseDomainHandler(id - 1); };
+    }
+    const auto answer = f.Send(client, MessageTo(id, 0, 5));
+    REQUIRE(answer.has_value());
+    CHECK(*answer == ResultSuccess);
+    std::array<u32, 11> reply;
+    std::memcpy(reply.data(), f.context.backing, sizeof(reply));
+    CHECK(reply[8] == OutMagic);
+    CHECK(reply[10] == (closes ? IPC::ResultTargetNotFound : ResultSuccess).raw);
+    CHECK(target->calls == (closes ? 1 : 2));
+    CHECK(cancelled == (closes ? 1 : 0));
 }
 
 TEST_CASE("Each service class has its own tag", "[ipc][ipc_bounds]") {

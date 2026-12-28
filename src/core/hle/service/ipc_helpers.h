@@ -28,6 +28,7 @@ constexpr Result ResultSessionClosed{ErrorModule::HIPC, 301};
 constexpr Result ResultInvalidCmifRequest{ErrorModule::HIPC, 420};
 constexpr Result ResultInvalidNumInObjects{ErrorModule::CMIF, 235};
 constexpr Result ResultInvalidInObject{ErrorModule::CMIF, 239};
+constexpr Result ResultTargetNotFound{ErrorModule::CMIF, 261};
 
 struct ResponseBuilder {
     /// Flags used for customizing the behavior of ResponseBuilder
