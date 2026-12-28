@@ -8,8 +8,11 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -19,6 +22,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/file_sys/vfs/vfs_vector.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "core/hle/ipc.h"
@@ -30,8 +34,15 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/svc_results.h"
+#include "core/hle/service/am/library_applet_storage.h"
+#include "core/hle/service/am/service/library_applet_accessor.h"
+#include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/filesystem/fsp/fs_i_filesystem.h"
+#include "core/hle/service/filesystem/fsp/fs_i_multi_commit_manager.h"
+#include "core/hle/service/filesystem/fsp/fs_i_storage.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/nx2_stub_interface.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/memory.h"
@@ -138,6 +149,23 @@ public:
     explicit Interface(Core::System& system_) : ServiceFramework{system_, "test:interface"} {}
 };
 
+/// Another class of the same name.
+class OtherInterface final : public Service::ServiceFramework<OtherInterface> {
+public:
+    explicit OtherInterface(Core::System& system_) : ServiceFramework{system_, "test:interface"} {}
+};
+
+/// A handler outside the framework, which has no tag.
+class BareHandler final : public Service::SessionRequestHandler {
+public:
+    explicit BareHandler(Kernel::KernelCore& kernel_)
+        : SessionRequestHandler{kernel_, "test:interface"} {}
+
+    Result HandleSyncRequest(Kernel::KServerSession&, Service::HLERequestContext&) override {
+        R_SUCCEED();
+    }
+};
+
 class TestService final : public Service::ServiceFramework<TestService> {
 public:
     explicit TestService(Core::System& system_) : ServiceFramework{system_, "test:bounds"} {
@@ -150,6 +178,7 @@ public:
             {5, &TestService::WaitOnce, "WaitOnce"},
             {6, D<&TestService::TakeObject>, "TakeObject"},
             {7, D<&TestService::TakeObjectAndMore>, "TakeObjectAndMore"},
+            {8, D<&TestService::TakeTwoObjects>, "TakeTwoObjects"},
         };
         RegisterHandlers(functions);
     }
@@ -190,6 +219,12 @@ private:
         ++calls;
         taken = object;
         *out = {in.second, in.first};
+        R_SUCCEED();
+    }
+
+    Result TakeTwoObjects(Service::SharedPointer<Interface> first,
+                          Service::SharedPointer<Interface> second) {
+        ++calls;
         R_SUCCEED();
     }
 
@@ -800,4 +835,136 @@ TEST_CASE("The caller gets the error for an object that doesn't exist", "[ipc][i
     CHECK(send(1, id) == std::array<u32, 2>{OutMagic, ResultSuccess.raw});
     CHECK(f.service->calls == 1);
     CHECK(f.service->taken == object);
+}
+
+TEST_CASE("Each service class has its own tag", "[ipc][ipc_bounds]") {
+    using namespace Service;
+    // The compiler knows that these are different variables, but not that the linker keeps them
+    // apart: it must not see where the addresses it compares come from.
+    const auto tags = [] {
+        const void* const volatile known[]{
+            AM::IStorage::TypeTag(),
+            AM::ILibraryAppletAccessor::TypeTag(),
+            FileSystem::IFileSystem::TypeTag(),
+            FileSystem::IStorage::TypeTag(),
+            FileSystem::IMultiCommitManager::TypeTag(),
+            INx2StubInterface::TypeTag(),
+            Interface::TypeTag(),
+            OtherInterface::TypeTag(),
+        };
+        std::vector<const void*> read;
+        for (const void* const volatile& tag : known) {
+            read.emplace_back(tag);
+        }
+        return read;
+    };
+    const auto first = tags();
+    CHECK(std::set<const void*>(first.begin(), first.end()).size() == first.size());
+    CHECK(std::ranges::find(first, nullptr) == first.end());
+    CHECK(tags() == first);
+
+    // The same through objects, some of them made elsewhere in the program
+    Fixture f;
+    auto& system = f.context.system;
+    const std::vector<std::pair<SessionRequestHandlerPtr, size_t>> objects{
+        {std::make_shared<AM::IStorage>(system, std::vector<u8>(4)), 0},
+        {std::make_shared<FileSystem::IStorage>(system, nullptr), 3},
+        {std::make_shared<FileSystem::IMultiCommitManager>(system), 4},
+        {std::make_shared<INx2StubInterface>(system, "nx2:test"), 5},
+        {std::make_shared<Interface>(system), 6},
+        {std::make_shared<OtherInterface>(system), 7},
+    };
+    std::set<const void*> seen;
+    for (const auto& [object, index] : objects) {
+        CAPTURE(index);
+        CHECK(object->GetTypeTag() == first[index]);
+        seen.insert(object->GetTypeTag());
+    }
+    CHECK(seen.size() == objects.size());
+    CHECK(SessionRequestHandlerPtr{std::make_shared<BareHandler>(f.kernel)}->GetTypeTag() ==
+          nullptr);
+}
+
+TEST_CASE("A command isn't run with an object of another type", "[ipc][ipc_bounds]") {
+    Fixture f;
+    f.manager->ConvertToDomain();
+    const auto add = [&](Service::SessionRequestHandlerPtr handler) {
+        return static_cast<u32>(f.manager->AppendDomainHandler(std::move(handler)));
+    };
+    auto& system = f.context.system;
+    const auto object = std::make_shared<Interface>(system);
+    const u32 id = add(object);
+    const std::array others{
+        u32{1}, // the service of the session
+        add(std::make_shared<OtherInterface>(system)),
+        add(std::make_shared<Service::INx2StubInterface>(system, "nx2:test")),
+        add(std::make_shared<BareHandler>(f.kernel)),
+    };
+    const auto call = [&](u32 argument) {
+        Message message = MessageTo(1, 1, 6);
+        message.words[message.arguments] = argument;
+        const auto request = f.Context();
+        REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
+        f.service->InvokeRequest(*request);
+        CHECK(request->HasMistypedObject() == (argument != id));
+        CHECK(request->CommandBuffer()[8] == OutMagic);
+        return request->CommandBuffer()[10];
+    };
+    for (const u32 other : others) {
+        CAPTURE(other);
+        CHECK(call(other) == IPC::ResultInvalidInObject.raw);
+    }
+    CHECK(f.service->calls == 0);
+    CHECK(f.service->taken == nullptr);
+    CHECK(call(id) == ResultSuccess.raw);
+    CHECK(f.service->calls == 1);
+    CHECK(f.service->taken == object);
+}
+
+TEST_CASE("Each of the objects that a command takes is checked", "[ipc][ipc_bounds]") {
+    Fixture f;
+    f.manager->ConvertToDomain();
+    auto& system = f.context.system;
+    const auto add = [&](Service::SessionRequestHandlerPtr handler) {
+        return static_cast<u32>(f.manager->AppendDomainHandler(std::move(handler)));
+    };
+    const auto call = [&](u32 target, u32 command, std::span<const u32> ids) {
+        Message message = MessageTo(target, static_cast<u32>(ids.size()), command);
+        std::ranges::copy(ids, message.words.begin() + message.arguments);
+        const auto request = f.Context();
+        REQUIRE(request->PopulateFromIncomingCommandBuffer(message.words.data()).IsSuccess());
+        const auto handler = std::static_pointer_cast<Service::ServiceFrameworkBase>(
+            f.manager->DomainHandler(target - 1).lock());
+        handler->InvokeRequest(*request);
+        return request->CommandBuffer()[10];
+    };
+    SECTION("one missing and one of another type") {
+        const u32 right = add(std::make_shared<Interface>(system));
+        const u32 other = add(std::make_shared<OtherInterface>(system));
+        const u32 missing = other + 1;
+        for (const auto& ids : {std::array{missing, other}, std::array{other, missing},
+                                std::array{right, other}, std::array{missing, right}}) {
+            CAPTURE(ids[0], ids[1]);
+            CHECK(call(1, 8, ids) == IPC::ResultInvalidInObject.raw);
+        }
+        CHECK(f.service->calls == 0);
+        CHECK(call(1, 8, std::array{right, right}) == ResultSuccess.raw);
+        CHECK(f.service->calls == 1);
+    }
+    SECTION("by a command of the emulator") {
+        using namespace Service;
+        const u32 manager = add(std::make_shared<FileSystem::IMultiCommitManager>(system));
+        const auto root = std::make_shared<FileSys::VectorVfsDirectory>();
+        const std::array right{
+            add(std::make_shared<FileSystem::IFileSystem>(system, root, FileSystem::SizeGetter{}))};
+        const std::array storages{
+            add(std::make_shared<AM::IStorage>(system, std::vector<u8>(4))),
+            add(std::make_shared<FileSystem::IStorage>(system, nullptr)),
+        };
+        for (const u32 storage : storages) {
+            CAPTURE(storage);
+            CHECK(call(manager, 1, std::array{storage}) == IPC::ResultInvalidInObject.raw);
+        }
+        CHECK(call(manager, 1, right) == ResultSuccess.raw);
+    }
 }

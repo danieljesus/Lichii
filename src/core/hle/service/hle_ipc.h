@@ -39,6 +39,8 @@ struct ResponseBuilder;
 namespace Service {
 class ServiceFrameworkBase;
 class ServerManager;
+template <typename Self>
+class ServiceFramework;
 } // namespace Service
 
 namespace Kernel {
@@ -79,6 +81,11 @@ public:
      */
     virtual Result HandleSyncRequest(Kernel::KServerSession& session,
                                      HLERequestContext& context) = 0;
+
+    /// Tells the handler's class. Null for a class without a tag, which no command can take.
+    [[nodiscard]] virtual const void* GetTypeTag() const noexcept {
+        return nullptr;
+    }
 
 protected:
     Kernel::KernelCore& kernel;
@@ -400,9 +407,24 @@ public:
         outgoing_domain_objects.emplace_back(std::move(object));
     }
 
+    /// The object that the guest passes, or null if there is none or it is of another type.
     template <typename T>
-    std::shared_ptr<T> GetDomainHandler(std::size_t index) const {
-        return std::static_pointer_cast<T>(GetManager()->DomainHandler(index).lock());
+    std::shared_ptr<T> GetDomainHandler(std::size_t index) {
+        // Without a framework of its own, T has the tag of the class that it derives from, and so
+        // do the other classes derived from that one.
+        static_assert(std::is_base_of_v<ServiceFramework<T>, T>,
+                      "T must derive from ServiceFramework<T>: its tag is another class's");
+        auto handler = GetManager()->DomainHandler(index).lock();
+        if (handler && handler->GetTypeTag() != T::TypeTag()) {
+            has_mistyped_object = true;
+            return nullptr;
+        }
+        return std::static_pointer_cast<T>(std::move(handler));
+    }
+
+    /// True once an object of another type was passed.
+    [[nodiscard]] bool HasMistypedObject() const {
+        return has_mistyped_object;
     }
 
     void SetSessionRequestManager(std::weak_ptr<SessionRequestManager> manager_) {
@@ -490,6 +512,7 @@ private:
     bool is_deferred = false;
     /// The handler read past the end of the request. It got zeros, and the reply is an error.
     bool request_overrun = false;
+    bool has_mistyped_object = false;
 };
 
 } // namespace Service

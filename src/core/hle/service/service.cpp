@@ -130,6 +130,16 @@ void ServiceFrameworkBase::StubReplyEvent(HLERequestContext& ctx) {
     rb.PushCopyObjects(ctx, stub_event->GetReadableEvent());
 }
 
+void ServiceFrameworkBase::ReportMistypedObject(const HLERequestContext& ctx) const {
+    static std::mutex mutex;
+    static std::set<std::pair<std::string, u32>> logged;
+    std::scoped_lock lk{mutex};
+    if (logged.emplace(service_name, ctx.GetCommand()).second) {
+        LOG_WARNING(Service, "{}::{} not run: argument object of another type", service_name,
+                    ctx.GetCommand());
+    }
+}
+
 void ServiceFrameworkBase::StubReplyInterface(HLERequestContext& ctx) {
     if (!StubAllowed(ctx)) {
         return;

@@ -531,8 +531,12 @@ void CmifReplyWrapImpl(HLERequestContext& ctx, T& t, Result (T::*f)(A...)) {
             return (has_object(std::integral_constant<size_t, Index>{}) && ...);
         }(std::make_index_sequence<sizeof...(A)>{});
         if (!has_objects) {
-            LOG_ERROR(IPC, "Command {} of {} takes an object that doesn't exist", ctx.GetCommand(),
-                      t.GetServiceName());
+            if (ctx.HasMistypedObject()) {
+                t.ReportMistypedObject(ctx);
+            } else {
+                LOG_ERROR(IPC, "Command {} of {} takes an object that doesn't exist",
+                          ctx.GetCommand(), t.GetServiceName());
+            }
             IPC::ResponseBuilder rb{ctx, 2};
             rb.Push(IPC::ResultInvalidInObject);
             return;
