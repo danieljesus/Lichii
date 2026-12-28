@@ -1,0 +1,227 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Every operand in an emitted module has a type, and it is the one its instruction takes. The
+// programs are written by hand from the instruction encodings.
+
+#include <array>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <spirv/unified1/spirv.hpp>
+
+#include "shader_recompiler/backend/bindings.h"
+#include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/environment.h"
+#include "shader_recompiler/frontend/ir/basic_block.h"
+#include "shader_recompiler/frontend/ir/ir_emitter.h"
+#include "shader_recompiler/frontend/ir/program.h"
+#include "shader_recompiler/frontend/maxwell/control_flow.h"
+#include "shader_recompiler/frontend/maxwell/translate_program.h"
+#include "shader_recompiler/host_translate_info.h"
+#include "shader_recompiler/ir_opt/passes.h"
+#include "shader_recompiler/object_pool.h"
+#include "shader_recompiler/profile.h"
+
+namespace {
+namespace IR = Shader::IR;
+
+constexpr u64 Sched = 0x001F8000FC0007E0ULL;
+constexpr u64 Exit = 0xE30000000007000FULL;
+// Bits 16..18 of every instruction: execute under PT, always.
+constexpr u64 Always = 0x70000;
+
+// STS.B32 [RZ], R<data>
+constexpr u64 StsB32(u32 data) {
+    return 0xEF58000000000000ULL | (u64{4} << 48) | Always | (u64{255} << 8) | data;
+}
+
+class HandWrittenEnvironment final : public Shader::Environment {
+public:
+    explicit HandWrittenEnvironment(const std::vector<u64>& instructions,
+                                    Shader::TextureType texture_type_)
+        : texture_type{texture_type_} {
+        stage = Shader::Stage::Compute;
+        start_address = 0;
+        u32 address = 0;
+        std::size_t next = 0;
+        while (next < instructions.size()) {
+            code.push_back(address % 32 == 0 ? Sched : instructions[next++]);
+            address += sizeof(u64);
+        }
+    }
+    u64 ReadInstruction(u32 address) override {
+        const std::size_t index = address / sizeof(u64);
+        return index < code.size() ? code[index] : 0;
+    }
+    u32 ReadCbufValue(u32, u32) override {
+        return 0;
+    }
+    Shader::TextureType ReadTextureType(u32) override {
+        return texture_type;
+    }
+    Shader::TexturePixelFormat ReadTexturePixelFormat(u32) override {
+        return {};
+    }
+    bool IsTexturePixelFormatInteger(u32) override {
+        return false;
+    }
+    u32 ReadViewportTransformState() override {
+        return 0;
+    }
+    u32 TextureBoundBuffer() const override {
+        return 0;
+    }
+    u32 LocalMemorySize() const override {
+        return 0;
+    }
+    u32 SharedMemorySize() const override {
+        return 64;
+    }
+    std::array<u32, 3> WorkgroupSize() const override {
+        return {1, 1, 1};
+    }
+    bool HasHLEMacroState() const override {
+        return false;
+    }
+    std::optional<Shader::ReplaceConstant> GetReplaceConstBuffer(u32, u32) override {
+        return std::nullopt;
+    }
+    void Dump(u64, u64) override {}
+
+private:
+    std::vector<u64> code;
+    Shader::TextureType texture_type;
+};
+
+// EDEN_SPIRV_TYPES_TEST_OUTPUT=<dir>: write the modules for spirv-val.
+void Dump(const std::vector<u32>& words, std::string_view name) {
+    const char* const directory{std::getenv("EDEN_SPIRV_TYPES_TEST_OUTPUT")};
+    if (!directory) {
+        return;
+    }
+    std::filesystem::create_directories(directory);
+    std::ofstream file{std::filesystem::path{directory} / (std::string{name} + ".spv"),
+                       std::ios::binary};
+    file.write(reinterpret_cast<const char*>(words.data()),
+               static_cast<std::streamsize>(words.size() * sizeof(u32)));
+    REQUIRE(file.good());
+}
+
+/// Translates a compute program and emits it for a host that has every scalar type.
+std::vector<u32> Emit(const char* name, const std::vector<u64>& instructions,
+                      Shader::TextureType texture_type = Shader::TextureType::Color2D) {
+    HandWrittenEnvironment env{instructions, texture_type};
+    Shader::ObjectPool<IR::Inst> inst_pool{8192};
+    Shader::ObjectPool<IR::Block> block_pool{32};
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool{32};
+    Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0};
+    Shader::HostTranslateInfo host{};
+    host.support_float16 = true;
+    host.support_float64 = true;
+    host.support_int64 = true;
+    IR::Program program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+    Shader::Profile profile{};
+    profile.supported_spirv = 0x00010300;
+    profile.support_descriptor_aliasing = true;
+    profile.support_int8 = true;
+    profile.support_uniform_and_storage_buffer_8bit = true;
+    profile.support_int16 = true;
+    profile.support_uniform_and_storage_buffer_16bit = true;
+    profile.support_int64 = true;
+    Shader::Backend::Bindings bindings;
+    std::vector<u32> words = Shader::Backend::SPIRV::EmitSPIRV(profile, {}, program, bindings);
+    Dump(words, name);
+    return words;
+}
+
+struct Instruction {
+    spv::Op opcode;
+    std::span<const u32> operands;
+};
+
+std::vector<Instruction> Instructions(std::span<const u32> words) {
+    std::vector<Instruction> result;
+    for (std::size_t at = 5; at < words.size();) {
+        const u32 count = words[at] >> 16;
+        REQUIRE(count != 0);
+        REQUIRE(at + count <= words.size());
+        result.push_back(
+            {static_cast<spv::Op>(words[at] & 0xFFFF), words.subspan(at + 1, count - 1)});
+        at += count;
+    }
+    return result;
+}
+
+std::size_t Count(const std::vector<Instruction>& instructions, spv::Op opcode) {
+    std::size_t count = 0;
+    for (const Instruction& instruction : instructions) {
+        count += instruction.opcode == opcode ? 1 : 0;
+    }
+    return count;
+}
+} // Anonymous namespace
+
+TEST_CASE("A signed 64-bit immediate converted to float has a declared type",
+          "[shader][spirv][types]") {
+    // I2F.<float>.S64 R0, imm (or |imm|): the float format in bits 8..9 (1 F16, 2 F32, 3 F64),
+    // the integer format in 10..11 (3 is 64 bits), signed in bit 13, the immediate from bit 20,
+    // the absolute value in bit 49. The immediate is the high word of the 64-bit integer.
+    const auto i2f = [](u64 float_format, bool abs) {
+        return 0x38B8000000000000ULL | (u64{abs} << 49) | (u64{5} << 20) | Always | (u64{1} << 13) |
+               (u64{3} << 10) | (float_format << 8);
+    };
+    struct Form {
+        const char* name;
+        u64 float_format;
+        bool abs;
+    };
+    const Form forms[]{
+        {"i2f_f16_s64", 1, false},    {"i2f_f32_s64", 2, false},    {"i2f_f64_s64", 3, false},
+        {"i2f_f16_s64_abs", 1, true}, {"i2f_f32_s64_abs", 2, true}, {"i2f_f64_s64_abs", 3, true},
+    };
+    for (const Form& form : forms) {
+        INFO(form.name);
+        const std::vector<u32> words =
+            Emit(form.name, {i2f(form.float_format, form.abs), StsB32(0), StsB32(1), Exit});
+        const std::vector<Instruction> module{Instructions(words)};
+        std::map<u32, u32> integer_widths;
+        std::size_t wide_constants = 0;
+        for (const Instruction& instruction : module) {
+            if (instruction.opcode == spv::Op::OpTypeInt) {
+                integer_widths[instruction.operands[0]] = instruction.operands[1];
+            }
+            // Type, id and two words of value. Without a type its word is missing.
+            if (instruction.opcode == spv::Op::OpConstant && instruction.operands.size() == 4) {
+                ++wide_constants;
+                CHECK(integer_widths[instruction.operands[0]] == 64);
+            }
+        }
+        CHECK(wide_constants == 1);
+        CHECK(Count(module, spv::Op::OpConvertSToF) == 1);
+    }
+}
+
+TEST_CASE("The absolute value of a 64-bit integer uses the type on its own",
+          "[shader][spirv][types]") {
+    HandWrittenEnvironment env{{Exit}, Shader::TextureType::Color2D};
+    Shader::ObjectPool<IR::Inst> pool{64};
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    static_cast<void>(ir.IAbs(ir.Imm64(u64{5})));
+    IR::Program program;
+    program.stage = Shader::Stage::Compute;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    Shader::Optimization::CollectShaderInfoPass(env, program);
+    CHECK(program.info.uses_int64);
+}

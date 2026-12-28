@@ -251,6 +251,7 @@ add_executable(tests
     video_core/lower_fp64_to_fp32.cpp
     video_core/lower_fp16_to_fp32.cpp
     video_core/lower_fp64_conversion.cpp
+    video_core/spirv_operand_types.cpp
     video_core/maxwell_half_fmz.cpp
     video_core/constant_fold_immediates.cpp
     video_core/maxwell_permute_lod.cpp

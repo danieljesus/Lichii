@@ -365,6 +365,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::IAdd64:
     case IR::Opcode::ISub64:
     case IR::Opcode::INeg64:
+    case IR::Opcode::IAbs64:
     case IR::Opcode::ShiftLeftLogical64:
     case IR::Opcode::ShiftRightLogical64:
     case IR::Opcode::ShiftRightArithmetic64:
@@ -376,8 +377,11 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::ConvertU64F64:
     case IR::Opcode::ConvertU64U32:
     case IR::Opcode::ConvertU32U64:
+    case IR::Opcode::ConvertF16S64:
     case IR::Opcode::ConvertF16U64:
+    case IR::Opcode::ConvertF32S64:
     case IR::Opcode::ConvertF32U64:
+    case IR::Opcode::ConvertF64S64:
     case IR::Opcode::ConvertF64U64:
     case IR::Opcode::SharedAtomicExchange64:
     case IR::Opcode::GlobalAtomicIAdd64:
