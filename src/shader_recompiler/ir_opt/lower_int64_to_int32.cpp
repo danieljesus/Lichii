@@ -213,6 +213,15 @@ void UndefU64To32(IR::Block& block, IR::Inst& inst) {
     inst.ReplaceUsesWith(ir.CompositeConstruct(ir.Imm32(0u), ir.Imm32(0u)));
 }
 
+void UnpackUint2x32To32(IR::Block& block, IR::Inst& inst) {
+    if (!inst.Arg(0).IsImmediate()) {
+        return inst.ReplaceOpcode(IR::Opcode::Identity);
+    }
+    IR::IREmitter ir(block, IR::Block::InstructionList::s_iterator_to(inst));
+    const auto [lo, hi]{Unpack(ir, inst.Arg(0))};
+    inst.ReplaceUsesWith(ir.CompositeConstruct(lo, hi));
+}
+
 void ConvertU64U32To32(IR::Block& block, IR::Inst& inst) {
     IR::IREmitter ir(block, IR::Block::InstructionList::s_iterator_to(inst));
     inst.ReplaceUsesWith(ir.CompositeConstruct(IR::U32{inst.Arg(0)}, ir.Imm32(0u)));
@@ -281,8 +290,9 @@ void FloatToInt64To32(IR::Block& block, IR::Inst& inst, bool is_signed, size_t s
 void Lower(IR::Block& block, IR::Inst& inst) {
     switch (inst.GetOpcode()) {
     case IR::Opcode::PackUint2x32:
-    case IR::Opcode::UnpackUint2x32:
         return inst.ReplaceOpcode(IR::Opcode::Identity);
+    case IR::Opcode::UnpackUint2x32:
+        return UnpackUint2x32To32(block, inst);
     case IR::Opcode::IAdd64:
         return IAdd64To32(block, inst);
     case IR::Opcode::ISub64:

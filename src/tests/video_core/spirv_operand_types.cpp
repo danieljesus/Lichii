@@ -117,9 +117,11 @@ void Dump(const std::vector<u32>& words, std::string_view name) {
     REQUIRE(file.good());
 }
 
-/// Translates a compute program and emits it for a host that has every scalar type.
+/// Translates a compute program and emits it for a host that has every scalar type, or all but
+/// 64-bit integers.
 std::vector<u32> Emit(const char* name, const std::vector<u64>& instructions,
-                      Shader::TextureType texture_type = Shader::TextureType::Color2D) {
+                      Shader::TextureType texture_type = Shader::TextureType::Color2D,
+                      bool int64 = true) {
     HandWrittenEnvironment env{instructions, texture_type};
     Shader::ObjectPool<IR::Inst> inst_pool{8192};
     Shader::ObjectPool<IR::Block> block_pool{32};
@@ -128,7 +130,7 @@ std::vector<u32> Emit(const char* name, const std::vector<u64>& instructions,
     Shader::HostTranslateInfo host{};
     host.support_float16 = true;
     host.support_float64 = true;
-    host.support_int64 = true;
+    host.support_int64 = int64;
     IR::Program program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
     Shader::Profile profile{};
     profile.supported_spirv = 0x00010300;
@@ -137,7 +139,7 @@ std::vector<u32> Emit(const char* name, const std::vector<u64>& instructions,
     profile.support_uniform_and_storage_buffer_8bit = true;
     profile.support_int16 = true;
     profile.support_uniform_and_storage_buffer_16bit = true;
-    profile.support_int64 = true;
+    profile.support_int64 = int64;
     Shader::Backend::Bindings bindings;
     std::vector<u32> words = Shader::Backend::SPIRV::EmitSPIRV(profile, {}, program, bindings);
     Dump(words, name);
@@ -333,4 +335,53 @@ TEST_CASE("The levels of a buffer texture are not queried", "[shader][spirv][typ
     const std::vector<Instruction> image{Instructions(image_words)};
     CHECK(Count(image, spv::Op::OpImageQuerySizeLod) == 1);
     CHECK(Count(image, spv::Op::OpImageQueryLevels) == 1);
+}
+
+TEST_CASE("64-bit immediates are split on a host without 64-bit integers",
+          "[shader][spirv][types]") {
+    // LDC.B64 R2, c[0][16]
+    constexpr u64 LoadPair =
+        0xEF90000000000000ULL | (u64{5} << 48) | (u64{16} << 20) | Always | (u64{255} << 8) | 2;
+    // I2F.F32.U64.<rounding> R0, imm: the rounding in bits 39..40, the rest as in I2F.S64 above
+    const auto immediate = [](u64 rounding) {
+        return 0x38B8000000000000ULL | (rounding << 39) | (u64{5} << 20) | Always | (u64{3} << 10) |
+               (u64{2} << 8);
+    };
+    // I2F.<float>.S64 R0, -R2: negated in bit 45. It compares the operand with the lowest value.
+    const auto negated = [](u64 float_format) {
+        return 0x5CB8000000000000ULL | (u64{1} << 45) | (u64{2} << 20) | Always | (u64{1} << 13) |
+               (u64{3} << 10) | (float_format << 8);
+    };
+    struct Form {
+        const char* name;
+        u64 convert;
+    };
+    const Form forms[]{
+        {"i2f_u64_rn", immediate(0)},
+        {"i2f_u64_rm", immediate(1)},
+        {"i2f_u64_rp", immediate(2)},
+        {"i2f_u64_rz", immediate(3)},
+        {"i2f_f16_s64_register_negated", negated(1)},
+        {"i2f_f32_s64_register_negated", negated(2)},
+        {"i2f_f64_s64_register_negated", negated(3)},
+    };
+    for (const Form& form : forms) {
+        INFO(form.name);
+        const std::vector<u32> words = Emit(form.name, {LoadPair, form.convert, StsB32(0), Exit},
+                                            Shader::TextureType::Color2D, false);
+        const std::vector<Instruction> module{Instructions(words)};
+        std::map<u32, u32> widths;
+        std::size_t constants = 0;
+        for (const Instruction& instruction : module) {
+            if (instruction.opcode == spv::Op::OpTypeInt ||
+                instruction.opcode == spv::Op::OpTypeFloat) {
+                widths[instruction.operands[0]] = instruction.operands[1];
+            } else if (instruction.opcode == spv::Op::OpConstant) {
+                // Without a type its word is missing, and the constant's id is in its place
+                ++constants;
+                CHECK(widths.contains(instruction.operands[0]));
+            }
+        }
+        CHECK(constants != 0);
+    }
 }
