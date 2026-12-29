@@ -7,9 +7,10 @@
 #include <memory>
 #include <span>
 #include <string>
-#include "common/container/unordered_map.h"
+#include <unordered_set>
 #include <utility>
 #include <vector>
+#include "common/container/unordered_map.h"
 
 #include <fmt/ranges.h>
 
@@ -811,8 +812,13 @@ public:
         IR::Block& first_block{*syntax_list.front().data.block};
         IR::IREmitter ir(first_block, first_block.begin());
         ir.Prologue();
-        if (uses_demote_to_helper && host_info.needs_demote_reorder) {
-            DemoteCombinationPass();
+        const bool joins_demotes{uses_demote_to_helper && host_info.needs_demote_reorder};
+        // The unreached returns count too, so before their blocks are emptied
+        const std::size_t num_epilogues{joins_demotes ? CountEpilogues() : 0};
+        // Before the demotes are joined, which uses the conditions of all of them at the end
+        EmptyUnreachedBlocks();
+        if (joins_demotes) {
+            DemoteCombinationPass(num_epilogues);
         }
     }
 
@@ -1017,11 +1023,77 @@ private:
         return block_pool.Create(inst_pool);
     }
 
-    void DemoteCombinationPass() {
+    /// Code after a call that never returns isn't reached. Most passes and the info for the
+    /// backend leave it out, but the backend goes through the whole syntax list. So take its
+    /// instructions, which could need something that isn't declared then. The branches stay, with
+    /// a condition that is false. No reached block uses the values: until the SSA pass, those only
+    /// cross blocks through registers, predicates and other variables.
+    void EmptyUnreachedBlocks() {
+        std::unordered_set<const IR::Block*> reached{syntax_list.front().data.block};
+        std::vector<const IR::Block*> pending{syntax_list.front().data.block};
+        while (!pending.empty()) {
+            const IR::Block* const block{pending.back()};
+            pending.pop_back();
+            for (const IR::Block* const next : block->ImmSuccessors()) {
+                if (reached.insert(next).second) {
+                    pending.push_back(next);
+                }
+            }
+        }
+        IR::Block* previous{}; // The block right before a node, if a block is there
+        const auto never{[&](IR::U1& cond) {
+            if (!previous) {
+                throw LogicError("Condition without a block before it");
+            }
+            if (!reached.contains(previous)) {
+                IR::IREmitter ir{*previous};
+                cond = ir.ConditionRef(ir.Imm1(false));
+            }
+        }};
+        for (IR::AbstractSyntaxNode& node : syntax_list) {
+            switch (node.type) {
+            case IR::AbstractSyntaxNode::Type::Block:
+                previous = node.data.block;
+                if (!reached.contains(previous)) {
+                    previous->Instructions().clear();
+                }
+                continue;
+            case IR::AbstractSyntaxNode::Type::If:
+                never(node.data.if_node.cond);
+                break;
+            case IR::AbstractSyntaxNode::Type::Break:
+                never(node.data.break_node.cond);
+                break;
+            case IR::AbstractSyntaxNode::Type::Repeat:
+                never(node.data.repeat.cond);
+                break;
+            default:
+                break;
+            }
+            previous = nullptr;
+        }
+    }
+
+    /// Returns count at any depth: a nested early return (an EXIT under two conditions, as native
+    /// fragment programs end their discarded invocations) would otherwise leave before the demote
+    /// moved to the end, and write its colours.
+    std::size_t CountEpilogues() const {
+        std::size_t count{};
+        for (const IR::AbstractSyntaxNode& node : syntax_list) {
+            if (node.type == IR::AbstractSyntaxNode::Type::Block) {
+                count += std::ranges::count(node.data.block->Instructions(), IR::Opcode::Epilogue,
+                                            &IR::Inst::GetOpcode);
+            }
+        }
+        return count;
+    }
+
+    /// Takes the number of returns, with those that aren't reached
+    void DemoteCombinationPass(std::size_t num_epilogues) {
         using Type = IR::AbstractSyntaxNode::Type;
         std::vector<IR::Block*> demote_blocks;
         std::vector<IR::U1> demote_conds;
-        u32 num_epilogues{};
+        bool ends_after_demotes{}; // Whether a return comes after every demote to move
         u32 branch_depth{};
         for (const IR::AbstractSyntaxNode& node : syntax_list) {
             if (node.type == Type::If) {
@@ -1039,14 +1111,12 @@ private:
                     // Skip reordering nested demote branches.
                     if (branch_depth <= 1) {
                         demote_blocks.push_back(node.data.block);
+                        ends_after_demotes = false;
                     }
                     break;
                 }
-                // Returns count at any depth: a nested early return (an EXIT under two
-                // conditions, as native fragment programs end their discarded invocations) would
-                // otherwise leave before the demote moved to the end, and write its colours.
                 if (op == IR::Opcode::Epilogue) {
-                    ++num_epilogues;
+                    ends_after_demotes = true;
                 }
             }
         }
@@ -1055,6 +1125,11 @@ private:
         }
         if (num_epilogues > 1) {
             LOG_DEBUG(Shader, "Combining demotes with more than one return is not implemented.");
+            return;
+        }
+        if (!ends_after_demotes) {
+            // No reached code returns, or only before one of the demotes: moved there, they would
+            // use a condition that isn't known yet.
             return;
         }
         s64 last_iterator_offset{};

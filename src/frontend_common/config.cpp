@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
+#include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
@@ -85,17 +86,35 @@ void Config::Initialize(const std::optional<std::string> config_path) {
 
 namespace {
 
-// Writes into a game's config file without loading it into the settings.
-class GameConfigWriter final : public Config {
+// Access one value without loading or saving the rest of the game's settings.
+class GameConfigValue final : public Config {
 public:
-    explicit GameConfigWriter(const std::string& config_name) : Config{ConfigType::PerGameConfig} {
+    explicit GameConfigValue(const std::string& config_name) : Config{ConfigType::PerGameConfig} {
         FrontendCommon::CheckLegacyProfileBeforeConfig();
         config_loc = GameConfigPath(fmt::format("{}.ini", config_name));
-        void(FS::CreateParentDir(config_loc));
-        SetUpIni();
+    }
+
+    void LoadNetworkBlock() {
+        auto& block = Settings::values.block_game_network;
+        block.SetGlobal(true);
+        const auto contents = FS::ReadStringFromFile(config_loc, FS::FileType::BinaryFile);
+        if (contents.empty()) {
+            return;
+        }
+        config = std::make_unique<CSimpleIniA>();
+        config->SetUnicode(true);
+        if (config->LoadData(contents) < 0) {
+            LOG_ERROR(Config, "Could not read the game config {}", config_loc);
+            return;
+        }
+        BeginGroup(Settings::TranslateCategory(Settings::Category::Services));
+        ReadSettingGeneric(&block);
+        EndGroup();
     }
 
     void Save(const Settings::BasicSetting& setting, const std::string& value) {
+        void(FS::CreateParentDir(config_loc));
+        SetUpIni();
         const std::string key = AdjustKey(setting.GetLabel());
         BeginGroup(Settings::TranslateCategory(setting.GetCategory()));
         WriteBooleanSetting(std::string(key).append("\\use_global"), false);
@@ -134,7 +153,14 @@ private:
 
 void Config::SaveGameValue(const std::string& config_name, const Settings::BasicSetting& setting,
                            const std::string& value) {
-    GameConfigWriter{config_name}.Save(setting, value);
+    GameConfigValue{config_name}.Save(setting, value);
+}
+
+void Config::LoadGameNetworkBlock(u64 title_id, const std::string& filepath) {
+    const std::filesystem::path path{FS::ToU8String(filepath)};
+    const auto name = title_id == 0 ? FS::PathToUTF8String(path.filename())
+                                    : fmt::format("{:016X}", title_id);
+    GameConfigValue{name}.LoadNetworkBlock();
 }
 
 bool Config::WriteToIni() const {
@@ -156,14 +182,19 @@ bool Config::WriteToIni() const {
     // write: a process that ends during the save keeps the old config. A config behind a symlink
     // is written at the link's target, and a config that exists but can't be written is kept.
     std::error_code error;
-    std::filesystem::path target{FS::ToU8String(config_loc)};
-    for (int links = 0; links < 40 && std::filesystem::is_symlink(target, error); ++links) {
-        const std::filesystem::path link = std::filesystem::read_symlink(target, error);
+    std::filesystem::path location{FS::ToU8String(config_loc)};
+    for (int links = 0; links < 40; ++links) {
+        const auto path = FS::NativePath(location);
+        if (!std::filesystem::is_symlink(path, error)) {
+            break;
+        }
+        const auto link = std::filesystem::read_symlink(path, error);
         if (error) {
             break;
         }
-        target = link.is_absolute() ? link : target.parent_path() / link;
+        location = link.is_absolute() ? link : location.parent_path() / link;
     }
+    const auto target = FS::NativePath(location);
 #ifdef _WIN32
     const bool writable = _waccess(target.c_str(), 2) == 0;
 #else
@@ -183,6 +214,7 @@ bool Config::WriteToIni() const {
         temporary = target;
 #ifdef _WIN32
         temporary += fmt::format(".tmp.{}.{}", _getpid(), save_serial++);
+        temporary = FS::NativePath(temporary);
         fp = _wfopen(temporary.c_str(), L"wbx");
 #else
         temporary += fmt::format(".tmp.{}.{}", getpid(), save_serial++);
@@ -270,16 +302,17 @@ void Config::SetUpIni() {
 
 #ifndef __ANDROID__
     std::error_code error;
-    const auto status = std::filesystem::symlink_status(FS::ToU8String(config_loc), error);
+    const auto native = FS::NativePath(FS::ToU8String(config_loc));
+    const auto status = std::filesystem::symlink_status(native, error);
     const bool new_global_config = global && status.type() == std::filesystem::file_type::not_found &&
                                    (!error || error == std::errc::no_such_file_or_directory);
 #endif
 
     FILE* fp = nullptr;
 #ifdef _WIN32
-    _wfopen_s(&fp, Common::UTF8ToUTF16W(config_loc).data(), L"rb, ccs=UTF-8");
+    _wfopen_s(&fp, native.c_str(), L"rb, ccs=UTF-8");
     if (fp == nullptr) {
-        fp = _wfopen(Common::UTF8ToUTF16W(config_loc).data(), L"wb, ccs=UTF-8");
+        fp = _wfopen(native.c_str(), L"wb, ccs=UTF-8");
     }
 #else
     fp = fopen(config_loc.c_str(), "rb");

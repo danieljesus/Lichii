@@ -78,6 +78,9 @@
 #include "lichii/configuration/configure_audio.h"
 #include "lichii/configuration/configure_cpu.h"
 #include "lichii/configuration/configure_graphics.h"
+#ifdef HAS_LSFG4
+#include "lichii/configuration/lsfg4_panel.h"
+#endif
 #include "lichii/configuration/configure_graphics_advanced.h"
 #include "lichii/configuration/configure_graphics_extensions.h"
 #include "lichii/configuration/configure_input_per_game.h"
@@ -823,19 +826,19 @@ void ConfigurePerGame::BuildSettings() {
             {});
     });
 
-    // LAN play and the network adapter are global only: the game sees just airplane mode.
-    auto* airplane_mode = builder->BuildWidget(&Settings::values.airplane_mode, apply_funcs);
-    if (airplane_mode != nullptr) {
-        airplane_mode->hide();
-    }
-    settings_page->SetBuilder(network, [this, network, airplane_mode] {
-        if (airplane_mode == nullptr || !airplane_mode->Valid()) {
-            return;
+    QList<ConfigurationShared::Widget*> network_settings;
+    for (auto* setting : {&Settings::values.airplane_mode, &Settings::values.block_game_network}) {
+        if (auto* editor = builder->BuildWidget(setting, apply_funcs); editor && editor->Valid()) {
+            editor->hide();
+            network_settings.append(editor);
         }
-        if (auto* control = SettingsPage::BindSetting(airplane_mode)) {
-            SettingsPage::AddRow(settings_page->AddSection(network, tr("Network")),
-                                 tr("Airplane mode"), tr("Games see no network at all"),
-                                 QStringLiteral("wifi-high"), Tints::Green(), control);
+    }
+    settings_page->SetBuilder(network, [this, network, network_settings] {
+        auto* rows = settings_page->AddSection(network, tr("Network"));
+        for (auto* editor : network_settings) {
+            SettingsPage::AddRow(rows, editor->checkbox->text(), editor->toolTip(),
+                                 QStringLiteral("wifi-high"), Tints::Green(),
+                                 SettingsPage::BindSetting(editor));
         }
     });
 
@@ -959,8 +962,13 @@ void ConfigurePerGame::BuildSettings() {
          graphics_chip},
         {tr("Frame generation"),
          {},
-         {row("frame_gen", tr("Frame generation"), tr("Adds frames between rendered frames")),
-          row(">frame_gen_type", tr("Type")), row(">frame_gen_multiplier", tr("Multiplier")),
+         {row("frame_gen", tr("Frame generation"),
+              tr("Smoother motion, but controls may feel slower")),
+          row(">frame_gen_type", tr("Type")),
+#ifdef HAS_LSFG4
+          QStringLiteral("lsfg4_model"),
+#endif
+          row(">frame_gen_multiplier", tr("Multiplier")),
           row(">frame_gen_target_rate", tr("Target frame rate")),
           row(">frame_gen_flow_scale_auto", tr("Auto flow scale")),
           row(">frame_gen_flow_scale", tr("Flow scale")),
@@ -1052,6 +1060,9 @@ void ConfigurePerGame::BuildSettings() {
         AddPresetRow(graphics);
         Spotlight::AddPictureAndFpsRows(settings_page, graphics, graphics_tab.get(),
                                         Settings::ResolutionScaleLockedTo1X(title_id));
+#ifdef HAS_LSFG4
+        Lsfg4Panel::AddToSettings(settings_page, graphics, graphics_tab.get(), system.IsPoweredOn());
+#endif
     });
 
     settings_page->SetAdvancedSections(

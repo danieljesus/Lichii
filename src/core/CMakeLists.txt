@@ -193,6 +193,7 @@ add_library(core STATIC
     file_sys/system_archive/system_version.h
     file_sys/system_archive/time_zone_binary.cpp
     file_sys/system_archive/time_zone_binary.h
+    file_sys/update_switch.h
     file_sys/vfs/vfs.cpp
     file_sys/vfs/vfs.h
     file_sys/vfs/vfs_cached.cpp
@@ -1105,6 +1106,7 @@ add_library(core STATIC
     hle/service/nx2_image_layout.h
     hle/service/nx2_present_pacer.h
     hle/service/nx2_present_queue.h
+    hle/service/nx2_present_settings.h
     hle/service/nx2_video_ready.h
     hle/service/services.cpp
     hle/service/services.h
@@ -1203,6 +1205,8 @@ add_library(core STATIC
     internal_network/emu_net_state.h
     internal_network/local_redirect.cpp
     internal_network/local_redirect.h
+    internal_network/loopback.cpp
+    internal_network/loopback.h
     internal_network/network.cpp
     internal_network/network.h
     internal_network/network_interface.cpp
