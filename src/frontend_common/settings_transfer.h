@@ -105,6 +105,11 @@ struct ImportPlan {
 /// settings as they were, when a current file can't be copied or a write fails.
 bool Apply(const ImportPlan& plan);
 
+/// Finishes or reverses an import that stopped before it committed, keeping the earlier Undo
+/// copy. Call before reading the settings at startup; false means recovery is still needed or
+/// the settings are busy.
+[[nodiscard]] bool RecoverInterruptedImport();
+
 /// Whether a copy from before the last import exists.
 [[nodiscard]] bool HasBackup();
 

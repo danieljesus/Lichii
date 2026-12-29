@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -2568,6 +2572,16 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         }
     }
     if (stage == Stage::TessellationEval) {
+        if (info.loads_tess_level_outer) {
+            const Id type{TypeArray(F32[1], Const(4U))};
+            input_tess_level_outer = DefineInput(*this, type, false, spv::BuiltIn::TessLevelOuter);
+            Decorate(input_tess_level_outer, spv::Decoration::Patch);
+        }
+        if (info.loads_tess_level_inner) {
+            const Id type{TypeArray(F32[1], Const(2U))};
+            input_tess_level_inner = DefineInput(*this, type, false, spv::BuiltIn::TessLevelInner);
+            Decorate(input_tess_level_inner, spv::Decoration::Patch);
+        }
         for (size_t index = 0; index < info.uses_patches.size(); ++index) {
             if (!info.uses_patches[index]) {
                 continue;
@@ -2833,13 +2847,13 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
     }
     switch (stage) {
     case Stage::TessellationControl:
-        if (info.stores_tess_level_outer) {
+        if (info.stores_tess_level_outer || info.loads_tess_level_outer) {
             const Id type{TypeArray(F32[1], Const(4U))};
             output_tess_level_outer =
                 DefineOutput(*this, type, std::nullopt, spv::BuiltIn::TessLevelOuter);
             Decorate(output_tess_level_outer, spv::Decoration::Patch);
         }
-        if (info.stores_tess_level_inner) {
+        if (info.stores_tess_level_inner || info.loads_tess_level_inner) {
             const Id type{TypeArray(F32[1], Const(2U))};
             output_tess_level_inner =
                 DefineOutput(*this, type, std::nullopt, spv::BuiltIn::TessLevelInner);

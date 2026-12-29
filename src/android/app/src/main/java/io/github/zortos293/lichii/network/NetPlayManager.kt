@@ -16,6 +16,7 @@ import io.github.zortos293.lichii.R
 import io.github.zortos293.lichii.LichiiApplication
 import io.github.zortos293.lichii.dialogs.ChatMessage
 import java.net.Inet4Address
+import java.util.concurrent.Executors
 import androidx.core.content.edit
 
 object NetPlayManager {
@@ -122,6 +123,25 @@ object NetPlayManager {
         }.start()
     }
 
+    // Creating, joining and leaving a room wait for the network. One thread runs them in the order
+    // they were asked for: the native side doesn't expect two at once.
+    private val roomExecutor = Executors.newSingleThreadExecutor()
+
+    /** Runs a call that creates or joins a room, and gives its result to the main thread. */
+    fun changeRoomAsync(change: () -> Int, callback: (Int) -> Unit) {
+        roomExecutor.execute {
+            val result = change()
+
+            Handler(Looper.getMainLooper()).post {
+                callback(result)
+            }
+        }
+    }
+
+    fun leaveRoomAsync() {
+        roomExecutor.execute { netPlayLeaveRoom() }
+    }
+
     fun setOnAdapterRefreshListener(listener: (Int, String) -> Unit) {
         adapterRefreshListener = listener
     }
@@ -150,14 +170,17 @@ object NetPlayManager {
     private val chatMessages = mutableListOf<ChatMessage>()
     private var isChatOpen = false
 
+    // The network's thread adds messages, the one that leaves a room clears them, and the chat
+    // shows them from the main thread
     fun addChatMessage(message: ChatMessage) {
-        chatMessages.add(message)
+        synchronized(chatMessages) { chatMessages.add(message) }
     }
 
-    fun getChatMessages(): List<ChatMessage> = chatMessages
+    /** A copy: later messages are not added to it. */
+    fun getChatMessages(): List<ChatMessage> = synchronized(chatMessages) { chatMessages.toList() }
 
     fun clearChat() {
-        chatMessages.clear()
+        synchronized(chatMessages) { chatMessages.clear() }
     }
 
     fun setChatOpen(isOpen: Boolean) {

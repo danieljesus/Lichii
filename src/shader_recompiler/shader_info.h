@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -338,6 +342,8 @@ struct Info {
     bool stores_sample_mask{};
     bool stores_frag_depth{};
 
+    bool loads_tess_level_outer{};
+    bool loads_tess_level_inner{};
     bool stores_tess_level_outer{};
     bool stores_tess_level_inner{};
 

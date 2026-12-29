@@ -1311,7 +1311,7 @@ void TextureCache<P>::WriteBackBadOverlaps(ImageId new_image_id) {
     // memory without their data. The Duskbloods renders its characters' 64x64 detail maps through
     // other render targets at the same addresses and samples them through new images, which
     // showed the memory's fill pattern (purple enemies) or zeros (black outfits).
-    if (!WritebackSwitches::WritebackDefault()) {
+    if (!WritebackSwitches::JoinWritebackDefault()) {
         return;
     }
     const bool skip_resized =
@@ -6773,7 +6773,7 @@ void TextureCache<P>::LookAtTargetsAgain() noexcept {
 
 template <class P>
 typename TextureCache<P>::MarkedRefusals TextureCache<P>::SpreadScaleRefusals() noexcept {
-    // Until a pass finds none left. It allocates nothing: memory has just run out.
+    // Until a pass finds none left. It allocates nothing: memory may have just run out.
     MarkedRefusals marked;
     for (bool found = true; found;) {
         found = false;
