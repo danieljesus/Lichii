@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <regex>
+#include <stop_token>
 #include <string>
 #include "common/settings_enums.h"
 #include "core/launch_params.h"
@@ -31,11 +32,14 @@
 
 #include <fmt/ostream.h>
 
+#include "common/driver_shader_cache.h"
+#include "common/fs/fs.h"
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/literals.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
+#include "common/net/broken_pipe.h"
 #include "common/nextendo.h"
 #include "common/npln_patch_catalog.h"
 #include "common/scm_rev.h"
@@ -93,6 +97,10 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 #endif
 
+/// Stopped when the room cannot be joined, from Join or from the thread of the RoomMember. That
+/// thread cannot exit the program, since the exit waits for it.
+static std::stop_source join_failure;
+
 static void OnStateChanged(const Network::RoomMember::State& state) {
     switch (state) {
     case Network::RoomMember::State::Idle:
@@ -119,31 +127,31 @@ static void OnNetworkError(const Network::RoomMember::Error& error) {
         break;
     case Network::RoomMember::Error::CouldNotConnect:
         LOG_ERROR(Network, "Error: Could not connect");
-        exit(1);
+        join_failure.request_stop();
         break;
     case Network::RoomMember::Error::NameCollision:
         LOG_ERROR(
             Network,
             "You tried to use the same nickname as another user that is connected to the Room");
-        exit(1);
+        join_failure.request_stop();
         break;
     case Network::RoomMember::Error::IpCollision:
         LOG_ERROR(Network, "You tried to use the same fake IP-Address as another user that is "
                            "connected to the Room");
-        exit(1);
+        join_failure.request_stop();
         break;
     case Network::RoomMember::Error::WrongPassword:
         LOG_ERROR(Network, "Room replied with: Wrong password");
-        exit(1);
+        join_failure.request_stop();
         break;
     case Network::RoomMember::Error::WrongVersion:
         LOG_ERROR(Network,
                   "You are using a different version than the room you are trying to connect to");
-        exit(1);
+        join_failure.request_stop();
         break;
     case Network::RoomMember::Error::RoomIsFull:
         LOG_ERROR(Network, "The room is full");
-        exit(1);
+        join_failure.request_stop();
         break;
     case Network::RoomMember::Error::HostKicked:
         LOG_ERROR(Network, "You have been kicked by the host");
@@ -582,6 +590,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         return SDL_APP_FAILURE;
     }
 
+    Common::SetUpNvidiaShaderDiskCache();
     SdlState* state = new SdlState();
     *appstate = state;
 
@@ -650,6 +659,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         LOG_CRITICAL(Frontend, "Failed to load ROM: No ROM specified");
         return SDL_APP_FAILURE;
     }
+
+    Common::Net::IgnoreBrokenPipes();
 
     state->network_initialized = Network::Init();
     if (!state->network_initialized) {
@@ -738,17 +749,26 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             LOG_ERROR(Frontend, "Invalid user argument '{}'", lp.selected_user_name);
         }
     }
-    if (Common::Nextendo::OnlinePlayActive()) {
-        Common::Nextendo::MigrateAccountFile(
-            Service::Account::Nextendo::CurrentProfile(state->system));
+    const bool online_play = Common::Nextendo::OnlinePlayActive();
+    const auto game_configs = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "custom";
+    if (online_play || Common::FS::IsDir(game_configs)) {
         const auto loader = Loader::GetLoader(
             state->system, Core::GetGameFileFromPath(state->system.GetFilesystem(), lp.filepath),
             load_parameters.program_id, load_parameters.program_index);
         u64 title_id{};
-        if (loader && loader->ReadProgramId(title_id) == Loader::ResultStatus::Success) {
-            Common::NplnPatchCatalog::PrepareForGame(
-                title_id, [&] { return loader->ReadMainBuildIdHex(state->system); });
-            Service::BCAT::Nextendo::PrepareForGame(title_id);
+        const bool has_title =
+            loader && loader->ReadProgramId(title_id) == Loader::ResultStatus::Success;
+        if (loader) {
+            Config::LoadGameNetworkBlock(has_title ? title_id : 0, lp.filepath);
+        }
+        if (online_play && !Settings::values.block_game_network.GetValue()) {
+            Common::Nextendo::MigrateAccountFile(
+                Service::Account::Nextendo::CurrentProfile(state->system));
+            if (has_title) {
+                Common::NplnPatchCatalog::PrepareForGame(
+                    title_id, [&] { return loader->ReadMainBuildIdHex(state->system); });
+                Service::BCAT::Nextendo::PrepareForGame(title_id);
+            }
         }
     }
     const Core::SystemResultStatus load_result = state->system.TryLoad(*state->emu_window, lp.filepath, load_parameters);
@@ -807,6 +827,9 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             member->BindOnError(OnNetworkError);
             LOG_DEBUG(Network, "Start connection to {}:{} with nickname {}", lp.address, lp.port, lp.nickname);
             member->Join(lp.nickname, lp.address.c_str(), lp.port, 0, Network::NoPreferredIP, lp.password);
+            if (join_failure.stop_requested()) {
+                return SDL_APP_FAILURE;
+            }
         } else {
             LOG_ERROR(Network, "Could not access RoomMember");
             return SDL_APP_FAILURE;
@@ -819,8 +842,11 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 
     if (Settings::values.use_disk_shader_cache.GetValue()) {
         state->system.Renderer().ReadRasterizer()->LoadDiskResources(
-            state->system.GetApplicationProcessProgramID(), std::stop_token{},
+            state->system.GetApplicationProcessProgramID(), join_failure.get_token(),
             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
+    }
+    if (join_failure.stop_requested()) {
+        return SDL_APP_FAILURE;
     }
 
     // don't do anything, SDL3 already exists for us :D
@@ -983,6 +1009,9 @@ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     SdlState *state = (SdlState *)appstate;
     if (state->system.IsPoweredOn() && state->system.GPU().HasSyncRequestFailed()) {
         std::fputs("Stopping emulation: GPU sync request failed; see the Lichii log\n", stderr);
+        return SDL_APP_FAILURE;
+    }
+    if (join_failure.stop_requested()) {
         return SDL_APP_FAILURE;
     }
     RunKeyScript(state->input_subsystem);

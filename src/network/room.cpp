@@ -243,6 +243,11 @@ void Room::RoomImpl::StartLoop() {
             if (enet_host_service(server, &event, 5) > 0) {
                 switch (event.type) {
                 case ENET_EVENT_TYPE_RECEIVE:
+                    // ENet delivers packets without data, which have no message id
+                    if (event.packet->dataLength == 0) {
+                        enet_packet_destroy(event.packet);
+                        break;
+                    }
                     switch (event.packet->data[0]) {
                     case IdJoinRequest:
                         HandleJoinRequest(&event);
@@ -1130,6 +1135,8 @@ void Room::SetVerifyUID(const std::string& uid) {
 void Room::Destroy() {
     room_impl->state = State::Closed;
     room_impl->room_thread.reset();
+    // It may still be asking for the key
+    room_impl->verify_backend.reset();
 
     if (room_impl->server) {
         enet_host_destroy(room_impl->server);

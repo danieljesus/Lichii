@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <charconv>
+#include <cstdint>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -26,6 +29,7 @@
 #undef CreateDirectory
 #undef MoveFile
 
+#include "common/fs/file_lock.h"
 #include "common/fs/fs_paths.h"
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
@@ -43,6 +47,9 @@ constexpr char GlobalFile[] = "qt-config.ini";
 constexpr char SwitchesFile[] = "nx2_switches.txt";
 constexpr char ManifestFile[] = "manifest.ini";
 constexpr char BackupDir[] = "settings_import_backup";
+constexpr char TargetListFile[] = "targets";
+constexpr char SnapshotManifestFile[] = "snapshot";
+constexpr char LockFile[] = "settings_import.lock";
 constexpr std::array FileDirs{"custom", "input"};
 
 #ifdef _WIN32
@@ -179,9 +186,19 @@ Location Live() {
     return {ConfigDir(), SwitchesPath()};
 }
 
-Location Backup() {
-    const auto root = ConfigDir() / BackupDir;
+fs::path BackupPath(std::string_view suffix = {}) {
+    auto root = ConfigDir() / BackupDir;
+    root += suffix;
+    return root;
+}
+
+Location BackupAt(std::string_view suffix) {
+    const auto root = BackupPath(suffix);
     return {root, root / SwitchesFile};
+}
+
+Location Backup() {
+    return BackupAt({});
 }
 
 // Whether the path exists; nullopt when that can't be told (fs::exists clears ec on "not found").
@@ -194,6 +211,61 @@ std::optional<bool> Exists(const fs::path& path) {
         return std::nullopt;
     }
     return exists;
+}
+
+// Probes the existing folder that owns a settings path, or its nearest existing parent.
+std::optional<bool> DirectoryCaseInsensitive(const fs::path& folder) {
+    std::error_code ec;
+    fs::path dir = folder;
+    while (!dir.empty() && !fs::is_directory(dir, ec)) {
+        if (ec) {
+            return std::nullopt;
+        }
+        const auto parent = dir.parent_path();
+        if (parent == dir) {
+            return std::nullopt;
+        }
+        dir = parent;
+    }
+    if (dir.empty()) {
+        return std::nullopt;
+    }
+    static std::atomic<unsigned long long> serial{};
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        auto name = "lichii-case-probe-" + std::to_string(stamp) + "-" +
+                    std::to_string(serial.fetch_add(1)) + "-a";
+        auto alternate_name = name;
+        alternate_name.back() = 'A';
+        const auto probe = dir / name;
+        const auto alternate = dir / alternate_name;
+        const auto probe_exists = Exists(probe);
+        const auto alternate_exists = Exists(alternate);
+        if (!probe_exists || !alternate_exists) {
+            return std::nullopt;
+        }
+        if (*probe_exists || *alternate_exists) {
+            continue;
+        }
+        if (!fs::create_directory(probe, ec)) {
+            if (ec && ec != std::errc::file_exists) {
+                return std::nullopt;
+            }
+            continue;
+        }
+        const auto visible = Exists(alternate);
+        std::error_code remove_ec;
+        fs::remove(probe, remove_ec);
+        if (remove_ec) {
+            LOG_WARNING(Config, "Could not remove the case probe {}: {}",
+                        Common::FS::PathToUTF8String(probe), remove_ec.message());
+        }
+        if (!visible) {
+            return std::nullopt;
+        }
+        return *visible;
+    }
+    return std::nullopt;
 }
 
 // The settings files at a location; nullopt when one of them, or a folder of them, can't be read
@@ -273,6 +345,128 @@ bool RemoveSettingsFiles(const Location& location, const Files& files) {
         }
     }
     return removed;
+}
+
+// The name of the existing live file that `name` refers to on this filesystem, or `name` when it
+// is new. Filesystems that fold case return the existing entry, so callers never compare names
+// that are aliases. nullopt when an existing target is not a readable settings file.
+std::optional<std::string> DestinationName(const Location& live, const Files& current,
+                                           const std::string& name) {
+    if (current.contains(name)) {
+        return name;
+    }
+    const auto target = live.PathOf(name);
+    if (target.empty()) {
+        LOG_ERROR(Config, "Could not locate {}", name);
+        return std::nullopt;
+    }
+    const auto exists = Exists(target);
+    if (!exists) {
+        return std::nullopt;
+    }
+    if (!*exists) {
+        return name;
+    }
+    const auto folder = target.parent_path();
+    for (const auto& [live_name, unused] : current) {
+        const auto candidate = live.PathOf(live_name);
+        if (candidate.empty() || candidate.parent_path() != folder) {
+            continue;
+        }
+        std::error_code ec;
+        if (fs::equivalent(candidate, target, ec) && !ec) {
+            return live_name;
+        }
+    }
+    const auto insensitive = DirectoryCaseInsensitive(folder);
+    if (insensitive && *insensitive) {
+        const auto wanted = Lower(Common::FS::PathToUTF8String(target.filename()));
+        for (const auto& [live_name, unused] : current) {
+            const auto candidate = live.PathOf(live_name);
+            if (candidate.empty() || candidate.parent_path() != folder) {
+                continue;
+            }
+            if (Lower(Common::FS::PathToUTF8String(candidate.filename())) == wanted) {
+                return live_name;
+            }
+        }
+    }
+    LOG_ERROR(Config, "Settings path {} exists but is not a readable settings file",
+              Common::FS::PathToUTF8String(target));
+    return std::nullopt;
+}
+
+// Resolves imported names to the live entries they replace, and refuses two imported files that
+// would land on one existing entry on this filesystem.
+std::optional<Files> ResolvePlan(const Location& live, const Files& current,
+                                 const Files& planned) {
+    Files resolved;
+    for (const auto& [name, contents] : planned) {
+        const auto destination = DestinationName(live, current, name);
+        if (!destination) {
+            return std::nullopt;
+        }
+        if (!resolved.emplace(*destination, contents).second) {
+            LOG_ERROR(Config, "More than one imported file maps to {}", *destination);
+            return std::nullopt;
+        }
+    }
+    return resolved;
+}
+
+// Writes each resolved file, rechecking actual filesystem identity so two new names that alias
+// each other are refused rather than one silently replacing the other. Settings are read once and
+// the destination index is updated after each successful write.
+bool WriteResolved(const Location& live, const Files& files) {
+    auto current = ReadFiles(live);
+    if (!current) {
+        return false;
+    }
+    for (const auto& [name, contents] : files) {
+        const auto destination = DestinationName(live, *current, name);
+        if (!destination) {
+            return false;
+        }
+        if (*destination != name) {
+            LOG_ERROR(Config, "Imported file {} aliases existing {}", name, *destination);
+            return false;
+        }
+        if (!WriteFile(live.PathOf(name), contents)) {
+            LOG_ERROR(Config, "Could not write {}", name);
+            return false;
+        }
+        current->insert_or_assign(name, contents);
+    }
+    return true;
+}
+
+// Puts `desired` back, removing live settings files that are not the same files as any desired
+// one. Alias resolution keeps a restored original from being removed under another spelling.
+bool RestoreAll(const Location& live, const Files& desired) {
+    const auto current = ReadFiles(live);
+    if (!current) {
+        return false;
+    }
+    std::set<std::string> covered;
+    for (const auto& [name, unused] : desired) {
+        const auto actual = DestinationName(live, *current, name);
+        if (!actual) {
+            return false;
+        }
+        if (current->contains(*actual)) {
+            covered.insert(*actual);
+        }
+    }
+    if (!WriteFiles(live, desired)) {
+        return false;
+    }
+    Files added;
+    for (const auto& [name, unused] : *current) {
+        if (!covered.contains(name)) {
+            added.emplace(name, std::string{});
+        }
+    }
+    return RemoveSettingsFiles(live, added);
 }
 
 std::unique_ptr<CSimpleIniA> LoadIni(const std::string& text) {
@@ -617,6 +811,312 @@ std::string Now() {
     return std::string(text.data(), length);
 }
 
+std::string PackTargets(const Files& resolved) {
+    std::string text;
+    for (const auto& [name, unused] : resolved) {
+        text += name;
+        text.push_back('\0');
+    }
+    return text;
+}
+
+std::optional<std::vector<std::string>> UnpackTargets(const std::string& text) {
+    std::vector<std::string> targets;
+    std::set<std::string> seen;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        const auto end = text.find('\0', start);
+        if (end == std::string::npos) {
+            return std::nullopt;
+        }
+        auto name = text.substr(start, end - start);
+        if (!IsSettingsFile(name) || !seen.emplace(name).second) {
+            return std::nullopt;
+        }
+        targets.push_back(std::move(name));
+        start = end + 1;
+    }
+    return targets;
+}
+
+std::uint64_t Checksum(std::string_view data) {
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char c : data) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+std::string PackSnapshot(const Files& files) {
+    std::string text;
+    for (const auto& [name, contents] : files) {
+        text += name;
+        text.push_back('\0');
+        text += std::to_string(contents.size());
+        text.push_back('\0');
+        text += std::to_string(Checksum(contents));
+        text.push_back('\0');
+    }
+    return text;
+}
+
+struct SnapshotEntry {
+    std::size_t size;
+    std::uint64_t checksum;
+};
+
+std::optional<std::map<std::string, SnapshotEntry>> UnpackSnapshot(std::string_view text) {
+    std::map<std::string, SnapshotEntry> entries;
+    std::size_t start = 0;
+    const auto field = [&](std::string_view& out) {
+        const auto end = text.find('\0', start);
+        if (end == std::string_view::npos) {
+            return false;
+        }
+        out = text.substr(start, end - start);
+        start = end + 1;
+        return true;
+    };
+    while (start < text.size()) {
+        std::string_view name;
+        std::string_view size_text;
+        std::string_view checksum_text;
+        if (!field(name) || !field(size_text) || !field(checksum_text)) {
+            return std::nullopt;
+        }
+        if (!IsSettingsFile(std::string{name}) || entries.contains(std::string{name})) {
+            return std::nullopt;
+        }
+        std::size_t size = 0;
+        std::uint64_t checksum = 0;
+        const auto [size_end, size_error] =
+            std::from_chars(size_text.data(), size_text.data() + size_text.size(), size);
+        const auto [checksum_end, checksum_error] =
+            std::from_chars(checksum_text.data(), checksum_text.data() + checksum_text.size(),
+                            checksum);
+        if (size_error != std::errc{} || size_end != size_text.data() + size_text.size() ||
+            checksum_error != std::errc{} ||
+            checksum_end != checksum_text.data() + checksum_text.size()) {
+            return std::nullopt;
+        }
+        entries.emplace(std::string{name}, SnapshotEntry{size, checksum});
+    }
+    return entries;
+}
+
+bool HasRecoveryArtifacts() {
+    for (const std::string_view suffix : {".pending", ".staging", ".previous"}) {
+        const auto exists = Exists(BackupPath(suffix));
+        if (!exists || *exists) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool HasPublishedBackup() {
+    const auto exists = Exists(BackupPath());
+    return !exists || *exists;
+}
+
+// Reverses only the files named in the journal, using the pre-import copy in the pending folder.
+// The pending folder stays until every file is restored, so an interrupted rollback can retry.
+bool ReversePending(const Location& live) {
+    const auto pending = BackupAt(".pending");
+    const auto snapshot = ReadFiles(pending);
+    if (!snapshot) {
+        LOG_ERROR(Config, "Could not read the pending settings import copy");
+        return false;
+    }
+    const auto manifest_text = ReadFile(pending.root / SnapshotManifestFile);
+    if (!manifest_text) {
+        LOG_ERROR(Config, "The pending settings import snapshot is incomplete");
+        return false;
+    }
+    const auto manifest = UnpackSnapshot(*manifest_text);
+    if (!manifest || manifest->size() != snapshot->size()) {
+        LOG_ERROR(Config, "The pending settings import snapshot is incomplete or damaged");
+        return false;
+    }
+    for (const auto& [name, entry] : *manifest) {
+        const auto found = snapshot->find(name);
+        if (found == snapshot->end() || found->second.size() != entry.size ||
+            Checksum(found->second) != entry.checksum) {
+            LOG_ERROR(Config, "The pending settings import snapshot for {} is incomplete", name);
+            return false;
+        }
+    }
+    const auto target_text = ReadFile(pending.root / TargetListFile);
+    if (!target_text) {
+        LOG_ERROR(Config, "Could not read the pending settings import journal");
+        return false;
+    }
+    const auto targets = UnpackTargets(*target_text);
+    if (!targets) {
+        LOG_ERROR(Config, "The pending settings import journal is damaged");
+        return false;
+    }
+    for (const auto& name : *targets) {
+        const auto original = snapshot->find(name);
+        if (original == snapshot->end()) {
+            continue;
+        }
+        const auto path = live.PathOf(name);
+        if (path.empty()) {
+            LOG_ERROR(Config, "Could not restore {} while rolling back the import", name);
+            return false;
+        }
+        if (const auto live_contents = ReadFile(path);
+            live_contents && *live_contents == original->second) {
+            continue;
+        }
+        if (!WriteFile(path, original->second)) {
+            LOG_ERROR(Config, "Could not restore {} while rolling back the import", name);
+            return false;
+        }
+    }
+    for (const auto& name : *targets) {
+        if (snapshot->contains(name)) {
+            continue;
+        }
+        const auto path = live.PathOf(name);
+        if (path.empty()) {
+            return false;
+        }
+        std::error_code ec;
+        fs::remove(path, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory) {
+            LOG_ERROR(Config, "Could not remove {} while rolling back the import: {}", name,
+                      ec.message());
+            return false;
+        }
+    }
+    for (const auto& name : *targets) {
+        const auto path = live.PathOf(name);
+        if (path.empty()) {
+            continue;
+        }
+        auto temporary = path;
+        temporary += ".import.tmp";
+        std::error_code ec;
+        fs::remove(temporary, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory) {
+            LOG_WARNING(Config, "Could not remove temporary settings file {}: {}",
+                        Common::FS::PathToUTF8String(temporary), ec.message());
+        }
+    }
+    return true;
+}
+
+// Finishes or reverses an uncommitted import and keeps the previous Undo copy active.
+bool RecoverLocked() {
+    const auto live = Live();
+    const auto pending = BackupPath(".pending");
+    const auto published = BackupPath();
+    const auto previous = BackupPath(".previous");
+    const auto staging = BackupPath(".staging");
+    const auto pending_exists = Exists(pending);
+    const auto published_exists = Exists(published);
+    const auto previous_exists = Exists(previous);
+    const auto staging_exists = Exists(staging);
+    if (!pending_exists || !published_exists || !previous_exists || !staging_exists) {
+        return false;
+    }
+    bool cleanup_staging = *staging_exists;
+    if (*pending_exists) {
+        if (!ReversePending(live)) {
+            return false;
+        }
+        std::error_code ec;
+        if (*staging_exists) {
+            fs::remove_all(staging, ec);
+            if (ec) {
+                LOG_ERROR(Config, "Could not clear the settings import staging copy: {}",
+                          ec.message());
+                return false;
+            }
+        }
+        // Retire the journal atomically before deleting it. A crash during cleanup then leaves
+        // only a staging folder, which is never replayed as a recovery snapshot.
+        fs::rename(pending, staging, ec);
+        if (ec) {
+            LOG_ERROR(Config, "Could not retire the recovered settings import: {}", ec.message());
+            return false;
+        }
+        cleanup_staging = true;
+        LOG_INFO(Config, "Rolled back an interrupted settings import");
+    }
+    if (!*published_exists && *previous_exists) {
+        std::error_code ec;
+        fs::rename(previous, published, ec);
+        if (ec) {
+            LOG_ERROR(Config, "Could not restore the previous settings copy: {}", ec.message());
+            return false;
+        }
+    } else if (*published_exists && *previous_exists) {
+        std::error_code ec;
+        fs::remove_all(previous, ec);
+        if (ec) {
+            LOG_WARNING(Config, "Could not remove the superseded settings copy: {}", ec.message());
+        }
+    }
+    if (cleanup_staging) {
+        std::error_code ec;
+        fs::remove_all(staging, ec);
+        if (ec) {
+            LOG_WARNING(Config, "Could not remove the stale settings import staging copy: {}",
+                        ec.message());
+        }
+    }
+    return true;
+}
+
+bool CommitPending() {
+    const auto published = BackupPath();
+    const auto pending = BackupPath(".pending");
+    const auto previous = BackupPath(".previous");
+    const auto published_exists = Exists(published);
+    if (!published_exists) {
+        return false;
+    }
+    std::error_code ec;
+    if (*published_exists) {
+        fs::remove_all(previous, ec);
+        if (ec) {
+            LOG_ERROR(Config, "Could not clear the old settings copy: {}", ec.message());
+            return false;
+        }
+        fs::rename(published, previous, ec);
+        if (ec) {
+            LOG_ERROR(Config, "Could not move the old settings copy aside: {}", ec.message());
+            return false;
+        }
+    }
+    fs::rename(pending, published, ec);
+    if (ec) {
+        LOG_ERROR(Config, "Could not publish the imported settings copy: {}", ec.message());
+        if (*published_exists) {
+            std::error_code restore_ec;
+            fs::rename(previous, published, restore_ec);
+            if (restore_ec) {
+                LOG_ERROR(Config, "Could not put the old settings copy back: {}",
+                          restore_ec.message());
+            }
+        }
+        return false;
+    }
+    if (*published_exists) {
+        std::error_code cleanup_ec;
+        fs::remove_all(previous, cleanup_ec);
+        if (cleanup_ec) {
+            LOG_WARNING(Config, "Could not remove the superseded settings copy: {}",
+                        cleanup_ec.message());
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 std::optional<Bundle> Collect() {
@@ -742,71 +1242,132 @@ ImportPlan Plan(const Bundle& bundle) {
     return plan;
 }
 
+bool RecoverInterruptedImport() {
+    if (!HasRecoveryArtifacts()) {
+        return true;
+    }
+    const auto config = ConfigDir();
+    Common::FS::FileLock lock(config / LockFile, std::chrono::milliseconds{10000});
+    if (!lock.Held()) {
+        LOG_ERROR(Config, "Could not lock settings to recover an interrupted import");
+        return false;
+    }
+    return RecoverLocked();
+}
+
 bool Apply(const ImportPlan& plan) {
-    const auto live = Live();
-    const auto backup = Backup();
-    Location staging{backup.root, {}};
-    staging.root += ".tmp";
-    staging.switches = staging.root / SwitchesFile;
+    const auto config = ConfigDir();
     std::error_code ec;
-    fs::remove_all(staging.root, ec);
+    fs::create_directories(config, ec);
+    if (ec) {
+        LOG_ERROR(Config, "Could not create the settings directory: {}", ec.message());
+        return false;
+    }
+    Common::FS::FileLock lock(config / LockFile);
+    if (!lock.Held()) {
+        LOG_ERROR(Config, "Could not lock settings for the import");
+        return false;
+    }
+    if (!RecoverLocked()) {
+        LOG_ERROR(Config, "Could not recover the previous settings state; nothing was imported");
+        return false;
+    }
+    const auto live = Live();
     // Every current settings file goes into the copy, or nothing is imported.
     const auto current = ReadFiles(live);
-    bool copied = current && fs::create_directories(staging.root, ec);
-    if (copied) {
-        MakePrivate(staging.root, true);
-        copied = WriteFiles(staging, *current);
+    if (!current) {
+        LOG_ERROR(Config, "Could not keep a copy of the current settings; nothing was imported");
+        return false;
     }
-    if (copied) {
-        fs::remove_all(backup.root, ec);
-        fs::rename(staging.root, backup.root, ec);
-        copied = !ec;
+    const auto resolved = ResolvePlan(live, *current, plan.files);
+    if (!resolved) {
+        LOG_ERROR(Config, "Could not prepare the settings import; nothing was imported");
+        return false;
     }
-    if (!copied) {
+    const auto staging = BackupAt(".staging");
+    const auto pending = BackupAt(".pending");
+    fs::remove_all(staging.root, ec);
+    if (ec) {
+        LOG_ERROR(Config, "Could not clear the settings import staging copy: {}", ec.message());
+        return false;
+    }
+    if (!fs::create_directory(staging.root, ec)) {
+        LOG_ERROR(Config, "Could not keep a copy of the current settings; nothing was imported");
+        return false;
+    }
+    MakePrivate(staging.root, true);
+    bool staged = WriteFiles(staging, *current) &&
+                  WriteFile(staging.root / SnapshotManifestFile, PackSnapshot(*current)) &&
+                  WriteFile(staging.root / TargetListFile, PackTargets(*resolved));
+    if (!staged) {
         LOG_ERROR(Config, "Could not keep a copy of the current settings; nothing was imported");
         fs::remove_all(staging.root, ec);
         return false;
     }
-    if (!WriteFiles(live, plan.files)) {
-        RestoreBackup();
+    fs::rename(staging.root, pending.root, ec);
+    if (ec) {
+        LOG_ERROR(Config, "Could not publish the settings import journal: {}", ec.message());
+        fs::remove_all(staging.root, ec);
+        return false;
+    }
+    if (!WriteResolved(live, *resolved)) {
+        LOG_ERROR(Config, "Could not write the imported settings; rolling back");
+        if (!RecoverLocked()) {
+            LOG_ERROR(Config,
+                      "Could not roll back the import now; recovery files were kept for restart");
+        }
+        return false;
+    }
+    if (!CommitPending()) {
+        LOG_ERROR(Config, "Could not commit the imported settings; rolling back");
+        if (!RecoverLocked()) {
+            LOG_ERROR(Config,
+                      "Could not roll back the import now; recovery files were kept for restart");
+        }
         return false;
     }
     LOG_INFO(Config, "Imported {} settings files; the previous ones are in {}", plan.files.size(),
-             Common::FS::PathToUTF8String(backup.root));
+             Common::FS::PathToUTF8String(Backup().root));
     return true;
 }
 
 bool HasBackup() {
     std::error_code ec;
-    return fs::is_directory(Backup().root, ec);
+    return fs::is_directory(BackupPath(), ec) || fs::is_directory(BackupPath(".previous"), ec);
 }
 
 bool RestoreBackup() {
+    if (!HasRecoveryArtifacts() && !HasPublishedBackup()) {
+        return false;
+    }
+    const auto config = ConfigDir();
+    Common::FS::FileLock lock(config / LockFile);
+    if (!lock.Held()) {
+        LOG_ERROR(Config, "Could not lock settings for Undo");
+        return false;
+    }
+    if (!RecoverLocked()) {
+        LOG_ERROR(Config, "Could not recover the previous settings state; nothing was undone");
+        return false;
+    }
     if (!HasBackup()) {
         return false;
     }
     const auto live = Live();
     const auto files = ReadFiles(Backup());
-    const auto current = ReadFiles(live);
-    if (!files || !current) {
+    if (!files) {
         return false;
     }
     // The copy's files go back first, then the files the import added leave, so a failed write
     // leaves every setting in place.
-    if (!WriteFiles(live, *files)) {
-        return false;
-    }
-    Files added;
-    for (const auto& [name, contents] : *current) {
-        if (!files->contains(name)) {
-            added.emplace(name, std::string{});
-        }
-    }
-    if (!RemoveSettingsFiles(live, added)) {
+    if (!RestoreAll(live, *files)) {
         return false;
     }
     std::error_code ec;
     fs::remove_all(Backup().root, ec);
+    if (ec) {
+        LOG_WARNING(Config, "Could not remove the restored settings copy: {}", ec.message());
+    }
     LOG_INFO(Config, "Restored the {} settings files from before the import", files->size());
     return true;
 }

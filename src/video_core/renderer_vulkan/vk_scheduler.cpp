@@ -27,6 +27,7 @@
 #include "common/thread.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/nx2_render_progress.h"
 #include "video_core/renderer_vulkan/upload_batch.h"
 #include "video_core/renderer_vulkan/vk_command_pool.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -132,7 +133,8 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
       buffer_arena{render_recorders && VideoCommon::GpuSplit::RenderSwitch("EDEN_NX2_BUFFER_ARENA")},
       master_semaphore{std::make_unique<MasterSemaphore>(device)},
       command_pool{std::make_unique<CommandPool>(*master_semaphore, device)},
-      upload_batch{std::make_unique<UploadBatch>()} {
+      upload_batch{std::make_unique<UploadBatch>()},
+      buffer_copy{ComputeBufferCopy::Create(device_)} {
 
     // The submission timestamps also feed the performance overlay's GPU %, so they exist
     // without EDEN_DKB_FRAME_TRACE; nothing is written to them until a sample is asked for.
@@ -191,7 +193,7 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
                  trace_timestamp_bits, trace_timestamp_period);
     }
 
-    AcquireNewChunk();
+    chunk = AcquireNewChunk();
     AllocateWorkerCommandBuffer();
     worker_thread = std::jthread([this](std::stop_token token) { WorkerThread(token); });
 }
@@ -465,18 +467,20 @@ void Scheduler::DispatchWork() {
         FlushUploads();
     }
     if (chunk && !chunk->Empty()) {
+        // Keep the recorded chunk owned if allocating its replacement fails.
+        auto next_chunk = AcquireNewChunk();
         // Waking the worker is a system call (~2% of the GPU thread at one dispatch per 8
         // draws): skip it while the worker is still busy, it pops the queue before waiting.
         bool wake;
         {
             std::scoped_lock ql{queue_mutex};
             work_queue.push(std::move(chunk));
+            chunk = std::move(next_chunk);
             wake = worker_waiting;
         }
         if (wake) {
             work_cv.notify_one();
         }
-        AcquireNewChunk();
     }
 }
 
@@ -504,9 +508,10 @@ void Scheduler::FlushUploads(std::source_location location) {
     uploads_pending = false;
     RecordWithTwoArrays<VkBufferCopy, UploadBatch::Group>(
         upload_batch->copies, upload_batch->groups,
-        [](std::span<const VkBufferCopy> copies, std::span<const UploadBatch::Group> groups) {
-            return [copies, groups](vk::CommandBuffer cmdbuf) {
-                UploadBatch::Record(cmdbuf, copies, groups);
+        [copier = buffer_copy.get()](std::span<const VkBufferCopy> copies,
+                                     std::span<const UploadBatch::Group> groups) {
+            return [copies, groups, copier](vk::CommandBuffer cmdbuf) {
+                UploadBatch::Record(cmdbuf, copies, groups, copier);
             };
         },
         location);
@@ -798,6 +803,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
             // before executing.
             const bool has_submit = work->HasSubmit();
             work->ExecuteAll(current_cmdbuf);
+            VideoCommon::g_nx2_render_progress.chunks.fetch_add(1, std::memory_order_relaxed);
 
             // If the chunk was a submission, reallocate the command buffer.
             if (has_submit) {
@@ -1546,18 +1552,16 @@ void Scheduler::EndRenderPass()
     }
 
 
-void Scheduler::AcquireNewChunk() {
+std::unique_ptr<Scheduler::CommandChunk> Scheduler::AcquireNewChunk() {
     std::scoped_lock rl{reserve_mutex};
     ++recording_chunk;
 
     if (chunk_reserve.empty()) {
-        // If we don't have anything reserved, we need to make a new chunk.
-        chunk = std::make_unique<CommandChunk>();
-    } else {
-        // Otherwise, we can just take from the reserve.
-        chunk = std::move(chunk_reserve.back());
-        chunk_reserve.pop_back();
+        return std::make_unique<CommandChunk>();
     }
+    auto next_chunk = std::move(chunk_reserve.back());
+    chunk_reserve.pop_back();
+    return next_chunk;
 }
 
 } // namespace Vulkan

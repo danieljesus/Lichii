@@ -11,6 +11,10 @@
 
 The global setting keeps its meaning: Off, Ask and Always apply to every game, and the request is the per-game override. MoltenVK and the other renderers are unchanged.
 
+The game files give a compute program's local memory size, not its split between low and high addresses. For Kirby Air Riders and Ocarina of Time on NVIDIA's proprietary driver, the precache assumes a nonzero allocation is all low unless the title's loaded pipelines show a high allocation. This applies only to disposable builds without a pipeline binary store. Recorded values always win. A wrong guess can waste a build, but the game still translates from its own dispatch.
+
+Only the change from emission stamp `040cc308ae64fe7a` to `d344b490f8cba243` leaves every previously translatable program unchanged. For that pair, a matching old `.done` retries only entries with nonzero local memory and no split on the affected configurations. Other configurations keep their old marker. A further emission change, or a change to any other marker input, still requires a full pass.
+
 ## Asset packs (Kirby Air Riders)
 
 Kirby Air Riders keeps no shader archives. Its programs sit bare in `Asset/assets_a*.dat` (magic `PDAT`, 16.6 GB): there are 194,537 zstd members, and each is a FlatBuffer holding one compute program or a vertex and pixel pair. The reader is a port of Zachary McKenney's #1117 (40dadda7d5, b57bfc0457), without its recipe stack:

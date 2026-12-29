@@ -179,6 +179,13 @@ NetPlayStatus AndroidMultiplayer::NetPlayCreateRoom(const std::string &ipaddress
 
     port = (port == 0) ? Network::DefaultRoomPort : static_cast<u16>(port);
 
+    // The last room may still be announced, if we lost the connection to it and didn't leave: that
+    // would list this room, public or not. This can wait for a request in flight, so don't call it
+    // from the UI thread.
+    if (auto session = announce_multiplayer_session.lock()) {
+        session->Stop();
+    }
+
     if (!room->Create(room_name, "", ipaddress, static_cast<u16>(port), password,
                       static_cast<u32>(std::min(max_players, 16)), username, game,
                       CreateVerifyBackend(isPublic), {})) {
@@ -238,6 +245,9 @@ NetPlayStatus AndroidMultiplayer::NetPlayCreateRoom(const std::string &ipaddress
 
     // If join failed while room is created, clean up the room
     room->Destroy();
+    if (auto session = announce_multiplayer_session.lock()) {
+        session->Stop();
+    }
     return NetPlayStatus::CREATE_ROOM_ERROR;
 }
 
@@ -288,7 +298,7 @@ void AndroidMultiplayer::NetPlaySendMessage(const std::string &msg) {
 
 void AndroidMultiplayer::NetPlayKickUser(const std::string &username) {
     if (auto room = Network::GetRoomMember().lock()) {
-        auto members = room->GetMemberInformation();
+        auto members = room->GetMemberInformationSnapshot();
         auto it = std::find_if(members.begin(), members.end(),
                                [&username](const Network::RoomMember::MemberInformation &member) {
                                    return member.nickname == username;
@@ -301,7 +311,7 @@ void AndroidMultiplayer::NetPlayKickUser(const std::string &username) {
 
 void AndroidMultiplayer::NetPlayBanUser(const std::string &username) {
     if (auto room = Network::GetRoomMember().lock()) {
-        auto members = room->GetMemberInformation();
+        auto members = room->GetMemberInformationSnapshot();
         auto it = std::find_if(members.begin(), members.end(),
                                [&username](const Network::RoomMember::MemberInformation &member) {
                                    return member.nickname == username;
@@ -321,10 +331,10 @@ void AndroidMultiplayer::NetPlayUnbanUser(const std::string &username) {
 std::vector<std::string> AndroidMultiplayer::NetPlayRoomInfo() {
     std::vector<std::string> info_list;
     if (auto room = Network::GetRoomMember().lock()) {
-        auto members = room->GetMemberInformation();
+        auto members = room->GetMemberInformationSnapshot();
         if (!members.empty()) {
             // name and max players
-            auto room_info = room->GetRoomInformation();
+            auto room_info = room->GetRoomInformationSnapshot();
             info_list.push_back(room_info.name + "|" + std::to_string(room_info.member_slots));
             // all members
             for (const auto &member: members) {
@@ -365,6 +375,12 @@ void AndroidMultiplayer::NetPlayLeaveRoom() {
         if (room->GetState() == Network::Room::State::Open) {
             room->Destroy();
         }
+    }
+
+    // Take it off the public list, once it is closed: this can wait for a request in flight, so
+    // don't call it from the UI thread. It does nothing for a room of someone else.
+    if (auto session = announce_multiplayer_session.lock()) {
+        session->Stop();
     }
 }
 
