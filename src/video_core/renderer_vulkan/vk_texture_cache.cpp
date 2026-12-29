@@ -3756,9 +3756,9 @@ void TextureCacheRuntime::CopyImageMSAA(Image& dst, Image& src,
                                           VK_REMAINING_ARRAY_LAYERS},
                     },
                 };
-                // The next pass takes the shadow from UNDEFINED again, and that transition already
-                // orders the pass after this one. The colour attachment access is named because
-                // synchronization validation reports the resolve of a depth shadow without it.
+                // The copy only read the shadow, so there is no write to make available. The colour
+                // attachment access is named because synchronization validation reports the resolve
+                // of a depth shadow without it.
                 const std::array post_barriers{
                     VkImageMemoryBarrier{
                         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
