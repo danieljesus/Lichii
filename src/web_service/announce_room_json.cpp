@@ -82,6 +82,11 @@ static void from_json(const nlohmann::json& json, Room& room) {
 
 namespace WebService {
 
+// Players choose the name of their game, which may not be UTF-8: dump() alone throws then
+static std::string Dump(const nlohmann::json& json) {
+    return json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 void RoomJson::SetRoomInformation(const std::string& name, const std::string& description,
                                   const u16 port, const u32 max_player, const u32 net_version,
                                   const bool has_password,
@@ -105,12 +110,12 @@ WebService::WebResult RoomJson::Update() {
                                      "Room is not registered", ""};
     }
     nlohmann::json json{{"players", room.members}};
-    return client.PostJson(fmt::format("/lobby/{}", room_id), json.dump(), false);
+    return client.PostJson(fmt::format("/lobby/{}", room_id), Dump(json), false);
 }
 
 WebService::WebResult RoomJson::Register() {
     nlohmann::json json = room;
-    auto result = client.PostJson("/lobby", json.dump(), false);
+    auto result = client.PostJson("/lobby", Dump(json), false);
     if (result.result_code != WebService::WebResult::Code::Success) {
         return result;
     }
@@ -131,7 +136,8 @@ void RoomJson::ClearPlayers() {
 }
 
 AnnounceMultiplayerRoom::RoomList RoomJson::GetRoomList() {
-    auto reply = client.GetJson("/lobby", true).returned_data;
+    // The lobby asks from its own thread, also while the room is announced
+    auto reply = Client{host, username, token}.GetJson("/lobby", true).returned_data;
     if (reply.empty()) {
         return {};
     }
@@ -151,11 +157,10 @@ void RoomJson::Delete() {
     if (room_id.empty()) {
         LOG_ERROR(WebService, "Room must be registered to be deleted");
     } else {
-        // This jthread won't be destroyed until after the dtor has been ran
-        // Once the thread finishes it will stay resident on the vector -- destroyed and freed by dtor()
-        // this is still valid while in dtor, so... yeah
-        detached_tasks.emplace_back([this] {
-            client.DeleteJson(fmt::format("/lobby/{}", room_id), "", false);
+        // The next room can be registered meanwhile: the thread has its own client, and the id is
+        // copied. The threads stay in the vector until the destructor joins them.
+        detached_tasks.emplace_back([this, id = room_id] {
+            Client{host, username, token}.DeleteJson(fmt::format("/lobby/{}", id), "", false);
         });
     }
 }

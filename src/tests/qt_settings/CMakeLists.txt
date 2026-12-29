@@ -10,6 +10,12 @@ add_executable(qt_settings_tests
     ../../lichii/hotkeys.cpp
     ../../lichii/configuration/configuration_shared.cpp
     ../../lichii/configuration/configure_audio.cpp
+    ../../lichii/configuration/configure_input_player.cpp
+    ../../lichii/configuration/configure_input_player_widget.cpp
+    ../../lichii/configuration/configure_mouse_panning.cpp
+    ../../lichii/configuration/configure_touch_from_button.cpp
+    ../../lichii/configuration/configure_touch_widget.h
+    ../../lichii/configuration/input_profiles.cpp
     ../../lichii/configuration/shared_widget.cpp
     ../../lichii/game/artwork_image.cpp
     ../../lichii/game/search_field.cpp
@@ -32,9 +38,16 @@ add_executable(qt_settings_tests
     ../../lichii/spotlight/widgets.cpp
     ../../lichii/updater/update_dialog.cpp
     ../../lichii/util/controller_navigation.cpp
+    ../../lichii/util/limitable_input_dialog.cpp
     ../../../dist/qt_themes/lichii/spotlight.qrc
 )
 target_include_directories(qt_settings_tests PRIVATE ../..)
+if(ENABLE_LSFG4)
+    target_sources(qt_settings_tests PRIVATE
+        ../../lichii/configuration/lsfg4_panel.cpp
+        ../../lichii/configuration/lsfg4_steam.cpp
+    )
+endif()
 target_link_libraries(qt_settings_tests PRIVATE
     common core qt_common frontend_common input_common video_core Qt6::Widgets Qt6::Concurrent Qt6::Test
     SDL3::SDL3 ${PLATFORM_LIBRARIES}

@@ -54,7 +54,7 @@ public:
 
     /// Information about the clients connected to the same room as us.
     MemberList member_information;
-    mutable std::mutex member_information_mutex;
+    mutable std::mutex member_information_mutex; ///< For room_information too
     /// Information about the room we're connected to.
     RoomInformation room_information;
 
@@ -194,6 +194,11 @@ void RoomMember::RoomMemberImpl::StartLoop() {
             if (enet_host_service(client, &event, 5) > 0) {
                 switch (event.type) {
                 case ENET_EVENT_TYPE_RECEIVE:
+                    // ENet delivers packets without data, which have no message id
+                    if (event.packet->dataLength == 0) {
+                        enet_packet_destroy(event.packet);
+                        break;
+                    }
                     switch (event.packet->data[0]) {
                     case IdProxyPacket:
                         HandleProxyPackets(&event);
@@ -331,6 +336,7 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
     packet.Read(info.port);
     packet.Read(info.preferred_game.name);
     packet.Read(info.host_username);
+    std::unique_lock members_lock{member_information_mutex};
     room_information.name = info.name;
     room_information.description = info.description;
     room_information.member_slots = info.member_slots;
@@ -346,7 +352,6 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
         LOG_ERROR(Network, "Room information packet claims {} members; dropping it", num_members);
         return;
     }
-    std::unique_lock members_lock{member_information_mutex};
     member_information.resize(num_members);
 
     for (auto& member : member_information) {
@@ -499,9 +504,9 @@ void RoomMember::RoomMemberImpl::Disconnect() {
     {
         std::lock_guard lock{member_information_mutex};
         member_information.clear();
+        room_information.member_slots = 0;
+        room_information.name.clear();
     }
-    room_information.member_slots = 0;
-    room_information.name.clear();
 
     if (!server) {
         return;
@@ -637,6 +642,11 @@ const IPv4Address& RoomMember::GetFakeIpAddress() const {
 }
 
 RoomInformation RoomMember::GetRoomInformation() const {
+    return room_member_impl->room_information;
+}
+
+RoomInformation RoomMember::GetRoomInformationSnapshot() const {
+    std::lock_guard lock{room_member_impl->member_information_mutex};
     return room_member_impl->room_information;
 }
 

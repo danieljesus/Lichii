@@ -3,16 +3,33 @@
 
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace WebService {
 
 struct WebResult;
 
+/**
+ * A web service address as requests take it. One without a scheme gets https: requests carry the
+ * account's token.
+ * @param address the address in the settings or the command line
+ * @return the address with its scheme and without a slash at the end; empty when it names no HTTP
+ * server
+ */
+std::string ServerOrigin(std::string_view address);
+
 class Client {
 public:
-    Client(std::string host, std::string username, std::string token);
+    static constexpr std::chrono::seconds DefaultTimeout{30};
+
+    /// @param timeout The limit to connect, and for each wait to send or receive
+    /// @param reply_timeout The limit from the start of a request to the end of its reply, checked
+    /// while it waits for the reply and as its body arrives; none if zero
+    Client(std::string host, std::string username, std::string token,
+           std::chrono::seconds timeout = DefaultTimeout, std::chrono::seconds reply_timeout = {});
     ~Client();
 
     /**

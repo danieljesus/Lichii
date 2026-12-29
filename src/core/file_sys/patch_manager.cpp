@@ -29,6 +29,7 @@
 #include "core/file_sys/program_metadata.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
+#include "core/file_sys/update_switch.h"
 #include "core/file_sys/vfs/vfs_cached.h"
 #include "core/file_sys/vfs/vfs_layered.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -1178,12 +1179,6 @@ bool IsDirValidAndNonEmpty(const VirtualDir& dir) {
     return dir != nullptr && (!dir->GetFiles().empty() || !dir->GetSubdirectories().empty());
 }
 
-bool IsVersionedExternalUpdateDisabled(const std::vector<std::string>& disabled, u32 version) {
-    const std::string disabled_key = fmt::format("Update@{}", version);
-    return std::find(disabled.cbegin(), disabled.cend(), disabled_key) != disabled.cend() ||
-           std::find(disabled.cbegin(), disabled.cend(), "Update") != disabled.cend();
-}
-
 std::string GetUpdateVersionStringFromSlot(const ContentProvider* provider, u64 update_tid) {
     if (provider == nullptr) {
         return {};
@@ -1369,7 +1364,7 @@ std::optional<PatchManager::SelectedUpdate> PatchManager::SelectUpdate(
     }
     for (auto& version : versions) {
         if (version.files[static_cast<size_t>(ContentRecordType::Program)] &&
-            !IsVersionedExternalUpdateDisabled(disabled, version.version)) {
+            !IsUpdateDisabled(disabled, version.version)) {
             return SelectedUpdate{nullptr, update_tid, std::move(version)};
         }
     }
@@ -2032,8 +2027,7 @@ std::vector<Patch> PatchManager::GetPatches(VirtualFile update_raw) const {
                     version_str = FormatTitleVersion(update_entry.version);
                 }
 
-                const auto update_disabled =
-                    IsVersionedExternalUpdateDisabled(disabled, update_entry.version);
+                const auto update_disabled = IsUpdateDisabled(disabled, update_entry.version);
 
                 Patch update_patch = {.enabled = !update_disabled,
                                       .name = "Update",
@@ -2059,8 +2053,7 @@ std::vector<Patch> PatchManager::GetPatches(VirtualFile update_raw) const {
                     version_str = FormatTitleVersion(update_entry.version);
                 }
 
-                const auto update_disabled =
-                    IsVersionedExternalUpdateDisabled(disabled, update_entry.version);
+                const auto update_disabled = IsUpdateDisabled(disabled, update_entry.version);
 
 
                 Patch update_patch = {.enabled = !update_disabled,

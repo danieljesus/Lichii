@@ -62,6 +62,15 @@ void FitSettingsToScreen(QWidget* dialog) {
     const auto* screen = parent != nullptr ? parent->screen() : dialog->screen();
     dialog->setWindowFlag(Qt::FramelessWindowHint);
     dialog->setGeometry(screen->geometry());
+#ifdef Q_OS_MACOS
+    // A second full screen window gets a Space of its own, and with exec() the app then stops being
+    // the active one: no more input. Over a full screen window the size is enough.
+    for (; parent != nullptr; parent = parent->parentWidget()) {
+        if (parent->isWindow() && parent->isFullScreen()) {
+            return;
+        }
+    }
+#endif
     dialog->setWindowState(Qt::WindowFullScreen);
 }
 

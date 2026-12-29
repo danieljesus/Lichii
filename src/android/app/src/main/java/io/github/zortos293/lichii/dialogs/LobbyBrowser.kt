@@ -7,8 +7,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -38,7 +36,7 @@ import java.util.Locale
 class LobbyBrowser(context: Context) : BottomSheetDialog(context) {
     private lateinit var binding: DialogLobbyBrowserBinding
     private lateinit var adapter: LobbyRoomAdapter
-    private val handler = Handler(Looper.getMainLooper())
+    private var lastRooms: List<NetPlayManager.RoomInfo> = emptyList()
     private val hideSystemBars: Boolean by lazy {
         runCatching {
             FullscreenHelper.shouldHideSystemBars(CompatUtils.findActivity(context))
@@ -142,7 +140,7 @@ class LobbyBrowser(context: Context) : BottomSheetDialog(context) {
 
         binding.clearButton.setOnClickListener {
             binding.searchText.setText("")
-            adapter.updateRooms(NetPlayManager.getPublicRooms())
+            adapter.updateRooms(lastRooms)
         }
     }
 
@@ -151,7 +149,7 @@ class LobbyBrowser(context: Context) : BottomSheetDialog(context) {
             binding.emptyView.visibility = if (rooms.isEmpty()) View.VISIBLE else View.GONE
             binding.roomList.visibility = if (rooms.isEmpty()) View.GONE else View.VISIBLE
             binding.appbar.visibility = if (rooms.isEmpty()) View.GONE else View.VISIBLE
-            adapter.updateRooms(rooms)
+            lastRooms = rooms
             adapter.filterAndSearch()
             binding.refreshButton.isEnabled = true
             binding.progressBar.visibility = View.GONE
@@ -183,16 +181,16 @@ class LobbyBrowser(context: Context) : BottomSheetDialog(context) {
     private fun joinRoom(room: NetPlayManager.RoomInfo, password: String) {
         val username = StringSetting.WEB_USERNAME.getString()
 
-        Thread {
-            val result = NetPlayManager.netPlayJoinRoom(room.ip, room.port, username, password)
-
-            handler.post {
-                if (result == 0) {
-                    dismiss()
-                    NetPlayDialog(context).show()
-                }
+        NetPlayManager.changeRoomAsync(
+            { NetPlayManager.netPlayJoinRoom(room.ip, room.port, username, password) }
+        ) { result ->
+            // The activity may be gone by now, after a rotation for example
+            val activity = CompatUtils.findActivity(context)
+            if (result == 0 && !activity.isFinishing && !activity.isDestroyed) {
+                dismiss()
+                NetPlayDialog(context).show()
             }
-        }.start()
+        }
     }
 
     inner class LobbyRoomAdapter(private val onRoomSelected: (NetPlayManager.RoomInfo) -> Unit) :
@@ -249,12 +247,11 @@ class LobbyBrowser(context: Context) : BottomSheetDialog(context) {
             if (binding.searchText.text.toString().isEmpty() &&
                 !binding.chipHideFull.isChecked && !binding.chipHideEmpty.isChecked
             ) {
-                adapter.updateRooms(NetPlayManager.getPublicRooms())
+                adapter.updateRooms(lastRooms)
                 return
             }
 
-            val baseList = NetPlayManager.getPublicRooms()
-            val filteredList = baseList.filter { room ->
+            val filteredList = lastRooms.filter { room ->
                 (!binding.chipHideFull.isChecked || room.members.size < room.maxPlayers) &&
                     (!binding.chipHideEmpty.isChecked || room.members.isNotEmpty())
             }

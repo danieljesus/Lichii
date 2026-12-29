@@ -15,6 +15,8 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include "common/fs/fs.h"
+#include "common/fs/host_path.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/recommended_settings.h"
@@ -404,6 +406,31 @@ TEST_CASE("A config save replaces the file and ignores a leftover temporary file
     CHECK(SaveTemporaries(directory.path) == 0);
 }
 
+TEST_CASE("A deep config symlink can point back to a parent directory", "[config][long-path]") {
+    namespace FS = Common::FS;
+    ConfigDirectory directory;
+    directory.Write("target.ini", SharpeningConfig);
+    const auto folder = directory.path / std::string(140, 'a') / std::string(140, 'b');
+    REQUIRE(FS::CreateDirs(folder));
+    const auto link = folder / "qt-config.ini";
+    std::error_code error;
+    std::filesystem::create_symlink(std::filesystem::path{".."} / ".." / "target.ini",
+                                    FS::NativePath(link), error);
+#ifdef _WIN32
+    constexpr int PrivilegeNotHeld = 1314;
+    if (error.value() == PrivilegeNotHeld) {
+        SKIP("Creating symlinks requires Windows developer mode or the symlink privilege");
+    }
+#endif
+    REQUIRE_FALSE(error);
+    FileConfig config{std::optional{FS::PathToUTF8String(link)}};
+    directory.Write("target.ini", "");
+    config.SaveValues();
+    CHECK(std::filesystem::is_symlink(FS::NativePath(link)));
+    CHECK(ReadText(directory.path / "target.ini").find("fsr_sharpening_slider=83") !=
+          std::string::npos);
+}
+
 #ifndef _WIN32
 TEST_CASE("A config save writes through a symlink and keeps it", "[config]") {
     ConfigDirectory directory;
@@ -699,6 +726,51 @@ TEST_CASE("A fresh config keeps the data paths without an error", "[config]") {
     }
 }
 
+TEST_CASE("CLI applies only the launched game's network block", "[config][network]") {
+    ConfigDirectory directory;
+    const auto& block = Settings::values.block_game_network;
+    SECTION("A title ID selects the override without rewriting the game or global settings") {
+        const std::string game = "[Services]\nblock_game_network\\use_global=false\n"
+                                 "block_game_network\\default=false\nblock_game_network=true\n"
+                                 "airplane_mode\\use_global=false\nairplane_mode\\default=false\n"
+                                 "airplane_mode=false\n";
+        directory.Write("custom/0400C3F00006E000.ini", game);
+        FileConfig global{std::optional<std::string>{}};
+        REQUIRE_FALSE(block.GetValue());
+        Config::LoadGameNetworkBlock(0x0400C3F00006E000, "games/game.nsp");
+        CHECK(block.GetValue());
+        CHECK_FALSE(block.GetValue(true));
+        CHECK(Settings::values.airplane_mode.UsingGlobal());
+        CHECK(ReadText(directory.path / "custom/0400C3F00006E000.ini") == game);
+        global.SaveValues();
+        CHECK(ReadText(directory.path / "sdl2-config.ini").find("block_game_network=false") !=
+              std::string::npos);
+        Config::LoadGameNetworkBlock(0x0100000000000001, "games/game.nsp");
+        CHECK(block.UsingGlobal());
+        CHECK_FALSE(block.GetValue());
+        CHECK_FALSE(std::filesystem::exists(directory.path / "custom/0100000000000001.ini"));
+    }
+    SECTION("A zero ID uses the filename and an explicit default overrides the selected config") {
+        directory.Write("explicit.ini",
+                        "[Services]\nblock_game_network\\default=false\nblock_game_network=true\n");
+        directory.Write("custom/test.nro.ini",
+                        "[Services]\nblock_game_network\\use_global=false\n"
+                        "block_game_network\\default=true\nblock_game_network=true\n");
+        const auto path = Common::FS::PathToUTF8String(directory.path / "explicit.ini");
+        FileConfig global{std::make_optional(path)};
+        REQUIRE(block.GetValue());
+        Config::LoadGameNetworkBlock(0, "games/test.nro");
+        CHECK_FALSE(block.GetValue());
+        CHECK(block.GetValue(true));
+        directory.Write("custom/test.nro.ini",
+                        "[Services]\nblock_game_network\\use_global=true\n"
+                        "block_game_network\\default=false\nblock_game_network=false\n");
+        Config::LoadGameNetworkBlock(0, "games/test.nro");
+        CHECK(block.UsingGlobal());
+        CHECK(block.GetValue());
+    }
+}
+
 TEST_CASE("Precompile All Shaders sets only that game's precache to Always", "[config]") {
     ConfigDirectory directory;
     {
@@ -850,6 +922,76 @@ TEST_CASE("Desktop game configs keep Quick settings but ignore the hidden backgr
         CHECK(values.bg_blue.UsingGlobal());
         Settings::RestoreGlobalState(false);
     }
+}
+
+TEST_CASE("VTX-HLE is opt-in and a game's graphics path overrides the global config",
+          "[config][renderer][vtxhle]") {
+    using Settings::GraphicsPath;
+    ConfigDirectory directory;
+    auto& path = Settings::values.graphics_path;
+    SCOPE_EXIT {
+        Settings::RestoreGlobalState(false);
+        path.SetValue(path.GetDefault());
+    };
+    {
+        FileConfig global{std::string{"qt-config"}};
+        CHECK(path.GetValue() == GraphicsPath::Emulated);
+        CHECK_FALSE(path.RuntimeModifiable());
+        path.SetValue(GraphicsPath::Hle);
+        global.SaveValues();
+    }
+    path.SetValue(GraphicsPath::Emulated);
+    FileConfig global{std::string{"qt-config"}};
+    REQUIRE(path.GetValue() == GraphicsPath::Hle);
+    {
+        FileConfig game{std::string{"game"}, Config::ConfigType::PerGameConfig, true};
+        CHECK(path.UsingGlobal());
+        CHECK(path.GetValue() == GraphicsPath::Hle);
+        path.SetGlobal(false);
+        path.SetValue(GraphicsPath::Emulated);
+        game.SaveValues();
+    }
+    Settings::RestoreGlobalState(false);
+    CHECK(path.GetValue() == GraphicsPath::Hle);
+    {
+        FileConfig game{std::string{"game"}, Config::ConfigType::PerGameConfig, true};
+        CHECK_FALSE(path.UsingGlobal());
+        CHECK(path.GetValue() == GraphicsPath::Emulated);
+        CHECK(path.GetValue(true) == GraphicsPath::Hle);
+    }
+    Settings::RestoreGlobalState(false);
+    path.SetValue(GraphicsPath::Emulated);
+    directory.Write("custom/other.ini",
+                    "[Renderer]\ngraphics_path\\use_global=false\n"
+                    "graphics_path\\default=false\ngraphics_path=0\n");
+    FileConfig other{std::string{"other"}, Config::ConfigType::PerGameConfig, true};
+    CHECK(path.GetValue() == GraphicsPath::Hle);
+    CHECK(path.GetValue(true) == GraphicsPath::Emulated);
+}
+
+TEST_CASE("VTX-HLE resolves the environment, graphics path and title at boot",
+          "[config][renderer][vtxhle]") {
+    using Settings::ChooseNvnHle;
+    using Settings::GraphicsPath;
+    using Settings::NvnHleReason;
+    CHECK_FALSE(ChooseNvnHle(nullptr, GraphicsPath::Emulated, true).hle);
+    CHECK(ChooseNvnHle(nullptr, GraphicsPath::Hle, true).hle);
+    for (const char* value : {"", "false", "2"}) {
+        CHECK_FALSE(ChooseNvnHle(value, GraphicsPath::Emulated, true).hle);
+        CHECK(ChooseNvnHle(value, GraphicsPath::Hle, true).reason == NvnHleReason::SettingHle);
+    }
+    const auto unsupported = ChooseNvnHle(nullptr, GraphicsPath::Hle, false);
+    CHECK_FALSE(unsupported.hle);
+    CHECK(unsupported.reason == NvnHleReason::NotSwitch2);
+    const auto disabled = ChooseNvnHle("0", GraphicsPath::Hle, true);
+    CHECK_FALSE(disabled.hle);
+    CHECK(disabled.reason == NvnHleReason::EnvironmentOff);
+    const auto enabled = ChooseNvnHle("1", GraphicsPath::Emulated, true);
+    CHECK(enabled.hle);
+    CHECK(enabled.reason == NvnHleReason::EnvironmentOn);
+    const auto forced_switch1 = ChooseNvnHle("1", GraphicsPath::Emulated, false);
+    CHECK_FALSE(forced_switch1.hle);
+    CHECK(forced_switch1.reason == NvnHleReason::NotSwitch2);
 }
 
 TEST_CASE("Legacy OpenGL renderer_backend configs fall back to Vulkan without shifting enum values",

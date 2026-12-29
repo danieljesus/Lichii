@@ -209,6 +209,11 @@ public:
         return frame_gen_fps;
     }
 
+    /// Effective backend and multiplier, including fallbacks and idle periods.
+    [[nodiscard]] const QString& FrameGenStatusText() const {
+        return frame_gen_status_text;
+    }
+
     /// What NVIDIA DLSS ran as since the last status bar update, empty when it didn't run
     [[nodiscard]] const QString& DlssStatusText() const {
         return dlss_status_text;
@@ -235,8 +240,6 @@ signals:
     void UpdateInstallProgress();
 
     void AmiiboSettingsFinished(bool is_success, const std::string& name);
-
-    void ControllerSelectorReconfigureFinished(bool is_success);
 
     void ErrorDisplayFinished();
 
@@ -266,7 +269,8 @@ public slots:
                                   std::shared_ptr<Service::NFC::NfcDevice> nfp_device);
     void AmiiboSettingsRequestExit();
     void ControllerSelectorReconfigureControllers(
-        const Core::Frontend::ControllerParameters& parameters);
+        const Core::Frontend::ControllerParameters& parameters,
+        const std::function<void(bool)>& callback);
     void ControllerSelectorRequestExit();
     void SoftwareKeyboardInitialize(
         bool is_inline, Core::Frontend::KeyboardInitializeParameters initialize_parameters);
@@ -694,6 +698,7 @@ private:
     Spotlight::StoppingOverlay* shutdown_dialog{};
     BugReporter* bug_reporter{};
     PerformanceOverlay* perf_overlay = nullptr;
+    Spotlight::FullscreenHint* screenshot_notice = nullptr;
 #ifdef HAS_RESHADE
     ConfigurePostProcessing* post_processing_dialog = nullptr;
 #endif
@@ -712,6 +717,8 @@ private:
     QAction* firmware_action = nullptr;
     QAction* gpu_accuracy_action = nullptr;
     QAction* renderer_status_action = nullptr;
+    QAction* graphics_path_action = nullptr;
+    std::optional<bool> vtx_hle_active;
     QAction* refresh_action = nullptr;
     QAction* dock_status_action = nullptr;
     QAction* filter_status_action = nullptr;

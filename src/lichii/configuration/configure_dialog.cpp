@@ -59,6 +59,9 @@
 #include "lichii/configuration/configure_filesystem.h"
 #include "lichii/configuration/configure_general.h"
 #include "lichii/configuration/configure_graphics.h"
+#ifdef HAS_LSFG4
+#include "lichii/configuration/lsfg4_panel.h"
+#endif
 #include "lichii/configuration/configure_graphics_advanced.h"
 #include "lichii/configuration/configure_graphics_extensions.h"
 #include "lichii/configuration/configure_hotkeys.h"
@@ -83,8 +86,10 @@
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/top_bar.h"
 #include "lichii/spotlight/widgets.h"
+#include "lichii/util/util.h"
 #include "qt_common/abstract/file_picker.h"
 #include "qt_common/config/qt_config.h"
+#include "qt_common/config/shared_translation.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/util/vk.h"
 #include "ui_configure.h"
@@ -810,6 +815,8 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                              QStringLiteral("aspect_ratio|%1").arg(tr("Aspect ratio")),
                              QStringLiteral("fullscreen_mode|%1").arg(tr("Fullscreen mode")),
                              QStringLiteral("fullscreen_on_start"),
+                             QStringLiteral("graphics_path|%1|%2")
+                                 .arg(tr("Graphics path"), ConfigurationShared::GraphicsPathDescription()),
                              QStringLiteral("backend|%1").arg(tr("Graphics API")),
                              QStringLiteral("vulkan_device|%1").arg(tr("GPU"))},
                             main},
@@ -837,8 +844,12 @@ void ConfigureDialog::SetupGraphics(int graphics) {
                 tr("Frame generation"),
                 {},
                 {QStringLiteral("frame_gen|%1|%2")
-                     .arg(tr("Frame generation"), tr("Adds frames between rendered frames")),
+                     .arg(tr("Frame generation"),
+                          tr("Smoother motion, but controls may feel slower")),
                  QStringLiteral("frame_gen_type|%1").arg(tr("Type")),
+#ifdef HAS_LSFG4
+                 QStringLiteral("lsfg4_model"),
+#endif
                  QStringLiteral("frame_gen_multiplier|%1").arg(tr("Multiplier")),
                  QStringLiteral("frame_gen_target_rate|%1|%2")
                      .arg(tr("Target frame rate"),
@@ -1088,7 +1099,9 @@ void ConfigureDialog::BuildSystem(int system_page) {
                 {},
                 {QStringLiteral("network_interface"),
                  QStringLiteral("airplane_mode|%1|%2")
-                     .arg(tr("Airplane mode"), tr("Games see no network at all")),
+                     .arg(tr("Airplane mode"),
+                          tr("Tells games you're offline unless you're in a room")),
+                 QStringLiteral("block_game_network"),
                  QStringLiteral("lan_play|%1|%2")
                      .arg(tr("LAN play"), tr("Find players on your network and in rooms"))},
                 network_tab_name},
@@ -1533,6 +1546,9 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
 #ifndef _WIN32
     removed.append(QStringLiteral("enable_screenshot_save_as"));
 #endif
+    if (RunningUnderGamescope()) {
+        removed.append(QStringLiteral("screenshot_flash"));
+    }
 
     settings_page->SetAdvancedSections(
         general,
@@ -1604,6 +1620,8 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
                             {QStringLiteral("screenshot_path_edit"),
                              QStringLiteral("enable_screenshot_save_as|%1|%2")
                                  .arg(tr("Ask where to save"), tr("Windows")),
+                             QStringLiteral("screenshot_flash"),
+                             QStringLiteral("screenshot_sound"),
                              QStringLiteral("screenshot_height|%1").arg(tr("Height"))},
                             ui_tab_name},
             AdvancedSection{
@@ -2145,6 +2163,9 @@ void ConfigureDialog::BuildGraphics(int graphics) {
     }
 
     Spotlight::AddPictureAndFpsRows(settings_page, graphics, gfx, false);
+#ifdef HAS_LSFG4
+    Lsfg4Panel::AddToSettings(settings_page, graphics, gfx, system.IsPoweredOn());
+#endif
     if (auto* aa = SettingsPage::Editor(gfx, values.anti_aliasing); aa && aa->combobox) {
         QStringList names;
         for (int i = 0; i < aa->combobox->count(); ++i) {
@@ -2583,7 +2604,7 @@ bool ConfigureDialog::OpenGetStarted(int controls, const QList<PresetCard*>& pre
                                          input_tab->PlayerConnected(0)->isChecked(),
                                      .presets = presets,
                                  });
-    if (isFullScreen()) {
+    if (isFullScreen() || Spotlight::IsBigPictureActive()) {
         ConfigurationShared::FitSettingsToScreen(&wizard);
     }
     wizard.exec();
