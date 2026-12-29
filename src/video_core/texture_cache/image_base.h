@@ -129,6 +129,10 @@ struct ImageBase {
         return has_scaled;
     }
 
+    [[nodiscard]] bool RefusesScale() const noexcept {
+        return scale_refused || alias_scale_refused;
+    }
+
     ImageInfo info;
 
     u64 guest_size_bytes = 0;
@@ -153,8 +157,12 @@ struct ImageBase {
     std::vector<std::pair<u64, u64>> cpu_replaced_ranges;
     u64 scale_tick = 0;
     bool has_scaled = false;
-    /// Its scaled copy got no memory: the image stays at its own size and never asks again.
+    /// Its scaled copy got no memory, or the host can't scale it: the image stays at its own size
+    /// and never asks again.
     bool scale_refused = false;
+    /// That happened to an image it reaches through aliases. It stays until the end of the frame
+    /// in which that one, or one between them, is deleted.
+    bool alias_scale_refused = false;
 
     /// The channel and GPU address space whose page table RegisterImage put the image in.
     size_t channel = 0;

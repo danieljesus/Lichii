@@ -556,6 +556,7 @@ jobs:
             -DLICHII_ROOM=OFF
             -DLICHII_ROOM_STANDALONE=OFF
             -DLICHII_USE_BUNDLED_QT=OFF
+            -DENABLE_LSFG4=ON
             -DENABLE_QT_TRANSLATION=ON
             "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
             -DLICHII_USE_BUNDLED_SDL3=ON
@@ -675,6 +676,7 @@ jobs:
             -DLICHII_ROOM_STANDALONE=OFF \
             -DLICHII_USE_BUNDLED_QT=OFF \
             -DENABLE_FLYHIGH=ON \
+            -DENABLE_LSFG4=ON \
             -DENABLE_QT_TRANSLATION=ON \
             -DLICHII_USE_BUNDLED_SDL3=ON \
             -DENABLE_UPDATE_CHECKER=ON \
@@ -949,10 +951,14 @@ jobs:
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="$arch"
           mkdir -p AppDir/usr/bin AppDir/usr/share/licenses
+          if [ "$arch" = x86_64 ]; then
+            cp -r build/release/bin/licenses/vtx-hle AppDir/usr/share/licenses/
+          fi
           if [ -f build/release/bin/librenhdrum.so ]; then
             cp build/release/bin/librenhdrum.so AppDir/usr/bin/
             cp -r build/release/bin/licenses/renhdrum AppDir/usr/share/licenses/
           fi
+          cp -r build/release/bin/licenses/lsfg4-vk AppDir/usr/share/licenses/
           cp build/release/bin/nx2_switches.txt AppDir/usr/bin/
           mkdir -p AppDir/usr/share/lichii
           cp -r build/release/bin/fonts AppDir/usr/share/lichii/
@@ -997,6 +1003,13 @@ jobs:
           arch=$(uname -m)
           fsr4=amd_fidelityfx_upscaler_vk.so
           LDAI_OUTPUT="lichii-${GITHUB_SHA}-${{ matrix.platform }}.AppImage"
+          for notice in LICENSE NOTICE.md README.md third_party/dxbc/LICENSE.md third_party/dxbc/Khronos.txt third_party/picosha2/LICENSE; do
+            cmp "externals/lsfg4-vk/$notice" "lichii/usr/share/licenses/lsfg4-vk/$notice"
+          done
+          if find lichii -iname 'lossless.dll*' -print -quit | grep -q .; then
+            echo "::error::The package contains Lossless Scaling data"
+            exit 1
+          fi
           if tar -tzf "lichii-${GITHUB_SHA}-${{ matrix.platform }}.tar.gz" | grep '/libvulkan\.so'; then
             echo "::error::The package bundles the Vulkan loader"
             exit 1
@@ -1018,6 +1031,9 @@ jobs:
         if: startsWith(matrix.platform, 'windows')
         shell: pwsh
         run: |
+          if (-not (Test-Path build/release/bin/licenses/vtx-hle/NOTICE -PathType Leaf)) {
+            throw 'The VTX-HLE notice is missing'
+          }
           foreach ($file in 'lichii.exe', 'eden-cli.exe', 'flyhigh.dll', 'licenses/flyhigh/LICENSE', 'licenses/flyhigh/NOTICE', 'fonts/OFL.txt', 'fonts/noto_sans_jp.ttf', 'fonts/noto_sans_kr.ttf', 'fonts/noto_sans_sc.ttf', 'fonts/noto_sans_tc.ttf') {
             if (-not (Test-Path "build/release/bin/$file" -PathType Leaf)) {
               throw "build/release/bin/$file was not produced"
@@ -1031,6 +1047,14 @@ jobs:
             Copy-Item "build/release/bin/$($pdb.BaseName).exe" build/release/symbols/
           }
           windeployqt --release --no-translations build/release/bin/lichii.exe
+          foreach ($notice in 'LICENSE', 'NOTICE.md', 'README.md', 'third_party/dxbc/LICENSE.md', 'third_party/dxbc/Khronos.txt', 'third_party/picosha2/LICENSE') {
+            if ((Get-FileHash "build/release/bin/licenses/lsfg4-vk/$notice" -ErrorAction Stop).Hash -ne (Get-FileHash "externals/lsfg4-vk/$notice" -ErrorAction Stop).Hash) {
+              throw "LSFG4-VK notice mismatch: $notice"
+            }
+          }
+          if (Get-ChildItem -Recurse build/release/bin -Filter 'Lossless.dll*') {
+            throw 'The package contains Lossless Scaling data'
+          }
           if (Get-ChildItem -Recurse build/release/bin -Filter 'GFSDK_*') {
             throw 'build/release/bin holds Nsight Aftermath files, which must not ship'
           }
@@ -1188,6 +1212,9 @@ jobs:
           esac
           if command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then py=python; else py=python3; fi
           id=$("$py" tools/nx2/symbolize.py --match build/release/symbols "$shipped")
+          if [[ '${{ matrix.platform }}' == windows* ]]; then
+            cp "$shipped"/licenses/vtx-hle/{NOTICE,LICENSE.txt,CREDITS.md,README.md} build/release/symbols/
+          fi
           echo "id=${id//[^0-9a-f]/}" >> "$GITHUB_OUTPUT"
           ls -la build/release/symbols
 

@@ -14,6 +14,10 @@ namespace Shader::Maxwell {
     throw NotImplementedException("Instruction {} is not implemented", opcode);
 }
 
+void TranslatorVisitor::ATOM_status(u64) {
+    ThrowNotImplemented(Opcode::ATOM_status);
+}
+
 void TranslatorVisitor::B2R(u64) {
     ThrowNotImplemented(Opcode::B2R);
 }
@@ -86,22 +90,6 @@ void TranslatorVisitor::IDP_imm(u64) {
     ThrowNotImplemented(Opcode::IDP_imm);
 }
 
-void TranslatorVisitor::IMAD_reg(u64) {
-    ThrowNotImplemented(Opcode::IMAD_reg);
-}
-
-void TranslatorVisitor::IMAD_rc(u64) {
-    ThrowNotImplemented(Opcode::IMAD_rc);
-}
-
-void TranslatorVisitor::IMAD_cr(u64) {
-    ThrowNotImplemented(Opcode::IMAD_cr);
-}
-
-void TranslatorVisitor::IMAD_imm(u64) {
-    ThrowNotImplemented(Opcode::IMAD_imm);
-}
-
 void TranslatorVisitor::IMAD32I(u64) {
     ThrowNotImplemented(Opcode::IMAD32I);
 }
@@ -122,22 +110,6 @@ void TranslatorVisitor::IMADSP_imm(u64) {
     ThrowNotImplemented(Opcode::IMADSP_imm);
 }
 
-void TranslatorVisitor::IMUL_reg(u64) {
-    ThrowNotImplemented(Opcode::IMUL_reg);
-}
-
-void TranslatorVisitor::IMUL_cbuf(u64) {
-    ThrowNotImplemented(Opcode::IMUL_cbuf);
-}
-
-void TranslatorVisitor::IMUL_imm(u64) {
-    ThrowNotImplemented(Opcode::IMUL_imm);
-}
-
-void TranslatorVisitor::IMUL32I(u64) {
-    ThrowNotImplemented(Opcode::IMUL32I);
-}
-
 void TranslatorVisitor::JCAL(u64) {
     ThrowNotImplemented(Opcode::JCAL);
 }
@@ -152,6 +124,10 @@ void TranslatorVisitor::KIL(u64) {
 
 void TranslatorVisitor::LD(u64) {
     ThrowNotImplemented(Opcode::LD);
+}
+
+void TranslatorVisitor::LDG_status(u64) {
+    ThrowNotImplemented(Opcode::LDG_status);
 }
 
 void TranslatorVisitor::LEPC(u64) {

@@ -1135,6 +1135,8 @@ void Room::SetVerifyUID(const std::string& uid) {
 void Room::Destroy() {
     room_impl->state = State::Closed;
     room_impl->room_thread.reset();
+    // It may still be asking for the key
+    room_impl->verify_backend.reset();
 
     if (room_impl->server) {
         enet_host_destroy(room_impl->server);

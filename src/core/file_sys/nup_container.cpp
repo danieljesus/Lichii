@@ -41,12 +41,14 @@
 #include "common/fs/file.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/settings.h"
 #include "common/string_util.h"
 #include "common/swap.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/program_metadata.h"
+#include "core/file_sys/update_switch.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 
 namespace FileSys {
@@ -854,6 +856,7 @@ NupContainer::NupContainer(VirtualFile file_, std::size_t memory_cache_cap,
     cache->spill_dir = spill_dir_.empty()
                            ? Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "nup"
                            : std::move(spill_dir_);
+    cache->spill_dir = Common::FS::NativePath(cache->spill_dir, Common::FS::PathUsage::Tree);
     static std::once_flag sweep;
     std::call_once(sweep, [dir = cache->spill_dir] { RemoveSpillsOfEndedRuns(dir); });
     if (file == nullptr) {
@@ -985,6 +988,8 @@ bool NupContainer::Parse() {
     }
 
     files.resize(header.file_count);
+    u64 mismatched = 0;
+    std::size_t first_mismatched = 0;
     for (u64 i = 0; i < header.file_count; ++i) {
         FileRecord record{};
         std::memcpy(&record, base + pos, sizeof(record));
@@ -1007,6 +1012,19 @@ bool NupContainer::Parse() {
         files[i].extent_offset = record.extent_offset;
         files[i].extent_size = record.extent_size;
         files[i].codec = record.codec;
+        // A raw file is stored as is, so its extent should be exactly its size (the writer aligns
+        // where an extent starts, not its length). The extent lies in the file and OpenFile reads
+        // it whole, so the game can still run; VerifyIntegrity refuses it.
+        if (record.codec == CodecRaw && record.size != record.extent_size && mismatched++ == 0) {
+            first_mismatched = i;
+        }
+    }
+    if (mismatched != 0) {
+        const FileNode& first = files[first_mismatched];
+        LOG_WARNING(Loader,
+                    "NUP: {} uncompressed files record a size other than their stored length, the "
+                    "first {} ({} bytes, {} stored). Using the stored length.",
+                    mismatched, first.name, first.size, first.extent_size);
     }
 
     children.resize(children_bytes / sizeof(u32));
@@ -1212,7 +1230,76 @@ std::optional<u64> NupContainer::GetEditionProgramId(u64 title_id) {
            (GetBaseTitleIDWithProgramIndex(title_id, 1) & 0x00FFFFFFFFFFFFFFULL);
 }
 
+std::optional<u64> NupContainer::UpdateSettingsTitleId() {
+    if (!update_settings_title_id) {
+        update_settings_title_id = [this]() -> std::optional<u64> {
+            const auto base = FindBasePackage();
+            // A container with several programs picks its base and update per program.
+            if (status != Loader::ResultStatus::Success || !base ||
+                std::ranges::count(packages, PackageKind::Base, &PackageInfo::kind) != 1) {
+                return std::nullopt;
+            }
+            const auto exefs = GetExeFSDir(*base);
+            if (!exefs || !IsDirectoryExeFS(exefs)) {
+                return std::nullopt;
+            }
+            // Every update has to boot as the base's own program: not another program's update
+            // (a Switch 2 Edition over a Switch 1 base), and not an Edition program nested in it.
+            const u64 title_id = packages[*base].title_id;
+            if (title_id == 0) {
+                return std::nullopt;
+            }
+            // A base without a RomFS cannot boot alone when an update brings one.
+            const bool base_has_romfs = packages[*base].romfs_dir != NoDir;
+            for (std::size_t i = 0; i < packages.size(); ++i) {
+                if (packages[i].kind != PackageKind::Update) {
+                    continue;
+                }
+                const auto selected = SelectProgram(i);
+                if (!selected || !selected->embedded_program_path.empty() ||
+                    selected->program_id != title_id ||
+                    (selected->package_index != i && GetExeFSDir(i) != nullptr) ||
+                    (!base_has_romfs && packages[i].romfs_dir != NoDir)) {
+                    return std::nullopt;
+                }
+            }
+            return title_id;
+        }();
+    }
+    return *update_settings_title_id;
+}
+
+std::optional<std::size_t> NupContainer::FindEnabledUpdatePackage() {
+    const auto title_id = UpdateSettingsTitleId();
+    if (!title_id) {
+        return FindBestUpdatePackage();
+    }
+    const auto it = Settings::values.disabled_addons.find(*title_id);
+    if (it == Settings::values.disabled_addons.end()) {
+        return FindBestUpdatePackage();
+    }
+    std::optional<std::size_t> best;
+    for (std::size_t i = 0; i < packages.size(); ++i) {
+        if (packages[i].kind != PackageKind::Update ||
+            IsUpdateDisabled(it->second, packages[i].version)) {
+            continue;
+        }
+        if (!best || packages[i].version > packages[*best].version) {
+            best = i;
+        }
+    }
+    return best;
+}
+
 std::optional<NupContainer::ProgramSelection> NupContainer::SelectProgram() {
+    if (status != Loader::ResultStatus::Success) {
+        return std::nullopt;
+    }
+    return SelectProgram(FindEnabledUpdatePackage());
+}
+
+std::optional<NupContainer::ProgramSelection> NupContainer::SelectProgram(
+    std::optional<std::size_t> update) {
     if (status != Loader::ResultStatus::Success) {
         return std::nullopt;
     }
@@ -1238,7 +1325,6 @@ std::optional<NupContainer::ProgramSelection> NupContainer::SelectProgram() {
             }
         }
     }
-    const auto update = FindBestUpdatePackage();
     auto base_exefs = base ? GetExeFSDir(*base) : nullptr;
     auto update_exefs = update ? GetExeFSDir(*update) : nullptr;
     const auto select_base = [&]() -> std::optional<ProgramSelection> {
