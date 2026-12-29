@@ -186,6 +186,8 @@ struct LayoutWatch {
     // The stages the last barrier let use the image, and the barriers that didn't wait for them.
     VkPipelineStageFlags users{};
     u32 unwaited{};
+    // Barriers that throw the contents away
+    u32 undefined{};
 };
 LayoutWatch watch;
 
@@ -248,6 +250,7 @@ VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(
             continue;
         }
         ++watch.barriers;
+        watch.undefined += barrier.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? 1 : 0;
         watch.unwaited += (watch.users & ~src_stages) != 0;
         watch.users = dst_stages;
         const VkImageSubresourceRange& range = barrier.subresourceRange;
@@ -1753,6 +1756,8 @@ TEST_CASE("A block-compressed 3D image uploaded in chunks goes back to GENERAL a
     CHECK(watch.barriers == 8);
     CHECK(watch.wrong == 0);
     CHECK(watch.unwaited == 0);
+    // Only before the first chunk of each upload: the later ones keep the chunks before them.
+    CHECK(watch.undefined == 2);
     h->runtime->FreeDeferredStagingBuffer(map);
 
     const auto copies = VideoCommon::FullDownloadCopies(info);
