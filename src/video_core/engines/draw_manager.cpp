@@ -10,6 +10,7 @@
 #include "common/settings.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/engines/primitive_restart.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/render_trace.h"
 
@@ -297,11 +298,18 @@ void Maxwell3D::DrawManager::DrawEnd(Maxwell3D& maxwell3d, u32 instance_count, b
         draw_state.base_instance = maxwell3d.regs.global_base_instance_index;
         draw_state.base_index = maxwell3d.regs.global_base_vertex_index;
         draw_state.index_buffer = maxwell3d.regs.index_buffer;
+        // The registers' first index is of the index buffer in memory; the inline ones start at 0
+        draw_state.index_buffer.first = 0;
         draw_state.index_buffer.count = u32(draw_state.inline_index_draw_indexes.size() / 4);
         draw_state.index_buffer.format = Maxwell3D::Regs::IndexFormat::UnsignedInt;
         maxwell3d.dirty.flags[VideoCommon::Dirty::IndexBuffer] = true;
         ProcessDraw(maxwell3d, true, instance_count);
         draw_state.inline_index_draw_indexes.clear();
+        // The next draw.begin may leave the mode as it is, and its draw need not be an inline one
+        draw_state.draw_mode = DrawMode::General;
+        // Nor is any index count written since the last draw.end of the general kind for that draw,
+        // whether before this draw.begin or after it
+        draw_state.draw_indexed = false;
         break;
     }
 }
@@ -339,28 +347,7 @@ void Maxwell3D::DrawManager::DrawTexture(Maxwell3D& maxwell3d) {
 }
 
 void Maxwell3D::DrawManager::UpdateTopology(Maxwell3D& maxwell3d) {
-    switch (maxwell3d.regs.primitive_topology_control) {
-    case Maxwell3D::Regs::PrimitiveTopologyControl::UseInBeginMethods:
-        break;
-    case Maxwell3D::Regs::PrimitiveTopologyControl::UseSeparateState:
-        switch (maxwell3d.regs.topology_override) {
-        case Maxwell3D::Regs::PrimitiveTopologyOverride::None:
-            break;
-        case Maxwell3D::Regs::PrimitiveTopologyOverride::Points:
-            draw_state.topology = Maxwell3D::Regs::PrimitiveTopology::Points;
-            break;
-        case Maxwell3D::Regs::PrimitiveTopologyOverride::Lines:
-            draw_state.topology = Maxwell3D::Regs::PrimitiveTopology::Lines;
-            break;
-        case Maxwell3D::Regs::PrimitiveTopologyOverride::LineStrip:
-            draw_state.topology = Maxwell3D::Regs::PrimitiveTopology::LineStrip;
-            break;
-        default:
-            draw_state.topology = Maxwell3D::Regs::PrimitiveTopology(maxwell3d.regs.topology_override);
-            break;
-        }
-        break;
-    }
+    draw_state.topology = EffectiveTopology(maxwell3d.regs, draw_state.topology);
 }
 
 void Maxwell3D::DrawManager::ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed, u32 instance_count) {

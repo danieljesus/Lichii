@@ -40,7 +40,7 @@ struct ShaderCacheTestAccess {
         cache.Register(std::move(data), address, size);
     }
     static const ShaderInfo* Find(const ShaderCache& cache, VAddr address) {
-        return cache.TryGet(address);
+        return cache.TryGet(address).get();
     }
     static void RegisterNative(ShaderCache& cache, VAddr address, u64 hash, u64 key) {
         auto data = std::make_unique<ShaderInfo>();
@@ -95,6 +95,9 @@ struct ShaderCacheTestAccess {
         cache.gpu_memory = &memory;
         cache.current_address_space = memory.GetID();
     }
+    static const ShaderInfo* Stage(const ShaderCache& cache, size_t index) {
+        return cache.shader_infos[index].get();
+    }
     static u64 Serial(const ShaderCache& cache) {
         return cache.removal_serial.load();
     }
@@ -131,7 +134,10 @@ TEST_CASE("Shader batch invalidation matches sequential cache contents", "[shade
         }
         std::vector<std::pair<DAddr, size_t>> writes;
         for (unsigned i = 0, count = random() % 24; i < count; ++i) {
-            writes.emplace_back(base + random() % (128 * 4096), random() % 32768);
+            // In two statements: the order a call's arguments are evaluated in is unspecified
+            const DAddr address = base + random() % (128 * 4096);
+            const size_t size = random() % 32768;
+            writes.emplace_back(address, size);
             if (i % 4 == 0) {
                 writes.push_back(writes.back());
             }
@@ -470,6 +476,35 @@ TEST_CASE("A remembered graphics program rejection skips draws instead of throwi
         CHECK_NOTHROW(valid = fixture.Refresh(dirty));
         CHECK_FALSE(valid);
     }
+}
+
+// The game's CPU threads remove programs they write over, while the GPU's draw or dispatch still
+// copies the lowered code of the ones it looked up.
+TEST_CASE("A program another thread removes stays readable until the next stage lookup",
+          "[shader_invalidation]") {
+    GraphicsProgramFixture fixture;
+    const auto register_program = [&](u64 hash) {
+        ShaderCacheTestAccess::RegisterNative(*fixture.cache, fixture.device_page, hash, hash);
+    };
+    const auto lookup = [&]() -> const VideoCommon::ShaderInfo* {
+        return ShaderCacheTestAccess::Find(*fixture.cache, fixture.device_page);
+    };
+    register_program(0x11);
+    REQUIRE(fixture.Refresh(true));
+    const auto* const stage = ShaderCacheTestAccess::Stage(*fixture.cache, fixture.VertexB);
+    REQUIRE(stage == lookup());
+    const std::weak_ptr lowered{stage->lowered_native};
+
+    std::jthread{[&] { fixture.cache->InvalidateRegion(fixture.device_page, 0x100); }}.join();
+    CHECK(lookup() == nullptr);
+    CHECK_FALSE(lowered.expired());
+    CHECK(std::shared_ptr{stage->lowered_native}->native_program_key == 0x11);
+
+    register_program(0x22);
+    REQUIRE(fixture.Refresh(false));
+    CHECK(ShaderCacheTestAccess::Stage(*fixture.cache, fixture.VertexB) == lookup());
+    CHECK(lookup()->unique_hash == 0x22);
+    CHECK(lowered.expired());
 }
 
 TEST_CASE("A graphics program the recompiler rejects on first sight skips draws",

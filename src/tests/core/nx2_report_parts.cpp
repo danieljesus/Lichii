@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,7 +21,9 @@
 #include "common/nx2_activity.h"
 #include "common/nx2_sampler.h"
 #include "common/scope_exit.h"
+#include "common/settings.h"
 #include "common/thread.h"
+#include "core/arm/debug.h"
 #include "core/core.h"
 #include "core/debugger/nx2_bug_bundle.h"
 #include "core/debugger/nx2_report_parts.h"
@@ -42,6 +45,11 @@
 #include "tests/common/temp_dir.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/nx2_refused_shaders.h"
+#include "video_core/renderer_base.h"
+#ifdef LICHII_ENABLE_VTX_HLE
+#include "video_core/renderer_vulkan/vtx_device_requirements.h"
+#undef small
+#endif
 
 using namespace std::chrono_literals;
 using Core::Nx2Debug::FrameHistory;
@@ -564,6 +572,72 @@ TEST_CASE("A guest thread that waits for a reply is reported as such", "[core][n
     CHECK(client.Lines(report).find("Waiting (IPC)") != std::string::npos);
 }
 
+TEST_CASE("A suspended guest thread is reported as suspended", "[core][nx2_report]") {
+    SysmixTests::Context context;
+    Kernel::KernelCore& kernel = context.system.Kernel();
+
+    std::atomic<bool> release{};
+    const ReportedThread runnable{kernel, [&release] {
+        while (!release.load(std::memory_order_relaxed)) {
+            std::this_thread::sleep_for(1ms);
+        }
+    }};
+    SCOPE_EXIT {
+        for (const Kernel::SuspendType type :
+             {Kernel::SuspendType::Process, Kernel::SuspendType::Thread,
+              Kernel::SuspendType::Debug, Kernel::SuspendType::Backtrace,
+              Kernel::SuspendType::Init, Kernel::SuspendType::System}) {
+            runnable.Thread()->Resume(kernel, type);
+        }
+        release = true;
+    };
+    REQUIRE(Core::GetThreadState(runnable.Thread()) == "Runnable");
+    const std::pair<Kernel::SuspendType, std::string_view> types[] = {
+        {Kernel::SuspendType::Process, "Process"},
+        {Kernel::SuspendType::Thread, "Thread"},
+        {Kernel::SuspendType::Debug, "Debug"},
+        {Kernel::SuspendType::Backtrace, "Backtrace"},
+        {Kernel::SuspendType::Init, "Init"},
+        {Kernel::SuspendType::System, "System"},
+    };
+    for (const auto& [type, name] : types) {
+        runnable.Thread()->RequestSuspend(kernel, type);
+        CHECK(Core::GetThreadState(runnable.Thread()) ==
+              fmt::format("Runnable (suspended: {})", name));
+        runnable.Thread()->Resume(kernel, type);
+        CHECK(Core::GetThreadState(runnable.Thread()) == "Runnable");
+    }
+    runnable.Thread()->RequestSuspend(kernel, Kernel::SuspendType::Debug);
+    runnable.Thread()->RequestSuspend(kernel, Kernel::SuspendType::System);
+    CHECK(Core::GetThreadState(runnable.Thread()) == "Runnable (suspended: Debug, System)");
+
+    Service::KernelHelpers::ServiceContext service{context.system, "report-test"};
+    Kernel::KEvent* const event = service.CreateEvent("report-test:Suspended");
+    SCOPE_EXIT {
+        service.CloseEvent(event);
+    };
+    const ReportedThread waiting{kernel, [&kernel, event] {
+        Kernel::KSynchronizationObject* object = &event->GetReadableEvent();
+        s32 index = -1;
+        Kernel::KSynchronizationObject::Wait(kernel, &index, &object, 1, -1);
+    }};
+    SCOPE_EXIT {
+        waiting.Thread()->Resume(kernel, Kernel::SuspendType::Process);
+        event->Signal(kernel);
+    };
+    waiting.AwaitWait();
+    waiting.Thread()->RequestSuspend(kernel, Kernel::SuspendType::Process);
+    CHECK(Core::GetThreadState(waiting.Thread()) ==
+          "Waiting (Synchronization) (suspended: Process)");
+
+    const std::string report =
+        Core::Nx2Debug::GuestThreadsReport(context.system, [](std::string) {});
+    INFO(report);
+    CHECK(runnable.Lines(report).find("Runnable (suspended: Debug, System)") != std::string::npos);
+    CHECK(waiting.Lines(report).find("Waiting (Synchronization) (suspended: Process)") !=
+          std::string::npos);
+}
+
 TEST_CASE("Threads are looked at once in a stall and at most every 30 s", "[core][nx2_report]") {
     Core::Nx2Debug::StallDetector detector;
     s64 now = 100 * Second;
@@ -638,6 +712,58 @@ TEST_CASE("A stall that is over is in the report with every thread", "[core][nx2
     service.CloseEvent(event);
 }
 
+TEST_CASE("A bug bundle records the graphics path without log messages",
+          "[core][nx2_report][vtxhle]") {
+    using Settings::GraphicsPath;
+    auto& path = Settings::values.graphics_path;
+    const auto previous = path.GetValue();
+    const auto fallback = Settings::GetNvnFallbackReason();
+    SCOPE_EXIT {
+        path.SetValue(previous);
+        Settings::SetNvnFallbackReason(fallback);
+    };
+    const auto gpu = [&](const char* override_value, bool active) {
+        return Core::Nx2Debug::GpuReport(
+            {}, true, Settings::ChooseNvnHle(override_value, path.GetValue(), true), active);
+    };
+    path.SetValue(GraphicsPath::Hle);
+#ifdef LICHII_ENABLE_VTX_HLE
+    const char* const missing = Vulkan::VtxDeviceCapabilities{}.FallbackReason();
+    REQUIRE(missing != nullptr);
+    Settings::SetNvnFallbackReason(missing);
+    const auto rejected = gpu(nullptr, false);
+    CHECK(rejected.at("renderer") == "vulkan");
+    CHECK(rejected.at("graphics_path_setting") == "vtx_hle");
+    CHECK(rejected.at("graphics_path") == "emulated");
+    CHECK(rejected.at("vtx_hle_requested") == true);
+    CHECK(rejected.at("vtx_hle_fallback") == missing);
+#endif
+    Settings::SetNvnFallbackReason("VTX-HLE initialization failed: /home/alice/secret");
+    CHECK(gpu(nullptr, false).dump().find("alice") == std::string::npos);
+    const auto disabled = gpu("0", false);
+    CHECK(disabled.at("graphics_path_setting") == "vtx_hle");
+    CHECK(disabled.at("vtx_hle_requested") == false);
+    CHECK(disabled.at("graphics_path") == "emulated");
+    CHECK_FALSE(disabled.contains("vtx_hle_fallback"));
+    const auto switch1 = Core::Nx2Debug::GpuReport(
+        {}, true, Settings::ChooseNvnHle(nullptr, path.GetValue(), false), false);
+    CHECK(switch1.at("graphics_path") == "emulated");
+    CHECK(switch1.at("vtx_hle_fallback") == "VTX-HLE requires a Switch 2 game");
+    path.SetValue(GraphicsPath::Emulated);
+    const auto ordinary = gpu(nullptr, false);
+    CHECK(ordinary.at("graphics_path") == "emulated");
+    CHECK(ordinary.at("vtx_hle_requested") == false);
+    CHECK_FALSE(ordinary.contains("vtx_hle_fallback"));
+#ifdef LICHII_ENABLE_VTX_HLE
+    Settings::SetNvnFallbackReason({});
+    const auto forced = gpu("1", true);
+    CHECK(forced.at("graphics_path_setting") == "emulated");
+    CHECK(forced.at("graphics_path") == "vtx_hle");
+    CHECK(forced.at("vtx_hle_requested") == true);
+    CHECK_FALSE(forced.contains("vtx_hle_fallback"));
+#endif
+}
+
 TEST_CASE("A bug report works with no game running", "[core][nx2_report]") {
     const ScopedSystemTestContext context;
     const Tests::TempDir directory{"lichii-bug-report"};
@@ -663,6 +789,7 @@ TEST_CASE("A bug report works with no game running", "[core][nx2_report]") {
     REQUIRE(std::filesystem::exists(small.path));
     REQUIRE(small.manifest["state"] == "menu");
     REQUIRE(small.manifest["game"].is_null());
+    REQUIRE(small.manifest["gpu"].is_null());
     const std::string date = small.manifest["build"]["date"];
     REQUIRE(date.size() == 20);
     REQUIRE(date[10] == 'T');

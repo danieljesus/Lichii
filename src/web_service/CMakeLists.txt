@@ -6,6 +6,7 @@
 add_library(web_service STATIC
     announce_room_json.cpp
     announce_room_json.h
+    retry.h
     verify_login.cpp
     verify_login.h
     verify_user_jwt.cpp
