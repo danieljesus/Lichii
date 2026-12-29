@@ -6,6 +6,7 @@
 #include "core/hle/service/bcat/news/builtin_news.h"
 #include "core/hle/service/bcat/news/msgpack.h"
 #include "core/hle/service/bcat/news/news_storage.h"
+#include "core/internal_network/local_redirect.h"
 
 #include "common/fs/file.h"
 #include "common/fs/path_util.h"
@@ -17,6 +18,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -182,6 +184,7 @@ struct Refresh {
     bool wanted{};
     bool running{};
     bool done{};
+    std::atomic<void (*)()> stop_entered_for_test{};
 };
 
 Refresh& GetRefresh() {
@@ -333,6 +336,10 @@ void EnsureBuiltinNewsLoaded() {
         }
     });
 
+    if (Network::LocalRedirect::Isolated()) {
+        return;
+    }
+
     auto& refresh = GetRefresh();
     std::scoped_lock lock{refresh.mutex};
     refresh.wanted = true;
@@ -344,8 +351,21 @@ void EnsureBuiltinNewsLoaded() {
 
 void StopBuiltinNewsRefresh() {
     auto& refresh = GetRefresh();
+    if (const auto entered = refresh.stop_entered_for_test.load(std::memory_order_acquire)) {
+        entered();
+    }
     std::scoped_lock lock{refresh.mutex};
     refresh.wanted = false;
+}
+
+bool IsBuiltinNewsRefreshIdleForTest() {
+    auto& refresh = GetRefresh();
+    std::scoped_lock lock{refresh.mutex};
+    return !refresh.running;
+}
+
+void SetBuiltinNewsRefreshStopEnteredForTest(void (*entered)()) {
+    GetRefresh().stop_entered_for_test.store(entered, std::memory_order_release);
 }
 
 } // namespace Service::News

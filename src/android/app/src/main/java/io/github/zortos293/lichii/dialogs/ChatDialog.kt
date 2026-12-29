@@ -47,7 +47,6 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
     // TODO(alekpop, crueter): Top drawer for message notifications, perhaps use system notifs?
     // TODO(alekpop, crueter): Context menu actions for chat users
     // TODO(alekpop, crueter): Block users (depends on the above)
-    @SuppressLint("NotifyDataSetChanged")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setOnShowListener { applyFullscreenMode() }
@@ -63,7 +62,7 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
             context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
         handler.post {
-            chatAdapter.notifyDataSetChanged()
+            chatAdapter.setMessages(NetPlayManager.getChatMessages())
             binding.chatRecyclerView.post {
                 scrollToBottom()
             }
@@ -71,7 +70,7 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
 
         NetPlayManager.setOnMessageReceivedListener { type, message ->
             handler.post {
-                chatAdapter.notifyDataSetChanged()
+                chatAdapter.setMessages(NetPlayManager.getChatMessages())
                 scrollToBottom()
             }
         }
@@ -95,7 +94,6 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
         super.dismiss()
     }
 
-    @SuppressLint("NotifyDataSetChanged")
     private fun sendMessage(message: String) {
         val username = StringSetting.WEB_USERNAME.getString()
         NetPlayManager.netPlaySendMessage(message)
@@ -108,7 +106,7 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
         )
 
         NetPlayManager.addChatMessage(chatMessage)
-        chatAdapter.notifyDataSetChanged()
+        chatAdapter.setMessages(NetPlayManager.getChatMessages())
         scrollToBottom()
     }
 
@@ -131,8 +129,14 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
     }
 }
 
-class ChatAdapter(private val messages: List<ChatMessage>) :
+class ChatAdapter(private var messages: List<ChatMessage>) :
     RecyclerView.Adapter<ChatAdapter.ChatViewHolder>() {
+
+    @SuppressLint("NotifyDataSetChanged")
+    fun setMessages(newMessages: List<ChatMessage>) {
+        messages = newMessages
+        notifyDataSetChanged()
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChatViewHolder {
         val binding = ItemChatMessageBinding.inflate(

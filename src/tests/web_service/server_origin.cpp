@@ -101,7 +101,7 @@ TEST_CASE("Client: the account goes unencrypted only to an http address", "[web_
     SECTION("http written by the user") {
         Client client{fmt::format("http://127.0.0.1:{}", server.port), "plain-user", "token"};
         CHECK(client.PostJson("/lobby", "{}", false).result_code == WebResult::Code::Success);
-        CHECK(server.requests == 2);
+        REQUIRE(server.requests == 2);
         CHECK(server.username == "plain-user");
         CHECK(server.authorization == "Bearer a-jwt");
     }
@@ -113,6 +113,37 @@ TEST_CASE("Client: the account goes unencrypted only to an http address", "[web_
     }
 }
 
+TEST_CASE("Client: a login is good only for the server that gave it", "[web_service]") {
+    PlainServer first;
+    PlainServer second;
+    second.login_reply = "another-jwt";
+    for (PlainServer* const server : {&first, &second}) {
+        Client client{fmt::format("http://127.0.0.1:{}", server->port), "same-user", "token"};
+        CHECK(client.PostJson("/lobby", "{}", false).result_code == WebResult::Code::Success);
+    }
+    REQUIRE(first.requests == 2);
+    CHECK(first.authorization == "Bearer a-jwt");
+    REQUIRE(second.requests == 2);
+    CHECK(second.username == "same-user");
+    CHECK(second.authorization == "Bearer another-jwt");
+
+    // The second login is still the one kept
+    Client client{fmt::format("http://127.0.0.1:{}", second.port), "same-user", "token"};
+    CHECK(client.PostJson("/lobby", "{}", false).result_code == WebResult::Code::Success);
+    CHECK(second.requests == 3);
+}
+
+TEST_CASE("Client: only an anonymous request goes out without an account", "[web_service]") {
+    PlainServer server;
+    Client client{fmt::format("http://127.0.0.1:{}", server.port), "", ""};
+    const WebResult result = client.PostJson("/lobby", "{}", false);
+    CHECK(result.result_code == WebResult::Code::CredentialsMissing);
+    CHECK(server.requests == 0);
+    CHECK(client.PostJson("/lobby", "{}", true).result_code == WebResult::Code::Success);
+    REQUIRE(server.requests == 1);
+    CHECK(server.authorization.empty());
+}
+
 TEST_CASE("Client: a login that fails is not an error of the request", "[web_service]") {
     PlainServer server;
     Client client{fmt::format("http://127.0.0.1:{}", server.port), "failed-user", "token"};
@@ -121,6 +152,13 @@ TEST_CASE("Client: a login that fails is not an error of the request", "[web_ser
         const WebResult result = client.PostJson("/lobby", "{}", false);
         CHECK(result.result_code == WebResult::Code::WrongContent);
         CHECK(result.result_string == "Login failed: Empty reply");
+        CHECK(server.requests == 1);
+    }
+    SECTION("A redirect") {
+        server.login_status = 302;
+        const WebResult result = client.PostJson("/lobby", "{}", false);
+        CHECK(result.result_code == WebResult::Code::HttpError);
+        CHECK(result.result_string == "Login failed: 302");
         CHECK(server.requests == 1);
     }
     SECTION("A new login after the last one expired") {

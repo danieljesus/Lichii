@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -9,11 +10,18 @@
 #include <random>
 #include <string>
 #include <system_error>
+#include <vector>
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__linux__)
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include "common/fs/file_lock.h"
 #include "common/fs/path_util.h"
 #include "frontend_common/settings_transfer.h"
 #include "tests/common/restore_eden_path.h"
@@ -83,6 +91,17 @@ public:
 
     bool Has(const std::string& name) const {
         return fs::exists(Config() / name);
+    }
+
+    std::vector<std::string> Entries(const std::string& dir) const {
+        std::vector<std::string> names;
+        std::error_code ec;
+        for (fs::directory_iterator it{Config() / dir, ec}, end; !ec && it != end;
+             it.increment(ec)) {
+            names.push_back(Common::FS::PathToUTF8String(it->path().filename()));
+        }
+        std::sort(names.begin(), names.end());
+        return names;
     }
 
     fs::path Config() const {
@@ -211,6 +230,298 @@ TEST_CASE("Settings import merges game settings and undo puts the previous ones 
     CHECK_FALSE(install.Has("custom/C.ini"));
     CHECK_FALSE(ST::HasBackup());
 }
+
+TEST_CASE("Settings import resolves case-only aliases on the destination filesystem",
+          "[settings_transfer]") {
+    const Install install;
+    install.Write("custom/Game.ini", "original");
+    const bool aliases = install.Has("custom/game.ini");
+    ST::ImportPlan plan;
+    plan.files = {{"custom/game.ini", "replacement"}, {"input/pad.ini", "profile"}};
+
+    SECTION("successful import and undo") {
+        REQUIRE(ST::Apply(plan));
+        if (aliases) {
+            CHECK(install.Read("custom/Game.ini") == "replacement");
+            CHECK(install.Entries("custom") == std::vector<std::string>{"Game.ini"});
+        } else {
+            CHECK(install.Read("custom/Game.ini") == "original");
+            CHECK(install.Read("custom/game.ini") == "replacement");
+            CHECK(install.Entries("custom") ==
+                  std::vector<std::string>{"Game.ini", "game.ini"});
+        }
+        CHECK(install.Read("input/pad.ini") == "profile");
+        REQUIRE(ST::RestoreBackup());
+        CHECK(install.Read("custom/Game.ini") == "original");
+        CHECK(install.Has("custom/game.ini") == aliases);
+        CHECK(install.Entries("custom") == std::vector<std::string>{"Game.ini"});
+        CHECK_FALSE(install.Has("input/pad.ini"));
+        CHECK_FALSE(ST::HasBackup());
+    }
+
+    SECTION("rollback after the first write") {
+        install.Write("input/pad.ini.import.tmp/block", "busy");
+        REQUIRE_FALSE(ST::Apply(plan));
+        CHECK(install.Read("custom/Game.ini") == "original");
+        CHECK(install.Has("custom/game.ini") == aliases);
+        CHECK(install.Entries("custom") == std::vector<std::string>{"Game.ini"});
+        CHECK_FALSE(install.Has("input/pad.ini"));
+        CHECK_FALSE(ST::HasBackup());
+    }
+}
+
+TEST_CASE("Undo restores a case-only original without removing it", "[settings_transfer]") {
+    const Install install;
+    install.Write("custom/Game.ini", "original");
+    const bool aliases = install.Has("custom/game.ini");
+    if (aliases) {
+        fs::remove(install.Config() / "custom/Game.ini");
+        install.Write("custom/game.ini", "changed");
+        REQUIRE(install.Entries("custom") == std::vector<std::string>{"game.ini"});
+    } else {
+        install.Write("custom/game.ini", "changed");
+        REQUIRE(install.Entries("custom") ==
+                std::vector<std::string>{"Game.ini", "game.ini"});
+    }
+    install.Write("settings_import_backup/custom/Game.ini", "original");
+
+    REQUIRE(ST::RestoreBackup());
+    CHECK(install.Read("custom/Game.ini") == "original");
+    CHECK(install.Has("custom/game.ini") == aliases);
+    CHECK(install.Entries("custom") == std::vector<std::string>{"Game.ini"});
+    CHECK_FALSE(ST::HasBackup());
+}
+
+TEST_CASE("Settings import refuses case-colliding files on case-insensitive storage",
+          "[settings_transfer]") {
+    const Install install;
+    install.Write("custom/Probe.ini", "probe");
+    const bool aliases = install.Has("custom/probe.ini");
+    ST::ImportPlan plan;
+    plan.files = {{"custom/New.ini", "upper"}, {"custom/new.ini", "lower"}};
+
+    if (aliases) {
+        CHECK_FALSE(ST::Apply(plan));
+        CHECK_FALSE(install.Has("custom/New.ini"));
+        CHECK_FALSE(install.Has("custom/new.ini"));
+        CHECK_FALSE(ST::HasBackup());
+    } else {
+        REQUIRE(ST::Apply(plan));
+        CHECK(install.Read("custom/New.ini") == "upper");
+        CHECK(install.Read("custom/new.ini") == "lower");
+        REQUIRE(ST::RestoreBackup());
+        CHECK_FALSE(install.Has("custom/New.ini"));
+        CHECK_FALSE(install.Has("custom/new.ini"));
+        CHECK(install.Read("custom/Probe.ini") == "probe");
+        CHECK_FALSE(ST::HasBackup());
+    }
+}
+
+TEST_CASE("Recovery discards retired import cleanup without replaying it", "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "current");
+    install.Write("settings_import_backup.staging/qt-config.ini", "partial");
+    REQUIRE(ST::RecoverInterruptedImport());
+    CHECK(install.Read("qt-config.ini") == "current");
+    CHECK_FALSE(fs::exists(install.Config() / "settings_import_backup.staging"));
+    CHECK_FALSE(ST::HasBackup());
+}
+
+TEST_CASE("A successful settings import replaces the earlier Undo copy", "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "original");
+    ST::ImportPlan first;
+    first.files = {{"qt-config.ini", "first"}};
+    REQUIRE(ST::Apply(first));
+    ST::ImportPlan second;
+    second.files = {{"qt-config.ini", "second"}};
+    REQUIRE(ST::Apply(second));
+
+    CHECK(install.Read("qt-config.ini") == "second");
+    REQUIRE(ST::RestoreBackup());
+    CHECK(install.Read("qt-config.ini") == "first");
+    CHECK_FALSE(ST::HasBackup());
+    CHECK_FALSE(ST::RestoreBackup());
+}
+
+TEST_CASE("A failed settings import keeps the previous Undo copy", "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "original");
+    ST::ImportPlan first;
+    first.files = {{"qt-config.ini", "committed"}};
+    REQUIRE(ST::Apply(first));
+
+    ST::ImportPlan next;
+    next.files = {{"custom/new.ini", "partial"}, {"input/pad.ini", "blocked"}};
+    install.Write("input/pad.ini.import.tmp/block", "busy");
+    REQUIRE_FALSE(ST::Apply(next));
+    CHECK(install.Read("qt-config.ini") == "committed");
+    CHECK_FALSE(install.Has("custom/new.ini"));
+    CHECK_FALSE(install.Has("input/pad.ini"));
+    CHECK_FALSE(fs::exists(install.Config() / "settings_import_backup.pending"));
+    REQUIRE(ST::HasBackup());
+    REQUIRE(ST::RestoreBackup());
+    CHECK(install.Read("qt-config.ini") == "original");
+    CHECK_FALSE(install.Has("custom/new.ini"));
+    CHECK_FALSE(ST::HasBackup());
+}
+
+TEST_CASE("Startup recovery ignores the lock for a committed Undo copy", "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "current");
+    install.Write("settings_import_backup/qt-config.ini", "previous");
+    {
+        Common::FS::FileLock lock(install.Config() / "settings_import.lock");
+        REQUIRE(lock.Held());
+        CHECK(ST::RecoverInterruptedImport());
+    }
+    CHECK(ST::HasBackup());
+    REQUIRE(ST::RestoreBackup());
+    CHECK(install.Read("qt-config.ini") == "previous");
+    CHECK_FALSE(ST::HasBackup());
+}
+
+#ifdef __linux__
+template <typename Action>
+void ExpectChildSucceeds(Action action) {
+    const auto child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        _exit(action() ? 0 : 1);
+    }
+    int status{};
+    REQUIRE(waitpid(child, &status, 0) == child);
+    REQUIRE(WIFEXITED(status));
+    REQUIRE(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("An interrupted settings import rolls back on restart and keeps the prior Undo copy",
+          "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "original");
+    ST::ImportPlan first;
+    first.files = {{"qt-config.ini", "committed"}};
+    REQUIRE(ST::Apply(first));
+
+    ST::ImportPlan next;
+    next.files = {{"input/pad.ini", std::string(4096, 'x')}};
+    SECTION("before the first replacement") {}
+    SECTION("after one replacement") {
+        next.files.emplace("custom/new.ini", "partial");
+    }
+    const auto child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        const rlimit limit{1024, 1024};
+        std::signal(SIGXFSZ, SIG_DFL);
+        if (setrlimit(RLIMIT_FSIZE, &limit) != 0) {
+            _exit(1);
+        }
+        _exit(ST::Apply(next) ? 2 : 3);
+    }
+    int status{};
+    REQUIRE(waitpid(child, &status, 0) == child);
+    REQUIRE(WIFSIGNALED(status));
+    REQUIRE(WTERMSIG(status) == SIGXFSZ);
+    CHECK(install.Read("qt-config.ini") == "committed");
+    CHECK(install.Has("custom/new.ini") == next.files.contains("custom/new.ini"));
+    CHECK(fs::is_directory(install.Config() / "settings_import_backup.pending"));
+    CHECK(fs::is_directory(install.Config() / "settings_import_backup"));
+
+    ExpectChildSucceeds([] { return ST::RecoverInterruptedImport(); });
+    CHECK_FALSE(install.Has("custom/new.ini"));
+    CHECK_FALSE(install.Has("input/pad.ini"));
+    CHECK_FALSE(install.Has("input/pad.ini.import.tmp"));
+    CHECK(install.Read("qt-config.ini") == "committed");
+    CHECK_FALSE(fs::exists(install.Config() / "settings_import_backup.pending"));
+    CHECK_FALSE(fs::exists(install.Config() / "settings_import_backup.staging"));
+    REQUIRE(ST::HasBackup());
+    CHECK(install.Read("settings_import_backup/qt-config.ini") == "original");
+
+    ExpectChildSucceeds([] { return ST::RestoreBackup(); });
+    CHECK(install.Read("qt-config.ini") == "original");
+    CHECK_FALSE(install.Has("custom/new.ini"));
+    CHECK_FALSE(install.Has("input/pad.ini"));
+    CHECK_FALSE(ST::HasBackup());
+}
+
+static void CrashApply(const ST::ImportPlan& plan) {
+    const auto child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        const rlimit limit{1024, 1024};
+        std::signal(SIGXFSZ, SIG_DFL);
+        if (setrlimit(RLIMIT_FSIZE, &limit) != 0) {
+            _exit(1);
+        }
+        _exit(ST::Apply(plan) ? 2 : 3);
+    }
+    int status{};
+    REQUIRE(waitpid(child, &status, 0) == child);
+    REQUIRE(WIFSIGNALED(status));
+    REQUIRE(WTERMSIG(status) == SIGXFSZ);
+}
+
+TEST_CASE("Recovery skips unchanged targets when a temporary path is blocked",
+          "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "original");
+    install.Write("custom/Game.ini", "original");
+    ST::ImportPlan next;
+    next.files = {{"custom/Game.ini", "original"}, {"input/pad.ini", std::string(4096, 'x')}};
+    CrashApply(next);
+    REQUIRE(fs::is_directory(install.Config() / "settings_import_backup.pending"));
+    CHECK(install.Read("custom/Game.ini") == "original");
+    CHECK_FALSE(install.Has("input/pad.ini"));
+
+    install.Write("custom/Game.ini.import.tmp/block", "busy");
+    REQUIRE(ST::RecoverInterruptedImport());
+    CHECK(install.Read("custom/Game.ini") == "original");
+    CHECK_FALSE(install.Has("input/pad.ini"));
+    CHECK_FALSE(fs::exists(install.Config() / "settings_import_backup.pending"));
+    CHECK_FALSE(ST::HasBackup());
+}
+
+TEST_CASE("Recovery refuses an incomplete pending snapshot and keeps live settings",
+          "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "original");
+    ST::ImportPlan next;
+    next.files = {{"custom/new.ini", std::string(4096, 'x')}};
+    CrashApply(next);
+    const auto pending = install.Config() / "settings_import_backup.pending";
+    REQUIRE(fs::is_directory(pending));
+    fs::remove(pending / "qt-config.ini");
+
+    CHECK_FALSE(ST::RecoverInterruptedImport());
+    CHECK(install.Read("qt-config.ini") == "original");
+    CHECK(fs::is_directory(pending));
+
+    install.Write("settings_import_backup.pending/qt-config.ini", "original");
+    REQUIRE(ST::RecoverInterruptedImport());
+    CHECK(install.Read("qt-config.ini") == "original");
+    CHECK_FALSE(install.Has("custom/new.ini"));
+    CHECK_FALSE(fs::exists(pending));
+}
+
+TEST_CASE("Recovery restores a snapshot over an unreadable live file", "[settings_transfer]") {
+    const Install install;
+    install.Write("qt-config.ini", "original");
+    ST::ImportPlan next;
+    next.files = {{"qt-config.ini", std::string(4096, 'x')}};
+    CrashApply(next);
+    REQUIRE(fs::is_directory(install.Config() / "settings_import_backup.pending"));
+    const auto live = install.Config() / "qt-config.ini";
+    fs::permissions(live, fs::perms::none);
+    if (!std::ifstream{live}) {
+        CHECK(ST::RecoverInterruptedImport());
+        CHECK(install.Read("qt-config.ini") == "original");
+        CHECK_FALSE(fs::exists(install.Config() / "settings_import_backup.pending"));
+        CHECK_FALSE(ST::HasBackup());
+    }
+    fs::permissions(live, fs::perms::owner_read | fs::perms::owner_write);
+}
+#endif
 
 TEST_CASE("Settings import moves the source install's folders and drops missing ones",
           "[settings_transfer]") {
