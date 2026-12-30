@@ -185,6 +185,63 @@ TEST_CASE("VTX declares images that a shader names a format for with that format
     }
 }
 
+TEST_CASE("VTX extends the sign of an unsigned load for signed constant buffer reads",
+          "[vtx][shader][signed_cbuf]") {
+    // LDC.<size> R0, c[0][R6]: the size in bits 73..75 (1 S8, 3 S16), the mode in bits 78..79. In
+    // the segmented mode (2) the register's high half picks the buffer, which takes a function to
+    // read.
+    const auto load = [](u32 size, u32 mode) {
+        return VtxShader::Ampere::Instruction{{0x06007b82U, 0U, size << 9 | mode << 14, Sched}};
+    };
+    // ULDC.64 UR4, c[0][0x100] and STG [R6 + UR4 + 0x14], R0
+    constexpr VtxShader::Ampere::Instruction pointer{{0x00047ab9U, 0x100U << 6, 5U << 9, Sched}};
+    constexpr VtxShader::Ampere::Instruction keep{{0x06007986U, 0x14U << 8, 0x0810a904U, Sched}};
+    struct Case {
+        const char* name;
+        u32 size;
+        u32 width;
+        bool picked_by_register;
+    };
+    const std::array cases{
+        Case{"ldc_s8", 1, 8, false},
+        Case{"ldc_s16", 3, 16, false},
+        Case{"ldc_s8_picked", 1, 8, true},
+        Case{"ldc_s16_picked", 3, 16, true},
+    };
+    for (const Case& test : cases) {
+        INFO(test.name);
+        const std::vector<u32> module =
+            Emit(std::array{ReadInvocationToR6, pointer,
+                            load(test.size, test.picked_by_register ? 2 : 0), keep, Exit});
+        const std::vector<Instruction> instructions = Instructions(module);
+        std::map<u32, u32> unsigned_widths;
+        std::map<u32, u32> return_types;
+        for (const Instruction& instruction : instructions) {
+            if (instruction.opcode == spv::Op::OpTypeInt && instruction.operands[2] == 0) {
+                unsigned_widths[instruction.operands[0]] = instruction.operands[1];
+            } else if (instruction.opcode == spv::Op::OpFunction) {
+                return_types[instruction.operands[1]] = instruction.operands[0];
+            }
+        }
+        const spv::Op read = test.picked_by_register ? spv::Op::OpFunctionCall : spv::Op::OpLoad;
+        std::map<u32, u32> read_types;
+        std::size_t extensions = 0;
+        for (const Instruction& instruction : instructions) {
+            if (instruction.opcode == spv::Op::OpFunctionCall) {
+                CHECK(instruction.operands[0] == return_types[instruction.operands[2]]);
+            }
+            if (instruction.opcode == read) {
+                read_types[instruction.operands[1]] = instruction.operands[0];
+            } else if (instruction.opcode == spv::Op::OpSConvert) {
+                ++extensions;
+                CHECK(unsigned_widths[instruction.operands[0]] == 32);
+                CHECK(unsigned_widths[read_types[instruction.operands[2]]] == test.width);
+            }
+        }
+        CHECK(extensions == 1);
+    }
+}
+
 TEST_CASE("VTX tracks uniform and IMAD pointers to one writable NVN buffer", "[vtx][shader]") {
     constexpr u32 sched = 0x000fe200;
     constexpr std::array<VtxShader::Ampere::Instruction, 9> code{{
