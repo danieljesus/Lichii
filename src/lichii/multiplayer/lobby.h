@@ -98,8 +98,12 @@ private:
      */
     QString PasswordPrompt();
 
+    void UpdateRefreshIcon();
+
     std::unique_ptr<Ui::Lobby> ui;
     std::unique_ptr<Multiplayer::RoomForm> room_form;
+    QAction* search_icon{};
+    QAction* search_inset{};
 
     QStandardItemModel* model{};
     QStandardItemModel* game_list{};

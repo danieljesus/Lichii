@@ -224,6 +224,7 @@ class LevelMeter final : public QWidget {
 public:
     explicit LevelMeter(QProgressBar* source_) : source{source_} {
         setFixedSize(120, 8);
+        setProperty("spotlightTransparent", true);
         connect(source, &QProgressBar::valueChanged, this, [this] { update(); });
     }
 
@@ -595,7 +596,7 @@ void ConfigureDialog::SetGameScope(const QString& title, std::function<void()> o
                          Spotlight::Menu::Heading::Label);
     }
     connect(scope, &QAbstractButton::clicked, menu,
-            [scope, menu] { menu->popup(scope->mapToGlobal(QPoint(0, scope->height()))); });
+            [scope, menu] { menu->popup(scope->mapToGlobal(QPoint(0, scope->height() + 5))); });
 }
 
 void ConfigureDialog::ShowProfiles() {
@@ -1870,7 +1871,6 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
             // The list's own labels: each language by its own name (ConfigureUi's LanguageName).
             return combo.itemText(index);
         });
-    language_combo->setMinimumWidth(170);
     settings_page->AddAdvancedRow(
         general, QStringLiteral("language_combobox"), tr("Launcher language"),
         tr("Menus and settings. Games use System › Language."), language_combo);
@@ -2604,7 +2604,7 @@ bool ConfigureDialog::OpenGetStarted(int controls, const QList<PresetCard*>& pre
                                          input_tab->PlayerConnected(0)->isChecked(),
                                      .presets = presets,
                                  });
-    if (isFullScreen()) {
+    if (isFullScreen() || Spotlight::IsBigPictureActive()) {
         ConfigurationShared::FitSettingsToScreen(&wizard);
     }
     wizard.exec();

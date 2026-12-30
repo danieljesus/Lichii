@@ -466,6 +466,13 @@ bool FileAffected(const QStringList& paths, const QString& path) {
            });
 }
 
+bool SameFile(const QString& a, const QString& b) {
+    std::error_code ec;
+    return fs::equivalent(Common::FS::NativePath(fs::path{a.toStdU16String()}),
+                          Common::FS::NativePath(fs::path{b.toStdU16String()}), ec) &&
+           !ec;
+}
+
 bool VerifyStorage(const QStringList& changed_paths) {
     if (changed_paths.isEmpty()) {
         return true;
@@ -1085,14 +1092,41 @@ void GameListWorker::PublishRows(const Scan::Cache& cache, bool reset) {
 }
 
 QFuture<bool> GameListWorker::CheckWatchChanges(const QStringList& paths) const {
-    return QtConcurrent::run([paths, directories = watched_directories, files = watched_files,
-                              roots = loose_roots, storage = VerifyStorage(paths)] {
+    return QtConcurrent::run([paths, directories = watched_directories,
+                              directory_paths = watched_directory_paths, files = watched_files,
+                              file_paths = watched_file_paths, roots = loose_roots,
+                              storage = VerifyStorage(paths)] {
         if (storage) {
             return true;
         }
+        const auto resolve = [](const auto& watched, const auto& by_key,
+                                const QString& path) -> QString {
+            if (watched.contains(path)) {
+                return path;
+            }
+            const auto candidates = by_key.constFind(Scan::PathKey(path));
+            if (candidates == by_key.cend()) {
+                return {};
+            }
+            if (candidates->size() == 1) {
+                return candidates->first();
+            }
+            for (const auto& candidate : *candidates) {
+                if (SameFile(path, candidate)) {
+                    return candidate;
+                }
+            }
+            return {};
+        };
+        const auto find_directory = [&](const QString& path) {
+            return resolve(directories, directory_paths, path);
+        };
+        const auto find_file = [&](const QString& path) {
+            return resolve(files, file_paths, path);
+        };
         const auto unchanged = [&](const QString& path) {
-            const auto file = files.constFind(path);
-            return file == files.cend() || Scan::ReadStamp(path) == file.value();
+            const auto file = find_file(path);
+            return file.isEmpty() || Scan::ReadStamp(file) == files.value(file);
         };
         const auto same_entries = [&](const auto& entries, const QStringList& names) {
             return std::ranges::equal(entries, names,
@@ -1106,16 +1140,18 @@ QFuture<bool> GameListWorker::CheckWatchChanges(const QStringList& paths) const 
                 })) {
                 return true;
             }
-            const auto dir = directories.constFind(path);
-            if (dir == directories.cend()) {
-                if (!files.contains(path) || !unchanged(path)) {
+            const auto directory = find_directory(path);
+            if (directory.isEmpty()) {
+                if (find_file(path).isEmpty() || !unchanged(path)) {
                     return true;
                 }
                 continue;
             }
             const auto listing =
-                ReadLibraryDirectory(fs::path{path.toStdU16String()}, [] { return false; });
-            if (listing.error || !listing.present || !unchanged(path) ||
+                ReadLibraryDirectory(fs::path{directory.toStdU16String()}, [] { return false; });
+            const auto dir = directories.constFind(directory);
+            if (dir == directories.cend() || listing.error || !listing.present ||
+                !unchanged(directory) ||
                 !same_entries(listing.directories, dir->directories) ||
                 !same_entries(listing.files, dir->files)) {
                 return true;
@@ -1163,8 +1199,39 @@ void GameListWorker::run() {
         LOG_INFO(Frontend, "Game discovery snapshot: elapsed_ms={} watched={}", elapsed_ms(),
                  WatchPaths(previous).size());
     }
+    QHash<QString, QStringList> previous_paths;
+    for (const auto& source : previous.sources) {
+        previous_paths[Scan::PathKey(source.path)].append(source.path);
+        for (auto it = source.directories.cbegin(); it != source.directories.cend(); ++it) {
+            if (it.key() != source.path) {
+                previous_paths[Scan::PathKey(it.key())].append(it.key());
+            }
+        }
+        for (auto it = source.files.cbegin(); it != source.files.cend(); ++it) {
+            previous_paths[Scan::PathKey(it.key())].append(it.key());
+            for (auto sidecar = it->sidecars.cbegin(); sidecar != it->sidecars.cend(); ++sidecar) {
+                previous_paths[Scan::PathKey(sidecar.key())].append(sidecar.key());
+            }
+        }
+    }
     for (auto& path : changed_paths) {
-        path = AbsoluteScanPath(path);
+        auto absolute = AbsoluteScanPath(path);
+        if (!previous_paths.contains(absolute)) {
+            const auto candidates = previous_paths.constFind(Scan::PathKey(absolute));
+            if (candidates != previous_paths.cend()) {
+                if (candidates->size() == 1) {
+                    absolute = candidates->first();
+                } else {
+                    for (const auto& candidate : *candidates) {
+                        if (SameFile(absolute, candidate)) {
+                            absolute = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        path = std::move(absolute);
     }
     if (!compatible || VerifyStorage(changed_paths)) {
         ReadStorageDependencies(current, stop_requested);
@@ -1185,6 +1252,7 @@ void GameListWorker::run() {
     provider->ClearAllEntries();
     QList<const Scan::Source*> previous_sources;
     QList<QSet<QString>> dirty_files;
+    QStringList missing_paths;
     for (auto& source : current.sources) {
         const auto found = std::ranges::find_if(previous.sources, [&](const auto& old) {
             return old.path == source.path && old.deep_scan == source.deep_scan;
@@ -1197,6 +1265,7 @@ void GameListWorker::run() {
             continue;
         }
 
+        bool root_absent = false;
         const auto read = [&](const fs::path& path) {
             const auto key = Scan::ToString(path);
             const auto known = source.directories.constFind(key);
@@ -1222,10 +1291,17 @@ void GameListWorker::run() {
                 ((stamp && cached->present && cached->stamp == *stamp) ||
                  (!stamp && !cached->present))) {
                 source.directories.insert(key, *cached);
+                if (key == source.path && !cached->present) {
+                    // A default stamp marks a root that was absent, not an unreadable folder.
+                    root_absent = !cached->stamp.size;
+                }
                 return UnpackDirectory(*cached);
             }
 
             auto result = ReadLibraryDirectory(path, stopped);
+            if (key == source.path) {
+                root_absent = !result.present && !result.error && !stamp;
+            }
             if (result.present) {
                 ++listed;
             }
@@ -1350,6 +1426,9 @@ void GameListWorker::run() {
                 ScanManualContent(path, file);
             }
             source.files.insert(path, std::move(file));
+        }
+        if (root_absent && !stopped()) {
+            missing_paths.append(source.path);
         }
     }
 
@@ -1477,12 +1556,15 @@ void GameListWorker::run() {
                     const auto dir = source.directories.constFind(path);
                     if (dir != source.directories.cend() && dir->present) {
                         watched_directories.insert(path, dir.value());
+                        watched_directory_paths[Scan::PathKey(path)].append(path);
                     }
                 }
                 for (auto file = source.files.cbegin(); file != source.files.cend(); ++file) {
                     watched_files.insert(file.key(), file->stamp);
+                    watched_file_paths[Scan::PathKey(file.key())].append(file.key());
                     for (auto it = file->sidecars.cbegin(); it != file->sidecars.cend(); ++it) {
                         watched_files.insert(it.key(), it.value());
+                        watched_file_paths[Scan::PathKey(it.key())].append(it.key());
                     }
                 }
             }
@@ -1491,9 +1573,10 @@ void GameListWorker::run() {
             PublishRows(current, true);
         }
         RecordEvent([this, paths = std::move(application_paths),
-                     watch = std::move(watch_list)](GameListModel* model) mutable {
+                     watch = std::move(watch_list),
+                     missing = std::move(missing_paths)](GameListModel* model) mutable {
             provider->ReplaceApplicationPaths(std::move(paths));
-            model->DonePopulating(watch);
+            model->DonePopulating(watch, missing);
         });
     }
     if (cache_enabled && stable && !stopped() && previous != current &&

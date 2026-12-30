@@ -206,6 +206,10 @@ public:
         connect(action_button, &QAbstractButton::clicked, this, &QDialog::accept);
         (cancel_button ? cancel_button : action_button)->setFocus(Qt::OtherFocusReason);
         adjustSize();
+        if (!IsBigPictureActive()) {
+            // adjustSize() measures wrapped text at a narrower width than it gets.
+            resize(this->width(), layout->heightForWidth(this->width()));
+        }
     }
 
 protected:

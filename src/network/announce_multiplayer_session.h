@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -14,6 +15,7 @@
 #include "common/announce_multiplayer_room.h"
 #include "common/common_types.h"
 #include "common/thread.h"
+#include "web_service/retry.h"
 
 namespace Network {
 class Room;
@@ -31,6 +33,9 @@ public:
     using CallbackHandle = std::shared_ptr<std::function<void(const WebService::WebResult&)>>;
 
     AnnounceMultiplayerSession();
+    /// @param interval The time between two announcements, and before the first retry
+    AnnounceMultiplayerSession(std::unique_ptr<AnnounceMultiplayerRoom::Backend> backend,
+                               std::chrono::milliseconds interval);
     ~AnnounceMultiplayerSession();
 
     /**
@@ -53,7 +58,8 @@ public:
     WebService::WebResult Register();
 
     /**
-     * Starts the announce of a room to web services
+     * Starts the announce of a room to web services. Registers it first when it isn't, and tries
+     * again later unless the request can't be sent at all.
      */
     void Start();
 
@@ -90,6 +96,7 @@ private:
     std::optional<std::jthread> announce_multiplayer_thread;
     /// Backend interface that logs fields
     std::unique_ptr<AnnounceMultiplayerRoom::Backend> backend;
+    std::chrono::milliseconds announce_interval{WebService::FirstRetryDelay};
     std::mutex callback_mutex;
     std::atomic_bool registered = false; ///< Whether the room has been registered
 };

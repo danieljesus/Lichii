@@ -7,6 +7,7 @@
 
 #include <QAbstractButton>
 #include <QColor>
+#include <QComboBox>
 #include <QKeySequence>
 #include <QStringList>
 #include <QVariantAnimation>
@@ -49,6 +50,15 @@ public:
 
 private:
     QVariantAnimation animation;
+};
+
+/// A combo box that ends a name too long for it with an ellipsis instead of cutting a letter.
+class ElidingComboBox final : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
 };
 
 /// A round icon button: the top bar's +, settings and ⋯, the hero's ⋯.

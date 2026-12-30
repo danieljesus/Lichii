@@ -28,6 +28,14 @@ namespace {
 
 using namespace Service::AM::Frontend;
 
+constexpr bool IsHighSurrogate(char16_t ch) {
+    return ch >= 0xD800 && ch <= 0xDBFF;
+}
+
+constexpr bool IsLowSurrogate(char16_t ch) {
+    return ch >= 0xDC00 && ch <= 0xDFFF;
+}
+
 } // Anonymous namespace
 
 QtSoftwareKeyboardDialog::QtSoftwareKeyboardDialog(
@@ -1562,13 +1570,19 @@ void QtSoftwareKeyboardDialog::MoveTextCursorDirection(Direction direction) {
                 cursor_position = 0;
             } else {
                 --cursor_position;
+                if (cursor_position > 0 &&
+                    cursor_position < static_cast<s32>(current_text.size()) &&
+                    IsLowSurrogate(current_text[cursor_position]) &&
+                    IsHighSurrogate(current_text[cursor_position - 1])) {
+                    --cursor_position;
+                }
                 emit SubmitInlineText(SwkbdReplyType::MovedCursor, current_text, cursor_position);
             }
         } else {
             if (ui->topOSK->currentIndex() == 1) {
                 ui->text_edit_osk->moveCursor(QTextCursor::Left);
             } else {
-                ui->line_edit_osk->setCursorPosition(ui->line_edit_osk->cursorPosition() - 1);
+                ui->line_edit_osk->cursorBackward(false);
             }
         }
         break;
@@ -1578,13 +1592,19 @@ void QtSoftwareKeyboardDialog::MoveTextCursorDirection(Direction direction) {
                 cursor_position = static_cast<s32>(current_text.size());
             } else {
                 ++cursor_position;
+                if (cursor_position > 0 &&
+                    cursor_position < static_cast<s32>(current_text.size()) &&
+                    IsHighSurrogate(current_text[cursor_position - 1]) &&
+                    IsLowSurrogate(current_text[cursor_position])) {
+                    ++cursor_position;
+                }
                 emit SubmitInlineText(SwkbdReplyType::MovedCursor, current_text, cursor_position);
             }
         } else {
             if (ui->topOSK->currentIndex() == 1) {
                 ui->text_edit_osk->moveCursor(QTextCursor::Right);
             } else {
-                ui->line_edit_osk->setCursorPosition(ui->line_edit_osk->cursorPosition() + 1);
+                ui->line_edit_osk->cursorForward(false);
             }
         }
         break;

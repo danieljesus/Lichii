@@ -84,6 +84,7 @@ ConfigureTasDialog::~ConfigureTasDialog() = default;
 void ConfigureTasDialog::LoadConfiguration() {
     ui->tas_path_edit->setText(
         QString::fromStdString(Common::FS::GetEdenPathString(Common::FS::EdenPath::TASDir)));
+    ui->tas_path_edit->setCursorPosition(0);
     ui->tas_enable->setChecked(Settings::values.tas_enable.GetValue());
     ui->tas_loop_script->setChecked(Settings::values.tas_loop.GetValue());
     ui->tas_show_recording_dialog->setChecked(

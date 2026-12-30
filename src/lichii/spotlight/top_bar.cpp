@@ -514,7 +514,15 @@ FrameEdges::FrameEdges(QWidget* parent) : QWidget(parent) {
     setProperty("spotlightFrameEdges", true);
 }
 
+void FrameEdges::SetGameWindow(QWidget* game) {
+    game_window = game;
+}
+
 void FrameEdges::paintEvent(QPaintEvent*) {
+    if (game_window && !game_window->isWindow() && game_window->isVisible()) {
+        const QPoint corner = game_window->mapTo(parentWidget(), QPoint());
+        QPainter(this).fillRect(QRect(corner, game_window->size()), Qt::black);
+    }
     const QWidget* frame = window();
     // On Windows the main window keeps its native frame without the caption.
     if ((!frame->windowFlags().testFlag(Qt::FramelessWindowHint) && !NativeMainWindowFrame) ||
@@ -769,7 +777,7 @@ TopBar::TopBar(GameListSearchField* search, QMenu* multiplayer, QMenu* add, QAct
     layout->addLayout(compact_row);
     row->setContentsMargins(22, 0, ClientFrame() ? 14 : 20, 0);
     row->setSpacing(10);
-    compact_row->setContentsMargins(row->contentsMargins());
+    compact_row->setContentsMargins(row->contentsMargins() + QMargins(0, 0, 0, 8));
     compact_row->setSpacing(row->spacing());
 
     logo = new QLabel(this);
@@ -919,7 +927,7 @@ void TopBar::SetFormFactor(BigPictureFormFactor factor, qreal next_scale) {
     const int gap = tv ? qRound(14.0 * tv_scale) : phone ? 6 : tablet ? 8 : 10;
     row->setContentsMargins(side, top_pad, right_side, 0);
     row->setSpacing(gap);
-    compact_row->setContentsMargins(side, 0, right_side, bp ? (tablet ? 4 : 8) : 0);
+    compact_row->setContentsMargins(side, 0, right_side, tablet ? 4 : 8);
     compact_row->setSpacing(gap);
 
     UpdateResponsiveLayout(width());

@@ -62,6 +62,7 @@ add_executable(tests
     video_core/wait_stall.cpp
     video_core/present_recovery.cpp
     video_core/present_submitted.cpp
+    core/mii_database.cpp
     core/mii_model.cpp
     core/news_msgpack.cpp
     core/mii_ver3_tables.cpp
@@ -168,6 +169,7 @@ add_executable(tests
     core/memory_span.cpp
     core/kip_blz.cpp
     core/builtin_patches.cpp
+    core/parser_edge_values.cpp
     core/cheat_parser.cpp
     core/cheat_vm.cpp
     core/builtin_font_glyphs.cpp
@@ -447,6 +449,7 @@ add_executable(tests
     common/committed_guest_memory.h
     common/host_memory_test_access.h
     core/host_memory_failure.cpp
+    core/failed_load_cleanup.cpp
     common/input_device_callback.cpp
     common/library_exceptions.cpp
     common/memory_detect.cpp
@@ -640,11 +643,20 @@ target_link_libraries(texture_conversion_oom_tests PRIVATE common stb Catch2::Ca
 add_test(NAME texture_conversion_oom_tests COMMAND texture_conversion_oom_tests)
 
 add_executable(web_service_tests web_service/room_list_parse.cpp web_service/server_origin.cpp
+    web_service/retry.cpp
     ../web_service/announce_room_json.cpp ../web_service/web_backend.cpp
     ../web_service/verify_login.cpp)
 target_link_libraries(web_service_tests PRIVATE common OpenSSL::SSL nlohmann_json::nlohmann_json
     httplib::httplib Catch2::Catch2WithMain ${PLATFORM_LIBRARIES} Threads::Threads)
 add_test(NAME web_service_tests COMMAND web_service_tests)
+
+if (ENABLE_WEB_SERVICE)
+    add_executable(public_room_tests web_service/public_room.cpp)
+    target_link_libraries(public_room_tests PRIVATE common network web_service OpenSSL::SSL
+        OpenSSL::Crypto nlohmann_json::nlohmann_json httplib::httplib cpp-jwt::cpp-jwt
+        Catch2::Catch2WithMain ${PLATFORM_LIBRARIES} Threads::Threads)
+    add_test(NAME public_room_tests COMMAND public_room_tests)
+endif()
 
 if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/jit_rsqrt_estimate.cpp)

@@ -71,6 +71,7 @@ constexpr int GamePageSize = 50;
 constexpr int ModPageSize = 8;
 constexpr int MaxDownloadAttempts = 3;
 constexpr int CardColumns = 4;
+constexpr int ScrollGutter = 14;
 constexpr qsizetype ThumbnailConcurrency = 3;
 constexpr std::array Categories{ModType::Graphics, ModType::Fps, ModType::Cheats,
                                 ModType::Translation, ModType::Gameplay};
@@ -1240,10 +1241,14 @@ private:
         browse_page = new QWidget(pages);
         browse_page->setObjectName(QStringLiteral("storeContents"));
         auto* body = new QVBoxLayout(browse_page);
-        body->setContentsMargins(32, 6, 32, 0);
+        // The scroll bar sits in the page margin, so the cards end where the tools do.
+        body->setContentsMargins(32, 6, 32 - ScrollGutter, 0);
         body->setSpacing(16);
         tools = new QHBoxLayout;
         tools->setSpacing(12);
+        if (!big_picture) {
+            tools->setContentsMargins(0, 0, ScrollGutter, 0);
+        }
         QStringList categories{tr("All types")};
         for (const auto category : Categories) {
             categories.append(TypeName(category));
@@ -1290,7 +1295,7 @@ private:
 
         auto* contents = new QWidget;
         auto* list = new QVBoxLayout(contents);
-        list->setContentsMargins(0, 0, 0, 24);
+        list->setContentsMargins(0, 0, big_picture ? 0 : ScrollGutter, 24);
         list->setSpacing(16);
         browse_message = PlainLabel(contents, true, Color::TextSecondary(), 14);
         browse_message->setAlignment(Qt::AlignCenter);
@@ -1311,6 +1316,14 @@ private:
         list->addStretch();
         browse_scroll = ScrollPage(contents);
         browse_scroll->viewport()->installEventFilter(this);
+        if (!big_picture) {
+            const auto* bar = browse_scroll->verticalScrollBar();
+            connect(bar, &QScrollBar::rangeChanged, contents, [this, list, bar](int, int maximum) {
+                const int width = maximum > 0 ? bar->sizeHint().width() : 0;
+                list->setContentsMargins(0, 0, ScrollGutter - width, 24);
+                FitCards();
+            });
+        }
         body->addWidget(browse_scroll, 1);
         pages->insertWidget(0, browse_page);
     }
@@ -1856,8 +1869,9 @@ private:
 
     void FitCards() {
         const int spacing = card_grid->horizontalSpacing();
-        const int width =
-            (browse_scroll->viewport()->width() - spacing * (card_columns - 1)) / card_columns;
+        const int room = browse_scroll->viewport()->width() -
+                         browse_scroll->widget()->layout()->contentsMargins().right();
+        const int width = (room - spacing * (card_columns - 1)) / card_columns;
         for (auto* card : std::as_const(cards)) {
             if (big_picture) {
                 card->SetTitleSize(StoreLayout(size()).Pixels(19, 15, 15));

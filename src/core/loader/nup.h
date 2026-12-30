@@ -88,6 +88,7 @@ private:
     std::string_view embedded_program_path;
     u64 base_title_id{};
     std::optional<u64> switch2_program_id;
+    bool jamboree_launcher{};
     std::string display_title;
     std::string display_publisher;
     std::string display_version;

@@ -42,6 +42,19 @@ class LobbySpanTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // Hosts put spaces before a game's name to sort first. The name shows without them, so every
+    // row starts at the same place, and the order stays the host's.
+    void PaddedGameNamesLineUp() {
+        const LobbyItemGame padded{0, QStringLiteral("      Mario Kart 8 Deluxe"), QIcon{}};
+        const LobbyItemGame plain{0, QStringLiteral("Animal Crossing"), QIcon{}};
+        QCOMPARE(padded.data(Qt::DisplayRole).toString(), QStringLiteral("Mario Kart 8 Deluxe"));
+        QCOMPARE(plain.data(Qt::DisplayRole).toString(), QStringLiteral("Animal Crossing"));
+        QCOMPARE(padded < plain,
+                 padded.data(LobbyItemGame::GameNameRole)
+                         .toString()
+                         .localeAwareCompare(QStringLiteral("Animal Crossing")) < 0);
+    }
+
     // The old loop walked the source model by row number but spanned children under the proxy's
     // indexes: with a filter (or a sort order) applied, visible rooms got no span or another
     // room's span. The spans belong to the rooms the proxy shows.

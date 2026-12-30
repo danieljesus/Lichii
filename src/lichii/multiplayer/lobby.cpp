@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2017 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <QAction>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QLineEdit>
@@ -120,12 +121,13 @@ Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
         label->setFont(Spotlight::Font(13, 600));
         Spotlight::SetTextColor(label, Spotlight::Color::TextSecondary());
     }
-    ui->search->addAction(
+    search_icon = ui->search->addAction(
         Spotlight::Icon(u"magnifying-glass", Spotlight::Color::TextSecondary(), 16),
         QLineEdit::LeadingPosition);
+    search_inset = new QAction(ui->search);
+    search_inset->setEnabled(false);
     ui->refresh_list->setProperty("kind", QStringLiteral("primary"));
-    ui->refresh_list->setIcon(
-        Spotlight::Icon(u"arrow-clockwise", Spotlight::Color::OnAccent(), 16));
+    UpdateRefreshIcon();
     ui->refresh_list->setMinimumHeight(40);
     ui->room_list->setObjectName(QStringLiteral("LobbyRooms"));
 
@@ -214,6 +216,8 @@ void Lobby::PrepareForShow() {
         ui->room_list->setFont(font());
         ui->room_list->header()->setFont(Spotlight::Font(13, 600));
         ui->refresh_list->setProperty("kind", QStringLiteral("primary"));
+        ui->search->removeAction(search_inset);
+        UpdateRefreshIcon();
         SetIcon(u"users", Spotlight::Color::Success());
     }
     if (!Spotlight::IsBigPictureActive()) {
@@ -239,6 +243,11 @@ void Lobby::PrepareForShow() {
     ui->room_list->setFont(Spotlight::Font(metrics.Text()));
     ui->room_list->header()->setFont(Spotlight::Font(metrics.Pixels(17, 12, 12), 600));
     ui->refresh_list->setProperty("kind", QStringLiteral("secondary"));
+    // An empty action first moves the icon clear of the round end the field has here.
+    ui->search->removeAction(search_icon);
+    ui->search->addAction(search_inset, QLineEdit::LeadingPosition);
+    ui->search->addAction(search_icon, QLineEdit::LeadingPosition);
+    UpdateRefreshIcon();
     room_form->buttons->addWidget(room_form->Take(ui->refresh_list));
     room_form->Finish(metrics);
     ui->room_list->setFocus();
@@ -414,6 +423,11 @@ void Lobby::ResetModel() {
     header->resizeSection(Column::HOST, 110);
 }
 
+void Lobby::UpdateRefreshIcon() {
+    const QColor ink = room_form ? Spotlight::Color::Text() : Spotlight::Color::OnAccent();
+    ui->refresh_list->setIcon(Spotlight::Icon(u"arrow-clockwise", ink, 16));
+}
+
 void Lobby::RefreshLobby() {
     if (auto session = announce_multiplayer_session.lock()) {
         ResetModel();
@@ -480,7 +494,7 @@ void Lobby::OnRefreshLobby() {
     // Re-enable the refresh button
     ui->refresh_list->setEnabled(true);
     ui->refresh_list->setText(room_form ? tr("Refresh Lobby") : tr("Refresh List"));
-    ui->refresh_list->setIcon(Spotlight::Icon(u"arrow-clockwise", Spotlight::Color::OnAccent(), 16));
+    UpdateRefreshIcon();
 
     // Set the member list child items to span all columns
     SpanLobbyRows(*ui->room_list, *proxy, *model);

@@ -60,6 +60,7 @@ HostRoomWindow::HostRoomWindow(QWidget* parent, QStandardItemModel* list,
     ui->options_row->insertWidget(0, host_type);
     ui->host->setProperty("kind", QStringLiteral("primary"));
     ui->host->setMinimumHeight(40);
+    ui->max_player->setMaximumHeight(40);
 
     // set up validation for all of the fields
     ui->room_name->setValidator(validation.GetRoomName());
@@ -109,6 +110,8 @@ void HostRoomWindow::PrepareForShow() {
     if (room_form) {
         room_form.reset();
         ui->port->setFixedWidth(125);
+        ui->max_player->setFixedWidth(125);
+        ui->max_player->setMaximumHeight(40);
         ui->game_list->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         ui->room_description->setMaximumHeight(62);
         host_type->SetControlHeight(38);
@@ -122,6 +125,8 @@ void HostRoomWindow::PrepareForShow() {
     room_form = std::make_unique<Multiplayer::RoomForm>(this, metrics, 1100, 700);
     ui->port->setMinimumWidth(0);
     ui->port->setMaximumWidth(QWIDGETSIZE_MAX);
+    ui->max_player->setMinimumWidth(0);
+    ui->max_player->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
     ui->game_list->setAccessibleName(ui->label_3->text());
     ui->game_list->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     ui->room_description->setMaximumHeight(QWIDGETSIZE_MAX);

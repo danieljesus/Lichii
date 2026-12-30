@@ -80,6 +80,8 @@ inline bool QtFramelessMainWindow() {
 class FrameEdges final : public QWidget {
 public:
     explicit FrameEdges(QWidget* parent);
+    /// The game window. X11 shows these edges over it, so the part they cover is painted black.
+    void SetGameWindow(QWidget* game);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -96,6 +98,7 @@ private:
     static constexpr int Size = 6;
     static constexpr int CornerSize = 16;
 
+    QWidget* game_window = nullptr;
     Qt::Edges manual_resize_edges;
     QPoint resize_origin;
     QRect resize_start_geometry;
