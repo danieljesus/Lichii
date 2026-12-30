@@ -352,6 +352,8 @@ struct Storage : std::enable_shared_from_this<Storage> {
     VkImageCreateFlags create_flags{};
     VkImageUsageFlags usage{};
     bool can_upgrade_storage{false};
+    /// Whether the device can make it with that usage, once asked
+    mutable std::optional<bool> storage_upgrade_supported;
     bool pending_unrestricted_formats{false};
     std::array<VkFormat, 2> view_formats{};
     u32 view_format_count{0};

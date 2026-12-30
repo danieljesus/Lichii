@@ -353,6 +353,7 @@ bool Load(VkInstance instance, InstanceDispatch& dld) noexcept {
     X(vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR);
     X(vkGetPhysicalDeviceFeatures2);
     X(vkGetPhysicalDeviceFormatProperties2);
+    X(vkGetPhysicalDeviceImageFormatProperties2);
     X(vkGetPhysicalDeviceProperties2);
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
     X(vkGetPhysicalDeviceSurfaceCapabilities2KHR);
@@ -1073,6 +1074,24 @@ VkFormatProperties3 PhysicalDevice::GetFormatProperties3(VkFormat format) const 
     };
     dld->vkGetPhysicalDeviceFormatProperties2(physical_device, format, &properties2);
     return properties3;
+}
+
+bool PhysicalDevice::IsImageSupported(const VkPhysicalDeviceImageFormatInfo2& info,
+                                      VkExtent3D extent, u32 levels, u32 layers,
+                                      VkSampleCountFlagBits samples) const noexcept {
+    VkImageFormatProperties2 properties2{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+        .pNext = nullptr,
+        .imageFormatProperties = {},
+    };
+    if (dld->vkGetPhysicalDeviceImageFormatProperties2(physical_device, &info, &properties2) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    const VkImageFormatProperties& limits = properties2.imageFormatProperties;
+    return extent.width <= limits.maxExtent.width && extent.height <= limits.maxExtent.height &&
+           extent.depth <= limits.maxExtent.depth && levels <= limits.maxMipLevels &&
+           layers <= limits.maxArrayLayers && (limits.sampleCounts & samples) != 0;
 }
 
 std::vector<VkExtensionProperties> PhysicalDevice::EnumerateDeviceExtensionProperties() const {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/literals.h"
 #include "common/scope_exit.h"
@@ -727,6 +728,220 @@ TEST_CASE("NVN draw: depth and partial stencil clears", "[nvn]") {
     const auto stats = rig.context.Stats();
     CHECK(stats.ops_failed == 0);
     CHECK(stats.ops_unsupported == 0);
+}
+
+/// With the usage and the flags of a texture that can be a target
+static bool CanStoreToRgb565(const Vulkan::Device& device) {
+    const VkPhysicalDeviceImageFormatInfo2 info{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+        .pNext = nullptr,
+        .format = VK_FORMAT_R5G6B5_UNORM_PACK16,
+        .type = VK_IMAGE_TYPE_2D,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                 VK_IMAGE_USAGE_STORAGE_BIT,
+        .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT,
+    };
+    return device.GetPhysical().IsImageSupported(info, {TEX_SIZE, TEX_SIZE, 1}, 1, 1,
+                                                 VK_SAMPLE_COUNT_1_BIT);
+}
+
+TEST_CASE("NVN draw: shaders write the bits of images they name in another format",
+          "[nvn][declared_format]") {
+    using AmpereExec::Exit;
+    using AmpereExec::Inst;
+    using AmpereExec::Ldg;
+    using AmpereExec::MovC0;
+    using AmpereExec::Sched;
+    using AmpereExec::Stg;
+    enum class Op {
+        Add,
+        Store8,
+        StoreSigned8,
+        Store16,
+        StoreSigned16,
+        Store32,
+        Store64,
+        Store128,
+        // The only one that names no format
+        StoreFormatted,
+    };
+    struct Case {
+        const char* name;
+        s32 format;
+        u32 texel_bytes;
+        Op op;
+        bool buffer = false;
+        bool formatted_first = false;
+    };
+    const Case test = GENERATE(
+        Case{"R32_UINT add", 0x0B, 4, Op::Add}, Case{"R32_FLOAT add", 0x0A, 4, Op::Add},
+        Case{"R32_SINT add", 0x0C, 4, Op::Add}, Case{"RGBA8_UNORM add", 0x25, 4, Op::Add},
+        Case{"RG16_FLOAT add", 0x11, 4, Op::Add}, Case{"R8_UNORM store", 0x01, 1, Op::Store8},
+        Case{"R8_SNORM store", 0x02, 1, Op::StoreSigned8},
+        Case{"R8_UINT signed store", 0x03, 1, Op::StoreSigned8},
+        Case{"R8_SINT store", 0x04, 1, Op::Store8}, Case{"R16_FLOAT store", 0x05, 2, Op::Store16},
+        Case{"R16_UNORM signed store", 0x06, 2, Op::StoreSigned16},
+        Case{"R32_FLOAT store", 0x0A, 4, Op::Store32},
+        Case{"RGBA8_UNORM store", 0x25, 4, Op::Store32},
+        Case{"RG32_FLOAT store", 0x16, 8, Op::Store64},
+        Case{"RGBA16_FLOAT store", 0x29, 8, Op::Store64},
+        Case{"RGBA32_FLOAT store", 0x2E, 16, Op::Store128},
+        Case{"RGB565 store", 0x3C, 2, Op::Store16}, Case{"RGB9E5F store", 0x40, 4, Op::Store32},
+        Case{"RGBA8_UNORM store after a formatted one", 0x25, 4, Op::Store32, false, true},
+        Case{"RGBA8_SRGB store", 0x38, 4, Op::Store32},
+        Case{"RGBA8_SRGB formatted store", 0x38, 4, Op::StoreFormatted},
+        Case{"R32_FLOAT buffer add", 0x0A, 4, Op::Add, true},
+        Case{"RGBA8_UNORM buffer add", 0x25, 4, Op::Add, true},
+        Case{"RGBA8_UNORM buffer store", 0x25, 4, Op::Store32, true});
+    CAPTURE(test.name);
+
+    auto vulkan = std::make_unique<HeadlessVulkan>();
+    if (test.op == Op::Add && !test.buffer && vulkan->device->IsMoltenVK()) {
+        SKIP("Atomics on images do nothing here, not even on one of their own format");
+    }
+    // That format has no storage of its own anywhere, and not every device can view it as another
+    // one for it. The store is dropped there.
+    const bool dropped = test.format == 0x3C && !CanStoreToRgb565(*vulkan->device);
+    CAPTURE(dropped);
+    Rig rig{*vulkan};
+    constexpr u64 TEXTURE = 10;
+    constexpr u64 PROGRAM = 13;
+    VC::TextureDesc desc = MakeTexture(TEXTURE, test.format, 0);
+    if (test.buffer) {
+        desc.target = static_cast<s32>(Vulkan::Nvn::TexTarget::Buffer);
+        desc.height = 1;
+        // Where the copies of the others would go
+        desc.pool_serial = 2;
+        desc.pool_offset = 128 * 1024;
+    }
+    rig.context.CreateTexture(desc);
+
+    // It takes the handle from byte 0x10 of c14, the coordinates and the data from the storage
+    // buffer, and leaves there what an atomic returns.
+    constexpr u32 X = 8;
+    constexpr u32 DATA = 12;
+    constexpr u32 RETURNED = 16;
+    const u32 dimension = test.buffer ? 1 : 3;
+    const u32 image = 4U << 8 | 14U << 22 | dimension << 29;
+    const bool atomic = test.op == Op::Add;
+    const bool raw = !atomic && test.op != Op::StoreFormatted;
+    const u32 size = raw ? static_cast<u32>(test.op) - static_cast<u32>(Op::Store8) : 0;
+    const Inst access =
+        atomic ? Inst{{0x7593U | RETURNED << 16 | X << 24, DATA | image, 0x1ee000U, Sched}}
+               : Inst{{0x7b9dU | 255U << 16 | X << 24, DATA | image, 0x100000U | size << 9, Sched}};
+    // SUST.P to the third texel
+    constexpr u32 NEXT = 20;
+    const Inst formatted{{0x7b9bU | 255U << 16 | NEXT << 24, DATA | image, 0x100f00U, Sched}};
+    constexpr u32 storage = AmpereExec::Rig::kStorageEntry;
+    std::vector<Inst> code{MovC0(2, storage),
+                           MovC0(3, storage + 4),
+                           Ldg(X, 2, 0),
+                           Ldg(X + 1, 2, 4),
+                           Ldg(DATA, 2, 16),
+                           Ldg(DATA + 1, 2, 20),
+                           Ldg(DATA + 2, 2, 24),
+                           Ldg(DATA + 3, 2, 28),
+                           Ldg(NEXT, 2, 8),
+                           Ldg(NEXT + 1, 2, 12),
+                           test.op == Op::StoreFormatted ? formatted : access,
+                           Stg(2, 32, RETURNED),
+                           Exit};
+    if (test.formatted_first) {
+        // Just before the other store
+        code.insert(code.end() - 3, formatted);
+    }
+    rig.context.CreateProgram(AmpereExec::Rig::MakeProgram(PROGRAM, code));
+
+    constexpr u32 PARAMETERS = 0;
+    constexpr u32 UNIFORM = 4096;
+    constexpr u32 SOURCE = 64 * 1024;
+    constexpr u32 RESULT = 128 * 1024;
+    const std::array<u32, 8> parameters{1, 0, 2, 0, 0x4048f5c3, 0x3d9a7e81, 0x7b2163c5, 0x1f0e8d4b};
+    std::memcpy(rig.readback + PARAMETERS, parameters.data(), sizeof(parameters));
+    const u32 handle = 1;
+    std::memcpy(rig.readback + UNIFORM + 0x10, &handle, sizeof(handle));
+    // Every other one of these bytes is above 0x7f, and none makes a NaN of any of the formats.
+    std::array<u8, 48> before{};
+    for (u32 i = 0; i < before.size(); ++i) {
+        before[i] = static_cast<u8>(i % 2 == 0 ? 0x90 + i : 0x20 + i);
+    }
+    std::memcpy(rig.readback + SOURCE, before.data(), before.size());
+    std::memcpy(rig.readback + RESULT, before.data(), before.size());
+
+    std::vector<u64> list;
+    VC::CopyBufferTexturePayload copy{};
+    copy.buffer = BUFFER_POOL_VA + SOURCE;
+    copy.texture = {.serial = TEXTURE, .level = 0, .layer = 0};
+    copy.region = {0, 0, 0, TEX_SIZE, TEX_SIZE, 1};
+    if (!test.buffer) {
+        Push(list, VC::Op::CopyBufferToTexture, copy);
+    }
+    Push(list, VC::Op::BindProgram, VC::BindProgramPayload{PROGRAM, 1U << 5});
+    Push(list, VC::Op::BindStorageBuffers, VC::BindBuffersPayload{.stage = 5, .count = 1},
+         Bytes(VC::BufferRange{BUFFER_POOL_VA + PARAMETERS, 256}));
+    Push(list, VC::Op::BindUniformBuffers,
+         VC::BindBuffersPayload{.stage = 5, .first = 11, .count = 1},
+         Bytes(VC::BufferRange{BUFFER_POOL_VA + UNIFORM, 256}));
+    Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+    if (!test.buffer) {
+        copy.buffer = BUFFER_POOL_VA + RESULT;
+        Push(list, VC::Op::CopyTextureToBuffer, copy);
+    }
+    PushEnd(list);
+    auto submission = MakeSubmission(1, std::move(list), {2, TEXTURE, PROGRAM});
+    submission.texture_pool_snapshot =
+        VC::IdSnapshot{std::make_shared<const std::vector<u64>>(std::vector<u64>{0, TEXTURE})};
+    rig.context.Submit(std::move(submission));
+    REQUIRE(rig.context.Wait(1, 20s));
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == (dropped ? 1 : 0));
+
+    // The second texel of the first row
+    std::array<u8, 48> expected = before;
+    if (atomic) {
+        u32 value;
+        std::memcpy(&value, before.data() + 4, sizeof(value));
+        u32 returned;
+        std::memcpy(&returned, rig.readback + PARAMETERS + 32, sizeof(returned));
+        CHECK(returned == value);
+        value += parameters[4];
+        std::memcpy(expected.data() + 4, &value, sizeof(value));
+    } else if (!dropped) {
+        if (raw) {
+            std::memcpy(expected.data() + test.texel_bytes, &parameters[4], test.texel_bytes);
+        }
+        if (test.formatted_first || !raw) {
+            // The same data as floats: 3.14, 0.0754, 8.4e35 and 3.0e-20
+            expected[8] = 255;
+            expected[9] = 19;
+            expected[10] = 255;
+            expected[11] = 0;
+        }
+    }
+    std::array<u8, 48> after{};
+    std::memcpy(after.data(), rig.readback + RESULT, after.size());
+    CHECK(after == expected);
+    if (!dropped) {
+        return;
+    }
+
+    // The image is still a target, and keeps the rest.
+    std::vector<u64> again;
+    SetTargets(again, {Target(TEXTURE)});
+    Push(again, VC::Op::SetScissors, VC::SetScissorsPayload{0, 1},
+         Bytes(VC::ScissorRect{1, 0, 1, 1}));
+    ClearColor(again, {1.0f, 1.0f, 1.0f, 1.0f});
+    Push(again, VC::Op::CopyTextureToBuffer, copy);
+    PushEnd(again);
+    rig.context.Submit(MakeSubmission(2, std::move(again), {2, TEXTURE}));
+    REQUIRE(rig.context.Wait(2, 20s));
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 1);
+    expected[2] = expected[3] = 0xFF;
+    std::memcpy(after.data(), rig.readback + RESULT, after.size());
+    CHECK(after == expected);
 }
 
 TEST_CASE("NVN draw: inline uniform updates reach memory before later copies", "[nvn]") {

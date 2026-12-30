@@ -874,9 +874,33 @@ void DrawContext::LogUnboundStorage(bool graphics, const PipelineBase& pipe,
              compute.storage_count, compute.storage_offset);
 }
 
+/// Whether an image that was made without it can be made again with storage usage. A failure then
+/// would lose what the image has.
+static bool CanBecomeStorage(const Device& device, const Storage& s) {
+    if ((s.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 || s.host.storage) {
+        return true;
+    }
+    if (!s.storage_upgrade_supported) {
+        const VkPhysicalDeviceImageFormatInfo2 info{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+            .pNext = nullptr,
+            .format = s.host.format,
+            .type = s.type,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = s.usage | VK_IMAGE_USAGE_STORAGE_BIT,
+            .flags = s.create_flags | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT,
+        };
+        s.storage_upgrade_supported =
+            device.GetPhysical().IsImageSupported(info, s.extent, s.levels, s.layers, s.samples);
+    }
+    return *s.storage_upgrade_supported;
+}
+
 const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
-                                           VtxShader::TextureType type, bool is_image) {
-    const u32 kind = static_cast<u32>(type) << 1 | (is_image ? 1u : 0u);
+                                          VtxShader::TextureType type, bool is_image,
+                                          VtxShader::ImageFormat declared) {
+    const u32 kind =
+        static_cast<u32>(declared) << 16 | static_cast<u32>(type) << 1 | (is_image ? 1u : 0u);
     DescriptorView& slot = texture.descriptor;
     if (slot.storage == &s && slot.kind == kind && slot.storage_format == s.host.format) {
         return slot;
@@ -955,12 +979,17 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
         key.levels = 1;
     }
     if (is_image) {
+        const VkFormat declared_format = DeclaredStorageFormat(impl.device, texture.host, declared);
         const bool own_format = texture.host.storage;
-        if (!own_format && texture.host.storage_view != VK_FORMAT_UNDEFINED) {
+        if (declared_format != VK_FORMAT_UNDEFINED) {
+            // The shader takes the texels in this format, whatever the texture's own is.
+            key.format = declared_format;
+        } else if (!own_format && texture.host.storage_view != VK_FORMAT_UNDEFINED) {
             key.format = texture.host.storage_view;
         }
-        if (((s.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0 && !s.can_upgrade_storage) ||
-            s.astc_gpu || (!own_format && texture.host.storage_view == VK_FORMAT_UNDEFINED)) {
+        if (((s.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0 && !s.can_upgrade_storage) || s.astc_gpu ||
+            (!own_format && texture.host.storage_view == VK_FORMAT_UNDEFINED &&
+             (declared_format == VK_FORMAT_UNDEFINED || !CanBecomeStorage(impl.device, s)))) {
             compatible = false;
         }
     }
@@ -1650,7 +1679,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 if (texture && texture->storage && !texture->storage->image_failed &&
                     !pair_type_mismatch) {
                     Storage& s = *texture->storage;
-                    const DescriptorView& desc = ViewOf(*texture, s, binding.type, is_image);
+                    const DescriptorView& desc =
+                        ViewOf(*texture, s, binding.type, is_image, binding.image_format);
                     const ViewKey& key = desc.key;
                     view_anisotropy = desc.anisotropy;
                     view_format = key.format;
@@ -2059,14 +2089,14 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 u64 bytes = 0;
                 u64 guest = 0;
                 const VkBufferView view =
-                    is_buffer
-                        ? PoolTexelBufferView(
-                              texture.get(), ref, bytes, guest,
-                              binding.is_atomic_target
-                                  ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT |
-                                        VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT
-                                  : VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT)
-                        : VK_NULL_HANDLE;
+                    is_buffer ? PoolTexelBufferView(
+                                    texture.get(), ref, bytes, guest,
+                                    binding.is_atomic_target
+                                        ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT |
+                                              VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT
+                                        : VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT,
+                                    nullptr, binding.image_format)
+                              : VK_NULL_HANDLE;
                 if (view == VK_NULL_HANDLE) {
                     note(DescReason::TexelBuffer);
                 } else {
@@ -2160,7 +2190,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
 
 VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef& ref, u64& bytes,
                                               u64& guest, VkFormatFeatureFlags feature,
-                                              DrawPlan* copy_plan) {
+                                              DrawPlan* copy_plan,
+                                              VtxShader::ImageFormat declared) {
     InFlight& flight = host->HostFlight();
     if (storage_texel_views_seq != flight.seq) {
         storage_texel_views.clear();
@@ -2178,7 +2209,10 @@ VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef&
         ref.pool == nullptr) {
         return VK_NULL_HANDLE;
     }
-    const VkFormat format = texture->host.format;
+    const VkFormat declared_format =
+        DeclaredStorageFormat(impl.device, texture->host, declared, true);
+    const VkFormat format =
+        declared_format != VK_FORMAT_UNDEFINED ? declared_format : texture->host.format;
     if (!impl.device.IsFormatSupported(format, feature, FormatType::Buffer)) {
         return VK_NULL_HANDLE;
     }

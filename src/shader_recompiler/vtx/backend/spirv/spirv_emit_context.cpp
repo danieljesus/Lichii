@@ -108,6 +108,50 @@ Id ImageType(EmitContext& ctx, const ImageDescriptor& desc, Id sampled_type) {
     throw InvalidArgument("Invalid texture type {}", desc.type);
 }
 
+enum class StorageSampled { Float, Unsigned, Signed };
+
+// The sampled type of a storage image or texel buffer, which Vulkan requires to have the numeric
+// type of a declared format. One declared with a format (atomics and SUST.D) takes that
+// format's. The renderer binds such an image through a view in that format. Otherwise it takes the
+// bound view's: float, or unsigned for an integer view.
+StorageSampled StorageSampledOf(ImageFormat format, bool view_is_integer) {
+    switch (format) {
+    case ImageFormat::Typeless:
+        return view_is_integer ? StorageSampled::Unsigned : StorageSampled::Float;
+    case ImageFormat::R8_SINT:
+    case ImageFormat::R16_SINT:
+        return StorageSampled::Signed;
+    default:
+        return StorageSampled::Unsigned;
+    }
+}
+
+Id StorageSampledType(EmitContext& ctx, StorageSampled sampled) {
+    switch (sampled) {
+    case StorageSampled::Float:
+        return ctx.F32[1];
+    case StorageSampled::Unsigned:
+        return ctx.U32[1];
+    case StorageSampled::Signed:
+        return ctx.S32[1];
+    }
+    throw InvalidArgument("Invalid sampled type {}", static_cast<u32>(sampled));
+}
+
+/// The declared formats that SPIR-V only has with StorageImageExtendedFormats
+bool NeedsExtendedFormats(ImageFormat format) {
+    switch (format) {
+    case ImageFormat::R8_UINT:
+    case ImageFormat::R8_SINT:
+    case ImageFormat::R16_UINT:
+    case ImageFormat::R16_SINT:
+    case ImageFormat::R32G32_UINT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 Id DefineVariable(EmitContext& ctx, Id type, std::optional<spv::BuiltIn> builtin,
                   spv::StorageClass storage_class, std::optional<Id> initializer = std::nullopt) {
     const Id pointer_type{ctx.TypePointer(storage_class, type)};
@@ -2412,7 +2456,11 @@ void EmitContext::DefineImageBuffers(const Info& info, u32& binding) {
     image_buffers.reserve(info.image_buffer_descriptors.size());
     for (const ImageBufferDescriptor& desc : info.image_buffer_descriptors) {
         const spv::ImageFormat format{GetImageFormat(desc.format)};
-        const Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
+        if (NeedsExtendedFormats(desc.format)) {
+            AddCapability(spv::Capability::StorageImageExtendedFormats);
+        }
+        const StorageSampled sampled{StorageSampledOf(desc.format, desc.is_integer)};
+        const Id sampled_type{StorageSampledType(*this, sampled)};
         const Id image_type{
             TypeImage(sampled_type, spv::Dim::Buffer, false, false, false, 2, format)};
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
@@ -2425,7 +2473,8 @@ void EmitContext::DefineImageBuffers(const Info& info, u32& binding) {
             .image_type = image_type,
             .pointer_type = pointer_type,
             .count = desc.count,
-            .is_integer = desc.is_integer,
+            .is_integer = sampled != StorageSampled::Float,
+            .is_signed = sampled == StorageSampled::Signed,
         });
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(id);
@@ -2518,7 +2567,11 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& separate_b
 void EmitContext::DefineImages(const Info& info, u32& binding, u32& scaling_index) {
     images.reserve(info.image_descriptors.size());
     for (const ImageDescriptor& desc : info.image_descriptors) {
-        const Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
+        if (NeedsExtendedFormats(desc.format)) {
+            AddCapability(spv::Capability::StorageImageExtendedFormats);
+        }
+        const StorageSampled sampled{StorageSampledOf(desc.format, desc.is_integer)};
+        const Id sampled_type{StorageSampledType(*this, sampled)};
         const Id image_type{ImageType(*this, desc, sampled_type)};
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
         const Id id{AddGlobalVariable(pointer_type, spv::StorageClass::UniformConstant)};
@@ -2530,7 +2583,8 @@ void EmitContext::DefineImages(const Info& info, u32& binding, u32& scaling_inde
             .image_type = image_type,
             .pointer_type = pointer_type,
             .count = desc.count,
-            .is_integer = desc.is_integer,
+            .is_integer = sampled != StorageSampled::Float,
+            .is_signed = sampled == StorageSampled::Signed,
         });
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(id);

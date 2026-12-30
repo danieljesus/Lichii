@@ -193,6 +193,7 @@ struct InstanceDispatch {
     PFN_vkGetPhysicalDeviceFeatures2 vkGetPhysicalDeviceFeatures2{};
     PFN_vkGetPhysicalDeviceFormatProperties vkGetPhysicalDeviceFormatProperties{};
     PFN_vkGetPhysicalDeviceFormatProperties2 vkGetPhysicalDeviceFormatProperties2{};
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 vkGetPhysicalDeviceImageFormatProperties2{};
     PFN_vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceMemoryProperties{};
     PFN_vkGetPhysicalDeviceMemoryProperties2 vkGetPhysicalDeviceMemoryProperties2{};
     PFN_vkGetPhysicalDeviceProperties vkGetPhysicalDeviceProperties{};
@@ -1304,6 +1305,10 @@ public:
     VkFormatProperties GetFormatProperties(VkFormat) const noexcept;
 
     VkFormatProperties3 GetFormatProperties3(VkFormat) const noexcept;
+
+    /// Whether the device can create such an image
+    bool IsImageSupported(const VkPhysicalDeviceImageFormatInfo2& info, VkExtent3D extent,
+                          u32 levels, u32 layers, VkSampleCountFlagBits samples) const noexcept;
 
     std::vector<VkExtensionProperties> EnumerateDeviceExtensionProperties() const;
 

@@ -146,6 +146,41 @@ public:
         return std::unique_ptr<Rig>(new Rig(std::move(vulkan)));
     }
 
+    static constexpr u32 kStorageEntry = 0x20;
+
+    static void Put32(std::vector<u8>& bytes, size_t offset, u32 value) {
+        std::memcpy(bytes.data() + offset, &value, sizeof(value));
+    }
+
+    static VC::ProgramDesc MakeProgram(u64 serial, std::span<const Inst> program) {
+        const u32 inst_bytes = static_cast<u32>(program.size() * sizeof(Inst));
+        const u32 c1_offset = (inst_bytes + 0xff) / 0x100 * 0x100;
+        std::vector<u8> control(0x100, 0);
+        Put32(control, 0, VC::ControlMagic);
+        Put32(control, 4, VC::ControlVersion);
+        Put32(control, 0x38, inst_bytes);
+        Put32(control, 0x40, c1_offset);
+        Put32(control, 0x44, c1_offset);
+        control[0x4c] = 12;
+        control[0x56] = 5;
+        Put32(control, 0x58, 1);
+        Put32(control, 0x5c, 1);
+        Put32(control, 0x60, 1);
+        control[0xb1] = 1;
+        control[0xb2] = 1;
+        const u32 total = 0x10 + 2 * 0x10;
+        control[0xba] = static_cast<u8>(total);
+        control[0xbb] = static_cast<u8>(total >> 8);
+        std::vector<u8> code(c1_offset, 0);
+        std::memcpy(code.data(), program.data(), inst_bytes);
+        VC::ProgramDesc desc{};
+        desc.serial = serial;
+        desc.control[5] = std::move(control);
+        desc.code[5] = std::move(code);
+        desc.stage_mask = 1u << 5;
+        return desc;
+    }
+
     struct Result {
         std::string error;
         std::vector<std::array<u32, OutputWords>> outputs;
@@ -284,7 +319,6 @@ private:
     static constexpr u64 kPoolVa = 0x4000'0000;
     static constexpr u64 kPoolSize = 16ull * 1024 * 1024;
     static constexpr u64 kStorageOffset = 0x1000;
-    static constexpr u32 kStorageEntry = 0x20;
     static constexpr u64 kPoolCpuCached = 4;
 
     explicit Rig(std::unique_ptr<HeadlessVulkan> vulkan_) : vulkan(std::move(vulkan_)) {
@@ -295,39 +329,6 @@ private:
         context->SetGuestMemory(&memory);
         context->CreatePool({.serial = 1, .guest_address = kPoolVa, .size = kPoolSize,
                              .flags = kPoolCpuCached});
-    }
-
-    static void Put32(std::vector<u8>& bytes, size_t offset, u32 value) {
-        std::memcpy(bytes.data() + offset, &value, sizeof(value));
-    }
-
-    VC::ProgramDesc MakeProgram(u64 serial, std::span<const Inst> program) {
-        const u32 inst_bytes = static_cast<u32>(program.size() * sizeof(Inst));
-        const u32 c1_offset = (inst_bytes + 0xff) / 0x100 * 0x100;
-        std::vector<u8> control(0x100, 0);
-        Put32(control, 0, VC::ControlMagic);
-        Put32(control, 4, VC::ControlVersion);
-        Put32(control, 0x38, inst_bytes);
-        Put32(control, 0x40, c1_offset);
-        Put32(control, 0x44, c1_offset);
-        control[0x4c] = 12;
-        control[0x56] = 5;
-        Put32(control, 0x58, 1);
-        Put32(control, 0x5c, 1);
-        Put32(control, 0x60, 1);
-        control[0xb1] = 1;
-        control[0xb2] = 1;
-        const u32 total = 0x10 + 2 * 0x10;
-        control[0xba] = static_cast<u8>(total);
-        control[0xbb] = static_cast<u8>(total >> 8);
-        std::vector<u8> code(c1_offset, 0);
-        std::memcpy(code.data(), program.data(), inst_bytes);
-        VC::ProgramDesc desc{};
-        desc.serial = serial;
-        desc.control[5] = std::move(control);
-        desc.code[5] = std::move(code);
-        desc.stage_mask = 1u << 5;
-        return desc;
     }
 
     std::unique_ptr<HeadlessVulkan> vulkan;

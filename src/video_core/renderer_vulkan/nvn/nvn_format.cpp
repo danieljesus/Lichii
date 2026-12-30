@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "shader_recompiler/vtx/shader_info.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
@@ -465,6 +466,57 @@ VkFormat SameSizeUintFormat(u32 bytes) {
     default:
         return VK_FORMAT_UNDEFINED;
     }
+}
+
+VkFormat DeclaredStorageFormat(const Device& device, const HostFormat& host,
+                               VtxShader::ImageFormat declared, bool texel_buffer) {
+    using VtxShader::ImageFormat;
+    using namespace VideoCore::Surface;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    u32 bytes = 0;
+    switch (declared) {
+    case ImageFormat::Typeless:
+        break;
+    case ImageFormat::R8_UINT:
+        format = VK_FORMAT_R8_UINT;
+        bytes = 1;
+        break;
+    case ImageFormat::R8_SINT:
+        format = VK_FORMAT_R8_SINT;
+        bytes = 1;
+        break;
+    case ImageFormat::R16_UINT:
+        format = VK_FORMAT_R16_UINT;
+        bytes = 2;
+        break;
+    case ImageFormat::R16_SINT:
+        format = VK_FORMAT_R16_SINT;
+        bytes = 2;
+        break;
+    case ImageFormat::R32_UINT:
+        format = VK_FORMAT_R32_UINT;
+        bytes = 4;
+        break;
+    case ImageFormat::R32G32_UINT:
+        format = VK_FORMAT_R32G32_UINT;
+        bytes = 8;
+        break;
+    case ImageFormat::R32G32B32A32_UINT:
+        format = VK_FORMAT_R32G32B32A32_UINT;
+        bytes = 16;
+        break;
+    }
+    if (format == VK_FORMAT_UNDEFINED || host.depth || host.stencil || host.needs_transcode ||
+        DefaultBlockWidth(host.pixel_format) != 1 || DefaultBlockHeight(host.pixel_format) != 1 ||
+        BytesPerBlock(host.pixel_format) != bytes) {
+        return VK_FORMAT_UNDEFINED;
+    }
+    const bool supported =
+        texel_buffer ? device.IsFormatSupported(format, VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT,
+                                                FormatType::Buffer)
+                     : device.IsFormatSupported(format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
+                                                FormatType::Optimal);
+    return supported ? format : VK_FORMAT_UNDEFINED;
 }
 
 VkFormat SrgbStorageViewFormat(VkFormat format) {

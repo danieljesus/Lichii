@@ -396,7 +396,8 @@ void DrawContext::PathDiffTextures(const PipelineBase& pipe, bool graphics, PD::
                 t.depth = s.extent.depth;
                 t.levels = s.levels;
                 t.layers = s.layers;
-                const ViewKey& key = ViewOf(*texture, s, binding.type, is_image).key;
+                const ViewKey& key =
+                    ViewOf(*texture, s, binding.type, is_image, binding.image_format).key;
                 t.format = static_cast<u32>(key.format);
                 t.view_type = static_cast<u32>(key.type);
                 t.base_level = key.base_level;

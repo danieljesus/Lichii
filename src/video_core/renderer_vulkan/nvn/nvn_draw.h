@@ -1031,7 +1031,8 @@ private:
     std::vector<PassBoundState::ImageSig> scratch_image_sigs;
     std::shared_ptr<GraphicsPipeline> pipeline;
     [[nodiscard]] const DescriptorView& ViewOf(Texture& texture, const Storage& s,
-                                                VtxShader::TextureType type, bool is_image);
+                                               VtxShader::TextureType type, bool is_image,
+                                               VtxShader::ImageFormat declared = {});
     struct SamplerSlot {
         u32 id{~0u};
         VkFormat format{};
@@ -1194,7 +1195,8 @@ private:
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,
                                                    VkFormatFeatureFlags feature,
-                                                   DrawPlan* copy_plan = nullptr);
+                                                   DrawPlan* copy_plan = nullptr,
+                                                   VtxShader::ImageFormat declared = {});
     [[nodiscard]] bool GpuWritten(u64 begin, u64 bytes) const;
     [[nodiscard]] bool InlineUpdateOverlaps(const BufferRef& ref, u64 guest, u64 bytes) const;
     [[nodiscard]] bool TexelBufferGpuWritten(const Texture& texture) const;

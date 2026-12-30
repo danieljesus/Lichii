@@ -3,8 +3,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <map>
+#include <span>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spirv/unified1/spirv.hpp11>
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/vtx/backend/spirv/emit_spirv.h"
@@ -70,6 +74,116 @@ public:
     }
     void Dump(u64, u64) override {}
 };
+
+constexpr u32 Sched = 0x000fe200;
+constexpr VtxShader::Ampere::Instruction ReadInvocationToR6{{0x00067919U, 0U, 0x25U << 8, Sched}};
+constexpr VtxShader::Ampere::Instruction Exit{{0x0000794dU, 0U, 0x03800000U, Sched}};
+
+std::vector<u32> Emit(std::span<const VtxShader::Ampere::Instruction> code) {
+    const auto analysis = VtxShader::Ampere::AnalyzeProgram(code, {});
+    INFO(analysis.error);
+    REQUIRE(static_cast<bool>(analysis));
+
+    ComputeEnvironment env;
+    VtxShader::HostTranslateInfo host{};
+    host.min_ssbo_alignment = 16;
+    host.support_int64 = true;
+    host.nvn_raw_global_memory = true;
+    host.nvn_raw_global_table_ssbo = true;
+    VtxShader::ObjectPool<VtxShader::IR::Inst> inst;
+    VtxShader::ObjectPool<VtxShader::IR::Block> block;
+    VtxShader::ObjectPool<VtxShader::Maxwell::Flow::Block> flow;
+    auto program = VtxShader::Ampere::TranslateProgram(
+        inst, block, flow, env, code, {}, analysis.uses_async_copy, &analysis.branch_targets, host);
+    VtxShader::Optimization::VerificationPass(program);
+
+    VtxShader::Profile profile{};
+    profile.supported_spirv = 0x00010600;
+    profile.unified_descriptor_binding = true;
+    profile.support_descriptor_aliasing = true;
+    profile.support_int8 = true;
+    profile.support_int16 = true;
+    profile.support_int64 = true;
+    profile.support_uniform_and_storage_buffer_8bit = true;
+    profile.support_uniform_and_storage_buffer_16bit = true;
+    profile.support_raw_global_memory = true;
+    VtxShader::Backend::Bindings bindings{};
+    std::vector<u32> module;
+    auto error = VtxShader::Backend::SPIRV::TryEmitSPIRV(profile, {}, program, bindings, module);
+    INFO((error ? error->message : ""));
+    REQUIRE_FALSE(error);
+    return module;
+}
+
+struct Instruction {
+    spv::Op opcode;
+    std::span<const u32> operands;
+};
+
+std::vector<Instruction> Instructions(std::span<const u32> module) {
+    std::vector<Instruction> instructions;
+    for (std::size_t word = 5; word < module.size();) {
+        const std::size_t length = module[word] >> 16;
+        REQUIRE(length > 0);
+        REQUIRE(word + length <= module.size());
+        instructions.push_back(
+            {static_cast<spv::Op>(module[word] & 0xffffU), module.subspan(word + 1, length - 1)});
+        word += length;
+    }
+    return instructions;
+}
+
+TEST_CASE("VTX declares images that a shader names a format for with that format's type",
+          "[vtx][shader][declared_format]") {
+    // SUST.D.BA of each size and SUATOM.D on a 2D image. The environment says that the image isn't
+    // an integer one.
+    const auto store = [](u32 size) {
+        return VtxShader::Ampere::Instruction{
+            {0x06ff7b9dU, 6U | 4U << 8 | 2U << 22 | 3U << 29, 0x100000U | size << 9, Sched}};
+    };
+    constexpr VtxShader::Ampere::Instruction atomic{
+        {0x06107593U, 6U | 4U << 8 | 2U << 22 | 3U << 29, 0x1ee000U, Sched}};
+    struct Case {
+        const char* name;
+        VtxShader::Ampere::Instruction access;
+        spv::ImageFormat format;
+        u32 sign;
+        bool extended;
+    };
+    const std::array cases{
+        Case{"store_u8", store(0), spv::ImageFormat::R8ui, 0, true},
+        Case{"store_s8", store(1), spv::ImageFormat::R8i, 1, true},
+        Case{"store_u16", store(2), spv::ImageFormat::R16ui, 0, true},
+        Case{"store_s16", store(3), spv::ImageFormat::R16i, 1, true},
+        Case{"store_32", store(4), spv::ImageFormat::R32ui, 0, false},
+        Case{"store_64", store(5), spv::ImageFormat::Rg32ui, 0, true},
+        Case{"store_128", store(6), spv::ImageFormat::Rgba32ui, 0, false},
+        Case{"atomic", atomic, spv::ImageFormat::R32ui, 0, false},
+    };
+    for (const Case& test : cases) {
+        INFO(test.name);
+        const std::vector<u32> module = Emit(std::array{ReadInvocationToR6, test.access, Exit});
+        std::map<u32, u32> integer_signs;
+        std::size_t images = 0;
+        bool extended = false;
+        for (const Instruction& instruction : Instructions(module)) {
+            if (instruction.opcode == spv::Op::OpTypeInt) {
+                integer_signs[instruction.operands[0]] = instruction.operands[2];
+            } else if (instruction.opcode == spv::Op::OpTypeImage) {
+                ++images;
+                CHECK(instruction.operands[7] == static_cast<u32>(test.format));
+                const auto sign = integer_signs.find(instruction.operands[1]);
+                REQUIRE(sign != integer_signs.end());
+                CHECK(sign->second == test.sign);
+            } else if (instruction.opcode == spv::Op::OpCapability) {
+                extended |= instruction.operands[0] ==
+                            static_cast<u32>(spv::Capability::StorageImageExtendedFormats);
+            }
+        }
+        CHECK(images == 1);
+        CHECK(extended == test.extended);
+    }
+}
 
 TEST_CASE("VTX tracks uniform and IMAD pointers to one writable NVN buffer", "[vtx][shader]") {
     constexpr u32 sched = 0x000fe200;

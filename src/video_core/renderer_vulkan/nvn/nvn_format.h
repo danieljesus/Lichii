@@ -13,6 +13,10 @@
 #include "video_core/textures/astc.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
+namespace VtxShader {
+enum class ImageFormat : u32;
+}
+
 namespace Vulkan {
 class Device;
 }
@@ -43,6 +47,12 @@ struct HostFormat {
 [[nodiscard]] VkFormat SameSizeUintFormat(u32 bytes);
 
 [[nodiscard]] VkFormat SrgbStorageViewFormat(VkFormat format);
+
+/// The format that a shader declares for a storage image or texel buffer, if a view of one in the
+/// host format can take it. Undefined otherwise, or if the shader declares none.
+[[nodiscard]] VkFormat DeclaredStorageFormat(const Device& device, const HostFormat& host,
+                                             VtxShader::ImageFormat declared,
+                                             bool texel_buffer = false);
 
 [[nodiscard]] std::optional<HostFormat> ResolveHostFormat(const Device& device, s32 nvn_format);
 
