@@ -686,17 +686,29 @@ struct System::Impl {
             return kernel_result;
         }
         // Left running by an exception, the kernel crashes when the System is destroyed. The
-        // process below is freed first, as everywhere else.
+        // process below is freed first, as everywhere else. A failed load tears down once: the
+        // guard covers exceptions that skip the explicit paths below, and must not run again when
+        // one of those throws.
+        bool teardown_started = false;
+        const auto shut_down_after_failure = [&] {
+            if (teardown_started) {
+                return false;
+            }
+            teardown_started = true;
+            // A second exception leaving here would end the program before the first is shown.
+            try {
+                ShutdownMainProcess();
+                return true;
+            } catch (...) {
+                shutdown_failed = true;
+                LOG_CRITICAL(Core, "Shutting down after the failed load failed too");
+                return false;
+            }
+        };
         const int exceptions = std::uncaught_exceptions();
         auto shut_down_on_throw = SCOPE_GUARD {
             if (std::uncaught_exceptions() > exceptions) {
-                // A second exception leaving here would end the program before the first is shown.
-                try {
-                    ShutdownMainProcess();
-                } catch (...) {
-                    shutdown_failed = true;
-                    LOG_CRITICAL(Core, "Shutting down after the failed load failed too");
-                }
+                shut_down_after_failure();
             }
         };
 
@@ -714,7 +726,7 @@ struct System::Impl {
             // Its destructor finalizes the KProcess through the kernel: free it before the kernel
             // shuts down, as a normal stop does.
             process.reset();
-            ShutdownMainProcess();
+            shut_down_after_failure();
             return SystemResultStatus(u32(SystemResultStatus::ErrorLoader) + u32(load_result));
         }
 
@@ -723,7 +735,7 @@ struct System::Impl {
             // The kernel is already initialized. Left running, it is destroyed with the global
             // System after main() returns, when device memory is already gone, and exit crashes.
             process.reset();
-            ShutdownMainProcess();
+            shut_down_after_failure();
             return SystemResultStatus::ErrorGetLoader;
         }
 
@@ -740,8 +752,9 @@ struct System::Impl {
         if (has_hypervisor && !cpu_manager.Initialize(process->GetHandle())) {
             LOG_WARNING(Core, "Hypervisor vCPU setup failed; reloading the guest with Dynarmic");
             process.reset();
-            ShutdownMainProcess();
-            shut_down_on_throw.Cancel();
+            if (!shut_down_after_failure()) {
+                return SystemResultStatus::ErrorKernelBusy;
+            }
             SetShuttingDown(false);
             allow_hypervisor_for_load = false;
             SCOPE_EXIT {
@@ -784,7 +797,7 @@ struct System::Impl {
         if (init_result != SystemResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to initialize system (Error {})!", int(init_result));
             process.reset();
-            ShutdownMainProcess();
+            shut_down_after_failure();
             return init_result;
         }
 #ifdef LICHII_ENABLE_VTX_HLE

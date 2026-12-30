@@ -51,11 +51,19 @@ inline std::optional<Stamp> ReadStamp(const QString& path) {
     return Stamp{size, static_cast<qint64>(modified.time_since_epoch().count())};
 }
 
+// QFileSystemWatcher on macOS reports NFC paths, while library paths can keep on-disk NFD names.
+inline QString PathKey(const QString& path) {
+    return QDir::cleanPath(path).normalized(QString::NormalizationForm_C);
+}
+
 inline bool InDirectory(const QString& path, const QString& directory) {
-    if (path == directory) {
+    const QString path_key = PathKey(path);
+    const QString directory_key = PathKey(directory);
+    if (path_key == directory_key) {
         return true;
     }
-    return path.startsWith(directory.endsWith(u'/') ? directory : QString(directory + u'/'));
+    return path_key.startsWith(directory_key.endsWith(u'/') ? directory_key
+                                                            : QString(directory_key + u'/'));
 }
 
 inline QStringList LooseMetadataDirectories(const QString& path) {

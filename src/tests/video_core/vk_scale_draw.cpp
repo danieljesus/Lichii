@@ -143,29 +143,42 @@ private:
     Vulkan::vk::DeviceDispatch& dispatch;
 };
 
-/// A test device. Without S8_UINT it is made again on a driver that seems to have no such format.
+/// What the driver seems to do with S8_UINT.
+enum class S8Uint {
+    AsIs,
+    NoBlits,
+    Unsupported,
+};
+
+/// A test device, made again if the driver has to seem to support less of S8_UINT.
 struct TestDevice : VideoCore::Tests::VulkanTestDevice {
-    explicit TestDevice(bool has_s8_uint) {
-        if (has_s8_uint) {
+    explicit TestDevice(S8Uint s8_uint_) {
+        if (s8_uint_ == S8Uint::AsIs) {
             return;
         }
+        s8_uint = s8_uint_;
         get_format_properties = dld.vkGetPhysicalDeviceFormatProperties;
         dld.vkGetPhysicalDeviceFormatProperties = [](VkPhysicalDevice physical, VkFormat format,
                                                      VkFormatProperties* properties) {
             get_format_properties(physical, format, properties);
             if (format == VK_FORMAT_S8_UINT) {
-                *properties = {};
+                if (s8_uint == S8Uint::Unsupported) {
+                    *properties = {};
+                }
+                properties->optimalTilingFeatures &=
+                    ~(VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
             }
         };
         const VkPhysicalDevice physical = device->GetPhysical();
         device.emplace(**instance, Vulkan::vk::PhysicalDevice(physical, dld), VK_NULL_HANDLE, dld);
     }
 
+    static inline S8Uint s8_uint;
     static inline PFN_vkGetPhysicalDeviceFormatProperties get_format_properties;
 };
 
 struct Harness {
-    explicit Harness(bool has_s8_uint = true) : test{has_s8_uint} {}
+    explicit Harness(S8Uint s8_uint = S8Uint::AsIs) : test{s8_uint} {}
 
     TestDevice test;
     DeviceWatch watch{*test.device};
@@ -282,7 +295,7 @@ TEST_CASE("A multisampled image whose upload fails gives its scratch image back"
 TEST_CASE("Stencil alone in a format with depth gets its layout with both aspects",
           "[video_core][vulkan][scale_draw]") {
     const bool upload = GENERATE(true, false);
-    Harness h{false};
+    Harness h{S8Uint::Unsupported};
     if (Vulkan::MaxwellToVK::SurfaceFormat(*h.test.device, Vulkan::FormatType::Optimal, false,
                                            PixelFormat::S8_UINT)
             .format == VK_FORMAT_S8_UINT) {
@@ -325,11 +338,27 @@ TEST_CASE("A new scaled image that is drawn gets its layout first",
     CHECK(std::ranges::count(layouts, VK_IMAGE_LAYOUT_UNDEFINED) == 1);
 }
 
-TEST_CASE("Nothing is recorded for the scaled image of stencil alone, which is not scaled",
+TEST_CASE("Stencil alone that can't be scaled with a blit is refused a scaled image",
           "[video_core][vulkan][scale_draw]") {
+    const auto [samples, s8_uint] =
+        GENERATE(std::pair{4U, S8Uint::AsIs}, std::pair{4U, S8Uint::Unsupported},
+                 std::pair{1U, S8Uint::NoBlits});
+    CAPTURE(samples, s8_uint);
     const ScopedResolution resolution{Settings::ResolutionSetup::Res2X};
-    Harness h;
-    Vulkan::Image image(h.runtime, MultisampledInfo(PixelFormat::S8_UINT), 0x10000000, 0);
+    Harness h{s8_uint};
+    VideoCommon::ImageInfo info = MultisampledInfo(PixelFormat::S8_UINT);
+    info.num_samples = samples;
+    const VkFormat format =
+        Vulkan::MaxwellToVK::SurfaceFormat(*h.test.device, Vulkan::FormatType::Optimal, false,
+                                           PixelFormat::S8_UINT)
+            .format;
+    if (s8_uint == S8Uint::Unsupported && format == VK_FORMAT_S8_UINT) {
+        SKIP("No format with depth and stencil can take the place of S8_UINT");
+    }
+    if (s8_uint == S8Uint::NoBlits && format != VK_FORMAT_S8_UINT) {
+        SKIP("The driver has no S8_UINT");
+    }
+    Vulkan::Image image(h.runtime, info, 0x10000000, 0);
     REQUIRE_FALSE(image.OutOfMemory());
     h.runtime.TransitionImageLayout(image);
     const VkImage original = image.Handle();
@@ -337,11 +366,38 @@ TEST_CASE("Nothing is recorded for the scaled image of stencil alone, which is n
     REQUIRE_FALSE(h.watch.OldLayouts(original).empty());
     const size_t images = h.watch.BarrierImages();
     REQUIRE_FALSE(image.ScaleUp());
-    // The scaled image was made: it is the draw into it that was turned down
-    REQUIRE(image.HasScaled());
+    // The texture cache keeps the targets bound with it at their own size, and doesn't ask again
+    CHECK(image.scale_refused);
+    CHECK_FALSE(image.HasScaled());
+    CHECK_FALSE(image.IsRescaled());
     CHECK(image.Handle() == original);
     h.Finish();
     CHECK(h.watch.BarrierImages() == images);
+}
+
+TEST_CASE("Stencil alone is scaled where a blit can do it", "[video_core][vulkan][scale_draw]") {
+    const ScopedResolution resolution{Settings::ResolutionSetup::Res2X};
+    Harness h;
+    const VkFormat format =
+        Vulkan::MaxwellToVK::SurfaceFormat(*h.test.device, Vulkan::FormatType::Optimal, false,
+                                           PixelFormat::S8_UINT)
+            .format;
+    if (!h.test.device->IsFormatSupported(
+            format, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT,
+            Vulkan::FormatType::Optimal)) {
+        SKIP("The driver can't blit the format");
+    }
+    VideoCommon::ImageInfo info = MultisampledInfo(PixelFormat::S8_UINT);
+    info.num_samples = 1;
+    Vulkan::Image image(h.runtime, info, 0x10000000, 0);
+    REQUIRE_FALSE(image.OutOfMemory());
+    h.runtime.TransitionImageLayout(image);
+    const VkImage original = image.Handle();
+    CHECK(image.ScaleUp());
+    CHECK_FALSE(image.scale_refused);
+    CHECK(image.IsRescaled());
+    CHECK(image.Handle() != original);
+    h.Finish();
 }
 
 TEST_CASE("DrawTexture clips flipped ends and rejects reversed scissors",

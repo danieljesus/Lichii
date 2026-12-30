@@ -1472,6 +1472,7 @@ void MainWindow::InitializeWidgets() {
                                         .help = ui->menu_Help,
                                         .big_picture = big_picture_action},
                                        content);
+    launcher->SetGameWindow(render_window);
     ui->horizontalLayout->addWidget(launcher);
     if (const auto* const news = bug_reporter->News()) {
         launcher->SetSettingsDot(news->HasUnseen());
@@ -2088,6 +2089,11 @@ void MainWindow::InitializeWidgets() {
                   {ui->action_Show_Performance_Overlay, "Toggle Performance Overlay"}});
     connect(ingame_bar, &Spotlight::InGameBar::ExpandRequested, ui->action_Show_Status_Bar,
             &QAction::trigger);
+    connect(ingame_bar, &Spotlight::InGameBar::ConsoleModeToggleRequested, this,
+            &MainWindow::OnToggleDockedMode);
+    connect(ingame_bar, &Spotlight::InGameBar::SpeedLimitToggleRequested, speed_limit_action,
+            &QAction::trigger);
+    ingame_bar->SetConsoleModeEnabled(!PcTrial::SettingsLocked());
     auto* shaders = ingame_bar->Shaders();
     connect(shaders, &Spotlight::ShaderChip::AboutToOpen, this, [shaders] {
         const u64 program = QtCommon::system->GetApplicationProcessProgramID();
@@ -2923,6 +2929,7 @@ void MainWindow::UpdateMenuState() {
     speed_limit_action->setEnabled(can_change_speed);
     turbo_action->setEnabled(can_change_speed);
     slow_action->setEnabled(can_change_speed);
+    UpdateSpeedStatus();
     ingame_menu_action->setEnabled(emulation_running);
 
     ui->action_Firmware_From_Folder->setEnabled(!emulation_running);
@@ -8732,9 +8739,7 @@ void MainWindow::UpdateStatusBar() {
     }
     session_status_text = status.join(QStringLiteral(" · "));
     const bool at_target = limited && std::abs(results.emulation_speed * 100.0 - speed_limit) < 3.0;
-    ingame_bar->SetSpeedStatus(!limited           ? tr("Speed unlocked")
-                               : speed_limit != 100 ? tr("Speed %1%").arg(speed_limit)
-                                                    : QString{});
+    UpdateSpeedStatus();
     ingame_bar->SetStats(results.average_game_fps, frame_gen_fps, results.frametime * 1000.0,
                          at_target, session_status_text);
     UpdateInGameGraphicsSummary();
@@ -9224,6 +9229,16 @@ void MainWindow::SetFPSSuffix() {
         m_fpsSuffix = limited ? QString{} : tr("Unlocked");
         break;
     }
+    UpdateSpeedStatus();
+}
+
+void MainWindow::UpdateSpeedStatus() {
+    const bool limited = Settings::SpeedLimitEnabled();
+    const auto speed_limit = Settings::SpeedLimit();
+    ingame_bar->SetSpeedStatus(!limited             ? tr("Speed unlocked")
+                               : speed_limit != 100 ? tr("Speed %1%").arg(speed_limit)
+                                                    : QString{});
+    ingame_bar->SetSpeedLimit(limited, speed_limit_action->isEnabled());
 }
 
 bool MainWindow::ConfirmClose() {

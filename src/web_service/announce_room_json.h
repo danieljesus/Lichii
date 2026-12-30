@@ -28,7 +28,7 @@ AnnounceMultiplayerRoom::RoomList ParseRoomListReply(const std::string& reply);
 class RoomJson : public AnnounceMultiplayerRoom::Backend {
 public:
     RoomJson(const std::string& host_, const std::string& username_, const std::string& token_)
-        : client(host_, username_, token_) {}
+        : host{host_}, username{username_}, token{token_}, client(host_, username_, token_) {}
     ~RoomJson() = default;
     void SetRoomInformation(const std::string& name, const std::string& description, const u16 port,
                             const u32 max_player, const u32 net_version, const bool has_password,
@@ -41,10 +41,13 @@ public:
     void Delete() override;
 
 private:
-    std::vector<std::jthread> detached_tasks;
     AnnounceMultiplayerRoom::Room room;
-    Client client;
+    const std::string host;
+    const std::string username;
+    const std::string token;
+    Client client; ///< Only for Register and Update, which never run at the same time
     std::string room_id;
+    std::vector<std::jthread> detached_tasks; ///< Last: they use the members above
 };
 
 } // namespace WebService

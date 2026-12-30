@@ -48,6 +48,7 @@ add_library(video_core STATIC
     engines/sw_blitter/blitter.h
     engines/sw_blitter/converter.cpp
     engines/sw_blitter/converter.h
+    engines/topology_override.h
     engines/const_buffer_info.h
     engines/draw_manager.cpp
     engines/engine_interface.h

@@ -338,8 +338,17 @@ protected:
             painter.setPen(focused ? QPen(Color::Accent(), IsBigPictureActive() ? 3 : 2)
                                    : QPen(Qt::NoPen));
             painter.setBrush(focused ? Color::AccentSoft() : Color::FillFaint());
-            painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), Radius::Panel,
-                                    Radius::Panel);
+            const auto* card = parentWidget();
+            if (!focused && !IsBigPictureActive() &&
+                card->objectName() == QStringLiteral("settingsGroup")) {
+                // The card's own shape, so only the corners the row shares with it are round.
+                painter.drawRoundedRect(
+                    QRectF(card->rect()).translated(-pos()).adjusted(0.5, 0.5, -0.5, -0.5),
+                    GroupRadius, GroupRadius);
+            } else {
+                painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), Radius::Panel,
+                                        Radius::Panel);
+            }
         }
         if (!focused && PreviousRow() != nullptr) {
             const int pad = IsBigPictureActive() ? SettingsMetrics(this).Px(18, 11, 12) : 0;
@@ -736,6 +745,9 @@ public:
         }
         view()->setMinimumWidth(popup_width);
         QComboBox::showPopup();
+        if (!IsBigPictureActive()) {
+            PlacePopup();
+        }
     }
 
 protected:
@@ -783,6 +795,22 @@ protected:
     }
 
 private:
+    /// Keeps a list wider than its pill inside the window, and off the pill's edge.
+    void PlacePopup() {
+        QWidget* list = view()->window();
+        const QRect pill{mapToGlobal(QPoint{}), size()};
+        QPoint at = list->pos();
+        if (at.x() + list->width() > window()->geometry().right()) {
+            at.setX(
+                std::max(pill.right() + 1 - list->width(), screen()->availableGeometry().left()));
+        }
+        const bool below = at.y() >= pill.bottom();
+        if (below && at.y() + list->height() + 5 <= screen()->availableGeometry().bottom()) {
+            at.setY(pill.bottom() + 6);
+        }
+        list->move(at);
+    }
+
     QString ClosedText() const {
         if (currentIndex() < 0) {
             return placeholderText();
@@ -2261,7 +2289,7 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game_) : QWidget(parent), p
     header_bar_left->setProperty("spotlightTransparent", true);
     auto* header = new QVBoxLayout(header_bar_left);
     sidebar_header = header;
-    header->setContentsMargins(3, 0, 3, 0);
+    header->setContentsMargins(0, 0, 0, 0);
     header->setSpacing(13);
     auto* back = new HeaderAction(tr("Library"), HeaderAction::Kind::Library);
     back->setToolTip(tr("Apply the changes and return to the library"));
@@ -2327,6 +2355,8 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game_) : QWidget(parent), p
     scroll->setWidget(body);
     scroll->viewport()->setAutoFillBackground(false);
     scroll->viewport()->setProperty("spotlightTransparent", true);
+    connect(scroll->verticalScrollBar(), &QScrollBar::rangeChanged, this,
+            &SettingsPage::UpdateInsets);
     main_column->addWidget(scroll, 1);
     content = new QVBoxLayout(body);
     content->setSpacing(22);
@@ -2584,7 +2614,10 @@ void SettingsPage::UpdateInsets() {
     search_shortcut->setVisible(!compact && search->text().isEmpty());
     reset_button->setMaximumWidth(width() < 920 ? 32 : QWIDGETSIZE_MAX);
     const int inset = navigation->isHidden() ? 24 : compact ? 16 : 40;
-    content->setContentsMargins(inset, 8, inset + 4, 28);
+    // The scroll bar takes its width out of the margin, so the cards keep theirs.
+    const auto* bar = scroll->verticalScrollBar();
+    const int bar_width = bar->maximum() > bar->minimum() ? bar->sizeHint().width() : 0;
+    content->setContentsMargins(inset, 8, std::max(inset + 4 - bar_width, 4), 28);
     header_row->setContentsMargins(inset, 0, ClientFrame() ? 12 : inset, 0);
     header_row->setSpacing(compact ? 10 : 20);
 }
@@ -4052,7 +4085,7 @@ QLabel* SettingsPage::AddRow(QVBoxLayout* group, const QString& title, const QSt
     const bool dense = group->parentWidget()->property("denseRows").toBool();
     row->setMinimumHeight(dense ? 44 : 62);
     auto* layout = new QHBoxLayout(row);
-    const int inset = dense ? 12 : 22;
+    const int inset = 22;
     const int padding = dense ? 4 : 8;
     layout->setContentsMargins(inset, padding, inset, padding);
     layout->setSpacing(dense ? 8 : 16);
@@ -4116,7 +4149,8 @@ QLabel* SettingsPage::AddRow(QVBoxLayout* group, const QString& title, const QSt
         control ? control->findChild<QLabel*>(QStringLiteral("overrideStatus")) : nullptr;
     if (status && IsBigPictureActive()) {
         copy->addWidget(detail);
-    } else if (status && !description.isEmpty()) {
+    } else if (status && !description.isEmpty() &&
+               detail->fontMetrics().horizontalAdvance(description) < 560) {
         auto* line = new QHBoxLayout;
         line->setSpacing(4);
         line->addWidget(status);

@@ -163,6 +163,11 @@ public:
     RoomInformation GetRoomInformation() const;
 
     /**
+     * Returns a copy of the room's information, safe while the network thread runs.
+     */
+    [[nodiscard]] RoomInformation GetRoomInformationSnapshot() const;
+
+    /**
      * Returns whether we're connected to a server or not.
      */
     bool IsConnected() const;

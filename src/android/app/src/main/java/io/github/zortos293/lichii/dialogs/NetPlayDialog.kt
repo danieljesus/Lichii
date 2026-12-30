@@ -72,7 +72,7 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                     listMultiplayer.adapter = adapter
                     adapter.loadMultiplayerMenu()
                     btnLeave.setOnClickListener {
-                        NetPlayManager.netPlayLeaveRoom()
+                        NetPlayManager.leaveRoomAsync()
                         dismiss()
                     }
                     btnChat.setOnClickListener {
@@ -524,7 +524,11 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
 
         // TODO(alekpop, crueter): Room descriptions
         // TODO(alekpop, crueter): Preview preferred games
+        var isChangingRoom = false
         binding.btnConfirm.setOnClickListener {
+            // Editing a field enables the button again
+            if (isChangingRoom) return@setOnClickListener
+            isChangingRoom = true
             binding.btnConfirm.isEnabled = false
             binding.btnConfirm.text =
                 activity.getString(
@@ -551,8 +555,8 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
             val visibility = binding.dropdownLobbyVisibility.text.toString()
             val isPublic = visibility == context.getString(R.string.multiplayer_public_visibility)
 
-            Handler(Looper.getMainLooper()).post {
-                val result = if (isCreateRoom) {
+            val changeRoom = {
+                if (isCreateRoom) {
                     NetPlayManager.netPlayCreateRoom(
                         ipAddress,
                         port,
@@ -567,6 +571,11 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                 } else {
                     NetPlayManager.netPlayJoinRoom(ipAddress, port, username, password)
                 }
+            }
+
+            // This dialog may be closed, or its activity gone, before the result arrives
+            NetPlayManager.changeRoomAsync(changeRoom) { result ->
+                isChangingRoom = false
 
                 if (result == 0) {
                     StringSetting.WEB_USERNAME.setString(username)
@@ -584,15 +593,17 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                         Toast.LENGTH_LONG
                     ).show()
 
-                    dialog.dismiss()
+                    if (!activity.isDestroyed) dialog.dismiss()
                 } else {
                     Toast.makeText(
-                        activity,
+                        LichiiApplication.appContext,
                         R.string.multiplayer_could_not_connect,
                         Toast.LENGTH_LONG
                     ).show()
 
-                    binding.btnConfirm.isEnabled = true
+                    // The fields could be edited meanwhile
+                    binding.btnConfirm.isEnabled =
+                        !TextValidatorWatcher.validStates.containsValue(false)
                     binding.btnConfirm.text = activity.getString(R.string.ok)
                 }
             }

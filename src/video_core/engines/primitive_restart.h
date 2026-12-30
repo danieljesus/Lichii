@@ -5,6 +5,7 @@
 #pragma once
 
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/engines/topology_override.h"
 
 namespace Tegra::Engines {
 
@@ -15,16 +16,7 @@ inline Maxwell3D::Regs::PrimitiveTopology EffectiveTopology(
     if (regs.primitive_topology_control != Regs::PrimitiveTopologyControl::UseSeparateState) {
         return topology;
     }
-    switch (regs.topology_override) {
-    case Regs::PrimitiveTopologyOverride::None:
-        return topology;
-    case Regs::PrimitiveTopologyOverride::Points:
-        return Regs::PrimitiveTopology::Points;
-    case Regs::PrimitiveTopologyOverride::Lines:
-        return Regs::PrimitiveTopology::Lines;
-    default:
-        return static_cast<Regs::PrimitiveTopology>(regs.topology_override);
-    }
+    return OverriddenTopology(regs.topology_override, topology);
 }
 
 constexpr u32 CustomRestartIndex(Maxwell3D::Regs::PrimitiveRestart restart,

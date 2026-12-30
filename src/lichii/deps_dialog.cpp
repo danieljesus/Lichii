@@ -31,7 +31,6 @@ constexpr int HeaderHeight = 26 + LabelMargin;
 constexpr int RowHeight = 36;
 constexpr int VersionWidth = 118;
 constexpr int MaxVersionWidth = 230;
-constexpr int RuleInset = 18;
 constexpr int VisibleRows = 9;
 
 QFont MonoFont() {
@@ -72,9 +71,9 @@ public:
         const QRect cell = option.rect;
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        const int left = index.column() == 0 ? cell.left() + LabelMargin + RuleInset : cell.left();
-        const int right = index.column() == 0 ? cell.right() + 1 : cell.right() + 1 - RuleInset;
-        painter->fillRect(QRect(left, cell.top(), right - left, 1), QColor(0xff, 0xff, 0xff, 0x12));
+        const int left = index.column() == 0 ? cell.left() + LabelMargin : cell.left();
+        painter->fillRect(QRect(left, cell.top(), cell.right() + 1 - left, 1),
+                          QColor(0xff, 0xff, 0xff, 0x12));
         const QRect line(cell.left() + LabelMargin, cell.top() + 1, cell.width() - LabelMargin,
                          cell.height() - 1);
         if (index.column() == 0) {
