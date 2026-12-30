@@ -34,6 +34,7 @@ add_executable(tests
     video_core/astc_decompress_bounds.cpp
     video_core/aftermath_dump.cpp
     video_core/image_pool.cpp
+    video_core/topology_override.cpp
     video_core/cdma_pusher_teardown.cpp
     video_core/cdma_pusher_wait_stop.cpp
     video_core/clear_targets.cpp
@@ -61,6 +62,7 @@ add_executable(tests
     video_core/wait_stall.cpp
     video_core/present_recovery.cpp
     video_core/present_submitted.cpp
+    core/mii_database.cpp
     core/mii_model.cpp
     core/news_msgpack.cpp
     core/mii_ver3_tables.cpp
@@ -167,6 +169,7 @@ add_executable(tests
     core/memory_span.cpp
     core/kip_blz.cpp
     core/builtin_patches.cpp
+    core/parser_edge_values.cpp
     core/cheat_parser.cpp
     core/cheat_vm.cpp
     core/builtin_font_glyphs.cpp
@@ -332,6 +335,7 @@ add_executable(tests
     hid_core/gesture_sampling.cpp
     hid_core/emulated_controller_overlay.cpp
     hid_core/joycon2_pair.cpp
+    hid_core/joycon2_single.cpp
     hid_core/jcms.cpp
     hid_core/nmouse.cpp
     hid_core/npad_assignment.cpp
@@ -349,6 +353,7 @@ add_executable(tests
     video_core/format_lookup_table.cpp
     video_core/x8d24_conversion.cpp
     video_core/vulkan_depth_stencil_download.cpp
+    video_core/vulkan_rescale_depth_stencil.cpp
     video_core/ampere_ported_half_compare.cpp
     video_core/ampere_geometry_capture.cpp
     video_core/ampere_duskbloods_forms.cpp
@@ -377,6 +382,7 @@ add_executable(tests
     video_core/vk_opaque_astc_usage.cpp
     video_core/vk_staging_buffer_entries.cpp
     video_core/vk_staging_buffer_pool.cpp
+    video_core/vk_compute_buffer_copy.cpp
     video_core/vk_mesh_buffers.cpp
     video_core/vk_msaa_alias_copy.cpp
     video_core/vk_msaa_storage_usage.cpp
@@ -443,6 +449,7 @@ add_executable(tests
     common/committed_guest_memory.h
     common/host_memory_test_access.h
     core/host_memory_failure.cpp
+    core/failed_load_cleanup.cpp
     common/input_device_callback.cpp
     common/library_exceptions.cpp
     common/memory_detect.cpp
@@ -500,6 +507,7 @@ add_executable(tests
     core/friend_profile_image_url.cpp
     core/npns_listen_ipc.cpp
     core/cmif_out_buffer.cpp
+    core/ipc_request_bounds.cpp
     core/time_zone_fallback.cpp
     video_core/memory_tracker.cpp
     video_core/invalidation_accumulator.cpp
@@ -635,11 +643,20 @@ target_link_libraries(texture_conversion_oom_tests PRIVATE common stb Catch2::Ca
 add_test(NAME texture_conversion_oom_tests COMMAND texture_conversion_oom_tests)
 
 add_executable(web_service_tests web_service/room_list_parse.cpp web_service/server_origin.cpp
+    web_service/retry.cpp
     ../web_service/announce_room_json.cpp ../web_service/web_backend.cpp
     ../web_service/verify_login.cpp)
 target_link_libraries(web_service_tests PRIVATE common OpenSSL::SSL nlohmann_json::nlohmann_json
     httplib::httplib Catch2::Catch2WithMain ${PLATFORM_LIBRARIES} Threads::Threads)
 add_test(NAME web_service_tests COMMAND web_service_tests)
+
+if (ENABLE_WEB_SERVICE)
+    add_executable(public_room_tests web_service/public_room.cpp)
+    target_link_libraries(public_room_tests PRIVATE common network web_service OpenSSL::SSL
+        OpenSSL::Crypto nlohmann_json::nlohmann_json httplib::httplib cpp-jwt::cpp-jwt
+        Catch2::Catch2WithMain ${PLATFORM_LIBRARIES} Threads::Threads)
+    add_test(NAME public_room_tests COMMAND public_room_tests)
+endif()
 
 if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/jit_rsqrt_estimate.cpp)

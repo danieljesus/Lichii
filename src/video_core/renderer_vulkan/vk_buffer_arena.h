@@ -28,7 +28,11 @@ class Scheduler;
 class BufferArena {
 public:
     enum class Barrier : u8 { PreCopy, PostCopy, HostRead };
-    enum class CopyMode : u8 { Plain, Batched, UploadBuffer };
+    /// ListSlots: Nx2ListSlots::RecordCopies' copy with its barriers, by the scheduler's
+    /// ComputeBufferCopy when it has one. ValueSync: a query value copy by the scheduler's
+    /// ComputeBufferCopy (it must have one), between PreCopyBarrier's and PostCopyBarrier's
+    /// barriers with the compute stage.
+    enum class CopyMode : u8 { Plain, Batched, UploadBuffer, ListSlots, ValueSync };
 
     explicit BufferArena(const Device& device, Scheduler& scheduler);
     ~BufferArena();

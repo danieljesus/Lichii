@@ -571,6 +571,42 @@ void BufferArena::Exec(const CopyBody& body, std::span<const VkBufferCopy> span)
             });
         return;
     }
+    if (body.mode == CopyMode::ValueSync) {
+        scheduler.RecordWithArray<VkBufferCopy>(
+            span, [src = body.src, dst = body.dst,
+                   copier = scheduler.BufferCopy()](std::span<const VkBufferCopy> copies) {
+                return [src, dst, copies, copier](vk::CommandBuffer cmdbuf) {
+                    ComputeBufferCopy::Barrier(cmdbuf, copier,
+                                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                               VK_PIPELINE_STAGE_TRANSFER_BIT, COPY_READ_BARRIER);
+                    copier->Copy(cmdbuf, src, dst, copies);
+                    ComputeBufferCopy::Barrier(cmdbuf, copier, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER_HOST,
+                                               POST_COPY_BARRIER);
+                };
+            });
+        return;
+    }
+    if (body.mode == CopyMode::ListSlots) {
+        scheduler.RecordWithArray<VkBufferCopy>(
+            span, [src = body.src, dst = body.dst,
+                   copier = scheduler.BufferCopy()](std::span<const VkBufferCopy> copies) {
+                return [src, dst, copies, copier](vk::CommandBuffer cmdbuf) {
+                    ComputeBufferCopy::Barrier(cmdbuf, copier,
+                                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                               VK_PIPELINE_STAGE_TRANSFER_BIT, COPY_READ_BARRIER);
+                    if (copier != nullptr) {
+                        copier->Copy(cmdbuf, src, dst, copies);
+                    } else {
+                        cmdbuf.CopyBuffer(src, dst, copies);
+                    }
+                    ComputeBufferCopy::Barrier(cmdbuf, copier, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                               COPY_WRITE_BARRIER);
+                };
+            });
+        return;
+    }
     scheduler.RecordWithArray<VkBufferCopy>(
         span, [src = body.src, dst = body.dst, barrier = body.barrier](
                   std::span<const VkBufferCopy> copies) {

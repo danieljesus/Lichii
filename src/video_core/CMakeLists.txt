@@ -48,6 +48,7 @@ add_library(video_core STATIC
     engines/sw_blitter/blitter.h
     engines/sw_blitter/converter.cpp
     engines/sw_blitter/converter.h
+    engines/topology_override.h
     engines/const_buffer_info.h
     engines/draw_manager.cpp
     engines/engine_interface.h
@@ -161,6 +162,7 @@ add_library(video_core STATIC
     nx2_lend_stats.h
     nx2_owed_words.h
     nx2_profile.h
+    nx2_render_progress.h
     nx2_render_view.cpp
     nx2_render_view.h
     nx2_stutter_trace.cpp
@@ -255,6 +257,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_texel_buffer_range.h
     renderer_vulkan/vk_command_pool.cpp
     renderer_vulkan/vk_command_pool.h
+    renderer_vulkan/vk_compute_buffer_copy.cpp
+    renderer_vulkan/vk_compute_buffer_copy.h
     renderer_vulkan/vk_compute_pass.cpp
     renderer_vulkan/vk_compute_pass.h
     renderer_vulkan/vk_fsr3_upscaler.cpp

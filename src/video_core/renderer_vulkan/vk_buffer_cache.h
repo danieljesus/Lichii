@@ -559,7 +559,7 @@ public:
                 device_addr, size, buffer, offset, read, reader,
                 [this](VkBuffer src, VkBuffer dst, std::span<const VkBufferCopy> copies) {
                     arena.OutsideRenderPass();
-                    arena.Copy(src, dst, copies, BufferArena::CopyMode::Plain, true);
+                    arena.Copy(src, dst, copies, BufferArena::CopyMode::ListSlots, true);
                 });
             if (patched) {
                 VideoCommon::GpuSplit::Get().NoteUnlentPatch();

@@ -2436,6 +2436,7 @@ SettingsPage::SettingsPage(QWidget* parent, bool per_game_) : QWidget(parent), p
     SetSearchAliases(QStringLiteral("skip_cpu_inner_invalidation"),
                      {QStringLiteral("skip CPU inner validation hacks extras")});
     SetSearchAliases(QStringLiteral("async_presentation"), {QStringLiteral("async presentation")});
+    SetSearchAliases(QStringLiteral("graphics_path"), {QStringLiteral("NVN VTX-HLE")});
     SetSearchAliases(QStringLiteral("resolution_setup"),
                      {QStringLiteral("render scale 1x 2x 720p 1080p 1440p 2160p 4k")});
     SetSearchAliases(

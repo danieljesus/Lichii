@@ -841,6 +841,7 @@ TEST_CASE("Indexed macro restart fallback follows the effective topology", "[vid
         };
         regs.primitive_topology_control = Control::UseSeparateState;
         CHECK(interpreted(Topology::Triangles, Override::LineStrip));
+        CHECK(interpreted(Topology::Triangles, Override::LegacyTriangleFan));
         CHECK_FALSE(interpreted(Topology::TriangleStrip, Override::Triangles));
         CHECK(interpreted(Topology::TriangleStrip, Override::None));
         regs.primitive_topology_control = Control::UseInBeginMethods;

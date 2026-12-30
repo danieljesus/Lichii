@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -22,8 +23,6 @@
 namespace WebService {
 
 constexpr std::array<const char, 1> API_VERSION{'1'};
-
-constexpr std::size_t TIMEOUT_SECONDS = 30;
 
 std::string ServerOrigin(std::string_view address) {
     constexpr std::string_view separator{"://"};
@@ -45,10 +44,13 @@ std::string ServerOrigin(std::string_view address) {
 }
 
 struct Client::Impl {
-    Impl(std::string host_, std::string username_, std::string token_)
-        : host{ServerOrigin(host_)}, username{std::move(username_)}, token{std::move(token_)} {
+    Impl(std::string host_, std::string username_, std::string token_,
+         std::chrono::seconds timeout_, std::chrono::seconds reply_timeout_)
+        : host{ServerOrigin(host_)}, username{std::move(username_)}, token{std::move(token_)},
+          timeout{timeout_}, reply_timeout{reply_timeout_} {
         std::scoped_lock lock{jwt_cache.mutex};
-        if (this->username == jwt_cache.username && this->token == jwt_cache.token) {
+        if (this->host == jwt_cache.host && this->username == jwt_cache.username &&
+            this->token == jwt_cache.token) {
             jwt = jwt_cache.jwt;
         }
     }
@@ -100,9 +102,12 @@ struct Client::Impl {
             cli = std::make_unique<httplib::Client>(host.c_str());
             // An address with a bad port leaves no client to configure
             if (cli->is_valid()) {
-                cli->set_connection_timeout(TIMEOUT_SECONDS);
-                cli->set_read_timeout(TIMEOUT_SECONDS);
-                cli->set_write_timeout(TIMEOUT_SECONDS);
+                cli->set_connection_timeout(timeout);
+                cli->set_read_timeout(timeout);
+                cli->set_write_timeout(timeout);
+                cli->set_max_timeout(reply_timeout);
+                // The default, which httplib drops when it is given a receiver
+                cli->set_payload_max_length(CPPHTTPLIB_PAYLOAD_MAX_LENGTH);
                 Common::Net::ConfigureCaStore(*cli);
             }
         }
@@ -140,6 +145,20 @@ struct Client::Impl {
         request.path = path;
         request.headers = params;
         request.body = data;
+        // Only httplib's own Get, Post and so on set it, and the reply's limit counts from it.
+        request.start_time_ = std::chrono::steady_clock::now();
+
+        std::string body;
+        if (reply_timeout > std::chrono::seconds::zero()) {
+            // Past the limit httplib only stops waiting: it reads on while there is data. Its
+            // progress callback isn't called for a reply without a length.
+            request.content_receiver = [&body, end = request.start_time_ + reply_timeout](
+                                           const char* part, std::size_t size, std::size_t,
+                                           std::size_t) {
+                body.append(part, size);
+                return std::chrono::steady_clock::now() < end;
+            };
+        }
 
         httplib::Result result = cli->send(request);
 
@@ -150,8 +169,12 @@ struct Client::Impl {
         }
 
         httplib::Response response = result.value();
+        if (request.content_receiver) {
+            response.body = std::move(body);
+        }
 
-        if (response.status >= 400) {
+        // A redirect is not followed: its page is no answer
+        if (response.status >= 300) {
             LOG_ERROR(WebService, "{} to {} returned error status code: {}", method, host + path,
                       response.status);
             return WebResult{WebResult::Code::HttpError, std::to_string(response.status), ""};
@@ -187,6 +210,7 @@ struct Client::Impl {
             result.result_string = fmt::format("Login failed: {}", result.result_string);
         } else {
             std::scoped_lock lock{jwt_cache.mutex};
+            jwt_cache.host = host;
             jwt_cache.username = username;
             jwt_cache.token = token;
             jwt_cache.jwt = jwt = result.returned_data;
@@ -198,11 +222,14 @@ struct Client::Impl {
     std::string username;
     std::string token;
     std::string jwt;
+    std::chrono::seconds timeout;
+    std::chrono::seconds reply_timeout;
     std::unique_ptr<httplib::Client> cli;
     bool warned_plain{};
 
     struct JWTCache {
         std::mutex mutex;
+        std::string host;
         std::string username;
         std::string token;
         std::string jwt;
@@ -210,8 +237,10 @@ struct Client::Impl {
     static inline JWTCache jwt_cache;
 };
 
-Client::Client(std::string host, std::string username, std::string token)
-    : impl{std::make_unique<Impl>(std::move(host), std::move(username), std::move(token))} {}
+Client::Client(std::string host, std::string username, std::string token,
+               std::chrono::seconds timeout, std::chrono::seconds reply_timeout)
+    : impl{std::make_unique<Impl>(std::move(host), std::move(username), std::move(token), timeout,
+                                  reply_timeout)} {}
 
 Client::~Client() = default;
 

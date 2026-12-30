@@ -9,6 +9,9 @@
 #include <mutex>
 #include <set>
 
+#include "common/common_funcs.h"
+#include "common/game_presets.h"
+#include "common/hex_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -24,12 +27,56 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/loader/deconstructed_rom_directory.h"
+#include "core/loader/nso.h"
 
 namespace Loader {
 
 namespace {
 
 using FileSys::NupContainer;
+
+std::optional<NupContainer::ProgramSelection> FindJamboreeLauncher(
+    NupContainer& nup, const NupContainer::ProgramSelection& selected,
+    std::string_view& reject_reason) {
+    constexpr u64 LauncherId = 0x0100965017338000ULL;
+    constexpr auto LauncherBuild = Common::HexStringToArray<16>("a48358d03301b958fbf997bf3cb2dc86");
+    const auto reject = [&reject_reason](std::string_view reason) {
+        reject_reason = reason;
+        return std::nullopt;
+    };
+    const auto base = nup.FindPackage(NupContainer::PackageKind::Base, LauncherId);
+    if (!base) {
+        return reject("no matching launcher package");
+    }
+    if (selected.program_id != Settings::MarioPartyJamboreeNx2ProgramId) {
+        return reject("selected program is not Jamboree TV");
+    }
+    if (selected.embedded_program_path.empty() &&
+        nup.GetPackages()[selected.package_index].title_id !=
+            Settings::MarioPartyJamboreeNx2ProgramId) {
+        return reject("selected package is not Jamboree TV");
+    }
+    const auto exefs = nup.GetExeFSDir(*base);
+    const auto npdm = exefs ? exefs->GetFile("main.npdm") : nullptr;
+    FileSys::ProgramMetadata metadata;
+    if (!npdm || metadata.Load(npdm) != ResultStatus::Success || metadata.IsSwitch2() ||
+        metadata.GetTitleID() != LauncherId) {
+        return reject("launcher NPDM is not the verified Switch 1 launcher");
+    }
+    const auto main = exefs->GetFile("main");
+    NSOHeader header{};
+    if (!main || main->ReadObject(&header) != sizeof(header) ||
+        header.magic != Common::MakeMagic('N', 'S', 'O', '0')) {
+        return reject("launcher main is not an NSO");
+    }
+    if (!std::equal(LauncherBuild.begin(), LauncherBuild.end(), header.build_id.begin())) {
+        return reject("launcher main build is not verified");
+    }
+    if (!nup.GetRomFSDir(*base)) {
+        return reject("launcher RomFS is missing");
+    }
+    return NupContainer::ProgramSelection{*base, exefs, LauncherId};
+}
 
 // NACP stores 16 uncompressed language entries; map BCP-47 tags onto them.
 struct LanguageSlot {
@@ -106,7 +153,7 @@ std::unique_ptr<FileSys::NACP> BuildNacp(const NupContainer::PackageInfo& base,
 
 } // namespace
 
-AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_)
+AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::optional<std::size_t> launch_index)
     : AppLoader(std::move(file_)), nup(std::make_unique<NupContainer>(file)) {
     if (nup->GetStatus() != ResultStatus::Success) {
         return;
@@ -115,13 +162,36 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_)
     const auto base_index = nup->FindBasePackage();
     const auto update_index = nup->FindEnabledUpdatePackage();
     boot_update_package = update_index;
-    const auto selected = nup->SelectProgram(boot_update_package);
+    auto selected = nup->SelectProgram(boot_update_package);
     if (!selected) {
         LOG_ERROR(Loader, "NUP container has no package with a usable ExeFS");
         return;
     }
 
     const auto& packages = nup->GetPackages();
+    switch2_program_id = FileSys::ProgramMetadata::ReadSwitch2ProgramId(selected->exefs);
+    if (launch_index == 0 && switch2_program_id == Settings::MarioPartyJamboreeNx2ProgramId) {
+        const bool selected_from_update =
+            update_index && selected->package_index == *update_index;
+        const bool update_matches = !update_index || selected_from_update ||
+                                    packages[*update_index].title_id == *switch2_program_id;
+        if (update_matches) {
+            std::string_view reject_reason;
+            if (auto launcher = FindJamboreeLauncher(*nup, *selected, reject_reason)) {
+                selected = std::move(launcher);
+                switch2_program_id.reset();
+                jamboree_launcher = true;
+            } else {
+                LOG_INFO(Loader,
+                         "Jamboree TV selected; keeping it instead of the pipe launcher: {}",
+                         reject_reason);
+            }
+        } else {
+            LOG_INFO(Loader,
+                     "Jamboree TV selected; keeping it instead of the pipe launcher: enabled "
+                     "update belongs to another program");
+        }
+    }
     const bool boot_is_base = packages[selected->package_index].kind == NupContainer::PackageKind::Base;
     if (boot_is_base) {
         boot_base_package = selected->package_index;
@@ -180,13 +250,6 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_)
         }
     }
     const auto exefs = selected->exefs;
-    if (nup->FindPackage(NupContainer::PackageKind::Addon)) {
-        FileSys::ProgramMetadata program_metadata;
-        if (program_metadata.Load(exefs->GetFile("main.npdm")) == ResultStatus::Success &&
-            program_metadata.IsSwitch2()) {
-            upgrade_program_id = program_metadata.GetTitleID();
-        }
-    }
     secondary_loader = std::make_unique<AppLoader_DeconstructedRomDirectory>(exefs, true, false);
     has_program = true;
 
@@ -305,14 +368,13 @@ ResultStatus AppLoader_NUP::ReadRomFS(FileSys::VirtualFile& out_file) {
     if (update_index && boot_base_package && *update_index != boot_program_package) {
         const auto& packages = nup->GetPackages();
         const u64 update_tid = packages[*update_index].title_id;
-        if (update_tid != base_title_id) {
-            for (std::size_t i = 0; i < packages.size(); ++i) {
-                if (i != *boot_base_package && packages[i].kind == NupContainer::PackageKind::Base &&
-                    packages[i].title_id == update_tid) {
-                    update_index.reset();
-                    break;
-                }
-            }
+        if (update_tid != base_title_id &&
+            (jamboree_launcher ||
+             std::ranges::any_of(packages, [update_tid](const auto& package) {
+                 return package.kind == NupContainer::PackageKind::Base &&
+                        package.title_id == update_tid;
+             }))) {
+            update_index.reset();
         }
     }
     const auto update_romfs =
@@ -330,6 +392,7 @@ ResultStatus AppLoader_NUP::ReadRomFS(FileSys::VirtualFile& out_file) {
         const auto it = disabled.find(id);
         return it != disabled.end() && std::ranges::find(it->second, "DLC") != it->second.end();
     };
+    const auto upgrade_program_id = switch2_program_id.value_or(0);
     if (upgrade_program_id != 0 && !dlc_disabled(base_title_id) &&
         !dlc_disabled(upgrade_program_id) &&
         !dlc_disabled(FileSys::GetBaseTitleID(upgrade_program_id))) {
@@ -413,6 +476,10 @@ ResultStatus AppLoader_NUP::ReadProgramRomFS(
 bool AppLoader_NUP::IsRomFSUpdatable() const {
     // The update is already merged into the exposed RomFS.
     return false;
+}
+
+std::optional<u64> AppLoader_NUP::ReadSwitch2ProgramId(u64) const {
+    return switch2_program_id;
 }
 
 ResultStatus AppLoader_NUP::ReadProgramId(u64& out_program_id) {

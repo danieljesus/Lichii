@@ -32,6 +32,34 @@ QString GraphicsPathDescription() {
         "Restart the game to switch paths.");
 }
 
+GraphicsPathStatus GetGraphicsPathStatus(std::optional<bool> vtx_active) {
+    const bool selected = Settings::values.graphics_path.GetValue(!vtx_active.has_value()) ==
+                          Settings::GraphicsPath::Hle;
+    const bool nvn = vtx_active.value_or(selected);
+    const auto name = nvn ? QCoreApplication::translate("ConfigurationShared", "NVN")
+                          : QCoreApplication::translate("ConfigurationShared", "Emulated GPU");
+    if (!vtx_active.has_value()) {
+        return {name, QCoreApplication::translate(
+                          "ConfigurationShared", "Switch graphics paths for the next game launch.")};
+    }
+    if (nvn == selected) {
+        return {name, QCoreApplication::translate(
+                          "ConfigurationShared", "Change the graphics path before starting a game.")};
+    }
+    if (nvn) {
+        return {name, QCoreApplication::translate(
+                          "ConfigurationShared", "EDEN_NX2_NVN_HLE=1 forces NVN for this game.")};
+    }
+    auto reason = NvnFallbackMessage();
+    if (reason.startsWith(QStringLiteral("VTX-HLE initialization failed:"))) {
+        reason = QCoreApplication::translate("ConfigurationShared", "NVN could not start.");
+    } else if (reason.isEmpty()) {
+        reason = QCoreApplication::translate("ConfigurationShared",
+                                             "NVN is unavailable for this game or GPU.");
+    }
+    return {name, reason};
+}
+
 QString NvnFallbackMessage() {
     const auto choice = Settings::ResolveNvnHle();
     if (choice.reason == Settings::NvnHleReason::SettingEmulated) {

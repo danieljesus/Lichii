@@ -292,12 +292,13 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size, bool imag
     // nx2:gpu locks that the GPU thread takes under that lock (sparse blocks backed on write).
     // A reused range is checked there too, before the GMMU map, against the pages the CPU range
     // has now (Nx2RefreshBacking).
+    // Queued work owns the address space: the game can close it before the GPU thread gets there.
     auto process = fresh ? nullptr
                          : std::make_shared<Kernel::KScopedAutoObject<Kernel::KProcess>>(
                                system.Kernel(), process_owner);
     system.GPU().MapInOrder(
         gpu_address, size,
-        [gmmu = gmmu.get(), &smmu = system.Host1x().MemoryManager(), process = std::move(process),
+        [gmmu = gmmu, &smmu = system.Host1x().MemoryManager(), process = std::move(process),
          asid = *asid, gpu_address, cpu_address, device_address, size] {
             if (process) {
                 Nx2RefreshBacking(smmu, process->GetPointerUnsafe()->GetMemory(), asid,
@@ -334,12 +335,12 @@ void nvhost_as_gpu::Nx2Unmap(u64 gpu_address, u64 size) {
     // region's zero-reading device mapping instead of leaving an unmapped GMMU hole.
     if (sparse_device != 0) {
         system.GPU().MapInOrder(
-            gpu_address, size, [gmmu = gmmu.get(), gpu_address, sparse_device, size] {
+            gpu_address, size, [gmmu = gmmu, gpu_address, sparse_device, size] {
                 gmmu->Map(gpu_address, sparse_device, size, Tegra::PTEKind::PITCH, false);
             });
     } else {
         system.GPU().RunInOrder(
-            [gmmu = gmmu.get(), gpu_address, size] { gmmu->Unmap(gpu_address, size); });
+            [gmmu = gmmu, gpu_address, size] { gmmu->Unmap(gpu_address, size); });
     }
     LOG_DEBUG(Service_NVDRV, "Switch 2 GPU unmapping {:#x}+{:#x}", gpu_address, size);
 }
@@ -404,7 +405,7 @@ void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
         }
         // After the command lists that may still use it.
         auto& smmu = system.Host1x().MemoryManager();
-        system.GPU().RunInOrder([gmmu = gmmu.get(), &smmu, gpu_address, size, device_address,
+        system.GPU().RunInOrder([gmmu = gmmu, &smmu, gpu_address, size, device_address,
                                  device_size] {
             gmmu->Unmap(gpu_address, size);
             smmu.Unmap(device_address, size);
@@ -429,7 +430,7 @@ void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
     }
     // On the GPU thread, as in Nx2Map.
     system.GPU().MapInOrder(
-        gpu_address, size, [gmmu = gmmu.get(), gpu_address, device_address, size] {
+        gpu_address, size, [gmmu = gmmu, gpu_address, device_address, size] {
             gmmu->Map(gpu_address, device_address, size, Tegra::PTEKind::PITCH, false);
         });
     LOG_DEBUG(Service_NVDRV, "Switch 2 sparse region {:#x}+{:#x} -> device {:#x}", gpu_address,

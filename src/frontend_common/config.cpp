@@ -182,14 +182,19 @@ bool Config::WriteToIni() const {
     // write: a process that ends during the save keeps the old config. A config behind a symlink
     // is written at the link's target, and a config that exists but can't be written is kept.
     std::error_code error;
-    std::filesystem::path target{FS::ToU8String(config_loc)};
-    for (int links = 0; links < 40 && std::filesystem::is_symlink(target, error); ++links) {
-        const std::filesystem::path link = std::filesystem::read_symlink(target, error);
+    std::filesystem::path location{FS::ToU8String(config_loc)};
+    for (int links = 0; links < 40; ++links) {
+        const auto path = FS::NativePath(location);
+        if (!std::filesystem::is_symlink(path, error)) {
+            break;
+        }
+        const auto link = std::filesystem::read_symlink(path, error);
         if (error) {
             break;
         }
-        target = link.is_absolute() ? link : target.parent_path() / link;
+        location = link.is_absolute() ? link : location.parent_path() / link;
     }
+    const auto target = FS::NativePath(location);
 #ifdef _WIN32
     const bool writable = _waccess(target.c_str(), 2) == 0;
 #else
@@ -209,6 +214,7 @@ bool Config::WriteToIni() const {
         temporary = target;
 #ifdef _WIN32
         temporary += fmt::format(".tmp.{}.{}", _getpid(), save_serial++);
+        temporary = FS::NativePath(temporary);
         fp = _wfopen(temporary.c_str(), L"wbx");
 #else
         temporary += fmt::format(".tmp.{}.{}", getpid(), save_serial++);
@@ -296,16 +302,17 @@ void Config::SetUpIni() {
 
 #ifndef __ANDROID__
     std::error_code error;
-    const auto status = std::filesystem::symlink_status(FS::ToU8String(config_loc), error);
+    const auto native = FS::NativePath(FS::ToU8String(config_loc));
+    const auto status = std::filesystem::symlink_status(native, error);
     const bool new_global_config = global && status.type() == std::filesystem::file_type::not_found &&
                                    (!error || error == std::errc::no_such_file_or_directory);
 #endif
 
     FILE* fp = nullptr;
 #ifdef _WIN32
-    _wfopen_s(&fp, Common::UTF8ToUTF16W(config_loc).data(), L"rb, ccs=UTF-8");
+    _wfopen_s(&fp, native.c_str(), L"rb, ccs=UTF-8");
     if (fp == nullptr) {
-        fp = _wfopen(Common::UTF8ToUTF16W(config_loc).data(), L"wb, ccs=UTF-8");
+        fp = _wfopen(native.c_str(), L"wb, ccs=UTF-8");
     }
 #else
     fp = fopen(config_loc.c_str(), "rb");

@@ -69,8 +69,10 @@
 #include "lichii/spotlight/fullscreen_hint.h"
 #include "lichii/spotlight/quick_settings.h"
 #include "lichii/spotlight/settings_page.h"
+#include "lichii/spotlight/widgets.h"
 #include "network/network.h"
 #include "qt_common/config/qt_config.h"
+#include "qt_common/config/shared_translation.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "tests/qt_text_contrast.h"
@@ -831,6 +833,134 @@ private slots:
         type->combobox->setCurrentIndex(
             type->combobox->findData(static_cast<u32>(Settings::FrameGenType::OpticalFlow)));
         QVERIFY(!browse->isVisible());
+    }
+#endif
+
+#ifdef LICHII_ENABLE_VTX_HLE
+    void GraphicsPathRows_data() {
+        QTest::addColumn<bool>("per_game");
+        QTest::newRow("global") << false;
+        QTest::newRow("per game") << true;
+    }
+
+    void GraphicsPathRows() {
+        QFETCH(bool, per_game);
+        using Settings::GraphicsPath;
+        using Spotlight::SettingsPage;
+        auto& path = Settings::values.graphics_path;
+        const auto original = path.GetValue(true);
+        SCOPE_EXIT {
+            path.SetGlobal(true);
+            path.SetValue(original);
+            Settings::SetConfiguringGlobal(true);
+        };
+        path.SetGlobal(true);
+        path.SetValue(GraphicsPath::Emulated);
+        Settings::SetConfiguringGlobal(!per_game);
+        QWidget source;
+        ConfigurationShared::Builder builder(&source, true);
+        std::vector<std::function<void(bool)>> apply;
+        auto* editor = builder.BuildWidget(&path, apply);
+        QVERIFY(editor && editor->combobox);
+        (new QVBoxLayout(&source))->addWidget(editor);
+        SettingsPage page(nullptr, per_game);
+        const int quick = page.AddQuickCategory();
+        const int graphics = page.AddCategory(QStringLiteral("Graphics"), {}, {}, {});
+        Spotlight::AddQuickSettings(&page, quick, &source, &source, &source, false, [] {}, [] {});
+        page.SetAdvancedSections(graphics, {{{}, {}, {QStringLiteral("graphics_path")},
+                                             QStringLiteral("Picture")}});
+        page.AddPage(graphics, &source, QStringLiteral("Picture"));
+        page.SetCategory(quick);
+        page.show();
+        auto* buttons = page.CurrentPanel()->findChild<Spotlight::SegmentedControl*>();
+        QVERIFY(buttons);
+        const int nvn = editor->combobox->findData(static_cast<u32>(GraphicsPath::Hle));
+        const int gpu = editor->combobox->findData(static_cast<u32>(GraphicsPath::Emulated));
+        QCOMPARE(buttons->CurrentIndex(), gpu);
+        buttons->SetCurrentIndex(nvn);
+        page.SetCategory(graphics);
+        auto* combo = page.CurrentPanel()->findChild<QComboBox*>();
+        QVERIFY(combo && combo != editor->combobox);
+        QCOMPARE(combo->currentIndex(), nvn);
+        SettingsPage::SetComboIndex(combo, gpu);
+        QCOMPARE(buttons->CurrentIndex(), gpu);
+        QCOMPARE(path.GetValue(), GraphicsPath::Emulated);
+        SettingsPage::SetComboIndex(combo, nvn);
+        QCOMPARE(buttons->CurrentIndex(), nvn);
+        QCOMPARE(path.GetValue(), GraphicsPath::Emulated);
+        auto* search = page.findChild<QLineEdit*>();
+        QVERIFY(search);
+        search->setText(QStringLiteral("nvn"));
+        QVERIFY(combo->isVisible());
+        QVERIFY(!buttons->isVisible());
+        search->clear();
+        for (const auto& save : apply) {
+            save(false);
+        }
+        QCOMPARE(path.GetValue(), GraphicsPath::Hle);
+        if (per_game) {
+            QCOMPARE(path.GetValue(true), GraphicsPath::Emulated);
+            page.SetCategory(quick);
+            auto* reset =
+                page.CurrentPanel()->findChild<QAbstractButton*>(QStringLiteral("overrideReset"));
+            QVERIFY(reset);
+            reset->click();
+            QCOMPARE(combo->currentIndex(), gpu);
+            QCOMPARE(buttons->CurrentIndex(), gpu);
+            for (const auto& save : apply) {
+                save(false);
+            }
+            QVERIFY(path.UsingGlobal());
+        }
+    }
+
+    void GraphicsPathStatus() {
+        using ConfigurationShared::GetGraphicsPathStatus;
+        using Settings::GraphicsPath;
+        auto& path = Settings::values.graphics_path;
+        const auto original = path.GetValue(true);
+        const bool switch2 = Settings::CurrentProgramIsSwitch2();
+        const auto fallback = Settings::GetNvnFallbackReason();
+        const auto environment = qgetenv("EDEN_NX2_NVN_HLE");
+        SCOPE_EXIT {
+            path.SetGlobal(true);
+            path.SetValue(original);
+            Settings::SetCurrentProgramIsSwitch2(switch2);
+            Settings::SetNvnFallbackReason(fallback);
+            if (environment.isNull()) {
+                qunsetenv("EDEN_NX2_NVN_HLE");
+            } else {
+                qputenv("EDEN_NX2_NVN_HLE", environment);
+            }
+        };
+        qunsetenv("EDEN_NX2_NVN_HLE");
+        Settings::SetNvnFallbackReason({});
+        Settings::SetCurrentProgramIsSwitch2(true);
+        path.SetGlobal(true);
+        path.SetValue(GraphicsPath::Emulated);
+        QCOMPARE(GetGraphicsPathStatus(std::nullopt).name, QStringLiteral("Emulated GPU"));
+        QCOMPARE(GetGraphicsPathStatus(false).name, QStringLiteral("Emulated GPU"));
+        qputenv("EDEN_NX2_NVN_HLE", "1");
+        const auto forced = GetGraphicsPathStatus(true);
+        QCOMPARE(forced.name, QStringLiteral("NVN"));
+        QVERIFY(forced.tooltip.contains(QStringLiteral("EDEN_NX2_NVN_HLE=1")));
+        qunsetenv("EDEN_NX2_NVN_HLE");
+        path.SetGlobal(false);
+        path.SetValue(GraphicsPath::Hle);
+        QCOMPARE(GetGraphicsPathStatus(std::nullopt).name, QStringLiteral("Emulated GPU"));
+        QCOMPARE(GetGraphicsPathStatus(true).name, QStringLiteral("NVN"));
+        Settings::SetCurrentProgramIsSwitch2(false);
+        const auto unsupported = GetGraphicsPathStatus(false);
+        QCOMPARE(unsupported.name, QStringLiteral("Emulated GPU"));
+        QVERIFY(unsupported.tooltip.contains(QStringLiteral("Switch 2")));
+        Settings::SetCurrentProgramIsSwitch2(true);
+        Settings::SetNvnFallbackReason("This game has no supported NVN graphics entry point.");
+        QVERIFY(GetGraphicsPathStatus(false).tooltip.contains(QStringLiteral("entry point")));
+        qputenv("EDEN_NX2_NVN_HLE", "0");
+        QVERIFY(GetGraphicsPathStatus(false).tooltip.contains(QStringLiteral("EDEN_NX2_NVN_HLE=0")));
+        path.SetGlobal(true);
+        path.SetValue(GraphicsPath::Hle);
+        QCOMPARE(GetGraphicsPathStatus(std::nullopt).name, QStringLiteral("NVN"));
     }
 #endif
 

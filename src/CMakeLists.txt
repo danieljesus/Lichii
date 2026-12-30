@@ -5,6 +5,7 @@
 
 # Enable modules to include each other's files
 include_directories(.)
+include(CheckCompilerFlag)
 
 # Extra compiler options scoped strictly to Lichii's own targets (including dynarmic) so CI can
 # apply ThinLTO, PGO, and embedded debug symbols to src/ without compiling bundled third-party
@@ -236,7 +237,14 @@ else()
     if (ARCHITECTURE_x86_64)
         add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mcx16>)
         if (LINUX OR FREEBSD)
-            add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mtls-dialect=gnu2>)
+            check_compiler_flag(C "-mtls-dialect=gnu2" LICHII_HAVE_MTLS_DIALECT_GNU2_C)
+            check_compiler_flag(CXX "-mtls-dialect=gnu2" LICHII_HAVE_MTLS_DIALECT_GNU2_CXX)
+            if (LICHII_HAVE_MTLS_DIALECT_GNU2_C)
+                add_compile_options($<$<COMPILE_LANGUAGE:C>:-mtls-dialect=gnu2>)
+            endif()
+            if (LICHII_HAVE_MTLS_DIALECT_GNU2_CXX)
+                add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-mtls-dialect=gnu2>)
+            endif()
         endif()
     endif()
 

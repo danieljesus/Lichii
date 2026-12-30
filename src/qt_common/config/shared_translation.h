@@ -10,6 +10,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <QByteArray>
@@ -30,6 +31,13 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent);
 
 QString NvnFallbackMessage();
 QString GraphicsPathDescription();
+
+struct GraphicsPathStatus {
+    QString name;
+    QString tooltip;
+};
+
+GraphicsPathStatus GetGraphicsPathStatus(std::optional<bool> vtx_active);
 
 /// A text from the maps below, in the UI's language (the language `translator` holds). The maps
 /// hold the English texts, which QT_TRANSLATE_NOOP only marks for lupdate, so they are translated
