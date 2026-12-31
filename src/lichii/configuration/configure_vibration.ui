@@ -55,7 +55,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer1">
               <property name="text"><string>Player 1</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>
@@ -95,7 +94,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer2">
               <property name="text"><string>Player 2</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>
@@ -135,7 +133,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer3">
               <property name="text"><string>Player 3</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>
@@ -175,7 +172,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer4">
               <property name="text"><string>Player 4</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>
@@ -224,7 +220,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer5">
               <property name="text"><string>Player 5</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>
@@ -264,7 +259,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer6">
               <property name="text"><string>Player 6</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>
@@ -304,7 +298,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer7">
               <property name="text"><string>Player 7</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>
@@ -344,7 +337,6 @@ QLabel[value="true"]:disabled { color: #9effffff; }</string></property>
             <item>
              <widget class="QCheckBox" name="checkBoxPlayer8">
               <property name="text"><string>Player 8</string></property>
-              <property name="maximumSize"><size><width>16777215</width><height>20</height></size></property>
              </widget>
             </item>
             <item>

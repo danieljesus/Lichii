@@ -121,7 +121,6 @@ class ViewButtons final : public QWidget {
 public:
     ViewButtons(QAction* grid, QAction* list, QWidget* parent) : QWidget(parent) {
         setFixedSize(72, 34);
-        setStyleSheet(QStringLiteral("background: transparent;"));
         auto* row = new QHBoxLayout(this);
         row->setContentsMargins(3, 3, 3, 3);
         row->setSpacing(2);
@@ -139,6 +138,7 @@ public:
             const auto sync = [button, action] { button->setChecked(action->isChecked()); };
             sync();
             connect(action, &QAction::changed, button, sync);
+            connect(button, &QToolButton::toggled, this, qOverload<>(&QWidget::update));
             connect(button, &QToolButton::clicked, action, [action, sync] {
                 action->trigger();
                 sync();
@@ -165,9 +165,18 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(IsBigPictureActive() ? QPen(Color::Stroke(), 1.0) : Qt::NoPen);
-        painter.setBrush(Color::Fill());
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+        painter.setPen(Color::Stroke());
+        painter.setBrush(Color::Ink(0x24, 0x14));
+        const qreal radius = Radius::Pill(height() - 1);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Color::ControlHover());
+        for (const auto* button : findChildren<QToolButton*>()) {
+            if (button->isChecked()) {
+                const qreal corner = Radius::Pill(button->height());
+                painter.drawRoundedRect(button->geometry(), corner, corner);
+            }
+        }
     }
 };
 

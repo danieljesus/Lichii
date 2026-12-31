@@ -21,9 +21,12 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
+#include <QtEndian>
 
 #include <fmt/format.h>
 #include <zstd.h>
@@ -49,6 +52,7 @@
 #include "qt_common/game_list/model.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/content.h"
+#include "qt_common/util/game.h"
 
 #if !defined(QT_STATICPLUGIN) || defined(__APPLE__)
 #define VMA_IMPLEMENTATION
@@ -745,6 +749,153 @@ void CheckFolderMadeDuringScan(const QString& root) {
     UISettings::values.game_dirs.clear();
 }
 
+void CheckActiveUpdateLabel(const QString& root) {
+    using Common::FS::EdenPath;
+    constexpr u64 Base = 0x0100123456780000ULL;
+    const QString library = root + QStringLiteral("/update_labels");
+    const QString games = library + QStringLiteral("/games");
+    const QString nand = library + QStringLiteral("/nand");
+    Check(QDir{}.mkpath(games));
+    Check(QDir{}.mkpath(nand));
+    Check(QFile::copy(QString::fromUtf8(LICHII_NX_FIXTURE_DIR "/native_embedded_update.nx"),
+                      games + QStringLiteral("/game.nx")));
+    const auto old_cache = Common::FS::GetEdenPath(EdenPath::CacheDir);
+    const auto old_nand = Common::FS::GetEdenPath(EdenPath::NANDDir);
+    Common::FS::SetEdenPath(EdenPath::CacheDir, QDir{library}.filesystemPath());
+    Common::FS::SetEdenPath(EdenPath::NANDDir, QDir{nand}.filesystemPath());
+    UISettings::values.cache_game_list.SetValue(true);
+    UISettings::values.game_dirs = {{.path = games.toStdString()}};
+
+    Core::System system{Service::Account::ProfileStorage::Scratch};
+    auto vfs = std::make_shared<RealVfsFilesystem>();
+    ManualContentProvider provider;
+    system.SetContentProvider(std::make_unique<ContentProviderUnion>());
+    system.RegisterContentProvider(ContentProviderUnionSlot::FrontendManual, &provider);
+    auto& fs = system.GetFileSystemController();
+    fs.CreateFactories(*vfs);
+    PlayTime::PlayTimeManager play_time;
+    GameListModel model{vfs, &provider, play_time, system};
+    model.SetFlat(true);
+    const auto check_row = [&](QStringView version, QStringView updates) {
+        Check(QThreadPool::globalInstance()->waitForDone(10000));
+        QCoreApplication::sendPostedEvents(&model, QEvent::MetaCall);
+        Check(!model.IsVerifying() && model.rowCount() == 1);
+        Check(model.item(0)->data(GameListItemPath::ProgramIdRole).toULongLong() == Base);
+        Check(model.item(0)->data(GameListItemPath::VersionRole).toString() == version);
+        Check(model.item(0, GameListModel::COLUMN_ADD_ONS)->text() == updates);
+    };
+    model.PopulateAsync(UISettings::values.game_dirs);
+    check_row(u"1.1", u"Update (1.1)");
+    const auto update = vfs->OpenFile(LICHII_NX_FIXTURE_DIR "/external_update.nsp", OpenMode::Read);
+    Check(update != nullptr);
+    fs.GetUserNANDContents()->InstallEntry(NSP{update});
+    Check(fs.GetUserNANDContents()->HasEntry(GetUpdateTitleID(Base), ContentRecordType::Program));
+    model.RefreshContent();
+    check_row(u"1.1", u"Update (1.1)\n[D] Update (NAND) (1.2)");
+    Settings::values.disabled_addons[Base] = {"Update@1"};
+    model.PopulateAsync(UISettings::values.game_dirs);
+    check_row(u"1.2", u"[D] Update (1.1)\nUpdate (NAND) (1.2)");
+    Settings::values.disabled_addons[Base].push_back("Update (NAND)");
+    model.PopulateAsync(UISettings::values.game_dirs);
+    check_row(u"1.0", u"[D] Update (1.1)\n[D] Update (NAND) (1.2)");
+    Settings::values.disabled_addons.erase(Base);
+    model.RefreshContent();
+    check_row(u"1.1", u"Update (1.1)\n[D] Update (NAND) (1.2)");
+
+    const QString external = library + QStringLiteral("/external");
+    Check(QDir{}.mkpath(external));
+    constexpr u64 Update = GetUpdateTitleID(Base);
+    const auto control = NSP{update}.GetNCAFile(Update, ContentRecordType::Control, TitleType::Update);
+    Check(control != nullptr);
+    CNMTHeader header{};
+    header.title_id = Update;
+    header.title_version = 3;
+    header.type = TitleType::Update;
+    header.table_offset = sizeof(OptionalHeader);
+    header.number_content_entries = 1;
+    ContentRecord record{};
+    record.nca_id.fill(0x11);
+    record.type = ContentRecordType::Control;
+    const CNMT cnmt{header, {}, {record}, {}};
+    const auto meta = MakeNca(Update, NcaHeader::ContentType::Meta,
+                              MakePfs0({{"update.cnmt", cnmt.Serialize()}}));
+    WriteBytes(external + QStringLiteral("/control.nsp"),
+               MakePfs0({{"meta.cnmt.nca", meta},
+                         {std::string(32, '1') + ".nca", control->ReadAllBytes()}}));
+    Settings::values.external_content_dirs = {external.toStdString()};
+    model.RefreshContent();
+    check_row(u"1.2", u"[D] Update (1.2)\nUpdate (NAND) (1.2)");
+    Settings::values.disabled_addons[Base] = {"Update (NAND)"};
+    model.PopulateAsync(UISettings::values.game_dirs);
+    check_row(u"1.0", u"[D] Update (1.2)\n[D] Update (NAND) (1.2)");
+    Settings::values.disabled_addons.erase(Base);
+    Settings::values.external_content_dirs.clear();
+    UISettings::values.game_dirs.clear();
+    UISettings::values.cache_game_list.SetValue(false);
+    Common::FS::SetEdenPath(EdenPath::NANDDir, old_nand);
+    Common::FS::SetEdenPath(EdenPath::CacheDir, old_cache);
+}
+
+void CheckReplacingEmptySnapshot(const QString& root) {
+    const QString cache = root + QStringLiteral("/replace_snapshot");
+    const QString empty = cache + QStringLiteral("/empty");
+    const QString first = cache + QStringLiteral("/first");
+    const QString second = cache + QStringLiteral("/second");
+    Check(QDir{}.mkpath(empty));
+    const auto game = MakeGame(0x0100000000010000ULL, 0x11, false);
+    for (const auto& folder : {first, second}) {
+        Check(QDir{}.mkpath(folder));
+        WriteBytes(folder + QStringLiteral("/game.nsp"), game);
+    }
+    const auto old_cache = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir);
+    Common::FS::SetEdenPath(Common::FS::EdenPath::CacheDir, QDir{cache}.filesystemPath());
+    UISettings::values.cache_game_list.SetValue(true);
+    Core::System system{Service::Account::ProfileStorage::Scratch};
+    auto vfs = std::make_shared<RealVfsFilesystem>();
+    ManualContentProvider provider;
+    system.SetContentProvider(std::make_unique<ContentProviderUnion>());
+    system.RegisterContentProvider(ContentProviderUnionSlot::FrontendManual, &provider);
+    system.GetFileSystemController().CreateFactories(*vfs);
+    PlayTime::PlayTimeManager play_time;
+    GameListModel model{vfs, &provider, play_time, system};
+    model.SetFlat(true);
+    QVector<UISettings::GameDir> dirs{{.path = empty.toStdString()}};
+    const auto drain_scan = [&] {
+        Check(QThreadPool::globalInstance()->waitForDone(10000));
+        QCoreApplication::sendPostedEvents(&model, QEvent::MetaCall);
+    };
+    model.PopulateAsync(dirs);
+    drain_scan();
+    Check(!model.IsVerifying() && model.rowCount() == 0);
+
+    int completions = 0;
+    int final_rows = 0;
+    QObject::connect(&model, &GameListModel::PopulatingCompleted, &model, [&] { ++completions; });
+    QObject::connect(&model, &GameListModel::RowsReady, &model, [&] {
+        if (!model.IsVerifying()) {
+            ++final_rows;
+        } else if (!model.IsContentReady()) {
+            dirs = {{.path = first.toStdString()}, {.path = second.toStdString()}};
+            model.PopulateAsync(dirs);
+        }
+    });
+    model.PopulateAsync(dirs);
+    drain_scan();
+    drain_scan();
+    Check(completions == 1 && !model.IsVerifying());
+    Check(model.rowCount() == 2);
+    Check(model.HasLibraryFolderNames());
+    Check(final_rows == 1);
+    for (int row = 0; row < model.rowCount(); ++row) {
+        const auto* item = model.item(row);
+        const auto folder = item->data(GameListItemPath::LibraryFolderRole).toString();
+        Check(item->data(GameListItemPath::LibraryFolderNameRole).toString() ==
+              QDir{folder}.dirName());
+    }
+    Common::FS::SetEdenPath(Common::FS::EdenPath::CacheDir, old_cache);
+    UISettings::values.cache_game_list.SetValue(false);
+}
+
 void CheckNonBootableNcaFoldersHidden(const QString& root) {
     const QString library = root + QStringLiteral("/nca_folders");
     const QString updates_dir = library + QStringLiteral("/switch1_updates");
@@ -898,9 +1049,87 @@ void CheckLaunchRegistersBaseForUpdate(const QString& root) {
     Settings::values.ext_content_from_game_dirs.SetValue(previous);
 }
 
+#ifdef Q_OS_WIN
+void CheckShortcutIconAlpha(const QString& root) {
+    QImage art{256, 256, QImage::Format_RGBA8888};
+    art.fill(Qt::transparent);
+    {
+        QPainter painter{&art};
+        painter.fillRect(64, 0, 128, 256, QColor{255, 0, 0, 128});
+        painter.fillRect(192, 0, 64, 256, Qt::blue);
+    }
+
+    QFile file{root + QStringLiteral("/shortcut.ico")};
+    Check(QtCommon::Game::SaveIconToFile(file.filesystemFileName(), art));
+    Check(file.open(QIODevice::ReadOnly));
+    const auto ico = file.readAll();
+    constexpr std::array Sizes{256, 128, 64, 48, 32, 24, 16};
+    constexpr int DirectorySize = 6;
+    constexpr int EntrySize = 16;
+    constexpr int BitmapHeaderSize = 40;
+    Check(ico.size() >= DirectorySize + EntrySize * std::ssize(Sizes));
+    Check(qFromLittleEndian<u16>(ico.constData() + 4) == Sizes.size());
+    for (std::size_t i = 0; i < Sizes.size(); ++i) {
+        const auto* entry = ico.constData() + DirectorySize + EntrySize * i;
+        const qsizetype offset = qFromLittleEndian<u32>(entry + 12);
+        const int side = Sizes[i];
+        Check(offset + BitmapHeaderSize + side * side * 4 <= ico.size());
+        const auto* pixels = ico.constData() + offset + BitmapHeaderSize;
+        Check(qAlpha(qFromLittleEndian<u32>(pixels)) == 0);
+        Check(qFromLittleEndian<u32>(pixels + (side / 2) * 4) == qRgba(255, 0, 0, 128));
+        Check(qFromLittleEndian<u32>(pixels + (side - 1) * 4) == qRgb(0, 0, 255));
+    }
+}
+#elif defined(Q_OS_LINUX)
+void CheckShortcutArtwork(const QString& root) {
+    using namespace QtCommon::Game;
+    const QString applications = root + QStringLiteral("/applications");
+    Check(GetShortcutPath(ShortcutTarget::Applications) == applications.toStdString());
+    Check(QDir{}.mkpath(applications));
+    const QString game = root + QStringLiteral("/Café 日本.nsp");
+    constexpr u64 ProgramId = 0x01000000000A0000ULL;
+    Check(Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir).parent_path() ==
+          QDir{root}.filesystemPath());
+    WriteBytes(game, MakeGame(ProgramId, 0x44, false));
+    QtCommon::vfs = std::make_shared<RealVfsFilesystem>();
+    QtCommon::provider = std::make_unique<ManualContentProvider>();
+    QtCommon::system = std::make_unique<Core::System>(Service::Account::ProfileStorage::Scratch);
+    QtCommon::SetupContentProviders();
+
+    const auto create = [&] {
+        const auto arguments = fmt::format("-g \"{}\"", game.toStdString());
+        CreateShortcut(game.toStdString(), ProgramId, "Café 日本", ShortcutTarget::Applications,
+                       arguments, false);
+        QFile link{applications + QStringLiteral("/Café 日本.desktop")};
+        Check(link.open(QIODevice::ReadOnly));
+        const auto entry = link.readAll();
+        Check(entry.contains(arguments.c_str()));
+        Check(link.remove());
+        return entry;
+    };
+
+    Check(!create().contains("Icon="));
+    Check(!QDir{root + QStringLiteral("/icons/hicolor/256x256")}.exists());
+    QImage art{32, 32, QImage::Format_RGB32};
+    art.fill(Qt::green);
+    Check(SaveCustomArtwork(ProgramId, art));
+    const auto entry = create();
+    const QString icon = root + QStringLiteral("/icons/hicolor/256x256/eden-01000000000A0000.png");
+    Check(entry.contains(QStringLiteral("Icon=%1\n").arg(icon).toUtf8()));
+    Check(QImage{icon}.pixelColor(0, 0) == Qt::green);
+    Check(RemoveCustomArtwork(ProgramId));
+    Check(!create().contains("Icon="));
+    Check(!SaveIconToFile(QDir{applications}.filesystemPath(), art));
+
+    QtCommon::system.reset();
+    QtCommon::provider.reset();
+    QtCommon::vfs.reset();
+}
+#endif
+
 } // namespace
 
-// The application's dialogs, which linking content.cpp needs. No test here opens one.
+// The application's dialogs. Decline the fullscreen prompt when creating a shortcut.
 namespace QtCommon::Frontend {
 StandardButton ShowMessage(Icon, const QString&, const QString&, StandardButtons, QObject*) {
     return NoButton;
@@ -966,6 +1195,8 @@ int main(int argc, char** argv) {
     CheckLibraryChangesNoticed(root.path(), true);
     CheckLibraryChangesNoticed(root.path(), false);
     CheckFolderMadeDuringScan(root.path());
+    CheckReplacingEmptySnapshot(root.path());
+    CheckActiveUpdateLabel(root.path());
     Core::System system{Service::Account::ProfileStorage::Scratch};
     auto vfs = std::make_shared<RealVfsFilesystem>();
     ManualContentProvider provider;
@@ -1018,5 +1249,10 @@ int main(int argc, char** argv) {
     Check(QDir{}.mkpath(deep));
     CheckLaunchRegistersBaseForUpdate(deep);
     CheckNonBootableNcaFoldersHidden(deep);
+#ifdef Q_OS_WIN
+    CheckShortcutIconAlpha(root.path());
+#elif defined(Q_OS_LINUX)
+    CheckShortcutArtwork(root.path());
+#endif
     return 0;
 }

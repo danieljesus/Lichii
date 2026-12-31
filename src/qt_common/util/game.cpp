@@ -92,7 +92,7 @@ bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::s
             return false;
         }
     }
-    if (std::filesystem::is_regular_file(icon_path)) {
+    if (!icon_path.empty() && std::filesystem::is_regular_file(icon_path)) {
         hres = ps1->SetIconLocation(icon_path.c_str(), 0);
         if (FAILED(hres)) {
             LOG_ERROR(Frontend, "Failed to set icon location");
@@ -127,7 +127,7 @@ bool CreateShortcutLink(const std::filesystem::path& shortcut_path, const std::s
     if (!comment.empty()) {
         fmt::print(shortcut_stream, "Comment={}\n", comment);
     }
-    if (std::filesystem::is_regular_file(icon_path)) {
+    if (!icon_path.empty() && std::filesystem::is_regular_file(icon_path)) {
         fmt::print(shortcut_stream, "Icon={}\n", icon_path.string());
     }
     fmt::print(shortcut_stream, "TryExec={}\n", command.string());
@@ -159,7 +159,6 @@ bool MakeShortcutIcoPath(const u64 program_id, const std::string_view game_file_
 #endif
     // Create icons directory if it doesn't exist
     if (!Common::FS::CreateDirs(out_icon_path)) {
-        out_icon_path.clear();
         return false;
     }
 
@@ -490,28 +489,31 @@ void CreateShortcut(const std::string& game_path, const u64 program_id,
 
     const QString qgame_title = QString::fromStdString(game_title);
 
-    // Get icon from game file
-    std::vector<u8> icon_image_file{};
-    if (control.second != nullptr) {
-        // A package's icon entry can claim far more than its NCA holds.
-        icon_image_file = FileSys::ReadDeliveredBytes(*control.second, control.second->GetSize());
-    } else if (loader == nullptr ||
-               loader->ReadIcon(icon_image_file) != Loader::ResultStatus::Success) {
-        LOG_WARNING(Frontend, "Could not read icon from {:s}", game_path);
+    QImage icon_data = QImage::fromData(QByteArrayView{ReadCustomArtwork(program_id)});
+    if (icon_data.isNull()) {
+        std::vector<u8> icon_image_file;
+        if (control.second != nullptr) {
+            // A package's icon entry can claim far more than its NCA holds.
+            icon_image_file = FileSys::ReadDeliveredBytes(*control.second, control.second->GetSize());
+        } else if (loader == nullptr ||
+                   loader->ReadIcon(icon_image_file) != Loader::ResultStatus::Success) {
+            LOG_WARNING(Frontend, "Could not read icon from {:s}", game_path);
+        }
+        icon_data = QImage::fromData(QByteArrayView{icon_image_file});
     }
 
-    QImage icon_data =
-        QImage::fromData(icon_image_file.data(), static_cast<int>(icon_image_file.size()));
     std::filesystem::path out_icon_path;
-    if (QtCommon::Game::MakeShortcutIcoPath(program_id, game_title, out_icon_path)) {
-        if (!SaveIconToFile(out_icon_path, icon_data)) {
+    if (!icon_data.isNull()) {
+        if (!MakeShortcutIcoPath(program_id, game_title, out_icon_path)) {
+            QtCommon::Frontend::Critical(
+                tr("Create Icon"),
+                tr("Cannot create icon file. Path \"%1\" does not exist and cannot be created.")
+                    .arg(QString::fromStdString(Common::FS::PathToUTF8String(out_icon_path))));
+            out_icon_path.clear();
+        } else if (!SaveIconToFile(out_icon_path, icon_data)) {
             LOG_ERROR(Frontend, "Could not write icon to file");
+            out_icon_path.clear();
         }
-    } else {
-        QtCommon::Frontend::Critical(
-            tr("Create Icon"),
-            tr("Cannot create icon file. Path \"%1\" does not exist and cannot be created.")
-                .arg(QString::fromStdString(out_icon_path.string())));
     }
 
 #if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
@@ -607,7 +609,8 @@ bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image)
     };
 #pragma pack(pop)
 
-    const QImage source_image = image.convertToFormat(QImage::Format_RGB32);
+    const auto format = image.hasAlphaChannel() ? QImage::Format_ARGB32 : QImage::Format_RGB32;
+    const QImage source_image = image.convertToFormat(format);
     constexpr std::array<int, 7> scale_sizes{256, 128, 64, 48, 32, 24, 16};
     constexpr int bytes_per_pixel = 4;
 
@@ -647,8 +650,10 @@ bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image)
     }
 
     for (std::size_t i = 0; i < scale_sizes.size(); i++) {
-        const QImage scaled_image = source_image.scaled(
-            scale_sizes[i], scale_sizes[i], Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const QImage scaled_image =
+            source_image.scaled(scale_sizes[i], scale_sizes[i], Qt::IgnoreAspectRatio,
+                                Qt::SmoothTransformation)
+                .convertToFormat(format);
         const BITMAPINFOHEADER info_header{
             .biSize = sizeof(BITMAPINFOHEADER),
             .biWidth = scaled_image.width(),
@@ -682,10 +687,9 @@ bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image)
 #elif defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
     // Convert and write the icon as a PNG
     if (!image.save(QString::fromStdString(icon_path.string()))) {
-        LOG_ERROR(Frontend, "Could not write icon as PNG to file");
-    } else {
-        LOG_INFO(Frontend, "Wrote an icon to {}", icon_path.string());
+        return false;
     }
+    LOG_INFO(Frontend, "Wrote an icon to {}", icon_path.string());
     return true;
 #else
     return false;

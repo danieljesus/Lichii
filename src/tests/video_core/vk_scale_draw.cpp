@@ -338,6 +338,26 @@ TEST_CASE("A new scaled image that is drawn gets its layout first",
     CHECK(std::ranges::count(layouts, VK_IMAGE_LAYOUT_UNDEFINED) == 1);
 }
 
+TEST_CASE("Vulkan keeps both allocations when switching back to native resolution",
+          "[video_core][vulkan][scale_draw][image_trace]") {
+    const ScopedResolution resolution{Settings::ResolutionSetup::Res2X};
+    Harness h;
+    Vulkan::Image image(h.runtime, MultisampledInfo(PixelFormat::D32_FLOAT), 0x10000000, 0);
+    REQUIRE_FALSE(image.OutOfMemory());
+    h.runtime.TransitionImageLayout(image);
+    const auto original = image.MemoryBlock().size;
+    REQUIRE(original > 0);
+    CHECK(image.ScaledAllocationBytes() == 0);
+    REQUIRE(image.ScaleUp());
+    const auto scaled = image.ScaledAllocationBytes();
+    REQUIRE(scaled > 0);
+    REQUIRE(image.ScaleDown());
+    h.Finish();
+    CHECK(image.HasScaled());
+    CHECK(image.MemoryBlock().size == original);
+    CHECK(image.ScaledAllocationBytes() == scaled);
+}
+
 TEST_CASE("Stencil alone that can't be scaled with a blit is refused a scaled image",
           "[video_core][vulkan][scale_draw]") {
     const auto [samples, s8_uint] =

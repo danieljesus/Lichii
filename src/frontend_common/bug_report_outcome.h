@@ -67,6 +67,7 @@ struct News {
         StillHappens,
         /// It came back in `build`, whose tag may be empty.
         NotFixed,
+        /// There is an answer, and no other news.
         Answered,
         Closed,
         /// The server deleted it after its 90 days.

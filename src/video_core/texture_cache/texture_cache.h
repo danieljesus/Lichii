@@ -2213,18 +2213,16 @@ void TextureCache<P>::TickFrame() {
         u64 gpu_written_bytes{};
         size_t images{};
         size_t unbacked{};
-        for (const auto [image_id, image] : slot_images) {
+        ForEachTracedImage([&](const Image& image, u64 bytes) {
             ++images;
-            if (True(image->flags & ImageFlagBits::Unbacked)) {
+            if (True(image.flags & ImageFlagBits::Unbacked)) {
                 ++unbacked;
-                continue;
             }
-            const u64 bytes = GetScaledImageSizeBytes(*image);
             image_bytes += bytes;
-            if (True(image->flags & ImageFlagBits::GpuModified)) {
+            if (True(image.flags & ImageFlagBits::GpuModified)) {
                 gpu_written_bytes += bytes;
             }
-        }
+        });
         u64 decode_bytes{};
         for (const auto& decode : async_decodes) {
             // The worker sizes the buffer before it publishes complete.
@@ -2255,17 +2253,16 @@ void TextureCache<P>::TickFrame() {
         size_t images{};
         std::vector<std::pair<u64, const Image*>> largest;
         std::map<u32, std::pair<u64, u32>> by_format;
-        for (const auto [image_id, image] : slot_images) {
-            const u64 bytes = GetScaledImageSizeBytes(*image);
+        ForEachTracedImage([&](const Image& image, u64 bytes) {
             image_bytes += bytes;
             ++images;
             if (debug_stats) {
-                largest.emplace_back(bytes, image);
-                auto& format = by_format[static_cast<u32>(image->info.format)];
+                largest.emplace_back(bytes, &image);
+                auto& format = by_format[static_cast<u32>(image.info.format)];
                 format.first += bytes;
                 ++format.second;
             }
-        }
+        });
         LOG_INFO(HW_GPU, "Texture cache: device memory {} MiB (expected {} MiB, critical {} MiB), {} images {} MiB",
                  total_used_memory >> 20, expected_memory >> 20, critical_memory >> 20, images,
                  image_bytes >> 20);
@@ -6524,6 +6521,25 @@ u64 TextureCache<P>::ImageAllocationBytes(const Image& image) const {
         }
     }
     return ImageMemoryBytes(image);
+}
+
+template <class P>
+template <typename Func>
+void TextureCache<P>::ForEachTracedImage(Func&& func) {
+    for (const auto [image_id, image] : slot_images) {
+        if (image_id == NULL_IMAGE_ID) {
+            continue;
+        }
+        u64 bytes = ImageAllocationBytes(*image);
+        if (image->HasScaled()) {
+            if constexpr (requires { image->ScaledAllocationBytes(); }) {
+                bytes += image->ScaledAllocationBytes();
+            } else {
+                bytes += GetScaledImageSizeBytes(*image);
+            }
+        }
+        func(*image, bytes);
+    }
 }
 
 template <class P>

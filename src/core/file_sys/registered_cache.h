@@ -221,6 +221,7 @@ private:
     InstallResult RawInstallNCA(const NCA& nca, const VfsCopyFunction& copy,
                                 bool overwrite_if_exists, std::optional<NcaID> override_id = {});
     bool RawInstallMeta(const CNMT& cnmt);
+    bool CollectMetaContentIds(u64 title_id, const NcaID& id, std::vector<NcaID>& out) const;
 
     VirtualDir dir;
     ContentProviderParsingFunction parser;
@@ -231,6 +232,8 @@ private:
     ::Common::unordered_map<u64, CNMT> meta;
     // maps tid -> meta for CNMT in yuzu_meta
     ::Common::unordered_map<u64, CNMT> raw_meta;
+    // every meta NCA id seen for a title in the last refresh
+    ::Common::unordered_map<u64, std::vector<NcaID>> meta_ids;
 };
 
 enum class ContentProviderUnionSlot {

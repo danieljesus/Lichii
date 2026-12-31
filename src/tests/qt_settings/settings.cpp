@@ -2,11 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <system_error>
+#include <thread>
+#include <httplib.h>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -19,6 +25,7 @@
 #include <QLineEdit>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QRawFont>
@@ -51,11 +58,14 @@
 #include "lichii/bootmanager.h"
 #include "lichii/bug_report_dialog.h"
 #include "lichii/bug_report_privacy_dialog.h"
+#include "lichii/graphics_start_message.h"
 #include "lichii/hotkeys.h"
 #include "lichii/multiplayer/host_room.h"
 #include "lichii/multiplayer/state.h"
+#include "lichii/sent_reports.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/configure_input_advanced.h"
 #include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_touch_from_button.h"
 #include "lichii/configuration/input_profiles.h"
@@ -93,6 +103,81 @@ QAbstractButton* FindButton(QWidget& parent, const QString& text) {
     for (auto* button : parent.findChildren<QAbstractButton*>()) {
         if (button->isVisible() && (button->text() == text || button->accessibleName() == text)) {
             return button;
+        }
+    }
+    return nullptr;
+}
+
+constexpr const char* ReplyReport = "LR-7K3M-0001";
+
+/// A report server with one report. It answers a reply with `reply` and a question with `known`.
+struct ReplyServer {
+    ReplyServer() {
+        const auto answer = [](httplib::Response& response, int status) {
+            response.status = status;
+            response.set_content(status == 404 ? R"({"error": {"code": "not_found"}})" : "{}",
+                                 "application/json");
+        };
+        const std::string path = std::string{"/v1/reports/"} + ReplyReport;
+        server.Post(path + "/reply", [this, answer](const auto& request, auto& response) {
+            std::scoped_lock lock{mutex};
+            got.push_back(request.get_header_value("Authorization") + " " + request.body);
+            answer(response, reply);
+        });
+        server.Get(path, [this, answer](const auto&, auto& response) { answer(response, known); });
+        const int port = server.bind_to_any_port("127.0.0.1");
+        url = "http://127.0.0.1:" + std::to_string(port);
+        thread = std::thread{[this] { server.listen_after_bind(); }};
+        server.wait_until_ready();
+    }
+    ~ReplyServer() {
+        server.stop();
+        thread.join();
+    }
+
+    std::vector<std::string> Got() {
+        std::scoped_lock lock{mutex};
+        return got;
+    }
+
+    std::atomic<int> reply{200};
+    std::atomic<int> known{200};
+    std::string url;
+
+private:
+    httplib::Server server;
+    std::thread thread;
+    std::mutex mutex;
+    std::vector<std::string> got;
+};
+
+/// Keeps a sent report that has an answer, as the queue does.
+void WriteAnsweredReport(const QTemporaryDir& directory, bool automatic, const char* answer) {
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    nlohmann::json record = {{"version", 1},
+                             {"id", ReplyReport},
+                             {"key", "made-up-key"},
+                             {"bytes", 1},
+                             {"sha256", ""},
+                             {"queued", now - 86400},
+                             {"sent", now - 86400},
+                             {"asked", now},
+                             {"outcome", {{"status", "in_progress"}, {"answer", answer}}}};
+    if (automatic) {
+        record["automatic"] = true;
+        record["title"] = "Lychee Kart";
+        record["summary"] = {{"kind", "crash"}};
+    } else {
+        record["summary"] = {{"game", {{"title", "Lychee Kart"}}},
+                             {"description", "The road is black in the second race"}};
+    }
+    std::ofstream{directory.filePath(QStringLiteral("report.json")).toStdString()} << record;
+}
+
+QLabel* FindLabel(QWidget& parent, const QString& text) {
+    for (auto* label : parent.findChildren<QLabel*>()) {
+        if (label->isVisible() && label->text() == text) {
+            return label;
         }
     }
     return nullptr;
@@ -353,6 +438,68 @@ private slots:
         QCOMPARE(label("buttonA"), QStringLiteral("C"));
         QCOMPARE(label("buttonHome"), QStringLiteral("[not set]"));
         QCOMPARE(label("buttonScreenshot"), QStringLiteral("[not set]"));
+    }
+
+    void MousePanningUsesPendingMouseMode_data() {
+        QTest::addColumn<bool>("pending_mouse");
+        QTest::newRow("disable emulated mouse") << false;
+        QTest::newRow("enable emulated mouse") << true;
+    }
+
+    void MousePanningUsesPendingMouseMode() {
+        QFETCH(bool, pending_mouse);
+        auto& values = Settings::values;
+        const auto players = values.players.GetValue();
+        const bool mouse = values.mouse_enabled.GetValue();
+        const bool panning = values.mouse_panning.GetValue();
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        SCOPE_EXIT {
+            input.Shutdown();
+            values.players.GetValue() = players;
+            values.mouse_enabled = mouse;
+            values.mouse_panning = panning;
+        };
+        values.mouse_enabled = !pending_mouse;
+        values.mouse_panning = false;
+        Core::System system;
+        InputProfiles profiles;
+        ConfigureInputAdvanced advanced(system.HIDCore());
+        ConfigureInputPlayer player(nullptr, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        player.BindMousePanning(advanced);
+        auto* toggle = advanced.findChild<QCheckBox*>(QStringLiteral("mouse_enabled"));
+        auto* configure = player.findChild<QPushButton*>(QStringLiteral("mousePanningButton"));
+        QVERIFY(toggle && configure);
+        toggle->click();
+        QCOMPARE(toggle->isChecked(), pending_mouse);
+        bool warned = false;
+        bool accepted = false;
+        QTimer::singleShot(0, &player, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            SCOPE_EXIT {
+                if (dialog->isVisible()) {
+                    dialog->reject();
+                }
+            };
+            auto* enable = dialog->findChild<QAbstractButton*>(QStringLiteral("enable"));
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(enable && buttons);
+            enable->click();
+            QTimer::singleShot(0, dialog, [&] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    warned = true;
+                    box->accept();
+                }
+            });
+            buttons->button(QDialogButtonBox::Save)->click();
+            accepted = dialog->result() == QDialog::Accepted;
+        });
+        configure->click();
+        QCOMPARE(warned, pending_mouse);
+        QCOMPARE(accepted, !pending_mouse);
+        QCOMPARE(values.mouse_panning.GetValue(), !pending_mouse);
+        QCOMPARE(values.mouse_enabled.GetValue(), !pending_mouse);
     }
 
     void BigPictureDefaults() {
@@ -1129,7 +1276,8 @@ private slots:
 
         Core::System system;
         QWidget parent;
-        HostRoomWindow window(&parent, &library, nullptr, system);
+        Multiplayer::RoomJoin room_join;
+        HostRoomWindow window(&parent, &library, nullptr, system, room_join);
         auto* port = window.findChild<QLineEdit*>(QStringLiteral("port"));
         auto* host = window.findChild<QPushButton*>(QStringLiteral("host"));
         QVERIFY(port && host);
@@ -1491,6 +1639,84 @@ private slots:
         }
     }
 
+    void GraphicsStartGuidance() {
+        const auto check = [](std::string_view error, const QString& advice) {
+            const QString text = GraphicsStartMessage({.vulkan_error = error}, 2);
+            QVERIFY(text.contains(advice));
+            QVERIFY(text.contains(QString::fromUtf8(error)));
+            QVERIFY(text.contains(QStringLiteral("Log Folder")));
+            QVERIFY(!text.contains(QStringLiteral("outdated")));
+        };
+        check("VK_ERROR_OUT_OF_DEVICE_MEMORY", QStringLiteral("graphics memory"));
+        check("VK_ERROR_OUT_OF_HOST_MEMORY", QStringLiteral("system memory"));
+        check("VK_ERROR_FEATURE_NOT_PRESENT", QStringLiteral("Vulkan feature"));
+        check("VK_ERROR_EXTENSION_NOT_PRESENT", QStringLiteral("Vulkan extension"));
+        check("VK_ERROR_INCOMPATIBLE_DRIVER", QStringLiteral("compatible Vulkan driver"));
+        for (const auto error : {"VK_ERROR_INITIALIZATION_FAILED", "VK_ERROR_OUT_OF_DATE_KHR", ""}) {
+            check(error, QStringLiteral("Log Folder"));
+            QVERIFY(!GraphicsStartMessage({.vulkan_error = error}, 2)
+                         .contains(QStringLiteral("driver")));
+        }
+    }
+
+    void GraphicsStartGpuSelection() {
+        const auto feature = [](std::optional<u32> found, std::size_t listed) {
+            return GraphicsStartMessage(
+                {.vulkan_error = "VK_ERROR_FEATURE_NOT_PRESENT", .graphics_cards = found}, listed);
+        };
+        const auto another = QStringLiteral("another GPU");
+        const auto refresh = QStringLiteral("Restart Lichii");
+        QVERIFY(feature(2, 2).contains(another));
+        QVERIFY(!feature(1, 1).contains(another));
+        QVERIFY(!feature(std::nullopt, 2).contains(another));
+        QVERIFY(!feature(std::nullopt, 2).contains(refresh));
+        QVERIFY(!feature(2, 2).contains(refresh));
+        for (const auto& message : {feature(1, 2), feature(2, 1)}) {
+            QVERIFY(!message.contains(another));
+            QVERIFY(message.contains(refresh));
+            QVERIFY(message.contains(QStringLiteral("VK_ERROR_FEATURE_NOT_PRESENT")));
+            QVERIFY(message.contains(QStringLiteral("Log Folder")));
+        }
+        const auto changed = GraphicsStartMessage(
+            {.vulkan_error = "VK_ERROR_INITIALIZATION_FAILED", .graphics_cards = 1}, 2);
+        QVERIFY(changed.contains(refresh));
+        QVERIFY(!changed.contains(QStringLiteral("driver")));
+    }
+
+    void BugReportOverGameError() {
+        QWidget window;
+        window.resize(900, 700);
+        QWidget game(&window);
+        game.resize(window.size());
+        window.show();
+        QDialog error(&game);
+        error.setWindowModality(Qt::WindowModal);
+        error.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(), &error);
+
+        QPointer<BugReportDialog> panel = new BugReportDialog({.game = true}, &game, &window);
+        panel->Present();
+        auto* const description = panel->findChild<QLineEdit*>();
+        QVERIFY(description);
+        description->setFocus();
+        QTRY_VERIFY(panel->isActiveWindow());
+        QTest::keyClick(panel->windowHandle(), Qt::Key_A);
+        QCOMPARE(description->text(), QStringLiteral("a"));
+        panel->reject();
+        QTRY_VERIFY(!panel);
+        QCOMPARE(QApplication::activeModalWidget(), &error);
+        error.accept();
+
+        panel = new BugReportDialog({.game = true}, &game, &window);
+        panel->Present();
+        QCOMPARE(panel->windowModality(), Qt::NonModal);
+        error.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(), &error);
+        panel->Present();
+        QTRY_COMPARE(QApplication::activeModalWidget(), panel.data());
+        panel->reject();
+    }
+
     void BugReportPrivacyFromPanelAndSettings() {
         const auto shown = [](QWidget& parent) {
             const auto open = parent.findChildren<BugReportPrivacyDialog*>();
@@ -1555,6 +1781,203 @@ private slots:
         QTRY_VERIFY((read = FindButton(page, QStringLiteral("Read"))));
         read->click();
         QVERIFY(shown(page));
+    }
+
+    void ReplyToAnAnswer_data() {
+        QTest::addColumn<bool>("automatic");
+        QTest::newRow("manual") << false;
+        QTest::newRow("automatic") << true;
+    }
+
+    // Only a click sends, and only what the player typed goes along.
+    void ReplyToAnAnswer() {
+        QFETCH(bool, automatic);
+        QTemporaryDir directory;
+        WriteAnsweredReport(directory, automatic, "Does it happen in handheld mode?");
+        ReplyServer server;
+        ReportNews news(server.url, directory.path().toStdString(), {}, nullptr);
+        const QString id = QString::fromLatin1(ReplyReport);
+        QWidget window;
+        window.resize(1280, 800);
+        window.show();
+        QPointer<SentReportDialog> dialog = new SentReportDialog(news, id, &window);
+        dialog->show();
+        auto* const text = dialog->findChild<QPlainTextEdit*>();
+        QVERIFY(text && text->isVisible());
+        auto* const send = FindButton(*dialog, QStringLiteral("Send reply"));
+        QVERIFY(send);
+        QVERIFY(!send->isEnabled());
+        text->setFocus();
+        QTest::keyClicks(text, QStringLiteral("  Yes, always"));
+        QTest::keyClick(text, Qt::Key_Return);
+        QTest::keyClicks(text, QStringLiteral("Not on the TV"));
+        QVERIFY(send->isEnabled());
+        QVERIFY(dialog->rect().contains(QRect(send->mapTo(dialog, QPoint()), send->size())));
+        QTest::qWait(50);
+        QVERIFY(server.Got().empty());
+
+        send->setFocus();
+        QTest::mouseClick(send, Qt::LeftButton);
+        QVERIFY(!send->isEnabled());
+        // The next button deletes the report.
+        QCOMPARE(dialog->focusWidget(), text);
+        QTRY_VERIFY(FindLabel(*dialog, QStringLiteral("Thanks, we got your reply.")));
+        QVERIFY(text->toPlainText().isEmpty());
+        QVERIFY(!send->isEnabled());
+        QCOMPARE(server.Got().size(), 1);
+        QCOMPARE(server.Got().front(),
+                 R"(Bearer made-up-key {"text":"Yes, always\nNot on the TV"})");
+    }
+
+    void ReplyThatIsNotSentStays() {
+        QTemporaryDir directory;
+        WriteAnsweredReport(directory, false, "Does it happen in handheld mode?");
+        ReplyServer server;
+        ReportNews news(server.url, directory.path().toStdString(), {}, nullptr);
+        const QString id = QString::fromLatin1(ReplyReport);
+        QWidget window;
+        window.resize(1280, 800);
+        window.show();
+        const auto open = [&] {
+            auto* const dialog = new SentReportDialog(news, id, &window);
+            dialog->show();
+            return QPointer<SentReportDialog>{dialog};
+        };
+        auto dialog = open();
+        const QString typed(static_cast<qsizetype>(BugReports::MaxReply), QLatin1Char('a'));
+        auto* text = dialog->findChild<QPlainTextEdit*>();
+        text->setPlainText(typed + QStringLiteral("bc"));
+        QVERIFY(!FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+        QVERIFY(FindLabel(*dialog, QStringLiteral("That’s %1 characters. A reply can have %2.")
+                                       .arg(QLocale().toString(1002), QLocale().toString(1000))));
+        // The spaces around it don't count.
+        text->setPlainText(typed + QStringLiteral(" \n"));
+        QVERIFY(FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+
+        for (const auto& [reply, known, message] :
+             {std::tuple{503, 200,
+                         "We can’t reach the report server. Try again when you’re online."},
+              std::tuple{404, 503,
+                         "We can’t reach the report server. Try again when you’re online."},
+              std::tuple{404, 200, "Our server can’t take replies yet. Try again later."},
+              std::tuple{429, 200, "You sent a lot of replies. Try again later."},
+              std::tuple{409, 200, "This report can’t take more replies."},
+              std::tuple{400, 200, "Our server can’t read this text. Try other words."}}) {
+            server.reply = reply;
+            server.known = known;
+            FindButton(*dialog, QStringLiteral("Send reply"))->click();
+            QTRY_VERIFY2(FindLabel(*dialog, QString::fromUtf8(message)), message);
+            QCOMPARE(text->toPlainText().trimmed(), typed);
+            QVERIFY(!text->isReadOnly());
+            QVERIFY(FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+        }
+
+        // Closing the report while the reply is on its way loses nothing.
+        FindButton(*dialog, QStringLiteral("Send reply"))->click();
+        dialog->accept();
+        QTRY_VERIFY(!dialog);
+        QTRY_VERIFY(!news.ReplyTo(id).sending);
+        dialog = open();
+        text = dialog->findChild<QPlainTextEdit*>();
+        QCOMPARE(text->toPlainText().trimmed(), typed);
+        QVERIFY(FindLabel(*dialog,
+                          QStringLiteral("Our server can’t read this text. Try other words.")));
+
+        // The maintainers take the answer back while the player types.
+        text->setFocus();
+        auto cursor = text->textCursor();
+        cursor.setPosition(5);
+        text->setTextCursor(cursor);
+        WriteAnsweredReport(directory, false, "");
+        news.Reload();
+        QVERIFY(!FindLabel(*dialog, QStringLiteral("Answer from Lichii")));
+        QVERIFY(text->isVisible());
+        QCOMPARE(dialog->focusWidget(), text);
+        QCOMPARE(text->textCursor().position(), 5);
+
+        server.reply = 404;
+        server.known = 404;
+        FindButton(*dialog, QStringLiteral("Send reply"))->click();
+        QTRY_VERIFY(FindLabel(*dialog,
+                              QStringLiteral("Not sent. This report is no longer on our server.")));
+        QVERIFY(FindLabel(*dialog, QStringLiteral("This is no longer on our server")));
+        QCOMPARE(text->toPlainText().trimmed(), typed);
+        QVERIFY(!FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+    }
+
+    void NoReplyWithoutAnAnswer() {
+        QTemporaryDir directory;
+        WriteAnsweredReport(directory, false, "");
+        ReportNews news({}, directory.path().toStdString(), {}, nullptr);
+        SentReportDialog dialog(news, QString::fromLatin1(ReplyReport), nullptr);
+        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+        dialog.show();
+        QVERIFY(!dialog.findChild<QPlainTextEdit*>()->isVisible());
+        QVERIFY(!FindButton(dialog, QStringLiteral("Send reply")));
+    }
+
+    void GraphicsQueryTimeout() {
+        const auto check = [](const char* where, const char* code, const QString& summary,
+                              const QString& problem) {
+            BugReports::SentReport report;
+            report.automatic = {{"kind", "device_lost"},
+                                {"failure", {{"where", where}, {"code", code}}}};
+            QCOMPARE(ReportText::What(report), summary);
+            AutomaticReportView view(report.automatic, {}, {}, nullptr);
+            QVERIFY(std::ranges::any_of(view.findChildren<QLabel*>(), [&](const auto* label) {
+                return label->text() == problem;
+            }));
+        };
+        for (const char* where : {"vk_present_manager.cpp", "vk_query_cache.cpp"}) {
+            check(where, "", QStringLiteral("Graphics driver stopped"),
+                  QStringLiteral("The graphics driver stopped working"));
+        }
+        check("vk_query_cache.cpp", "queries_missing", QStringLiteral("Graphics query timed out"),
+              QStringLiteral("Lichii timed out waiting for graphics query results"));
+    }
+
+    void MemoryRequestFailed() {
+        const auto check = [](const nlohmann::json& memory, const QString& problem) {
+            BugReports::SentReport report;
+            report.automatic = {{"kind", "out_of_memory"}};
+            if (!memory.empty()) {
+                report.automatic["memory"] = memory;
+            }
+            QCOMPARE(ReportText::What(report), problem);
+            AutomaticReportView view(report.automatic, {}, {}, nullptr);
+            QVERIFY(std::ranges::any_of(view.findChildren<QLabel*>(), [&](const auto* label) {
+                return label->text() == problem;
+            }));
+        };
+        check({{"refused_pc_kib", 1024},
+               {"graphics_used_mib", 4100},
+               {"graphics_available_mib", 4096}},
+              QStringLiteral("PC memory request failed"));
+        check({{"refused_graphics_kib", 1024}, {"pc_left_mib", 0}},
+              QStringLiteral("Graphics memory request failed"));
+        check({{"refused_pc_kib", 64}, {"refused_graphics_kib", 1024}},
+              QStringLiteral("Memory request failed"));
+        check({{"graphics_used_mib", 4096}, {"graphics_available_mib", 4096}},
+              QStringLiteral("Memory request failed"));
+        check({}, QStringLiteral("Memory request failed"));
+    }
+
+    // Someone looked at a report that has an answer, whatever the status of its problem.
+    void AnsweredReportWasLookedAt() {
+        const auto status = [](const char* name, const char* answer) {
+            BugReports::SentReport report;
+            report.sent = std::chrono::system_clock::now();
+            report.outcome = BugReports::ReadOutcome({{"status", name}, {"answer", answer}});
+            return ReportText::StatusOf(report, {}, false);
+        };
+        const auto waiting = status("received", "");
+        QCOMPARE(waiting.title, QStringLiteral("Received"));
+        QCOMPARE(waiting.detail, QStringLiteral("Nobody has looked at it yet"));
+        const auto answered = status("received", "Which mod do you use?");
+        QCOMPARE(answered.title, QStringLiteral("Answered"));
+        QCOMPARE(answered.detail, QStringLiteral("Which mod do you use?"));
+        QCOMPARE(status("in_progress", "Which mod do you use?").title,
+                 QStringLiteral("In progress"));
     }
 
     // A player who said yes earlier is told what reports have now, on the card or in Big Picture.
