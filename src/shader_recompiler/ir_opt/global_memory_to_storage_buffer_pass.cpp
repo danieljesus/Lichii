@@ -55,6 +55,14 @@ bool ContainsAddr(const Range& range, const StorageBufferAddr& addr) {
                                [&addr](const StorageBufferAddr& other) { return other == addr; });
 }
 
+/// Whether a constant buffer can hold a storage buffer pointer at this offset. No constant buffer
+/// has 64 KiB or more, and a read past the end of one gives zero: a null pointer. The environment
+/// is not asked about those, as one replayed from a record may not have been asked before.
+bool CanHoldPointer(u32 offset) {
+    static constexpr u32 max_cbuf_size{0x10000};
+    return offset < max_cbuf_size && Common::IsAligned(offset, 8);
+}
+
 /// Block iterator to a global memory instruction and the storage buffer it uses
 struct StorageInst {
     StorageBufferAddr storage_buffer;
@@ -2173,7 +2181,7 @@ NativeCandidates NativePointerCandidates(const IR::Inst* root, Environment& env,
                     for (u32 slot = 0; slot < (stride ? max_slots : 1U); ++slot) {
                         const StorageBufferAddr pointer{.index = index.U32(),
                                                         .offset = first + slot * stride};
-                        if (Common::IsAligned(pointer.offset, 8) &&
+                        if (CanHoldPointer(pointer.offset) &&
                             !ContainsAddr(candidates, pointer) &&
                             env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)) {
                             candidates.push_back(pointer);
@@ -2188,7 +2196,7 @@ NativeCandidates NativePointerCandidates(const IR::Inst* root, Environment& env,
                 break;
             }
             const StorageBufferAddr pointer{.index = index.U32(), .offset = offset.U32()};
-            const bool is_pointer{Common::IsAligned(pointer.offset, 8) &&
+            const bool is_pointer{CanHoldPointer(pointer.offset) &&
                                   env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)};
             if (is_pointer && !ContainsAddr(candidates, pointer)) {
                 candidates.push_back(pointer);
@@ -2410,7 +2418,7 @@ NativeCandidates NativePointerCandidates(const IR::Inst* root, Environment& env,
                 if (holder->Arg(1).IsImmediate()) {
                     const StorageBufferAddr pointer{
                         .index = index, .offset = holder->Arg(1).U32(), .indirect = indirect};
-                    if (Common::IsAligned(pointer.offset, 8) &&
+                    if (CanHoldPointer(pointer.offset) &&
                         env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)) {
                         add(pointer, via_phi || !holder_addr);
                     } else {
@@ -2430,7 +2438,7 @@ NativeCandidates NativePointerCandidates(const IR::Inst* root, Environment& env,
                     for (u32 slot = 0; slot < (stride ? max_slots : 1U); ++slot) {
                         const StorageBufferAddr pointer{
                             .index = index, .offset = first + slot * stride, .indirect = indirect};
-                        if (Common::IsAligned(pointer.offset, 8) &&
+                        if (CanHoldPointer(pointer.offset) &&
                             env.IsCbufIndirectStorageBufferPointer(pointer.index, pointer.offset,
                                                                    pointer.indirect)) {
                             add(pointer, true);

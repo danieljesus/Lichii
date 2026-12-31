@@ -24,9 +24,13 @@ public:
     bool native{};
     std::vector<u32> scalar_offsets;
     u32 record_bank{}; ///< Another constant buffer that holds pointers
+    bool replayed{};   ///< Has no answer for offsets no constant buffer has
     TestEnvironment() { stage = Shader::Stage::Compute; }
     bool IsNativeProgram() const override { return native; }
     bool IsCbufStorageBufferPointer(u32 index, u32 offset) override {
+        if (replayed && offset >= 0x10000) {
+            throw Shader::RuntimeError("Unrecorded constant buffer {} offset {:#x}", index, offset);
+        }
         return (index == 0 || index == record_bank) &&
                std::ranges::find(scalar_offsets, offset) == scalar_offsets.end();
     }
@@ -575,6 +579,17 @@ void EmitRecordCopy(IR::IREmitter& ir, u32 bank = 0) {
     LoadThroughSlot(ir, record, bank);
     LoadThroughSlot(ir, ir.IAdd(record, ir.Imm32(8)), bank);
 }
+
+/// The access keeps the slots of 32-byte records from 0x40 on, and nothing else.
+void CheckRecordSlots(KernelProgram& fixture) {
+    std::vector<u32> expected;
+    for (u32 record = 0; record < 16; ++record) {
+        expected.push_back(0x40 + record * 32);
+    }
+    std::vector<u32> offsets{fixture.TrackedOffsets()};
+    std::ranges::sort(offsets);
+    CHECK(offsets == expected);
+}
 } // Anonymous namespace
 
 TEST_CASE("A field added to a chosen record offset binds that field of every record",
@@ -592,6 +607,44 @@ TEST_CASE("A field added to a chosen record offset binds that field of every rec
     std::vector<u32> offsets{fixture.TrackedOffsets()};
     std::ranges::sort(offsets);
     CHECK(offsets == expected);
+}
+
+TEST_CASE("A record offset chosen from a value no constant buffer reaches adds no pointer",
+          "[shader][storage_buffer]") {
+    // c0[phi(i * 32, 100.0f) + 0x40]: the register of the record's offset held a float on the other
+    // path. The slot it gives is far past any constant buffer, where a read gives a null pointer.
+    // An environment replayed from an older record has no answer for it.
+    KernelProgram fixture;
+    fixture.env.native = true;
+    fixture.env.replayed = true;
+    IR::IREmitter ir{fixture.entry};
+    const IR::U32 records{ir.ShiftLeftLogical(ir.LocalInvocationIdX(), ir.Imm32(5))};
+    const IR::U32 other{ir.Imm32(0x42c80000)};
+    const bool phi = GENERATE(false, true);
+    CAPTURE(phi);
+    if (phi) {
+        IR::Block merge{fixture.pool};
+        fixture.entry.AddBranch(&fixture.loop);
+        fixture.entry.AddBranch(&merge);
+        fixture.loop.AddBranch(&merge);
+        merge.AppendNewInst(IR::Opcode::Phi, {});
+        IR::Inst* const offset{&merge.back()};
+        offset->SetFlags(IR::Type::U32);
+        offset->AddPhiOperand(&fixture.entry, records);
+        offset->AddPhiOperand(&fixture.loop, other);
+        fixture.program.blocks = {&fixture.entry, &fixture.loop, &merge};
+        fixture.program.post_order_blocks = {&merge, &fixture.loop, &fixture.entry};
+        for (u32 index = 0; index < fixture.program.blocks.size(); ++index) {
+            fixture.program.blocks[index]->SetOrder(index);
+        }
+        IR::IREmitter after{merge};
+        LoadThroughSlot(after, after.IAdd(IR::U32{IR::Value{offset}}, after.Imm32(0x40)));
+        CheckRecordSlots(fixture);
+    } else {
+        const IR::U1 cond{ir.INotEqual(ir.LocalInvocationIdY(), ir.Imm32(0))};
+        LoadThroughSlot(ir, ir.IAdd(IR::U32{ir.Select(cond, records, other)}, ir.Imm32(0x40)));
+        CheckRecordSlots(fixture);
+    }
 }
 
 TEST_CASE("Field pointers that would overflow the storage buffers are left out",
