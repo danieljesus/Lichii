@@ -1,25 +1,45 @@
 {
-  "summary": "Shaders prepared again when the graphics driver loses its cache, more room in NVIDIA's shader cache on Windows, and from Lichii nx2 an optional CPU compile at startup and fixes for a few games.",
+  "summary": "Brings the zelda branch up to Lichii nx2 of 31 December: LSFG 4.0 frame generation, reworked shader compilation, Big Picture mode, per-game network blocking and safer saves. Shaders are prepared again when the graphics driver loses its cache.",
   "changes": [
     {
+      "icon": "bug",
+      "title": "Before your next update",
+      "body": "If you updated from build 15 or older inside Lichii, look in the folder .update-backup inside the Lichii folder (Linux hides it). If your own files are in there, such as games, mods or ReShade, close Lichii and move them out. From this build on, updates leave your own files alone."
+    },
+    {
       "icon": "clock",
-      "title": "Preparation redone when the driver's cache is lost",
-      "body": "Precompiled shaders are kept in the graphics driver's own cache. If that cache was cleared, by a disk cleanup for example, Lichii went on treating them as prepared and the game compiled them while you played. With NVIDIA's driver, and with the RADV driver on Linux and the Steam Deck, Lichii now notices this when a game starts and prepares them again, once. It can tell only after an earlier launch of the game with this build, and other drivers aren't checked yet."
+      "title": "The first start takes longer",
+      "body": "Your shader cache is kept, but nearly every shader is translated a little differently now, so the graphics driver compiles the recorded ones again, once per game. Precompiled shaders are also prepared again once, as after every update."
     },
     {
       "icon": "cpu",
-      "title": "More room in NVIDIA's shader cache on Windows",
-      "body": "On Windows, NVIDIA's driver kept only about 1 GiB of shaders for Lichii when measured with an earlier driver, less than a precompiled preparation needs, so it dropped prepared shaders and Lichii prepared them again. Lichii now lets it keep up to 16 GiB, as it already did on Linux. If you set __GL_SHADER_DISK_CACHE_SIZE yourself, your value is used, and a larger Shader Cache Size in the NVIDIA Control Panel is lowered to 16 GiB for Lichii."
-    },
-    {
-      "icon": "apps",
-      "title": "From Lichii nx2",
-      "body": "An optional setting, Compile CPU code at startup, compiles parts of 64-bit games before they run, for a longer start and more memory use (#3629). It is off by default. Also fixes for textures, depth and sound in a few games, among them PastaLaPate's water depth fix brought over from Eglantine (#3645), the right version shown for some games (#3639), and the title bar buttons on Windows 10 (#3624)."
+      "title": "Shaders and the driver's cache",
+      "body": "If the graphics driver's cache was cleared, by a disk cleanup for example, Lichii now notices when a game starts and prepares its precompiled shaders again. If that happens again soon after, it waits a day, then a week, then 30 days. This works with NVIDIA's driver and with RADV, after an earlier complete start with this build. On Windows, NVIDIA's driver may now keep up to 16 GiB of shaders for Lichii, also when the NVIDIA Control Panel allows more; __GL_SHADER_DISK_CACHE_SIZE overrides it."
     },
     {
       "icon": "sparkles",
-      "title": "About this build",
-      "body": "This is a build of the zelda branch of danieljesus/Lichii, not an official Lichii release. Reopen these notes anytime from Help, even offline."
+      "title": "LSFG 4.0 frame generation",
+      "body": "From Lichii nx2: LSFG 4.0 on Windows and Linux beside LSFG 3.1, with your own copy of Lossless Scaling. It needs Vulkan with HDR off, and gives way to Optical Flow where it can't run. If you chose the classic frame generation type in builds 12 to 15, it stays chosen, also per game."
+    },
+    {
+      "icon": "apps",
+      "title": "More from Lichii nx2",
+      "body": "Reworked shader compilation (#3650), an optional Big Picture mode for controllers (#3702), a setting that blocks a game's network access (#4181), Compile CPU code at startup as an option (#3629), saves without a user recovered (#3901), JoyCon2Link Direct (#3421), and fixes in many games. OpenGL is gone, and settings that used it change to Vulkan (#3737)."
+    },
+    {
+      "icon": "layers",
+      "title": "Experimental VTX-HLE graphics path",
+      "body": "On 64-bit Windows and Linux PCs, Graphics offers another path for Switch 2 games, NVN (VTX-HLE), off by default (#4129). It runs no DLSS, HDR or frame generation, and unsupported games go back to the normal path."
+    },
+    {
+      "icon": "download",
+      "title": "Bug reports stay on your PC",
+      "body": "This branch has no report server. Ctrl+F12 and Help, Report a Bug save the report on your PC, and automatic reports are not offered."
+    },
+    {
+      "icon": "sparkles",
+      "title": "About this build and credits",
+      "body": "This is a build of the zelda branch of danieljesus/Lichii, not an official Lichii release. VTX-HLE by Vortex727 (https://github.com/Vortex727/FUKKO). FUKKO by Vortex727 (https://github.com/Vortex727/FUKKO). LSFG4-VK by AreChen (GPL-3.0-only). nxnative by seedds (https://github.com/seedds/nxnative). The GPL text comes in every package."
     }
   ]
 }
