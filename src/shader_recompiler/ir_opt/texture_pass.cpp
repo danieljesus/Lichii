@@ -1332,7 +1332,7 @@ std::vector<u32> HandleValues(std::span<const u32> code) {
             continue;
         }
         std::array<u32, 6> value{};
-        const auto inputs{stack.end() - HandleInputs(op)};
+        const auto inputs{stack.end() - static_cast<std::ptrdiff_t>(HandleInputs(op))};
         const auto after_words{std::ranges::copy(words, value.begin()).out};
         const auto end{std::copy(inputs, stack.end(), after_words)};
         stack.erase(inputs, stack.end());

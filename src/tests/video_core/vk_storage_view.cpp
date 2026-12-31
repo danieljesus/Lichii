@@ -275,8 +275,8 @@ TEST_CASE("Without storage in the view's or the image's format, a listed one is 
     // B8G8R8A8 has no storage support on some devices, sRGB or not. The image still gets storage
     // usage where its list has a format with it.
     const auto supports = [](std::initializer_list<VkFormat> formats) {
-        return [formats = std::vector<VkFormat>(formats)](VkFormat format) {
-            return std::ranges::find(formats, format) != formats.end();
+        return [supported = std::vector<VkFormat>(formats)](VkFormat format) {
+            return std::ranges::find(supported, format) != supported.end();
         };
     };
     constexpr std::array list{VK_FORMAT_R8_UNORM,      VK_FORMAT_R32_UINT,
