@@ -261,6 +261,39 @@ protected:
     void SignalPause();
 
     /**
+     * How often a renderer waiting for queue space checks that the stream's backend still asks
+     * for audio, given at construction. Zero, as for streams with no way to recover a backend
+     * that stopped, waits without checking, as before.
+     */
+    virtual std::chrono::milliseconds StallCheckInterval() const {
+        return {};
+    }
+
+    /**
+     * A renderer waiting for queue space found that nothing asked for audio during the last
+     * `idle_checks` checks in a row. Called on the renderer's thread without the stream's locks,
+     * so a request, or a backend published or started, can come before it judges the count: then
+     * CountedSince(requests) is true and the count no longer applies.
+     *
+     * @param requests - The requests counted at the last of those checks.
+     * @return Whether the stream took it as a stalled backend, which starts the count again.
+     */
+    virtual bool BackendIdle([[maybe_unused]] u32 idle_checks, [[maybe_unused]] u64 requests) {
+        return false;
+    }
+
+    /// Count as a request, so that a renderer waiting for queue space starts counting idle checks
+    /// again: for a backend just published or started, which the checks before were not about.
+    void RestartStallCount() {
+        output_requests.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    /// Whether a request, or a restart of the count, came after `requests` were counted.
+    bool CountedSince(u64 requests) const {
+        return output_requests.load(std::memory_order_relaxed) != requests;
+    }
+
+    /**
      * Called on the renderer's thread, with the stream's release lock held, as it starts to wait
      * for queue space with no limit: until whatever plays the stream frees some, the stream is
      * paused, or the renderer is stopped. For tests that need a renderer parked there.
@@ -317,6 +350,9 @@ private:
     u64 level_max_missing_frames{};
     /// Number of buffers waiting to be played
     std::atomic<u32> queued_buffers{};
+    /// Times anything played the stream, its backend or a stand-in: what a renderer waiting for
+    /// queue space checks for.
+    std::atomic<u64> output_requests{};
     /// Largest host callback in frames: recent for renderer, lifetime for sysmix
     std::atomic<u64> largest_request_frames{};
     std::chrono::steady_clock::time_point next_render{};
