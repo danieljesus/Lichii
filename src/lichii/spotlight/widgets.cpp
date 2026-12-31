@@ -9,6 +9,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPropertyAnimation>
+#include <QStyleOptionComboBox>
+#include <QStylePainter>
 
 #include "lichii/spotlight/theme.h"
 
@@ -226,6 +228,19 @@ PillButton::PillButton(const QString& text, QString icon, Kind kind_, int height
     setFocusPolicy(Qt::TabFocus);
     setFont(Font(height >= 44 ? 15 : height >= 38 ? 14 : 13, 600));
     setFixedHeight(height);
+}
+
+void ElidingComboBox::paintEvent(QPaintEvent*) {
+    QStylePainter painter(this);
+    QStyleOptionComboBox option;
+    initStyleOption(&option);
+    painter.drawComplexControl(QStyle::CC_ComboBox, option);
+    const QRect field =
+        style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, this);
+    const int icon = option.currentIcon.isNull() ? 0 : option.iconSize.width() + 4;
+    option.currentText =
+        fontMetrics().elidedText(option.currentText, Qt::ElideRight, field.width() - icon - 4);
+    painter.drawControl(QStyle::CE_ComboBoxLabel, option);
 }
 
 void PillButton::SetKind(Kind kind_) {

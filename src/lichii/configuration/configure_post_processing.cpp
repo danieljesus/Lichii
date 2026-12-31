@@ -90,7 +90,6 @@ ConfigurePostProcessing::ConfigurePostProcessing(QWidget* parent) : Spotlight::D
     root->setSpacing(14);
 
     auto* enable_row = new QHBoxLayout;
-    enable_row->setContentsMargins(18, 0, 16, 0);
     enable_row->addWidget(SettingsPage::Text(tr("Enable post-processing"), 14, 600), 1);
     auto* enabled = new Spotlight::ToggleSwitch;
     enabled->setAccessibleName(tr("Enable post-processing"));

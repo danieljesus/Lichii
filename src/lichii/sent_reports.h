@@ -5,6 +5,8 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,8 +21,13 @@
 #include "frontend_common/bug_report_upload.h"
 #include "lichii/spotlight/dialog.h"
 
+namespace Spotlight {
+class PillButton;
+}
+
 class QBoxLayout;
 class QLabel;
+class QPlainTextEdit;
 class QVBoxLayout;
 
 /// The sent bug reports and what happened to them, for every place in Lichii that shows them.
@@ -56,6 +63,20 @@ public:
     /// Removes a report from the list that is no longer on the server.
     void Forget(const QString& id);
 
+    /// What the player writes back to an answer. It stays here until it is sent or Lichii closes.
+    struct Reply {
+        QString text;
+        bool sending{};
+        /// How the last try ended, until the text changes
+        std::optional<BugReports::ReplyResult> result;
+        /// The answer that the last try was a reply to
+        std::string answer;
+    };
+    Reply& ReplyTo(const QString& id) {
+        return replies[id];
+    }
+    void SendReply(const QString& id);
+
     /// The fixes that came with this build and that the player was not told about
     std::vector<BugReports::SentReport> Fixed() const;
     void CloseFixed();
@@ -68,6 +89,7 @@ public:
 
 signals:
     void Changed();
+    void ReplyChanged(const QString& id);
 
 private:
     void Remove(QWidget* over, const QString& id);
@@ -75,6 +97,7 @@ private:
     const std::string server;
     const std::filesystem::path directory;
     std::vector<BugReports::SentReport> reports;
+    std::map<QString, Reply> replies;
     BugReports::OutcomeWatch watch;
 };
 
@@ -169,11 +192,19 @@ protected:
 
 private:
     void Refresh();
+    void Fit();
+    void MakeReply();
+    void RefreshReply();
 
     ReportNews& news;
     const QString id;
     QWidget* content{};
     QString shown;
+    /// Stays when the contents are made again, so that the player can go on typing.
+    QWidget* reply{};
+    QPlainTextEdit* reply_text{};
+    QLabel* reply_message{};
+    Spotlight::PillButton* reply_send{};
 };
 
 /// The rows of a message about several fixes, with a button each. From four reports on, it shows

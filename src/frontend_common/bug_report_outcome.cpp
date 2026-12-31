@@ -129,7 +129,7 @@ News Tell(const Outcome& outcome, const Player& player) {
     News news{.answer = outcome.answer};
     switch (outcome.status) {
     case Outcome::Status::Received:
-        news.kind = Kind::Received;
+        news.kind = outcome.answer.empty() ? Kind::Received : Kind::Answered;
         break;
     case Outcome::Status::InProgress:
         news.kind = Kind::InProgress;

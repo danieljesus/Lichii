@@ -7,6 +7,8 @@
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <list>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -65,6 +67,7 @@ public:
     CacheWriter& operator=(const CacheWriter&) = delete;
 
     void Append(RecordKind kind, u64 key, std::span<const u8> payload);
+    void Append(std::shared_ptr<const LogAppend> record);
 
     /// Compacts the log (CompactLog) once the records queued now are written. It is left for a
     /// later boot while another process holds the lock.
@@ -93,10 +96,8 @@ private:
     mutable std::mutex mutex;
     std::condition_variable_any work_cv;
     std::condition_variable drained_cv;
-    std::vector<u8> queued;
-    /// With on_written: the queued records, their offsets taken from the start of `queued`
-    std::vector<WrittenRecord> queued_index;
-    u64 queued_records{};
+    std::list<std::shared_ptr<const LogAppend>> queued;
+    u64 queued_bytes{};
     Clock::time_point first_queued{};
     Clock::time_point last_queued{};
     Clock::time_point retry_at{};

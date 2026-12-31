@@ -10,6 +10,7 @@ add_executable(qt_settings_tests
     ../../lichii/hotkeys.cpp
     ../../lichii/configuration/configuration_shared.cpp
     ../../lichii/configuration/configure_audio.cpp
+    ../../lichii/configuration/configure_input_advanced.cpp
     ../../lichii/configuration/configure_input_player.cpp
     ../../lichii/configuration/configure_input_player_widget.cpp
     ../../lichii/configuration/configure_mouse_panning.cpp
@@ -62,6 +63,9 @@ if(NOT MSVC)
     target_compile_options(qt_settings_tests PRIVATE -Wno-unused-variable -Wno-missing-field-initializers)
 endif()
 add_test(NAME qt_settings COMMAND qt_settings_tests -platform offscreen)
+add_test(NAME qt_settings_reply_fractional COMMAND qt_settings_tests -platform offscreen
+    ReplyToAnAnswer ReplyThatIsNotSentStays NoReplyWithoutAnAnswer)
+set_tests_properties(qt_settings_reply_fractional PROPERTIES ENVIRONMENT "QT_SCALE_FACTOR=1.5")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(pc_trial_tests EXCLUDE_FROM_ALL pc_trial.cpp ../../lichii/pc_trial.cpp)

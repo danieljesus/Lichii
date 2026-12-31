@@ -64,7 +64,7 @@ QLabel[spotlightPlatform="true"] {
 QToolButton[spotlightView="true"] {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: 14px;
     padding: 0;
 }
 
@@ -413,6 +413,10 @@ QComboBox {
     font-size: 13px;
     font-weight: 600;
     selection-background-color: @accent115@;
+}
+
+QComboBox[field="true"] {
+    min-height: 38px;
 }
 
 QPlainTextEdit,
@@ -1150,8 +1154,19 @@ LobbyRoomView QHeaderView::section {
     color: @textSecondary@;
     border: 0;
     height: 40px;
-    padding: 0 12px;
     font-weight: 600;
+}
+
+LobbyRoomView QHeaderView {
+    padding: 0;
+}
+
+LobbyRoomView QHeaderView::section {
+    padding: 0 12px 0 3px;
+}
+
+LobbyRoomView QHeaderView::section:first {
+    padding-left: 24px;
 }
 
 LobbyRoomView QHeaderView::section:hover {
