@@ -31,6 +31,18 @@ namespace {
 using VideoCore::LoadCallbackStage;
 using namespace Spotlight;
 
+constexpr int ScaledProgress(std::size_t current, std::size_t total, int maximum) {
+    if (current == total || maximum == 0) {
+        return maximum;
+    }
+    return std::min(maximum - 1, qRound(static_cast<qreal>(current) / total * maximum));
+}
+
+static_assert(ScaledProgress(403, 404, 100) == 99);
+static_assert(ScaledProgress(999, 1000, 440) == 439);
+static_assert(ScaledProgress(404, 404, 100) == 100);
+static_assert(ScaledProgress(0, 0, 100) == 100);
+
 QColor Secondary() {
     return Color::TextSoft();
 }
@@ -284,10 +296,11 @@ void LoadingScreen::OnLoadProgress(LoadCallbackStage next, std::size_t value, st
     using namespace std::chrono;
     const auto now = steady_clock::now();
     const bool stage_changed = next != stage;
-    if (stage_changed) {
+    const bool warm_finished = next == LoadCallbackStage::Warm && value == target;
+    if (stage_changed || warm_finished) {
         stage = next;
         slow_shader_start = {};
-        skip_button->setVisible(stage == LoadCallbackStage::Warm);
+        skip_button->setVisible(stage == LoadCallbackStage::Warm && !warm_finished);
         skip_button->setEnabled(true);
         LayoutButtons();
     }
@@ -524,16 +537,17 @@ void LoadingScreen::paintEvent(QPaintEvent*) {
     }
 
     if (total > 0 || stage == LoadCallbackStage::Complete) {
-        const qreal track = std::min(440, available);
-        const qreal progress = total > 0 ? static_cast<qreal>(current) / total : 1.0;
+        const int track = std::min(440, available);
+        const qreal filled = ScaledProgress(current, total, track);
+        const int percent = ScaledProgress(current, total, 100);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Color::Stroke());
-        painter.drawRoundedRect(QRectF{0, 196, track, 8}, 4, 4);
+        painter.drawRoundedRect(QRectF{0, 196, qreal(track), 8}, 4, 4);
         painter.setBrush(Color::Accent());
-        painter.drawRoundedRect(QRectF{0, 196, std::round(track * progress), 8}, 4, 4);
-        draw_line(QRectF{0, 212, 56, 17}, tr("%1%").arg(qRound(progress * 100)), Font(13, 700),
-                  Color::Text());
-        draw_line(QRectF{56, 212, track - 56, 17}, estimate, Font(13), Secondary(), Qt::AlignRight);
+        painter.drawRoundedRect(QRectF{0, 196, filled, 8}, 4, 4);
+        draw_line(QRectF{0, 212, 56, 17}, tr("%1%").arg(percent), Font(13, 700), Color::Text());
+        draw_line(QRectF{56, 212, qreal(track - 56), 17}, estimate, Font(13), Secondary(),
+                  Qt::AlignRight);
     }
 
     const QString note = !warm ? tr("First launch after a driver update takes longer")

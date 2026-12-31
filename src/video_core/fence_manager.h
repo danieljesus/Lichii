@@ -504,7 +504,7 @@ private:
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
         if (Settings::values.pin_gpu_threads.GetValue()) {
-            Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+            Common::PinCurrentThread(Common::PinnedRole::GpuWorker);
         }
 
         // Every fence the host GPU has already passed is released together: Switch 2 titles

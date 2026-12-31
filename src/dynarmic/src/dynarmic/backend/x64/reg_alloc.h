@@ -137,6 +137,7 @@ public:
     bool IsInGpr(RegAlloc& reg_alloc) const noexcept;
     bool IsInXmm(RegAlloc& reg_alloc) const noexcept;
     bool IsInMemory(RegAlloc& reg_alloc) const noexcept;
+    bool IsLastUse(const RegAlloc& reg_alloc) const noexcept;
 private:
     friend class RegAlloc;
     explicit Argument() {}
@@ -153,7 +154,7 @@ public:
     std::optional<s32> SpillJitOffset() const noexcept { return spill_jit_offset; }
     /// spill_jit_offset: the spill slots are at [ABI_JIT_PTR + offset] instead of on the stack.
     void Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_order, bool new_spill_to_gpr = false, bool new_scratch_copy = false,
-               std::optional<s32> new_spill_jit_offset = std::nullopt) noexcept;
+               std::optional<s32> new_spill_jit_offset = std::nullopt, bool new_defer_rax = false) noexcept;
 
     ArgumentInfo GetArgumentInfo(const IR::Inst* inst) noexcept;
     void RegisterPseudoOperation(const IR::Inst* inst) noexcept;
@@ -314,6 +315,7 @@ private:
     mutable u32 touched_regs = 0;
     bool spill_to_gpr = false;
     bool scratch_copy = false;
+    bool defer_rax = false;
     std::optional<s32> spill_jit_offset;
 };
 

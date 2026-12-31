@@ -852,6 +852,10 @@ public:
         return original_image.GetMemoryBlock();
     }
 
+    [[nodiscard]] u64 ScaledAllocationBytes() const noexcept {
+        return scaled_image.GetMemoryBlock().size;
+    }
+
     /// Returns true when the image is already initialized
     [[nodiscard]] bool IsInitialized() const noexcept {
         return initialized;

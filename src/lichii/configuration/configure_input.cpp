@@ -237,6 +237,7 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem,
             [this](bool is_handheld) { UpdateDockedState(is_handheld); });
 
     advanced = new ConfigureInputAdvanced(hid_core, this);
+    player_controllers[0]->BindMousePanning(*advanced);
     microphone = new ConfigureMicrophone(system, this);
     ui->tabWidget->addTab(microphone, tr("Microphone"));
 

@@ -153,8 +153,9 @@ BugReporter::~BugReporter() {
 
 void BugReporter::Open() {
     if (dialog) {
-        dialog->raise();
-        dialog->activateWindow();
+        if (dialog->isVisible()) {
+            dialog->Present();
+        }
         return;
     }
     if (writing) {
@@ -212,18 +213,17 @@ void BugReporter::Open() {
         }
     });
     connect(dialog, &QDialog::finished, this, [this] {
+        if (auto* const modal = QApplication::activeModalWidget();
+            modal && modal->parentWidget() == area) {
+            modal->activateWindow();
+            return;
+        }
         window->activateWindow();
         if (area->isVisible()) {
             area->setFocus();
         }
     });
-    if (Spotlight::IsBigPictureActive()) {
-        dialog->setWindowModality(Qt::WindowModal);
-        dialog->ShowWithControllerFocus();
-    } else {
-        dialog->show();
-        dialog->activateWindow();
-    }
+    dialog->Present();
 }
 
 void BugReporter::StopCapture() {

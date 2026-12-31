@@ -94,7 +94,15 @@ void PaintMenu(QMenu& menu, const QPaintEvent& event) {
                        Qt::AlignVCenter;
     const QFontMetrics hint_metrics(Font(12));
     const bool in_menu_bar = InMenuBar(menu);
-    for (auto* action : menu.actions()) {
+    const auto actions = menu.actions();
+    // Without a single icon or check there is no column to keep free for them.
+    const bool leading_column =
+        std::any_of(actions.cbegin(), actions.cend(), [in_menu_bar](QAction* action) {
+            return action->isVisible() &&
+                   (action->isCheckable() || !action->property(PanelIcon).value<QIcon>().isNull() ||
+                    (!in_menu_bar && !action->icon().isNull()));
+        });
+    for (auto* action : actions) {
         const QRect row = menu.actionGeometry(action);
         if (!action->isVisible() || row.isEmpty() || !event.rect().intersects(row)) {
             continue;
@@ -146,7 +154,8 @@ void PaintMenu(QMenu& menu, const QPaintEvent& event) {
         }
         painter.setFont(Font(14));
         painter.setPen(ink);
-        const QRect label = row.adjusted(39, 0, -TrailingWidth(action, hint_metrics), 0);
+        const QRect label =
+            row.adjusted(leading_column ? 39 : 14, 0, -TrailingWidth(action, hint_metrics), 0);
         painter.drawText(visual(label), align | Qt::TextHideMnemonic,
                          painter.fontMetrics().elidedText(
                              action->text().section(QLatin1Char('\t'), 0, 0), Qt::ElideRight,

@@ -141,7 +141,7 @@ SharedLabel ProcessNaN(BlockOfCode& code, EmitContext& ctx, Xbyak::Xmm a) {
     FCODE(ucomis)(a, a);
     code.jp(*nan, code.T_NEAR);
 
-    ctx.deferred_emits.emplace_back([=, &code] {
+    ColdDeferredEmits(code, ctx).emplace_back([=, &code] {
         code.L(*nan);
         code.orps(a, code.Const(xword, fsize == 32 ? 0x00400000 : 0x0008'0000'0000'0000));
         code.jmp(*end, code.T_NEAR);
@@ -249,6 +249,25 @@ void EmitPostProcessNaNs(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm op1, X
         code.movaps(result, op2);
         code.orps(result, code.Const(xword, mantissa_msb));
     }
+    if (code.fp_codegen) {
+        if constexpr (fsize == 32) {
+            if (code.HasHostFeature(HostFeature::AVX)) {
+                code.vinsertps(result, result, result, 0x0E);
+            } else if (code.HasHostFeature(HostFeature::SSE41)) {
+                code.insertps(result, result, 0x0E);
+            } else {
+                code.pxor(xmm0, xmm0);
+                code.movss(xmm0, result);
+                code.movaps(result, xmm0);
+            }
+        } else {
+            if (code.HasHostFeature(HostFeature::AVX)) {
+                code.vmovq(result, result);
+            } else {
+                code.movq(result, result);
+            }
+        }
+    }
     code.jmp(end, code.T_NEAR);
 }
 
@@ -280,14 +299,29 @@ void FPTwoOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn) {
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
-template<size_t fsize, typename Function>
-void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn) {
+template<size_t fsize, typename Function, typename VexFn = std::nullptr_t>
+void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn, VexFn vex_fn = nullptr) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
+    constexpr bool has_vex = !std::is_same_v<VexFn, std::nullptr_t>;
 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 
     if (ctx.FPCR().DN() || ctx.HasOptimization(OptimizationFlag::Unsafe_InaccurateNaN)) {
-        const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
+        Xbyak::Xmm result;
+        if constexpr (has_vex) {
+            if (code.fp_codegen && code.HasHostFeature(HostFeature::AVX)) {
+                const Xbyak::Xmm op1 = ctx.reg_alloc.UseXmm(code, args[0]);
+                const Xbyak::Xmm op2 = ctx.reg_alloc.UseXmm(code, args[1]);
+                result = ctx.reg_alloc.ScratchXmm(code);
+                vex_fn(code, result, op1, op2);
+                if (!ctx.HasOptimization(OptimizationFlag::Unsafe_InaccurateNaN)) {
+                    ForceToDefaultNaN<fsize>(code, result);
+                }
+                ctx.reg_alloc.DefineValue(code, inst, result);
+                return;
+            }
+        }
+        result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         const Xbyak::Xmm operand = ctx.reg_alloc.UseScratchXmm(code, args[1]);
 
         if constexpr (std::is_member_function_pointer_v<Function>) {
@@ -311,17 +345,30 @@ void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn)
 
     SharedLabel end = ctx.GenSharedLabel(), nan = ctx.GenSharedLabel();
 
-    code.movaps(result, op1);
-    if constexpr (std::is_member_function_pointer_v<Function>) {
-        (code.*fn)(result, op2);
+    if constexpr (has_vex) {
+        if (code.fp_codegen && code.HasHostFeature(HostFeature::AVX)) {
+            vex_fn(code, result, op1, op2);
+        } else {
+            code.movaps(result, op1);
+            if constexpr (std::is_member_function_pointer_v<Function>) {
+                (code.*fn)(result, op2);
+            } else {
+                fn(result, op2);
+            }
+        }
     } else {
-        fn(result, op2);
+        code.movaps(result, op1);
+        if constexpr (std::is_member_function_pointer_v<Function>) {
+            (code.*fn)(result, op2);
+        } else {
+            fn(result, op2);
+        }
     }
     FCODE(ucomis)(result, result);
     code.jp(*nan, code.T_NEAR);
     code.L(*end);
 
-    ctx.deferred_emits.emplace_back([=, &code] {
+    ColdDeferredEmits(code, ctx).emplace_back([=, &code] {
         Xbyak::Label op_are_nans;
 
         code.L(*nan);
@@ -345,11 +392,16 @@ void FPAbs(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     constexpr FPT non_sign_mask = FP::FPInfo<FPT>::sign_mask - FPT(1u);
 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-    const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     const Xbyak::Address mask = code.Const(xword, non_sign_mask);
-
+    if (code.fp_codegen && code.HasHostFeature(HostFeature::AVX) && !args[0].IsLastUse(ctx.reg_alloc)) {
+        const Xbyak::Xmm src = ctx.reg_alloc.UseXmm(code, args[0]);
+        const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
+        code.vandps(result, src, mask);
+        ctx.reg_alloc.DefineValue(code, inst, result);
+        return;
+    }
+    const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     code.andps(result, mask);
-
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
@@ -371,11 +423,16 @@ void FPNeg(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     constexpr FPT sign_mask = FP::FPInfo<FPT>::sign_mask;
 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-    const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     const Xbyak::Address mask = code.Const(xword, u64(sign_mask));
-
+    if (code.fp_codegen && code.HasHostFeature(HostFeature::AVX) && !args[0].IsLastUse(ctx.reg_alloc)) {
+        const Xbyak::Xmm src = ctx.reg_alloc.UseXmm(code, args[0]);
+        const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
+        code.vxorps(result, src, mask);
+        ctx.reg_alloc.DefineValue(code, inst, result);
+        return;
+    }
+    const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     code.xorps(result, mask);
-
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
@@ -392,19 +449,23 @@ void EmitX64::EmitFPNeg64(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitFPAdd32(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::addss);
+    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::addss,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vaddss(d, a, b); });
 }
 
 void EmitX64::EmitFPAdd64(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::addsd);
+    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::addsd,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vaddsd(d, a, b); });
 }
 
 void EmitX64::EmitFPDiv32(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::divss);
+    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::divss,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vdivss(d, a, b); });
 }
 
 void EmitX64::EmitFPDiv64(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::divsd);
+    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::divsd,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vdivsd(d, a, b); });
 }
 
 template<size_t fsize>
@@ -600,11 +661,13 @@ void EmitX64::EmitFPMinNumeric64(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitFPMul32(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::mulss);
+    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::mulss,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vmulss(d, a, b); });
 }
 
 void EmitX64::EmitFPMul64(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::mulsd);
+    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::mulsd,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vmulsd(d, a, b); });
 }
 
 template<size_t fsize>
@@ -671,7 +734,7 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
             }
             code.L(*end);
 
-            ctx.deferred_emits.emplace_back([=, &code, &ctx] {
+            ColdDeferredEmits(code, ctx).emplace_back([=, &code, &ctx] {
                 code.L(*fallback);
 
                 Xbyak::Label nan;
@@ -703,7 +766,7 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     code.movq(result, code.ABI_RETURN);
                     ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
                     code.add(rsp, 8);
-                    code.jmp(*end);
+                    code.jmp(*end, code.T_NEAR);
                 }
 
                 if (needs_nan_correction) {
@@ -726,11 +789,11 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     code.jz(op1_snan, code.T_NEAR);
                     FCODE(vmuls)(xmm0, operand2, operand3);  // check if {op2, op3} are {inf, zero}/{zero, inf}
                     FCODE(ucomis)(xmm0, xmm0);
-                    code.jnp(*end);
+                    code.jnp(*end, code.T_NEAR);
 
                     code.L(indeterminate);
                     code.vmovaps(result, code.Const(xword, FP::FPInfo<FPT>::DefaultNaN()));
-                    code.jmp(*end);
+                    code.jmp(*end, code.T_NEAR);
 
                     code.L(has_nan);
 
@@ -741,7 +804,7 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     code.jnz(op1_done, code.T_NEAR);
                     code.L(op1_snan);
                     code.vorps(result, operand1, xmm0);
-                    code.jmp(*end);
+                    code.jmp(*end, code.T_NEAR);
                     code.L(op1_done);
 
                     FCODE(ucomis)(operand2, operand2);
@@ -752,7 +815,7 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     if (negate_product) {
                         code.xorps(result, code.Const(xword, FP::FPInfo<FPT>::sign_mask));
                     }
-                    code.jmp(*end);
+                    code.jmp(*end, code.T_NEAR);
                     code.L(op2_done);
 
                     FCODE(ucomis)(operand3, operand3);
@@ -760,20 +823,20 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     code.ptest(operand3, xmm0);
                     code.jnz(op3_done, code.T_NEAR);
                     code.vorps(result, operand3, xmm0);
-                    code.jmp(*end);
+                    code.jmp(*end, code.T_NEAR);
                     code.L(op3_done);
 
                     // at this point, all SNaNs have been handled
                     // if op1 was not a QNaN and op2 is, negate the result
                     if (negate_product) {
                         FCODE(ucomis)(operand1, operand1);
-                        code.jp(*end);
+                        code.jp(*end, code.T_NEAR);
                         FCODE(ucomis)(operand2, operand2);
-                        code.jnp(*end);
+                        code.jnp(*end, code.T_NEAR);
                         code.xorps(result, code.Const(xword, FP::FPInfo<FPT>::sign_mask));
                     }
 
-                    code.jmp(*end);
+                    code.jmp(*end, code.T_NEAR);
                 }
             });
 
@@ -1388,14 +1451,38 @@ void EmitX64::EmitFPSqrt64(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitFPSub32(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::subss);
+    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::subss,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vsubss(d, a, b); });
 }
 
 void EmitX64::EmitFPSub64(EmitContext& ctx, IR::Inst* inst) {
-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::subsd);
+    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::subsd,
+                  [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vsubsd(d, a, b); });
 }
 
 static Xbyak::Reg64 SetFpscrNzcvFromFlags(BlockOfCode& code, EmitContext& ctx) {
+    if (code.fp_codegen) {
+        if (code.HasHostFeature(HostFeature::FastBMI2)) {
+            const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
+            const Xbyak::Reg64 nzcv = ctx.reg_alloc.ScratchGpr(code);
+            code.mov(tmp.cvt32(), 0);
+            code.mov(nzcv, 0x0101'4100'8000'0100);
+            code.sete(tmp.cvt8());
+            code.adc(tmp.cvt32(), tmp.cvt32());
+            code.shl(tmp.cvt32(), 4);
+            code.shrx(nzcv, nzcv, tmp);
+            return nzcv;
+        }
+        ctx.reg_alloc.ScratchGpr(code, HostLoc::RCX);
+        const Xbyak::Reg64 nzcv = ctx.reg_alloc.ScratchGpr(code);
+        code.mov(ecx, 0);
+        code.mov(nzcv, 0x0101'4100'8000'0100);
+        code.sete(cl);
+        code.adc(ecx, ecx);
+        code.shl(ecx, 4);
+        code.shr(nzcv, cl);
+        return nzcv;
+    }
     ctx.reg_alloc.ScratchGpr(code, HostLoc::RCX);  // shifting requires use of cl
     const Xbyak::Reg64 nzcv = ctx.reg_alloc.ScratchGpr(code);
 
