@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -663,6 +664,11 @@ struct RecordedEnvironment final : public Shader::Environment {
         if (const auto result = Shader::Ampere::NativeProgramAddress(code, address))
             return *result;
         throw std::runtime_error("Invalid cached native indirect branch address");
+    }
+    // As FileEnvironment: only the recorded range is read, and a lowered native program may be
+    // longer than a Maxwell program's limit.
+    u32 ProgramSizeLimit() const override {
+        return std::numeric_limits<u32>::max();
     }
     bool IsNativeProgram() const override {
         return Shader::Ampere::HasNativeAddressMap(code);
