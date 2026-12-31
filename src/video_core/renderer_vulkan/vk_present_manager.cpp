@@ -468,7 +468,7 @@ void PresentManager::PresentThread(std::stop_token token) {
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
     if (Settings::values.pin_gpu_threads.GetValue()) {
-        Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+        Common::PinCurrentThread(Common::PinnedRole::GpuWorker);
     }
     while (!token.stop_requested()) {
         std::unique_lock lock{queue_mutex};

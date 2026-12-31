@@ -192,8 +192,15 @@ bool Argument::IsInMemory(RegAlloc& reg_alloc) const noexcept {
     return HostLocIsSpill(*reg_alloc.ValueLocation(value.GetInst()));
 }
 
+bool Argument::IsLastUse(const RegAlloc& reg_alloc) const noexcept {
+    if (IsImmediate())
+        return true;
+    const auto loc = reg_alloc.ValueLocation(value.GetInst());
+    return loc && reg_alloc.hostloc_info[size_t(*loc)].IsLastUse();
+}
+
 void RegAlloc::Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_order, bool new_spill_to_gpr, bool new_scratch_copy,
-                     std::optional<s32> new_spill_jit_offset) noexcept {
+                     std::optional<s32> new_spill_jit_offset, bool new_defer_rax) noexcept {
     u32 regs = touched_regs;
     touched_regs = 0;
     while (regs) {
@@ -205,6 +212,7 @@ void RegAlloc::Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_orde
     xmm_order = new_xmm_order;
     spill_to_gpr = new_spill_to_gpr;
     scratch_copy = new_scratch_copy;
+    defer_rax = new_defer_rax;
     spill_jit_offset = new_spill_jit_offset;
     reserved_stack_space = 0;
     dirty_lo = 0;
@@ -468,8 +476,14 @@ HostLoc RegAlloc::SelectARegister(std::bitset<32> desired_locations) const noexc
         if (loc_info.IsLocked()) {
             // skip, not suitable for allocation
         } else if (loc_info.IsEmpty()) {
-            it_empty_candidate = i;
-            break;
+            if (defer_rax && i == HostLoc::RAX) {
+                it_empty_candidate = i;
+            } else if (it_empty_candidate == HostLoc::RAX && i >= HostLoc::R8 && i <= HostLoc::R15) {
+                break;
+            } else {
+                it_empty_candidate = i;
+                break;
+            }
         } else if (loc_info.lru_counter < min_lru_counter) {
             min_lru_counter = loc_info.lru_counter;
             if (i >= HostLoc::R8 && i <= HostLoc::R15) {

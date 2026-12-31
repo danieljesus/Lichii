@@ -195,6 +195,27 @@ public:
     /// A64 elide_redundant_zext.
     bool elide_redundant_zext = false;
 
+    /// A64 integer_codegen.
+    bool integer_codegen = false;
+
+    /// A64 fp_codegen.
+    bool fp_codegen = false;
+
+    /// A64 branch_codegen.
+    bool branch_codegen = false;
+
+    // Scaled shift folding (A64 integer_codegen), per block: LogicalShiftLeft{32,64}(x, 1..3)
+    // whose only use is an Add{32,64} without flags/carry.
+    std::vector<std::pair<const void*, u8>> folded_scaled_shifts;
+    u8 FoldedShiftScale(const void* inst) const noexcept {
+        for (const auto& [shl, scale] : folded_scaled_shifts) {
+            if (shl == inst) {
+                return scale;
+            }
+        }
+        return 0;
+    }
+
     /// Far code (A64 far_code): the last far_size bytes of the code space hold cold code. Call
     /// before PreludeComplete. Does nothing where the code space needs W^X switching.
     void EnableFarCode(size_t far_size);

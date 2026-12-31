@@ -7,11 +7,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <map>
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -1011,6 +1013,56 @@ TEST_CASE(FaultTestName, "[jit_codegen_options]") {
     REQUIRE(no_recompile == on);
     CheckSharedFastmemCounters();
     CheckFPMemoryFaults();
+
+    {
+        const std::vector<u32> fp_fault_prog{
+            0x5E0C0486U, // dup s6, v4.s[1]
+            0xBD000006U, // str s6, [x0]
+            0x5E180487U, // dup d7, v4.d[1]
+            0xFD000407U, // str d7, [x0, #8]
+            0xBD400008U, // ldr s8, [x0]
+            0xFD400409U, // ldr d9, [x0, #8]
+            0x1E2828CAU, // fadd s10, s6, s8
+            0xBD00100AU, // str s10, [x0, #16]
+            0xB4000041U, // cbz x1, +8
+            0xFD000C09U, // str d9, [x0, #24]
+            Svc0,
+        };
+        const auto run_opt = [&](bool on, bool recompile) -> State {
+            FastmemFaultEnv env;
+            env.code = fp_fault_prog;
+            A64::UserConfig cfg{};
+            cfg.callbacks = &env;
+            cfg.enable_cycle_counting = false;
+            cfg.fastmem_pointer = reinterpret_cast<uintptr_t>(env.arena);
+            cfg.fastmem_address_space_bits = 64;
+            cfg.silently_mirror_fastmem = false;
+            cfg.recompile_on_fastmem_failure = recompile;
+            EnableCodegenOptions(cfg);
+            cfg.integer_codegen = on;
+            cfg.fp_codegen = on;
+            cfg.branch_codegen = on;
+            A64::Jit jit{cfg};
+            env.jit = &jit;
+            for (int r = 0; r < 2; ++r) {
+                env.Reset();
+                jit.SetRegister(0, FastmemFaultEnv::FaultPage + 0x40);
+                jit.SetRegister(1, u64(r));
+                jit.SetVector(4, {0x3F80'0000'4000'0000ULL, 0x4040'0000'4080'0000ULL});
+                jit.SetSP(0x8000);
+                jit.SetPC(0);
+                jit.SetFpcr(0);
+                jit.SetFpsr(0);
+                jit.Run();
+            }
+            return Capture(jit, env.fault_page);
+        };
+        const auto base_re = run_opt(false, true);
+        const auto base_no = run_opt(false, false);
+        REQUIRE(base_re == base_no);
+        REQUIRE(run_opt(true, true) == base_re);
+        REQUIRE(run_opt(true, false) == base_re);
+    }
 }
 
 #endif
@@ -1053,5 +1105,331 @@ TEST_CASE("A64 reciprocal estimates ignore inactive lanes",
             }
         }
     }
+}
+
+TEST_CASE("A64 integer_codegen matches baseline across forwarding, zext, scaled LEA and LSE",
+          "[jit_codegen_options][integer_codegen]") {
+    auto run = [](bool on, const std::vector<u32>& code, std::array<u64, 31> regs,
+                  std::map<u64, u8> mem) {
+        RandomBlockEnv env;
+        env.code = code;
+        env.code_start = 0x1000;
+        env.memory = std::move(mem);
+        ExclusiveMonitor monitor{1};
+        A64::UserConfig cfg{};
+        cfg.callbacks = &env;
+        cfg.global_monitor = &monitor;
+        cfg.enable_cycle_counting = false;
+        EnableCodegenOptions(cfg);
+        cfg.integer_codegen = on;
+        A64::Jit jit{cfg};
+        env.jit = &jit;
+        jit.SetRegisters(regs);
+        jit.SetPC(env.code_start);
+        jit.Run();
+        return Capture(jit, env.memory);
+    };
+
+    std::array<u64, 31> regs{};
+    regs[0] = 0x2000;
+    regs[1] = 0xDEAD'BEEF'0000'0005ULL;
+    regs[2] = 0xCAFE'BABE'FFFF'FFFCULL;
+    regs[3] = 0x1122'3344'5566'7788ULL;
+    std::map<u64, u8> mem{{0x2000, 0xAB}, {0x2001, 0xCD}, {0x2002, 0xEF}, {0x2003, 0x80}};
+
+    // 1. SetW -> GetX (reg and imm) + UXTW scaled add + LDRB/LDRH zext + SetW 0xFFFFFFFF
+    const std::vector<u32> p1{
+        0x39400004U, // LDRB W4, [X0]
+        0x79400005U, // LDRH W5, [X0]
+        0x0B040026U, // ADD W6, W1, W4
+        0x8B060C07U, // ADD X7, X0, X6, LSL #3
+        0x8B264C08U, // ADD X8, X0, W6, UXTW #3
+        0x52800029U, // MOV W9, #1
+        0x9AC4212AU, // LSL X10, X9, X4
+        0x1280000BU, // MOV W11, #0xFFFFFFFF
+        0x8B0B080CU, // ADD X12, X0, X11, LSL #2
+        0x8B01042DU, // ADD X13, X1, X1, LSL #1 (self alias)
+        0x0B02084EU, // ADD W14, W2, W2, LSL #2 (32-bit dirty upper bits)
+        Svc0,
+    };
+    CHECK(run(false, p1, regs, mem) == run(true, p1, regs, mem));
+
+    // 2. GetW -> GetX must NOT zero-extend X1 (high 32 bits must survive!)
+    const std::vector<u32> p2{
+        0x0B010024U, // ADD W4, W1, W1 (reads W1 via GetW)
+        0x8B010065U, // ADD X5, X3, X1 (reads X1 via GetX; must see 0xDEADBEEF upper half)
+        Svc0,
+    };
+    const auto s2_base = run(false, p2, regs, mem);
+    const auto s2_opt = run(true, p2, regs, mem);
+    CHECK(s2_base == s2_opt);
+    CHECK((s2_opt.regs[5] >> 32) != 0);
+
+    // 3. 32-bit LSE CAS with dirty upper 32 bits in expected (must zero-extend result on success!)
+    regs[4] = 0xDEAD'BEEF'80EF'CDABULL; // matches low 32 bits of mem[0x2000]
+    regs[5] = 0x1234'5678'0000'0042ULL;
+    const std::vector<u32> p3{
+        0x88A47C05U, // CAS W4, W5, [X0]
+        0x8B040066U, // ADD X6, X3, X4
+        Svc0,
+    };
+    const auto s3_base = run(false, p3, regs, mem);
+    const auto s3_opt = run(true, p3, regs, mem);
+    CHECK(s3_base == s3_opt);
+    CHECK((s3_opt.regs[4] >> 32) == 0);
+}
+
+TEST_CASE("A64 fp_codegen matches baseline across DN=0 NaN upper lanes, FCMP, CheckBit and SIMD",
+          "[jit_codegen_options][fp_codegen]") {
+    auto run = [](bool on, u32 fpcr, const std::vector<u32>& code, std::array<u64, 31> regs,
+                  std::array<Vector, 32> vecs) {
+        RandomBlockEnv env;
+        env.code = code;
+        env.code_start = 0x1000;
+        ExclusiveMonitor monitor{1};
+        A64::UserConfig cfg{};
+        cfg.callbacks = &env;
+        cfg.global_monitor = &monitor;
+        cfg.enable_cycle_counting = false;
+        EnableCodegenOptions(cfg);
+        cfg.fp_codegen = on;
+        A64::Jit jit{cfg};
+        env.jit = &jit;
+        jit.SetRegisters(regs);
+        jit.SetVectors(vecs);
+        jit.SetFpcr(fpcr);
+        jit.SetFpsr(0);
+        jit.SetPC(env.code_start);
+        jit.Run();
+        return Capture(jit, env.memory);
+    };
+
+    // 1. DN=0 scalar FADD/FMUL 32 & 64 with QNaN + SNaN where op2 has dirty upper lanes!
+    std::array<u64, 31> regs{};
+    std::array<Vector, 32> vecs{};
+    vecs[0] = {0xDEAD'BEEF'7FC0'0001ULL, 0xCAFE'BABE'1234'5678ULL}; // QNaN S0 + dirty upper
+    vecs[1] = {0xABCD'EF01'7F80'0002ULL, 0x9988'7766'5544'3322ULL}; // SNaN S1 + dirty upper
+    vecs[2] = {0x7FF8'0000'0000'0001ULL, 0x1111'2222'3333'4444ULL}; // QNaN D2 + dirty upper
+    vecs[3] = {0x7FF0'0000'0000'0002ULL, 0x5555'6666'7777'8888ULL}; // SNaN D3 + dirty upper
+    vecs[4] = {0x3F80'0000'4000'0000ULL, 0x4040'0000'4080'0000ULL}; // {2.0, 1.0, 4.0, 3.0}
+    vecs[10] = {0x1111'1111'2222'2222ULL, 0x3333'3333'4444'4444ULL};
+    const std::vector<u32> p_fp{
+        0x1E212805U, // FADD S5, S0, S1 (QNaN + SNaN, DN=0: must silence SNaN & zero upper 96b)
+        0x1E632846U, // FADD D6, D2, D3 (QNaN + SNaN, DN=0: must silence SNaN & zero upper 64b)
+        0x1E240887U, // FMUL S7, S4, S4 (dirty upper on input S4 -> must zero upper 96b)
+        0x1E2728E8U, // FADD S8, S7, S7 (clean upper S7 -> elided vinsertps)
+        0x6E24D489U, // FADDP V9.4S, V4.4S, V4.4S
+        0x6E0C648AU, // INS V10.S[1], V4.S[3] (XMM lane-to-lane without GPR roundtrip)
+        0x4E1C048BU, // DUP V11.4S, V4.S[3] (non-destructive vpshufd, V4 stays live)
+        0x1E242080U, // FCMP S4, S4 (EQ)
+        Svc0,
+    };
+    for (u32 fpcr : {0x00000000U, 0x02000000U, 0x01000000U, 0x03000000U}) {
+        const auto s_base = run(false, fpcr, p_fp, regs, vecs);
+        const auto s_opt = run(true, fpcr, p_fp, regs, vecs);
+        CHECK(s_base == s_opt);
+        CHECK((s_opt.vecs[5][0] >> 32) == 0);
+        CHECK(s_opt.vecs[5][1] == 0);
+        CHECK(s_opt.vecs[6][1] == 0);
+        CHECK(s_opt.vecs[10] == Vector{0x4040'0000'2222'2222ULL, 0x3333'3333'4444'4444ULL});
+    }
+
+    // 2. FCMP all 4 outcomes (<, >, ==, NaN) + trailing flag-neutral store before B.cond
+    for (auto [a, b] : std::array<std::pair<u64, u64>, 4>{{{0x3F800000ULL, 0x40000000ULL},
+                                                           {0x40000000ULL, 0x3F800000ULL},
+                                                           {0x3F800000ULL, 0x3F800000ULL},
+                                                           {0x7FC00001ULL, 0x3F800000ULL}}}) {
+        vecs[0] = {a, 0};
+        vecs[1] = {b, 0};
+        regs[0] = 0x1234;
+        const std::vector<u32> p_cmp{
+            0x1E212000U, // FCMP S0, S1
+            0xAA0003E1U, // MOV X1, X0 (flag-neutral store between FCMP and B.LT)
+            0x5400004BU, // B.LT +8
+            0xD2800022U, // MOV X2, #1
+            Svc0,
+        };
+        CHECK(run(false, 0, p_cmp, regs, vecs) == run(true, 0, p_cmp, regs, vecs));
+    }
+
+    // 3. CBZ/CBNZ/TBZ/TBNZ across bit 0, 7, 8, 31, 32, 63 + non-destructive SXTW/UXTB
+    for (u64 v : {0ULL, 1ULL, 0x80ULL, 0x100ULL, 0x8000'0000ULL, 0x1'0000'0000ULL,
+                  0x8000'0000'0000'0000ULL}) {
+        regs[0] = v;
+        for (u32 br : {
+                 0x34000040U, // CBZ W0, +8
+                 0xB4000040U, // CBZ X0, +8
+                 0x35000040U, // CBNZ W0, +8
+                 0xB5000040U, // CBNZ X0, +8
+                 0x36000040U, // TBZ W0, #0, +8
+                 0x36380040U, // TBZ W0, #7, +8
+                 0x36400040U, // TBZ W0, #8, +8
+                 0x36F80040U, // TBZ W0, #31, +8
+                 0xB6000040U, // TBZ X0, #32, +8
+                 0xB7F80040U, // TBNZ X0, #63, +8
+             }) {
+            const std::vector<u32> p_br{
+                0x93407C01U, // SXTW X1, W0 (X0 stays live!)
+                0x53001C02U, // UXTB W2, W0 (X0 stays live!)
+                br,
+                0xD2800023U, // MOV X3, #1
+                Svc0,
+            };
+            CHECK(run(false, 0, p_br, regs, vecs) == run(true, 0, p_br, regs, vecs));
+        }
+    }
+}
+
+TEST_CASE("A64 branch_codegen direct conditional links, relinking, compact RET, and movzx masks "
+          "match stock",
+          "[jit_codegen_options][branch_codegen]") {
+    const auto run = [](const std::vector<u32>& code, u64 x0, u64 x1, u32 fpcr, bool on,
+                        bool invalidate_mid) -> State {
+        RandomBlockEnv env;
+        env.code_start = 0x1000;
+        env.code = code;
+        ExclusiveMonitor monitor{1};
+        A64::UserConfig cfg{};
+        cfg.callbacks = &env;
+        cfg.global_monitor = &monitor;
+        cfg.enable_cycle_counting = false;
+        EnableCodegenOptions(cfg);
+        cfg.integer_codegen = on;
+        cfg.fp_codegen = on;
+        cfg.branch_codegen = on;
+        A64::Jit jit{cfg};
+        env.jit = &jit;
+        for (int pass = 0; pass < (invalidate_mid ? 2 : 1); ++pass) {
+            if (pass == 1) {
+                jit.InvalidateCacheRange(0x1000, code.size() * sizeof(u32));
+            }
+            jit.SetRegister(0, x0);
+            jit.SetRegister(1, x1);
+            jit.SetRegister(2, 0);
+            jit.SetRegister(3, 0);
+            jit.SetFpcr(fpcr);
+            jit.SetSP(0x4000);
+            jit.SetPC(0x1000);
+            jit.Run();
+        }
+        return Capture(jit, env.memory);
+    };
+
+    const std::vector<u32> prog = {
+        0x91000442U, // add x2, x2, #1
+        0x92401c04U, // and x4, x0, #0xff
+        0x92403c05U, // and x5, x0, #0xffff
+        0x8b040042U, // add x2, x2, x4
+        0x8b050042U, // add x2, x2, x5
+        0x9400000cU, // bl helper (0x1044)
+        0xeb01001fU, // cmp x0, x1
+        0x54000048U, // b.hi +8
+        0x91000842U, // add x2, x2, #2
+        0x36000040U, // tbz w0, #0, +8
+        0x91000c42U, // add x2, x2, #3
+        0xd1000400U, // sub x0, x0, #1
+        0xb5fffe80U, // cbnz x0, loop
+        0xeb01005fU, // cmp x2, x1
+        0x54000049U, // b.ls +8
+        0x91001442U, // add x2, x2, #5
+        Svc0,
+        0x8b010063U, // add x3, x3, x1
+        0x12001c66U, // and w6, w3, #0xff
+        0x8b060063U, // add x3, x3, x6
+        0xd65f03c0U, // ret
+    };
+
+    for (const u32 fpcr : {0x0000'0000U, 0x0100'0000U, 0x0340'0000U}) {
+        for (const u64 n : {1ULL, 5ULL, 17ULL}) {
+            for (const u64 m : {0ULL, 3ULL, 20ULL}) {
+                const auto off = run(prog, n, m, fpcr, false, true);
+                const auto with = run(prog, n, m, fpcr, true, true);
+                REQUIRE(with == off);
+            }
+        }
+    }
+}
+
+TEST_CASE("A64 cross-thread SharedCodeCache invalidation and direct cond-link relinking",
+          "[jit_codegen_options][branch_codegen]") {
+    const std::vector<u32> prog = {
+        0x91000442U, // add x2, x2, #1
+        0x9400000aU, // bl helper (0x102c)
+        0xeb01001fU, // cmp x0, x1
+        0x54000048U, // b.hi +8
+        0x91000842U, // add x2, x2, #2
+        0x36000040U, // tbz w0, #0, +8
+        0x91000c42U, // add x2, x2, #3
+        0xd1000400U, // sub x0, x0, #1
+        0xb5ffff00U, // cbnz x0, loop
+        Svc0,
+        Svc0,        // the PC after the first SVC, which no branch goes to: the run is complete
+        0x8b010063U, // helper: add x3, x3, x1
+        0x12001c64U, // and w4, w3, #0xff
+        0x8b040063U, // add x3, x3, x4
+        0xd65f03c0U, // ret
+    };
+
+    auto shared = A64::MakeSharedCodeCache();
+    constexpr size_t NumThreads = 3;
+    ExclusiveMonitor monitor{NumThreads};
+    std::array<RandomBlockEnv, NumThreads> envs;
+    std::array<std::optional<A64::Jit>, NumThreads> jits;
+    for (size_t t = 0; t < NumThreads; ++t) {
+        envs[t].code_start = 0x1000;
+        envs[t].code = prog;
+        A64::UserConfig cfg{};
+        cfg.callbacks = &envs[t];
+        cfg.global_monitor = &monitor;
+        cfg.enable_cycle_counting = false;
+        cfg.shared_code_cache = shared;
+        EnableCodegenOptions(cfg);
+        cfg.integer_codegen = true;
+        cfg.fp_codegen = true;
+        cfg.branch_codegen = true;
+        jits[t].emplace(cfg);
+        envs[t].jit = &*jits[t];
+    }
+
+    auto& ref_jit = *jits[0];
+    ref_jit.SetRegister(0, 25);
+    ref_jit.SetRegister(1, 7);
+    ref_jit.SetRegister(2, 0);
+    ref_jit.SetRegister(3, 0);
+    ref_jit.SetSP(0x4000);
+    ref_jit.SetPC(0x1000);
+    ref_jit.Run();
+    const u64 expected_x2 = ref_jit.GetRegister(2);
+    const u64 expected_x3 = ref_jit.GetRegister(3);
+
+    std::atomic<bool> failed{false};
+    std::vector<std::thread> workers;
+    for (size_t t = 0; t < NumThreads; ++t) {
+        workers.emplace_back([&, t] {
+            auto& jit = *jits[t];
+            for (int iter = 0; iter < 120; ++iter) {
+                if ((iter % 7) == int(t)) {
+                    jit.InvalidateCacheRange(0x1000 + u64((iter % 4) * 16), 32);
+                }
+                jit.SetRegister(0, 25);
+                jit.SetRegister(1, 7);
+                jit.SetRegister(2, 0);
+                jit.SetRegister(3, 0);
+                jit.SetSP(0x4000);
+                jit.SetPC(0x1000);
+                while (jit.GetPC() != 0x1000 + 10 * sizeof(u32)) {
+                    jit.Run();
+                }
+                if (jit.GetRegister(2) != expected_x2 || jit.GetRegister(3) != expected_x3) {
+                    failed.store(true, std::memory_order_relaxed);
+                    return;
+                }
+            }
+        });
+    }
+    for (auto& w : workers) {
+        w.join();
+    }
+    REQUIRE_FALSE(failed.load());
 }
 #endif

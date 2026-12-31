@@ -1,5 +1,97 @@
 [
   {
+    "build": 861,
+    "date": "2026-12-29",
+    "summary": "Pokémon Sword and Shield and Kingdom Hearts fixes, Unicorn Academy, faster Ocarina of Time shader builds on NVIDIA, optional LSFG 4.0 frame generation, per-game network blocking, and safer saves, mods and reports.",
+    "changes": [
+      {
+        "icon": "bug",
+        "title": "Updating from 2026.12.4 or older?",
+        "body": "If you update from 2026.12.4 or older, close Lichii and move your own files (games, mods, ReShade) out of the Lichii folder and out of the .update-backup folder inside it (Linux hides it), then put them back after updating. Updates from 2026.12.5 and newer leave your own files in place."
+      },
+      {
+        "icon": "gamepad",
+        "title": "Game fixes confirmed in play",
+        "body": "Pokémon Sword and Shield 1.3.2 no longer freeze on a forced save, Kingdom Hearts Final Mix gets past the first weapon swing, and Unicorn Academy starts and plays. Hades II no longer loses the graphics card on a new run on the tested Windows RTX 2060 SUPER; AMD, Intel and mobile GPUs are untested."
+      },
+      {
+        "icon": "clock",
+        "title": "Ocarina of Time: faster shader builds on NVIDIA",
+        "body": "In our NVIDIA Linux tests, Ocarina of Time's long Hyrule Field freezes are shorter. Compute, task, mesh, vertex and fragment shaders now read single-buffer data directly, so the driver compiles less. The three slowest mesh pipelines dropped from about 2.7 s to 1.2 s, and one compute build went from over 10 s to under 2 s. Windows and other NVIDIA cards are untested."
+      },
+      {
+        "icon": "sparkles",
+        "title": "LSFG 4.0 frame generation",
+        "body": "Frame generation now offers LSFG 4.0 on Windows and Linux alongside LSFG 3.1. Use your own Lossless Scaling copy from Steam; one import can enable both models. LSFG 4.0 needs Vulkan with HDR off and falls back to Optical Flow if it can't run. It adds generated frames without raising the game's FPS. Tested on Windows; Linux hardware is untested. Before downgrading, select Optical Flow globally and per game, and keep the DLL that worked."
+      },
+      {
+        "icon": "gamepad",
+        "title": "Kirby and Donkey Kong Bananza fixes",
+        "body": "Kirby Air Riders' black menu cards and a particle fault are fixed on the tested Windows RTX 5070 Ti setup; other NVIDIA cards and Linux are untested. Particle-reset and shader-build wait fixes are included, but particle reset was not tested in the game. Donkey Kong Bananza's NDSR precompile now reads its upscaler packs, removing two short waits in our L4 test. Kirby and the Forgotten Land – Switch 2 Edition keeps its resolution on Boost in our test walk, with about half as many slow frames."
+      },
+      {
+        "icon": "gamepad",
+        "title": "Super Mario Party Jamboree TV",
+        "body": "Controller selection for single Joy-Con 2 and P1 mouse works, but Carnival Coaster can still freeze. Verified Edition packages can start the pipe launcher in synthetic tests only, not yet on a player package; an original Switch 1 eShop base plus the Switch 2 Edition update and DLC lacks that launcher and still boots Jamboree TV."
+      },
+      {
+        "icon": "gamepad",
+        "title": "More game fixes",
+        "body": "Super Mario Party Jamboree – Switch 2 Edition stays sharp on Boost, and Fire Emblem: Fortune's Weave's plaza runs 20.6% faster in fixed-camera tests on one laptop. Ocarina of Time's FSR/DLSS 21:9 and non-1× fixes are included but not yet run in the game."
+      },
+      {
+        "icon": "gamepad",
+        "title": "Fixes we haven't confirmed in games yet",
+        "body": "Includes fixes we haven't confirmed in the games yet: Minecraft's black screen, The Witcher 3 Remastered starting up, Worms W.M.D's Nextendo abort, The Duskbloods' black squares on AMD at 2×, Skyrim and Animal Crossing textures, ARMS texture order, and shader forms for Final Fantasy VII Rebirth, Stellar Blade, PRAGMATA and MOUSE."
+      },
+      {
+        "icon": "globe",
+        "title": "Block a game's network access",
+        "body": "A new off-by-default setting blocks a game from using the internet, local network or wireless play while Lichii stays online. Set it under System → Network or in one game's Network settings; it applies at the next start. Rooms stay open in Lichii, the game can't reach services on localhost, and local socket pairs still work."
+      },
+      {
+        "icon": "cpu",
+        "title": "Automatic reports now have memory numbers",
+        "body": "If you turned them on, automatic reports now also say how much memory your PC and graphics card have and how much was in use, the size of a request for more memory that was refused, and which error stopped graphics from starting. They still have no names, files or accounts. If you turned them on before this version, Lichii tells you once before it sends the new numbers. You can turn them off in Settings under Diagnostics."
+      },
+      {
+        "icon": "bug",
+        "title": "Better Ctrl+F12 reports",
+        "body": "Ctrl+F12 reports now say how long the graphics card was busy even with the overlay closed, and name what waiting guest threads wait for. Nightly and test builds also record the last stalls and bad commands."
+      },
+      {
+        "icon": "download",
+        "title": "Safer saves, settings and mods",
+        "body": "Lichii no longer overwrites an unreadable profiles.dat and copies a damaged one before making a new user. Interrupted settings imports recover at startup, case-only original files are kept, and mod imports keep the old mod until the new copy is complete, leave your folders alone, and unpack zips safely."
+      },
+      {
+        "icon": "apps",
+        "title": "Library, files and launcher",
+        "body": "Deeply nested folders work on Windows and Linux, folders made during a scan are listed, and macOS Unicode path changes are noticed. NSZ and XCZ games register on launch, macOS Finder opens files, and the Update and What's New windows are readable in the light theme. Add-Ons can switch off bundled NUP updates, and NUP and NX archives can save a custom icon for this PC."
+      },
+      {
+        "icon": "gamepad",
+        "title": "Controllers and capture",
+        "body": "Controller hotkeys fire once per press, Escape can be a controller button, and left Joy-Con, single Joy-Con 2 selection and P1 mouse routing for Jamboree TV, DSU vibration and Steam Controller HD haptics are improved. Screenshots confirm when saved or why they failed, with an optional shutter sound. Discord Rich Presence shows Lichii and the game cover."
+      },
+      {
+        "icon": "layers",
+        "title": "Experimental VTX-HLE graphics path",
+        "body": "On Windows and Linux x86-64, Graphics offers an experimental Switch 2 path, NVN (VTX-HLE), off by default. Unsupported games or devices fall back with a reason. It does not run game DLSS, normal post-processing, HDR or frame generation, and was slower in Mario Kart World and Ocarina of Time in our tests. Tested on Linux NVIDIA hardware only. Choose it in Graphics or Quick settings; the status bar shows the path in use."
+      },
+      {
+        "icon": "bug",
+        "title": "Fewer crashes on unusual data",
+        "body": "Many bounds, lifetime and memory checks across Lichii's services, audio, file systems, shader compiler and Vulkan backend make damaged or unusual data fail cleanly instead of crashing. Windows now commits guest memory as games use it."
+      },
+      {
+        "icon": "sparkles",
+        "title": "Credits and licenses",
+        "body": "LSFG4-VK by AreChen (GPL-3.0-only). VTX-HLE by Vortex727 (https://github.com/Vortex727/FUKKO). FUKKO by Vortex727 (https://github.com/Vortex727/FUKKO). nxnative by seedds (https://github.com/seedds/nxnative)."
+      }
+    ]
+  },
+  {
     "build": 817,
     "date": "2026-12-25",
     "summary": "This small release fixes the Lichii updater. Nothing else has changed since 2026.12.4.",

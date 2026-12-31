@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <map>
 
 #include "common/core_pinning.h"
 
@@ -125,6 +126,54 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
     }
     if (!dedicate_render) {
         plan.render = plan.guest;
+    }
+    return plan;
+}
+
+GpuThreadPinning PlanSplitCcdPinning(std::span<const LogicalProcessor> processors) {
+    // Per CCD, its physical cores with their logical processors, both in ascending order.
+    std::map<u32, std::map<u32, std::vector<u32>>> ccds;
+    std::map<u32, u32> available;
+    for (const LogicalProcessor& processor : processors) {
+        const LogicalProcessor& first = processors.front();
+        if (processor.efficiency_class != first.efficiency_class || processor.cache_size == 0 ||
+            processor.cache_size != first.cache_size || processor.core >> 16 != first.core >> 16) {
+            return {};
+        }
+        ccds[processor.cache_domain][processor.core].push_back(processor.id);
+        ++available[processor.cache_domain];
+    }
+    if (std::ranges::any_of(processors, [&](const LogicalProcessor& processor) {
+            return available[processor.cache_domain] != processor.cache_processors;
+        })) {
+        return {};
+    }
+    if (ccds.size() != 2 || std::ranges::any_of(ccds, [](const auto& ccd) {
+            return ccd.second.size() != CoresPerSplitCcd;
+        })) {
+        return {};
+    }
+
+    GpuThreadPinning plan;
+    plan.performance_cores = 2 * CoresPerSplitCcd;
+    plan.domain_cores = CoresPerSplitCcd;
+    plan.render_core_dedicated = true;
+    const auto append = [](std::vector<u32>& to, const std::vector<u32>& ids) {
+        to.insert(to.end(), ids.begin(), ids.end());
+    };
+    // As in PlanGpuThreadPinning, the first core is left to interrupts and the workers.
+    std::size_t index = 0;
+    for (const auto& [core, ids] : ccds.begin()->second) {
+        append(index == 1   ? plan.front
+               : index == 2 ? plan.back
+               : index == 3 ? plan.render
+                            : plan.gpu_worker,
+               ids);
+        ++index;
+    }
+    for (const auto& [core, ids] : ccds.rbegin()->second) {
+        append(plan.guest, ids);
+        plan.guest_cores.push_back(ids);
     }
     return plan;
 }

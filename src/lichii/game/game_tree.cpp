@@ -284,7 +284,7 @@ protected:
         const bool sorted = isSortIndicatorShown() && sortIndicatorSection() == section;
         painter->setFont(Font(12, 600));
         painter->setPen(sorted ? Color::Text() : Color::TextMuted());
-        const QRect text = rect.adjusted(6, 0, -4, 0);
+        const QRect text = rect.adjusted(2, 0, -4, 0);
         const QString label = painter->fontMetrics().elidedText(
             model()->headerData(section, orientation()).toString(), Qt::ElideRight,
             text.width() - (sorted ? 16 : 0));
@@ -434,7 +434,7 @@ void GameTree::SetFormFactor(Spotlight::BigPictureFormFactor factor, qreal tv_sc
 int GameTree::SideMargin() const {
     const auto& metrics = static_cast<LibraryRowDelegate*>(itemDelegate())->layout;
     if (!metrics.Active()) {
-        return 36;
+        return 40;
     }
     return metrics.factor == Spotlight::BigPictureFormFactor::TV      ? qRound(96 * metrics.scale)
            : metrics.factor == Spotlight::BigPictureFormFactor::Phone ? 20

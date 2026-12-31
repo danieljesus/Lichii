@@ -8,6 +8,13 @@
 
 namespace ConfigurationShared {
 
+constexpr int VulkanDeviceComboIndex(u32 saved_device, int count) {
+    if (count == 0) {
+        return -1;
+    }
+    return saved_device < static_cast<u32>(count) ? static_cast<int>(saved_device) : 0;
+}
+
 /// Applies the Vulkan device combo selection when saving graphics settings.
 /// Keeps the stored device untouched when the device list is empty (selected_index < 0).
 template <typename DeviceSetting>
