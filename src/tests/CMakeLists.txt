@@ -35,6 +35,7 @@ add_executable(tests
     video_core/download_landing_sources.cpp
     video_core/astc_decompress_bounds.cpp
     video_core/aftermath_dump.cpp
+    video_core/host1x_stop_devices.cpp
     video_core/image_pool.cpp
     video_core/topology_override.cpp
     video_core/cdma_pusher_teardown.cpp

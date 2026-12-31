@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <variant>
 #include "common/container/unordered_map.h"
@@ -172,6 +173,14 @@ public:
     void StartDevice(s32 fd, ChannelType type, u32 syncpt);
     void StopDevice(s32 fd, ChannelType type);
 
+    /// Destroys every device, which stops and joins its thread: a list in progress ends at its
+    /// next word and queued ones are dropped. For shutdown, while what the lists use (the
+    /// services' sessions, syncpoint actions and memory mappings, and the GPU's rasterizer that
+    /// Host1x's memory managers are bound to) still exists. The services' threads can still run
+    /// when it is called: it also waits for a device that one of them is stopping. From then on
+    /// StartDevice starts nothing, and PushEntries, StopDevice and StopDevices do nothing.
+    void StopDevices();
+
     using Device = std::variant<std::monostate, Tegra::Host1x::Nvdec, Tegra::Host1x::Vic>;
 
     /// Whether a device was started for fd and not stopped.
@@ -203,6 +212,10 @@ public:
     /// The devices by fd. nvdrv never gives a closed fd out again, so they have no upper limit.
     mutable std::mutex devices_mutex;
     std::unordered_map<s32, std::unique_ptr<Device>> devices;
+    /// Shared while one device is started or stopped, its thread's end included, and exclusive
+    /// while StopDevices stops them all. Taken before devices_mutex. Guards devices_stopped.
+    std::shared_mutex lifetime_mutex;
+    bool devices_stopped{};
 #ifdef LICHII_LEGACY
     std::once_flag nvdec_first_init;
     std::once_flag vic_first_init;

@@ -21,6 +21,11 @@ Host1x::Host1x(Core::System& system_)
 Host1x::~Host1x() = default;
 
 void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
+    std::shared_lock lifetime{lifetime_mutex};
+    if (devices_stopped) {
+        // Shutting down: a device started now would outlive what its lists use.
+        return;
+    }
     auto device = std::make_unique<Device>();
     switch (type) {
     case ChannelType::NvDec:
@@ -44,13 +49,24 @@ void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
 }
 
 void Host1x::StopDevice(s32 fd, ChannelType type) {
-    // Destroyed on return, after the lock: that waits for the device's thread.
+    std::shared_lock lifetime{lifetime_mutex};
+    // Destroyed on return, after devices_mutex: that waits for the device's thread.
     std::unique_ptr<Device> device;
     std::scoped_lock l{devices_mutex};
     if (auto const it = devices.find(fd); it != devices.end()) {
         device = std::move(it->second);
         devices.erase(it);
     }
+}
+
+void Host1x::StopDevices() {
+    // Waits for the devices that StartDevice and StopDevice are busy with.
+    std::unique_lock lifetime{lifetime_mutex};
+    devices_stopped = true;
+    // Destroyed on return, after devices_mutex and before lifetime_mutex.
+    decltype(devices) stopped;
+    std::scoped_lock l{devices_mutex};
+    stopped.swap(devices);
 }
 
 } // namespace Tegra::Host1x
