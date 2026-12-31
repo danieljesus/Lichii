@@ -1093,14 +1093,28 @@ private:
         using Type = IR::AbstractSyntaxNode::Type;
         std::vector<IR::Block*> demote_blocks;
         std::vector<IR::U1> demote_conds;
-        bool ends_after_demotes{}; // Whether a return comes after every demote to move
+        // Whether a return comes after every demote at most one selection deep, in loops too
+        bool ends_after_demotes{};
         u32 branch_depth{};
+        const IR::Block* selection_body{};
+        // Whether one of them isn't the body of a selection, which a demote needs to move
+        bool stays{};
+        // A demote in a loop stays: its condition is one iteration's value, and a break before
+        // it can leave the loop on a path that never computed it
+        u32 loop_depth{};
         for (const IR::AbstractSyntaxNode& node : syntax_list) {
             if (node.type == Type::If) {
                 ++branch_depth;
+                selection_body = node.data.if_node.body;
             }
             if (node.type == Type::EndIf) {
                 --branch_depth;
+            }
+            if (node.type == Type::Loop) {
+                ++loop_depth;
+            }
+            if (node.type == Type::Repeat) {
+                --loop_depth;
             }
             if (node.type != Type::Block) {
                 continue;
@@ -1110,7 +1124,10 @@ private:
                 if (op == IR::Opcode::DemoteToHelperInvocation) {
                     // Skip reordering nested demote branches.
                     if (branch_depth <= 1) {
-                        demote_blocks.push_back(node.data.block);
+                        stays |= node.data.block != selection_body;
+                        if (loop_depth == 0) {
+                            demote_blocks.push_back(node.data.block);
+                        }
                         ends_after_demotes = false;
                     }
                     break;
@@ -1132,16 +1149,62 @@ private:
             // use a condition that isn't known yet.
             return;
         }
-        s64 last_iterator_offset{};
+        if (stays) {
+            // The others stay with it. One after it would move past stores that this one doesn't
+            // keep from running, and one before it past those that a discarded invocation jumps to.
+            return;
+        }
         auto& asl{syntax_list};
+        // A demote moves only when its selection holds nothing else: the demote alone in the
+        // body block, then the empty block the kill opens, then the end of the selection. Code
+        // beside it keeps the demote in place, as a nested demote stays: moving the body would
+        // run the code after the demote on every invocation, and the code before it would move
+        // after the code that uses its values. The goto variables a label sets where the body
+        // starts are not read again outside loops, so they go with the demote.
+        const auto alone_in_selection{[&](const IR::Block* demote_block) {
+            const auto& insts{demote_block->Instructions()};
+            const auto demote_it{std::ranges::find_if_not(insts, [](const IR::Inst& inst) {
+                return inst.GetOpcode() == IR::Opcode::SetGotoVariable;
+            })};
+            if (demote_it == insts.end() ||
+                demote_it->GetOpcode() != IR::Opcode::DemoteToHelperInvocation ||
+                std::next(demote_it) != insts.end()) {
+                return false;
+            }
+            const auto if_it{std::ranges::find_if(asl, [&](const IR::AbstractSyntaxNode& asn) {
+                return asn.type == Type::If && asn.data.if_node.body == demote_block;
+            })};
+            if (if_it == asl.end()) {
+                return false;
+            }
+            const auto body_it{std::next(if_it)};
+            if (body_it == asl.end() || body_it->type != Type::Block ||
+                body_it->data.block != demote_block) {
+                return false;
+            }
+            const auto rest_it{std::next(body_it)};
+            if (rest_it == asl.end() || rest_it->type != Type::Block ||
+                !rest_it->data.block->Instructions().empty()) {
+                return false;
+            }
+            const auto end_if_it{std::next(rest_it)};
+            return end_if_it != asl.end() && end_if_it->type == Type::EndIf &&
+                   end_if_it->data.end_if.merge == if_it->data.if_node.merge;
+        }};
+        std::erase_if(demote_blocks, [&](const IR::Block* demote_block) {
+            return !alone_in_selection(demote_block);
+        });
+        if (demote_blocks.empty()) {
+            return;
+        }
+        s64 last_iterator_offset{};
         for (const IR::Block* demote_block : demote_blocks) {
             const auto start_it{asl.begin() + last_iterator_offset};
             auto asl_it{std::find_if(start_it, asl.end(), [&](const IR::AbstractSyntaxNode& asn) {
                 return asn.type == Type::If && asn.data.if_node.body == demote_block;
             })};
             if (asl_it == asl.end()) {
-                // Demote without a conditional branch.
-                // No need to proceed since all fragment instances will be demoted regardless.
+                // Not reached: every demote left is alone in a selection.
                 return;
             }
             const IR::Block* const end_if = asl_it->data.if_node.merge;
