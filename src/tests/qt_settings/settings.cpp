@@ -73,6 +73,7 @@
 #include "lichii/hotkeys.h"
 #include "lichii/multiplayer/host_room.h"
 #include "lichii/multiplayer/state.h"
+#include "lichii/sent_reports.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
 #include "lichii/configuration/configure_input_advanced.h"
@@ -1931,7 +1932,7 @@ private slots:
 
     void GraphicsStartGuidance() {
         const auto check = [](std::string_view error, const QString& advice) {
-            const QString text = GraphicsStartMessage(error);
+            const QString text = GraphicsStartMessage({.vulkan_error = error}, 2);
             QVERIFY(text.contains(advice));
             QVERIFY(text.contains(QString::fromUtf8(error)));
             QVERIFY(text.contains(QStringLiteral("Log Folder")));
@@ -1944,8 +1945,33 @@ private slots:
         check("VK_ERROR_INCOMPATIBLE_DRIVER", QStringLiteral("compatible Vulkan driver"));
         for (const auto error : {"VK_ERROR_INITIALIZATION_FAILED", "VK_ERROR_OUT_OF_DATE_KHR", ""}) {
             check(error, QStringLiteral("Log Folder"));
-            QVERIFY(!GraphicsStartMessage(error).contains(QStringLiteral("driver")));
+            QVERIFY(!GraphicsStartMessage({.vulkan_error = error}, 2)
+                         .contains(QStringLiteral("driver")));
         }
+    }
+
+    void GraphicsStartGpuSelection() {
+        const auto feature = [](std::optional<u32> found, std::size_t listed) {
+            return GraphicsStartMessage(
+                {.vulkan_error = "VK_ERROR_FEATURE_NOT_PRESENT", .graphics_cards = found}, listed);
+        };
+        const auto another = QStringLiteral("another GPU");
+        const auto refresh = QStringLiteral("Restart Lichii");
+        QVERIFY(feature(2, 2).contains(another));
+        QVERIFY(!feature(1, 1).contains(another));
+        QVERIFY(!feature(std::nullopt, 2).contains(another));
+        QVERIFY(!feature(std::nullopt, 2).contains(refresh));
+        QVERIFY(!feature(2, 2).contains(refresh));
+        for (const auto& message : {feature(1, 2), feature(2, 1)}) {
+            QVERIFY(!message.contains(another));
+            QVERIFY(message.contains(refresh));
+            QVERIFY(message.contains(QStringLiteral("VK_ERROR_FEATURE_NOT_PRESENT")));
+            QVERIFY(message.contains(QStringLiteral("Log Folder")));
+        }
+        const auto changed = GraphicsStartMessage(
+            {.vulkan_error = "VK_ERROR_INITIALIZATION_FAILED", .graphics_cards = 1}, 2);
+        QVERIFY(changed.contains(refresh));
+        QVERIFY(!changed.contains(QStringLiteral("driver")));
     }
 
     void BugReportOverGameError() {
@@ -2046,6 +2072,52 @@ private slots:
         QTRY_VERIFY((read = FindButton(page, QStringLiteral("Read"))));
         read->click();
         QVERIFY(shown(page));
+    }
+
+    void GraphicsQueryTimeout() {
+        const auto check = [](const char* where, const char* code, const QString& summary,
+                              const QString& problem) {
+            BugReports::SentReport report;
+            report.automatic = {{"kind", "device_lost"},
+                                {"failure", {{"where", where}, {"code", code}}}};
+            QCOMPARE(ReportText::What(report), summary);
+            AutomaticReportView view(report.automatic, {}, {}, nullptr);
+            QVERIFY(std::ranges::any_of(view.findChildren<QLabel*>(), [&](const auto* label) {
+                return label->text() == problem;
+            }));
+        };
+        for (const char* where : {"vk_present_manager.cpp", "vk_query_cache.cpp"}) {
+            check(where, "", QStringLiteral("Graphics driver stopped"),
+                  QStringLiteral("The graphics driver stopped working"));
+        }
+        check("vk_query_cache.cpp", "queries_missing", QStringLiteral("Graphics query timed out"),
+              QStringLiteral("Lichii timed out waiting for graphics query results"));
+    }
+
+    void MemoryRequestFailed() {
+        const auto check = [](const nlohmann::json& memory, const QString& problem) {
+            BugReports::SentReport report;
+            report.automatic = {{"kind", "out_of_memory"}};
+            if (!memory.empty()) {
+                report.automatic["memory"] = memory;
+            }
+            QCOMPARE(ReportText::What(report), problem);
+            AutomaticReportView view(report.automatic, {}, {}, nullptr);
+            QVERIFY(std::ranges::any_of(view.findChildren<QLabel*>(), [&](const auto* label) {
+                return label->text() == problem;
+            }));
+        };
+        check({{"refused_pc_kib", 1024},
+               {"graphics_used_mib", 4100},
+               {"graphics_available_mib", 4096}},
+              QStringLiteral("PC memory request failed"));
+        check({{"refused_graphics_kib", 1024}, {"pc_left_mib", 0}},
+              QStringLiteral("Graphics memory request failed"));
+        check({{"refused_pc_kib", 64}, {"refused_graphics_kib", 1024}},
+              QStringLiteral("Memory request failed"));
+        check({{"graphics_used_mib", 4096}, {"graphics_available_mib", 4096}},
+              QStringLiteral("Memory request failed"));
+        check({}, QStringLiteral("Memory request failed"));
     }
 
     // A player who said yes earlier is told what reports have now, on the card or in Big Picture.

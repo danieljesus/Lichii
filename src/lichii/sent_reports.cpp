@@ -584,9 +584,15 @@ QString What(const SentReport& report) {
         return text.isEmpty() ? ReportNews::tr("You reported a bug") : Quote(text);
     }
     const std::string kind = AutomaticKind(report);
+    if (kind == "device_lost") {
+        const auto failure = report.automatic.find("failure");
+        const bool missing = failure != report.automatic.end() && failure->contains("code") &&
+                             (*failure)["code"] == "queries_missing";
+        return missing ? ReportNews::tr("Graphics query timed out")
+                       : ReportNews::tr("Graphics driver stopped");
+    }
     return kind == "launch_failed"   ? ReportNews::tr("Didn’t start")
-           : kind == "device_lost"   ? ReportNews::tr("Graphics driver stopped")
-           : kind == "out_of_memory" ? ReportNews::tr("Out of graphics memory")
+           : kind == "out_of_memory" ? AutomaticReportView::MemoryProblem(report.automatic)
                                      : ReportNews::tr("Crashed");
 }
 

@@ -3419,6 +3419,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::stop_token stop_loading,
                 },
                 &batch);
         }
+        size_t reported = 0;
         while (!batch.Idle()) {
             if (stop_loading.stop_requested() || ShaderWarm::TakeSkipWarm()) {
                 // The builds not started are dropped; the running ones end first.
@@ -3427,11 +3428,16 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::stop_token stop_loading,
                 break;
             }
             if (callback) {
-                callback(VideoCore::LoadCallbackStage::Warm, done, jobs.size());
+                reported = done.load();
+                callback(VideoCore::LoadCallbackStage::Warm, reported, jobs.size());
             }
             std::this_thread::sleep_for(std::chrono::milliseconds{100});
         }
         batch.Wait();
+        const size_t finished = done.load();
+        if (callback && !skipped && !stop_loading.stop_requested() && finished != reported) {
+            callback(VideoCore::LoadCallbackStage::Warm, finished, jobs.size());
+        }
     }
     const size_t total_built = static_cast<size_t>(std::count(built.begin(), built.end(), u8{1}));
     if (compute_pending && !skipped) {
