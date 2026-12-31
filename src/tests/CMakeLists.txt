@@ -259,6 +259,7 @@ add_executable(tests
     video_core/ampere_selevet_spills.cpp
     video_core/blit_dither.cpp
     video_core/maxwell_numeric.cpp
+    video_core/spirv_workgroup_array_layout.cpp
     video_core/maxwell_shf.cpp
     video_core/maxwell_r2p.cpp
     video_core/maxwell_atom_inc.cpp
