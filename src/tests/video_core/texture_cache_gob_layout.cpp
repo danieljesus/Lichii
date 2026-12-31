@@ -763,6 +763,13 @@ struct TextureCacheTestAccess {
         return cache.slot_images[id];
     }
     template <class C>
+    static std::vector<u64> TraceImageSizes(C& cache) {
+        std::vector<u64> sizes;
+        cache.ForEachTracedImage([&](const auto&, u64 bytes) { sizes.push_back(bytes); });
+        std::ranges::sort(sizes);
+        return sizes;
+    }
+    template <class C>
     static void PrepareRead(C& cache, ImageId id) {
         cache.PrepareImage(id, false, false);
     }
@@ -5546,6 +5553,25 @@ bool IsScaled(const TestImage& image) {
 }
 
 } // namespace
+
+TEST_CASE("Texture memory traces count only retained images and their allocated copies",
+          "[video_core][texture_cache][image_trace]") {
+    const DoubleResolution scaling;
+    Fixture f;
+    auto& cache = *f.cache;
+    CHECK(Access::TraceImageSizes(cache).empty());
+    const auto info = MakeScalableInfo();
+    const auto first = Access::Insert(cache, info, 0x100000, 0x10000);
+    const auto second = Access::Insert(cache, info, 0x104000, 0x14000);
+    constexpr u64 bytes = 64 * 64 * 4;
+    CHECK(Access::TraceImageSizes(cache) == std::vector<u64>{bytes, bytes});
+    auto& target = Access::Image(cache, second);
+    target.has_scaled = true;
+    CHECK_FALSE(IsScaled(target));
+    CHECK(Access::TraceImageSizes(cache) == std::vector<u64>{bytes, 5 * bytes});
+    Access::Image(cache, first).flags |= VideoCommon::ImageFlagBits::Unbacked;
+    CHECK(Access::TraceImageSizes(cache) == std::vector<u64>{0, 5 * bytes});
+}
 
 TEST_CASE("Aliases stay at one scale when the scaled copy of one gets no memory",
           "[video_core][texture_cache][rescaling]") {

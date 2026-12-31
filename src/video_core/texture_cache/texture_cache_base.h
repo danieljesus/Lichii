@@ -1019,6 +1019,9 @@ private:
     /// The image's allocation size where the runtime reports one, else ImageMemoryBytes.
     u64 ImageAllocationBytes(const Image& image) const;
 
+    template <typename Func>
+    void ForEachTracedImage(Func&& func);
+
     void QueueAsyncDecode(Image& image, ImageId image_id);
     void ScheduleAsyncDecode(AsyncDecodeContext* decode, size_t out_size,
                              const boost::container::small_vector<BufferImageCopy, 16>& copies,

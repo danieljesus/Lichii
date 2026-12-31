@@ -752,6 +752,12 @@ void Launcher::SetLibraryAvailable(bool available) {
     }
 }
 
+void Launcher::SetGameWindow(QWidget* game) {
+    if (edges) {
+        edges->SetGameWindow(game);
+    }
+}
+
 void Launcher::SetInlineEmulation(bool running) {
     inline_emulation = running;
     temporary_menu = false;
@@ -1260,6 +1266,7 @@ void Launcher::ShowArt(const QImage& image, const QColor& color, const QPixmap& 
     art = image;
     tint = color;
     fallback_art = icon;
+    hero->SetBoxArt(art.isNull() && !fallback_art.isNull());
     ++scene;
     // A hidden launcher renders when it paints again, with the hero laid out.
     if (!backdrop.isNull() && isVisible()) {
@@ -1285,13 +1292,9 @@ Launcher::BackdropScene Launcher::Scene(QSize pixels, qreal ratio) const {
         .window_bottom = Color::WindowBottom(),
         .scrim = Color::Scrim(),
     };
-    const qreal width = pixels.width() / ratio;
-    if (show_banner && !out.hero.isNull() && art.isNull() && !fallback_art.isNull() &&
-        width >= 720) {
-        const qreal side = std::min(out.hero.height() * 0.76, width * 0.27);
-        out.icon = fallback_art.toImage();
-        out.icon_target =
-            QRectF(width * 0.94 - side, out.hero.y() + (out.hero.height() - side) / 2, side, side);
+    if (show_banner && !out.hero.isNull() && art.isNull() && !fallback_art.isNull()) {
+        out.icon_target = hero->BoxArtRect().translated(out.hero.topLeft());
+        out.icon = out.icon_target.isNull() ? QImage{} : fallback_art.toImage();
     }
     return out;
 }

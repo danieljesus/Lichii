@@ -61,6 +61,8 @@ public:
     AutomaticReportView(const nlohmann::json& report, const QString& title, const QString& id,
                         QWidget* parent);
 
+    static QString MemoryProblem(const nlohmann::json& report);
+
     /// Shows whether the server deleted the report.
     void SetDeleted(bool deleted);
 

@@ -774,7 +774,22 @@ protected:
     }
 
 private:
+    friend class OverhangItem;
     bool back;
+};
+
+/// Lets a row stick out by its inset, so its text lines up with the rows above it.
+class OverhangItem final : public QWidgetItem {
+public:
+    explicit OverhangItem(PageButton* row_) : QWidgetItem(row_), row(row_) {}
+
+    void setGeometry(const QRect& rect) override {
+        const int inset = IsBigPictureActive() ? 0 : qRound(RowInset * row->scale);
+        QWidgetItem::setGeometry(rect.adjusted(-inset, 0, inset, 0));
+    }
+
+private:
+    PageButton* row;
 };
 
 class ChoiceSheet final : public QWidget {
@@ -1129,7 +1144,7 @@ InGameMenu::InGameMenu(const Actions& actions, QWidget* parent)
     auto* more = new PageButton(tr("More controls"), false, content);
     more_entry = more;
     connect(more, &QAbstractButton::clicked, this, [this] { ShowMoreControls(true); });
-    layout->addWidget(more);
+    layout->addItem(new OverhangItem(more));
 
     auto* settings = new SettingsRow(actions.controls.settings, content);
     const auto sync_settings = [settings, action = actions.controls.settings] {
