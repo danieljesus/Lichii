@@ -26,6 +26,23 @@ void DeadCodeEliminationPass(IR::Program& program);
 void GeometryCompactionPass(IR::Program& program, const HostTranslateInfo& host_info);
 void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                      const HostTranslateInfo& host_info);
+/// The instructions the last GlobalMemoryToStorageBufferPass on this thread visited while looking
+/// for the constant buffer words summed into addresses (for tests)
+[[nodiscard]] u64 LastSummedWordVisits();
+/// Sets how many instructions an address walk of GlobalMemoryToStorageBufferPass visits in a
+/// program on this thread before it builds the set of what can reach its targets; 0 builds it at
+/// once. Returns the previous value, for tests to restore.
+u64 SetAddressWalkVisitsBeforeReach(u64 visits);
+/// The instructions the last GlobalMemoryToStorageBufferPass on this thread visited while looking
+/// for the high words and carries of global atomics' addresses (for tests)
+[[nodiscard]] u64 LastAtomicHighVisits();
+/// The instructions the last GlobalMemoryToStorageBufferPass on this thread visited while looking
+/// for the pointers a native program's addresses can come from (for tests)
+[[nodiscard]] u64 LastNativeCandidateVisits();
+/// The Identity instructions the last GlobalMemoryToStorageBufferPass on this thread looked
+/// through: building the address walks' universe, and CbufWord resolving the arguments of
+/// instructions outside it. The native pointer search's own lookups are not counted (for tests)
+[[nodiscard]] u64 LastIdentitySteps();
 /// How many storage buffers a program may bind: MAX_SSBOS, or fewer if the device's per-stage or
 /// descriptor set limit is lower
 size_t StorageBufferLimit(const HostTranslateInfo& host_info);
