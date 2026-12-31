@@ -35,29 +35,45 @@ namespace {
 
 using FileSys::NupContainer;
 
-std::optional<NupContainer::ProgramSelection> FindJamboreeLauncher(NupContainer& nup,
-                                                                   std::size_t selected_index) {
+std::optional<NupContainer::ProgramSelection> FindJamboreeLauncher(
+    NupContainer& nup, const NupContainer::ProgramSelection& selected,
+    std::string_view& reject_reason) {
     constexpr u64 LauncherId = 0x0100965017338000ULL;
     constexpr auto LauncherBuild = Common::HexStringToArray<16>("a48358d03301b958fbf997bf3cb2dc86");
-    const auto base = nup.FindPackage(NupContainer::PackageKind::Base, LauncherId);
-    if (!base || nup.GetPackages()[selected_index].title_id !=
-                     Settings::MarioPartyJamboreeNx2ProgramId) {
+    const auto reject = [&reject_reason](std::string_view reason) {
+        reject_reason = reason;
         return std::nullopt;
+    };
+    const auto base = nup.FindPackage(NupContainer::PackageKind::Base, LauncherId);
+    if (!base) {
+        return reject("no matching launcher package");
+    }
+    if (selected.program_id != Settings::MarioPartyJamboreeNx2ProgramId) {
+        return reject("selected program is not Jamboree TV");
+    }
+    if (selected.embedded_program_path.empty() &&
+        nup.GetPackages()[selected.package_index].title_id !=
+            Settings::MarioPartyJamboreeNx2ProgramId) {
+        return reject("selected package is not Jamboree TV");
     }
     const auto exefs = nup.GetExeFSDir(*base);
     const auto npdm = exefs ? exefs->GetFile("main.npdm") : nullptr;
     FileSys::ProgramMetadata metadata;
     if (!npdm || metadata.Load(npdm) != ResultStatus::Success || metadata.IsSwitch2() ||
         metadata.GetTitleID() != LauncherId) {
-        return std::nullopt;
+        return reject("launcher NPDM is not the verified Switch 1 launcher");
     }
     const auto main = exefs->GetFile("main");
     NSOHeader header{};
     if (!main || main->ReadObject(&header) != sizeof(header) ||
-        header.magic != Common::MakeMagic('N', 'S', 'O', '0') ||
-        !std::equal(LauncherBuild.begin(), LauncherBuild.end(), header.build_id.begin()) ||
-        !nup.GetRomFSDir(*base)) {
-        return std::nullopt;
+        header.magic != Common::MakeMagic('N', 'S', 'O', '0')) {
+        return reject("launcher main is not an NSO");
+    }
+    if (!std::equal(LauncherBuild.begin(), LauncherBuild.end(), header.build_id.begin())) {
+        return reject("launcher main build is not verified");
+    }
+    if (!nup.GetRomFSDir(*base)) {
+        return reject("launcher RomFS is missing");
     }
     return NupContainer::ProgramSelection{*base, exefs, LauncherId};
 }
@@ -154,12 +170,26 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::optional<std::size
 
     const auto& packages = nup->GetPackages();
     switch2_program_id = FileSys::ProgramMetadata::ReadSwitch2ProgramId(selected->exefs);
-    if (launch_index == 0 && switch2_program_id == Settings::MarioPartyJamboreeNx2ProgramId &&
-        (!update_index || packages[*update_index].title_id == *switch2_program_id)) {
-        if (auto launcher = FindJamboreeLauncher(*nup, selected->package_index)) {
-            selected = std::move(launcher);
-            switch2_program_id.reset();
-            jamboree_launcher = true;
+    if (launch_index == 0 && switch2_program_id == Settings::MarioPartyJamboreeNx2ProgramId) {
+        const bool selected_from_update =
+            update_index && selected->package_index == *update_index;
+        const bool update_matches = !update_index || selected_from_update ||
+                                    packages[*update_index].title_id == *switch2_program_id;
+        if (update_matches) {
+            std::string_view reject_reason;
+            if (auto launcher = FindJamboreeLauncher(*nup, *selected, reject_reason)) {
+                selected = std::move(launcher);
+                switch2_program_id.reset();
+                jamboree_launcher = true;
+            } else {
+                LOG_INFO(Loader,
+                         "Jamboree TV selected; keeping it instead of the pipe launcher: {}",
+                         reject_reason);
+            }
+        } else {
+            LOG_INFO(Loader,
+                     "Jamboree TV selected; keeping it instead of the pipe launcher: enabled "
+                     "update belongs to another program");
         }
     }
     const bool boot_is_base = packages[selected->package_index].kind == NupContainer::PackageKind::Base;

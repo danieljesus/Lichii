@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <limits>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/settings.h"
@@ -20,6 +22,23 @@ Settings::SwitchableSetting<u32> MakeDeviceSetting(Settings::Linkage& linkage, u
 }
 
 } // namespace
+
+TEST_CASE("Vulkan device selection recovers a legacy empty-list index when devices return",
+          "[lichii][vulkan_device_selection]") {
+    using ConfigurationShared::VulkanDeviceComboIndex;
+    Settings::Linkage linkage{};
+    auto device = MakeDeviceSetting(linkage, std::numeric_limits<u32>::max());
+
+    CHECK(VulkanDeviceComboIndex(device.GetValue(), 0) == -1);
+    CHECK(VulkanDeviceComboIndex(1, 2) == 1);
+    CHECK(VulkanDeviceComboIndex(2, 2) == 0);
+
+    const int selected = VulkanDeviceComboIndex(device.GetValue(), 2);
+    CHECK(selected == 0);
+    ConfigurationShared::ApplyVulkanDeviceSelection(device, true, true, RendererBackend::Vulkan,
+                                                    selected);
+    CHECK(device.GetValue() == 0);
+}
 
 TEST_CASE("Global graphics save preserves stored Vulkan device when device list is empty",
           "[lichii][vulkan_device_selection]") {

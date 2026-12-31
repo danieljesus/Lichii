@@ -222,6 +222,7 @@ add_executable(lichii
     hotkeys.cpp
     close_confirmation.h
     file_open_queue.h
+    graphics_start_message.h
     hotkeys.h
     install_dialog.cpp
     install_dialog.h
@@ -255,6 +256,7 @@ add_executable(lichii
     multiplayer/moderation_dialog.cpp
     multiplayer/moderation_dialog.h
     multiplayer/moderation_dialog.ui
+    multiplayer/room_join.h
     multiplayer/state.cpp
     multiplayer/state.h
     multiplayer/validation.h

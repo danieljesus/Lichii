@@ -30,6 +30,10 @@ public:
                  u64 program_id, const QString& game_version);
     void SetEmpty(bool has_library, bool filtered);
     void SetFormFactor(BigPictureFormFactor factor, qreal tv_scale = 1.0);
+    /// Keeps the title clear of the box art, which the launcher paints at BoxArtRect().
+    void SetBoxArt(bool shown);
+    /// Null where the hero is too narrow for it.
+    QRectF BoxArtRect() const;
 
 signals:
     void PlayRequested();
@@ -63,6 +67,7 @@ private:
     QString title_text;
     bool has_game = false;
     bool compact = false;
+    bool box_art = false;
     BigPictureFormFactor form_factor = BigPictureFormFactor::Desktop;
     qreal tv_scale = 1.0;
 };

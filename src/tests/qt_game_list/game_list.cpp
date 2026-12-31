@@ -9,6 +9,7 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QMenu>
+#include <QSignalSpy>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
 #include <QTest>
@@ -69,6 +70,67 @@ private slots:
         bar.SetConfiguration(QStringLiteral("Vulkan"), QStringLiteral("Handheld"),
                              QStringLiteral("NVN"), {});
         QCOMPARE((*label)->toolTip(), QStringLiteral("Vulkan · Handheld · NVN"));
+    }
+
+    void StatusBarButtons() {
+        QtCommon::system = std::make_unique<Core::System>();
+        SCOPE_EXIT {
+            QtCommon::system.reset();
+        };
+        Spotlight::InGameBar bar(nullptr);
+        bar.resize(900, bar.height());
+        const auto set_mode = [&](const QString& mode) {
+            bar.SetConfiguration(QStringLiteral("Vulkan"), mode, QStringLiteral("Emulated GPU"),
+                                 {});
+        };
+        set_mode(QStringLiteral("Docked"));
+        bar.SetSpeedLimit(true, true);
+        bar.SetStats(60.0, 0.0, 16.6, true, {});
+        bar.show();
+        const auto button = [&](const QString& name) -> QAbstractButton* {
+            const auto buttons = bar.findChildren<QAbstractButton*>();
+            const auto found = std::ranges::find_if(
+                buttons, [&](const auto* it) { return it->accessibleName().startsWith(name); });
+            return found == buttons.end() ? nullptr : *found;
+        };
+        auto* const mode = button(QStringLiteral("Console mode"));
+        auto* const fps = button(QStringLiteral("FPS"));
+        QVERIFY(mode && fps);
+        QSignalSpy mode_toggles(&bar, &Spotlight::InGameBar::ConsoleModeToggleRequested);
+        QSignalSpy fps_toggles(&bar, &Spotlight::InGameBar::SpeedLimitToggleRequested);
+
+        // A click asks for the change, and never takes the keyboard from the game.
+        QTest::mouseClick(mode, Qt::LeftButton);
+        QTest::mouseClick(fps, Qt::LeftButton);
+        QCOMPARE(mode_toggles.count(), 1);
+        QCOMPARE(fps_toggles.count(), 1);
+        QVERIFY(!(mode->focusPolicy() & Qt::ClickFocus));
+        QVERIFY(!(fps->focusPolicy() & Qt::ClickFocus));
+        QVERIFY(!mode->hasFocus() && !fps->hasFocus());
+
+        // They show the state the emulator reports, not the click.
+        QCOMPARE(mode->text(), QStringLiteral("Docked"));
+        QVERIFY(!fps->isChecked());
+        const int mode_width = mode->width();
+        set_mode(QStringLiteral("Handheld"));
+        QCOMPARE(mode->text(), QStringLiteral("Handheld"));
+        QCOMPARE(mode->width(), mode_width);
+        bar.SetSpeedLimit(false, true);
+        QVERIFY(fps->isChecked());
+
+        const int fps_width = fps->sizeHint().width();
+        bar.SetStats(11.0, 0.0, 11.1, true, {});
+        QCOMPARE(fps->sizeHint().width(), fps_width);
+
+        // Locked, they are plain readouts.
+        bar.SetConsoleModeEnabled(false);
+        bar.SetSpeedLimit(true, false);
+        QTest::mouseClick(mode, Qt::LeftButton);
+        QTest::mouseClick(fps, Qt::LeftButton);
+        QCOMPARE(mode_toggles.count(), 1);
+        QCOMPARE(fps_toggles.count(), 1);
+        QVERIFY(!fps->isChecked());
+        QCOMPARE(mode->toolTip(), mode->accessibleName());
     }
 
     void BigPictureViewRemembered() {

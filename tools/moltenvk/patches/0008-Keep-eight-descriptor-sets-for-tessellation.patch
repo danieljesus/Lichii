@@ -1,0 +1,25 @@
+Subject: [PATCH] Keep eight descriptor sets for tessellation
+
+SPIRV-Cross 763015417e47 raised kMaxArgumentBuffers to 16. MoltenVK
+reserves that many Metal buffer slots in every layout with an argument
+buffer, even if it uses just one set. Keep the tag's original limit for
+both the advertised device property and the fixed reservation. Lichii
+uses at most two sets and needs slot 11 for tessellated vertex output.
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
+@@ -85,9 +85,12 @@
+ static constexpr uint32_t   kMVKMaxSwapchainImageCount = 3;
+ static constexpr uint32_t   kMVKMaxColorAttachmentCount = 8;
+ static constexpr uint32_t   kMVKMaxViewportScissorCount = 16;
+-static constexpr uint32_t   kMVKMaxDescriptorSetCount = SPIRV_CROSS_NAMESPACE::kMaxArgumentBuffers;
++static constexpr uint32_t   kMVKMaxDescriptorSetCount = 8;
+ static constexpr uint32_t   kMVKMaxTextureCount = 128; // Maximum value across all GPUs in Metal feature set tables
+ static constexpr uint32_t   kMVKMaxBufferCount = 31;
++static_assert(kMVKMaxDescriptorSetCount <= SPIRV_CROSS_NAMESPACE::kMaxArgumentBuffers);
++static_assert(kMVKMaxDescriptorSetCount + 1 + 16 + 4 <= kMVKMaxBufferCount,
++              "Reserve a push constant buffer, 16 vertex bindings and four implicit buffers for tessellation");
+ static constexpr uint32_t   kMVKMaxSamplerCount = 16;
+ static constexpr uint32_t   kMVKMaxSampleCount = 8;
+ static constexpr uint32_t   kMVKSampleLocationCoordinateGridSize = 16;
