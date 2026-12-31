@@ -20,6 +20,7 @@ class HostRoom;
 
 namespace Multiplayer {
 class RoomForm;
+class RoomJoin;
 }
 
 namespace Core {
@@ -46,7 +47,7 @@ class HostRoomWindow : public Spotlight::Dialog {
 public:
     explicit HostRoomWindow(QWidget* parent, QStandardItemModel* list,
                             std::shared_ptr<Core::AnnounceMultiplayerSession> session,
-                            Core::System& system_);
+                            Core::System& system_, const Multiplayer::RoomJoin& room_join_);
     ~HostRoomWindow();
 
     /**
@@ -72,6 +73,7 @@ private:
     Spotlight::SegmentedControl* host_type;
     Validation validation;
     Core::System& system;
+    const Multiplayer::RoomJoin& room_join;
 };
 
 /**

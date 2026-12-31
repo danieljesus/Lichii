@@ -129,7 +129,10 @@ struct SharedCodeCache final {
             ASSERT(jit_conf.inline_cntpct_mode == conf->inline_cntpct_mode &&
                    jit_conf.inline_cntpct_factor == conf->inline_cntpct_factor &&
                    bool(jit_conf.inline_cntpct_last) == bool(conf->inline_cntpct_last) &&
-                   jit_conf.inline_cntpct_spin_ticks == conf->inline_cntpct_spin_ticks);
+                   jit_conf.inline_cntpct_spin_ticks == conf->inline_cntpct_spin_ticks &&
+                   jit_conf.integer_codegen == conf->integer_codegen &&
+                   jit_conf.fp_codegen == conf->fp_codegen &&
+                   jit_conf.branch_codegen == conf->branch_codegen);
         }
         jit_states.push_back(&jit_state);
         running_flags.push_back(&running);

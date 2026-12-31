@@ -99,7 +99,7 @@ void HandleNaNs(BlockOfCode& code, EmitContext& ctx, bool fpcr_controlled, std::
     code.jnz(*nan, code.T_NEAR);
     code.L(*end);
 
-    ctx.deferred_emits.emplace_back([=, &code, &ctx] {
+    ColdDeferredEmits(code, ctx).emplace_back([=, &code, &ctx] {
         code.L(*nan);
 
         const Xbyak::Xmm result = xmms[0];
@@ -619,6 +619,13 @@ bool TryEmitVectorCompare(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, C
 template<size_t fsize>
 void FPVectorAbs(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    if (code.fp_codegen && code.HasHostFeature(HostFeature::AVX) && !args[0].IsLastUse(ctx.reg_alloc)) {
+        const Xbyak::Xmm src = ctx.reg_alloc.UseXmm(code, args[0]);
+        const Xbyak::Xmm dst = ctx.reg_alloc.ScratchXmm(code);
+        code.vandps(dst, src, GetNonSignMaskVector<fsize>(code));
+        ctx.reg_alloc.DefineValue(code, inst, dst);
+        return;
+    }
     const Xbyak::Xmm a = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     code.andps(a, GetNonSignMaskVector<fsize>(code));
     ctx.reg_alloc.DefineValue(code, inst, a);
@@ -657,7 +664,7 @@ void EmitThreeOpVectorArith(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst,
         code.jnz(*nan, code.T_NEAR);
         code.L(*end);
 
-        ctx.deferred_emits.emplace_back([=, &code] {
+        ColdDeferredEmits(code, ctx).emplace_back([=, &code] {
             code.L(*nan);
             EmitInlineVectorNaNFixup<fsize>(code, result, xmm_a, xmm_b);
             code.jmp(*end, code.T_NEAR);
@@ -1535,7 +1542,7 @@ void EmitFPVectorMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                 ForceToDefaultNaN<fsize>(code, ctx.FPCR(fpcr_controlled), result);
             });
 
-            ctx.deferred_emits.emplace_back([=, &code, &ctx] {
+            ColdDeferredEmits(code, ctx).emplace_back([=, &code, &ctx] {
                 code.L(*fallback);
                 code.lea(rsp, ptr[rsp - 8]);
                 ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
@@ -1657,12 +1664,18 @@ void FPVectorNeg(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     constexpr FPT sign_mask = FP::FPInfo<FPT>::sign_mask;
 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-
-    const Xbyak::Xmm a = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     const Xbyak::Address mask = code.BConst<fsize>(xword, sign_mask);
 
-    code.xorps(a, mask);
+    if (code.fp_codegen && code.HasHostFeature(HostFeature::AVX) && !args[0].IsLastUse(ctx.reg_alloc)) {
+        const Xbyak::Xmm src = ctx.reg_alloc.UseXmm(code, args[0]);
+        const Xbyak::Xmm dst = ctx.reg_alloc.ScratchXmm(code);
+        code.vxorps(dst, src, mask);
+        ctx.reg_alloc.DefineValue(code, inst, dst);
+        return;
+    }
 
+    const Xbyak::Xmm a = ctx.reg_alloc.UseScratchXmm(code, args[0]);
+    code.xorps(a, mask);
     ctx.reg_alloc.DefineValue(code, inst, a);
 }
 
@@ -1678,11 +1691,47 @@ void EmitX64::EmitFPVectorNeg64(EmitContext& ctx, IR::Inst* inst) {
     FPVectorNeg<64>(code, ctx, inst);
 }
 
+template<size_t fsize, typename VexFn>
+static bool TryEmitPairedAddVex(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, VexFn vex_fn) {
+    if (!code.fp_codegen || !code.HasHostFeature(HostFeature::AVX)) {
+        return false;
+    }
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const bool fpcr_controlled = args[2].GetImmediateU1();
+    const Xbyak::Xmm xmm_a = ctx.reg_alloc.UseXmm(code, args[0]);
+    const Xbyak::Xmm xmm_b = ctx.reg_alloc.UseXmm(code, args[1]);
+    const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
+
+    if (ctx.FPCR(fpcr_controlled).DN() || ctx.HasOptimization(OptimizationFlag::Unsafe_InaccurateNaN)) {
+        MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
+            vex_fn(code, result, xmm_a, xmm_b);
+        });
+        if (!ctx.HasOptimization(OptimizationFlag::Unsafe_InaccurateNaN)) {
+            ForceToDefaultNaN<fsize>(code, ctx.FPCR(fpcr_controlled), result);
+        }
+        ctx.reg_alloc.DefineValue(code, inst, result);
+        return true;
+    }
+
+    const Xbyak::Xmm nan_mask = ctx.reg_alloc.ScratchXmm(code);
+    vex_fn(code, result, xmm_a, xmm_b);
+    FCODE(vcmpunordp)(nan_mask, result, result);
+    HandleNaNs<fsize, 2>(code, ctx, fpcr_controlled, {result, xmm_a, xmm_b}, nan_mask, NaNHandler<fsize, PairedIndexer, 3>::GetDefault());
+    ctx.reg_alloc.DefineValue(code, inst, result);
+    return true;
+}
+
 void EmitX64::EmitFPVectorPairedAdd32(EmitContext& ctx, IR::Inst* inst) {
+    if (TryEmitPairedAddVex<32>(code, ctx, inst, [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vhaddps(d, a, b); })) {
+        return;
+    }
     EmitThreeOpVectorOperation<32, PairedIndexer>(code, ctx, inst, &Xbyak::CodeGenerator::haddps);
 }
 
 void EmitX64::EmitFPVectorPairedAdd64(EmitContext& ctx, IR::Inst* inst) {
+    if (TryEmitPairedAddVex<64>(code, ctx, inst, [](BlockOfCode& c, Xbyak::Xmm d, Xbyak::Xmm a, Xbyak::Xmm b) { c.vhaddpd(d, a, b); })) {
+        return;
+    }
     EmitThreeOpVectorOperation<64, PairedIndexer>(code, ctx, inst, &Xbyak::CodeGenerator::haddpd);
 }
 
@@ -1799,7 +1848,7 @@ static void EmitRecipStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
                 code.L(*end);
             });
 
-            ctx.deferred_emits.emplace_back([=, &code, &ctx] {
+            ColdDeferredEmits(code, ctx).emplace_back([=, &code, &ctx] {
                 code.L(*fallback);
                 code.lea(rsp, ptr[rsp - 8]);
                 ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
@@ -2063,7 +2112,7 @@ static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
                 code.L(*end);
             });
 
-            ctx.deferred_emits.emplace_back([=, &code, &ctx] {
+            ColdDeferredEmits(code, ctx).emplace_back([=, &code, &ctx] {
                 code.L(*fallback);
                 code.lea(rsp, ptr[rsp - 8]);
                 ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));

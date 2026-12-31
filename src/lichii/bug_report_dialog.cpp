@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <QApplication>
 #include <QClipboard>
 #include <QEvent>
 #include <QFontDatabase>
@@ -212,6 +213,24 @@ BugReportDialog::BugReportDialog(Options options_, QWidget* area_, QWidget* pare
     parent->installEventFilter(this);
     description->setFocus();
     Fit();
+}
+
+void BugReportDialog::Present() {
+    const auto* const modal = QApplication::activeModalWidget();
+    if (modal && modal->parentWidget() == area && !isModal()) {
+        hide();
+        setWindowModality(Qt::WindowModal);
+    }
+    if (isVisible()) {
+        raise();
+        activateWindow();
+    } else if (Spotlight::IsBigPictureActive()) {
+        setWindowModality(Qt::WindowModal);
+        ShowWithControllerFocus();
+    } else {
+        show();
+        activateWindow();
+    }
 }
 
 QString BugReportDialog::About(Pictures pictures) const {

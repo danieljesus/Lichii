@@ -330,6 +330,17 @@ struct UserConfig {
     /// 32-bit instruction) is not zero-extended again by SetW / ZeroExtendWordToLong.
     bool elide_redundant_zext = false;
 
+    /// x64 only. Shorter integer code: X reads take the value of an earlier W write, more producers
+    /// count as zero-extended (bytes, halfwords, immediates, atomics), Add with a left shift by 1-3
+    /// is one LEA that keeps its operands, and %rax is handed out after the callee-saved GPRs.
+    bool integer_codegen = false;
+
+    /// x64 only. Shorter FP and vector code: three-operand AVX forms where the host has them, no
+    /// second clear of upper lanes known to be zero, lane reads that stay in an XMM register, NaN
+    /// handling in far code, and (with reuse_host_flags) FCMP, CBZ and TBZ fused with their branch
+    /// when only register writes lie in between.
+    bool fp_codegen = false;
+
     /// x64 only. Blocks do not save and set up %rbp as a frame pointer (nothing in the JIT
     /// reads it; Windows unwinding does not use it).
     bool omit_block_frame = false;
@@ -359,6 +370,11 @@ struct UserConfig {
     /// flags directly when the flag-setting instruction was emitted right before them, instead
     /// of reloading NZCV from the guest state (the state is still written).
     bool reuse_host_flags = false;
+
+    /// x64 only, for the links with compact_block_exits. A conditional branch whose target needs no
+    /// halt check links to it with the jcc itself, inverted if that is the not-taken side. RET takes
+    /// the PC from the register it was stored from, and AND with 0xff or 0xffff is a movzx.
+    bool branch_codegen = false;
 
     /// x64 only, without cycle counting and with omit_block_frame. BL and BLR become a host
     /// `call` and RET a host `ret` once the guest return address matches the one the call

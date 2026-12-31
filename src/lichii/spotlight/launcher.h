@@ -37,6 +37,7 @@ namespace Spotlight {
 class BigPictureCueBar;
 class BigPictureMenuOverlay;
 class CircleButton;
+class FrameEdges;
 class Hero;
 class LibraryHeader;
 class RunningTitleBar;
@@ -67,6 +68,7 @@ public:
     ~Launcher() override;
 
     void SetLibraryAvailable(bool available);
+    void SetGameWindow(QWidget* game);
     void SetInlineEmulation(bool running);
     void SetInlineFullscreen(bool fullscreen);
     void UpdateBannerVisibility();
@@ -149,7 +151,7 @@ private:
     CircleButton* bp_menu_trigger = nullptr;
     QWidget* bp_search_pill = nullptr;
     QLineEdit* bp_search_input = nullptr;
-    QWidget* edges = nullptr;
+    FrameEdges* edges = nullptr;
     QAction* pin_menu;
     QAction* bp_exit_separator = nullptr;
     QAction* bp_exit_action = nullptr;

@@ -676,8 +676,9 @@ void ConfigureGraphics::UpdateAPILayout() {
     for (auto* widget : hdr_widgets) {
         widget->setVisible(is_vulkan);
     }
-    if (is_vulkan && int(vulkan_device) < vulkan_device_combobox->count()) {
-        vulkan_device_combobox->setCurrentIndex(vulkan_device);
+    if (is_vulkan) {
+        vulkan_device_combobox->setCurrentIndex(ConfigurationShared::VulkanDeviceComboIndex(
+            vulkan_device, vulkan_device_combobox->count()));
     }
     UpdateAmdFsr4Visibility();
 }

@@ -140,7 +140,7 @@ void SetCurrentThreadToEfficiencyCores();
 void SetCurrentThreadToBackgroundWork();
 void SetCurrentThreadToAllCores();
 
-enum class PinnedRole : u32 { GpuFront, GpuBack, GpuRender, GuestCore };
+enum class PinnedRole : u32 { GpuFront, GpuBack, GpuRender, GpuWorker, GuestCore };
 
 /// The experimental pin_gpu_threads setting (Windows and Linux): the split GPU thread's front and
 /// back each get a physical performance core of their own and the guest cores keep off those two.
@@ -148,7 +148,10 @@ enum class PinnedRole : u32 { GpuFront, GpuBack, GpuRender, GuestCore };
 /// only the back is pinned, after ReserveGpuBackCore; the front and the guest cores are left as
 /// they are. Skipped, with one log line, on other CPUs with fewer than MinCoresForGpuThreadPinning
 /// performance cores, with EDEN_HYBRID_CORES=0 (Windows), and on other hosts.
-void PinCurrentThread(PinnedRole role);
+/// GpuWorker threads share the guest cores' processors, except with the split plan
+/// (PlanSplitCcdPinning; Linux only): they stay on the GPU threads' CCD, and `guest_core`, the
+/// index of an emulated core, gets a physical core of its own on the other.
+void PinCurrentThread(PinnedRole role, std::optional<std::size_t> guest_core = std::nullopt);
 
 /// Linux: takes `cpus` out of the affinity of every other thread of the process, each keeping the
 /// rest of its own mask (a thread whose mask has only those CPUs is left as it is), so that the
