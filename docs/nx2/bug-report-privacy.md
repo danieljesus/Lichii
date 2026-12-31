@@ -68,6 +68,8 @@ Lichii keeps these keys on your PC for your last 50 reports, both the automatic 
 
 **Still happens** sends the same three things, and that the problem isn't fixed for you. Nothing else is sent.
 
+If we answered your report, you can write back. **Send reply** sends the same three things and the text you typed, as it is. Nothing else is sent. We keep your reply with the report, and it is deleted with it.
+
 ## How to delete a report
 
 While a report is being sent, **Cancel** stops it and asks the server to delete what arrived. After that, you can delete your last 50 reports yourself in **Settings → Diagnostics → Bug reports**. That removes them from your PC and from the report server. For older ones, contact us with the report ID, which looks like LR-XXXX-XXXX.

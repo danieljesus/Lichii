@@ -83,6 +83,8 @@ describe("words", () => {
     const stable = { tag: "build-780", date: "2026-12-24T01:00:00Z" };
     const fixed = { status: "should_be_fixed", nightly };
     assert.equal(read({ status: "received" }), "Received / Nobody has looked at it yet");
+    assert.equal(read({ status: "received", answer: "Which mod do you use?" }), "Answered");
+    assert.equal(read({ status: "in_progress", answer: "Which mod do you use?" }), "In progress / Someone is working on it");
     assert.equal(read({ status: "should_be_fixed" }), "Should be fixed in the next nightly / Not out yet");
     assert.equal(read(fixed), "Should be fixed in nightly 4 Dec / You have an older nightly");
     assert.equal(read(fixed, "stable"), "Should be fixed in the next release / Not out yet");
@@ -193,7 +195,7 @@ describe("dashboard with sample reports", () => {
       await page.getByRole("menuitemradio", { name: to }).click();
     };
     await button(page, "Status: New").click();
-    assert.equal(await page.getByRole("menuitemradio", { checked: true }).textContent(), "NewPlayers read: Received");
+    assert.equal(await page.getByRole("menuitemradio", { checked: true }).textContent(), "NewPlayers read: Received. With an answer: Answered");
     await audit(page);
     await page.keyboard.press("Escape");
     await status("New", "In progress");
@@ -216,6 +218,12 @@ describe("dashboard with sample reports", () => {
 
     await status("Fixed in build-740", "New");
     await page.getByText("Marked as new").waitFor();
+    await page.getByText("Players read “Received. Nobody has looked at it yet.”").waitFor();
+    await patch(server, `/problems/${id}`, { answer: "Which mod do you use?" });
+    await page.reload();
+    await page.getByText("Players read “Answered”").waitFor();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/answered-new.png` });
+    await patch(server, `/problems/${id}`, { answer: "" });
     await done();
   });
 
@@ -566,6 +574,7 @@ describe("sending to Capy", () => {
 
 describe("automatic reports", () => {
   let server;
+  const keys = {};
   let crash;
   let launch;
   let memory;
@@ -576,9 +585,12 @@ describe("automatic reports", () => {
         platform: { os: "linux", os_version: "Ubuntu 24.04", arch: "x86_64" }, game: { program_id: "0400C3F00006E000", version: "1.4.0" }, state: "running",
         hardware: { cpu: "AMD Ryzen 5 5600", memory_gib: 16, gpu: "NVIDIA GeForce RTX 3060", gpu_driver: "621.47", gpu_api: "1.4.312" },
         failure: { code: "SIGSEGV", where: "", thread: "GPU", frames: [{ module: "lichii", offset: "0x1c4e7a2" }, { module: "libc.so", offset: "0x10" }] }, settings: { use_vsync: 2, mesh_shaders: false }, ...change };
-      const answer = await fetch(`${server.uploads}/v1/auto-reports`, { method: "POST", headers: { Authorization: `Bearer ${randomBytes(32).toString("base64url")}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const key = randomBytes(32).toString("base64url");
+      const answer = await fetch(`${server.uploads}/v1/auto-reports`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
       assert.equal(answer.status, 201, await answer.clone().text());
-      return (await answer.json()).id;
+      const { id } = await answer.json();
+      keys[id] = key;
+      return id;
     };
     crash = await send({});
     launch = await send({ kind: "launch_failed", state: "loading", failure: { code: "video_core", where: "", thread: "", frames: [] }, settings: {}, graphics_start: { error: "VK_ERROR_INITIALIZATION_FAILED", cards: 0 } });
@@ -634,6 +646,40 @@ describe("automatic reports", () => {
         if (process.env.SHOTS && want.length) await page.screenshot({ path: `${process.env.SHOTS}/numbers${path.replaceAll("/", "-")}-${viewport.width}.png`, fullPage: true });
         await done();
       }
+    }
+  });
+
+  it("shows replies from players as plain text with their report, on its problem and in the list", async () => {
+    const { problem } = await api(server, `/reports/${crash}`);
+    await patch(server, `/problems/${problem.id}`, { answer: "Does it also happen in handheld mode?" });
+    const reply = async (text) => assert.equal((await fetch(`${server.uploads}/v1/reports/${crash}/reply`, { method: "POST", headers: { Authorization: `Bearer ${keys[crash]}`, "Content-Type": "application/json" }, body: JSON.stringify({ text }) })).status, 200);
+    for (const viewport of [DESKTOP, PHONE]) {
+      const { page, done } = await open(server, `/problems/${problem.id}`, { viewport });
+      if (viewport === DESKTOP) {
+        assert.equal(await page.getByRole("heading", { name: "Replies from players" }).count(), 0);
+        await reply("Yes, but only after the second race.\nWith the TV it is fine.");
+        await reply('<img src=x onerror="document.title=1"><b>bold</b>');
+      }
+      await page.reload();
+      await settled(page);
+      const list = page.getByRole("region", { name: "Replies from players" }).getByRole("listitem");
+      assert.equal(await list.count(), 2);
+      assert.equal(await list.first().locator("p").first().textContent(), '<img src=x onerror="document.title=1"><b>bold</b>');
+      assert.equal(await page.locator("main b, main [onerror]").count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await audit(page);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/replies-problem-${viewport.width}.png`, fullPage: true });
+      await list.last().getByRole("link", { name: crash }).click();
+      await page.getByRole("heading", { name: "The player's reply" }).waitFor();
+      await page.getByText("With the TV it is fine.").waitFor();
+      await audit(page);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/replies-report-${viewport.width}.png`, fullPage: true });
+      await page.goto(server.url);
+      await settled(page);
+      await page.locator(".problem-row", { hasText: "2 replies" }).waitFor();
+      await audit(page);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/replies-list-${viewport.width}.png`, fullPage: true });
+      await done();
     }
   });
 });

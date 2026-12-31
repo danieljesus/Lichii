@@ -46,6 +46,7 @@ public:
 
     BugReportDialog(Options options, QWidget* area, QWidget* parent);
 
+    void Present();
     /// A null image says that there is no screenshot.
     void SetScreenshot(const QImage& image);
     void SetSizeLimit(u64 bytes);

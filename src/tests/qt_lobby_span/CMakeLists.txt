@@ -9,7 +9,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Test Concurrent)
 
 add_executable(lobby_span_tests
     lobby_span.cpp
@@ -17,7 +17,7 @@ add_executable(lobby_span_tests
 target_compile_features(lobby_span_tests PRIVATE cxx_std_20)
 target_compile_definitions(lobby_span_tests PRIVATE QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 target_include_directories(lobby_span_tests PRIVATE ../..)
-target_link_libraries(lobby_span_tests PRIVATE Qt6::Widgets Qt6::Test)
+target_link_libraries(lobby_span_tests PRIVATE Qt6::Widgets Qt6::Test Qt6::Concurrent)
 
 add_test(NAME lobby_span COMMAND lobby_span_tests)
 set_tests_properties(lobby_span PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -145,6 +145,7 @@ public:
     bool EmitTerminal(IR::Term::Terminal const& terminal, IR::LocationDescriptor initial_location, bool is_single_step) noexcept override;
 
     // Patching
+    void EmitDirectCondLink(IR::Cond cond, const IR::LocationDescriptor& target_desc);
     void EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
     void EmitPatchJz(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
     void EmitPatchJmp(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
@@ -160,8 +161,14 @@ public:
     /// Byte offset mask of a set (or entry) in fast_dispatch_table.
     u32 fast_dispatch_table_mask = 0;
     size_t fast_dispatch_set_size = 1;
-    /// EmitA64SetCheckBit left the check bit in ZF for the CheckBit terminal.
-    bool check_bit_in_zf = false;
+    enum class CheckBitFlag : u8 {
+        None,
+        ZfZeroFails,     // jz fail  (test bit, bit or test r, 1<<b)
+        ZfNonZeroFails,  // jnz fail (test r, r for IsZero)
+        CfZeroFails,     // jnc fail (bt r, b for TestBit >= 32)
+    };
+    /// EmitA64SetCheckBit left the check bit in host flags for the CheckBit terminal.
+    CheckBitFlag check_bit_flag = CheckBitFlag::None;
     /// host_call_return: the guest return address of the block's BL/BLR, pushed as a host call
     /// frame right before the terminal.
     std::optional<IR::LocationDescriptor> call_return_target;
@@ -174,6 +181,10 @@ public:
     ::Common::unordered_map<u64, CodePtr> exit_stubs;
     std::vector<std::pair<u64, Xbyak::Label*>> pending_exit_stubs;
     bool emitting_block = false;
+    // Set by EmitA64SetPC when the written PC is still live in ret_pc_reg at ret_pc_pos
+    // (used by PopRSBHint to avoid a store-to-load forwarding stall on [r15 + pc]).
+    const void* ret_pc_pos = nullptr;
+    Xbyak::Reg64 ret_pc_reg{0};
     Xbyak::Label* PendingExitStub(const IR::LocationDescriptor& target);
     void EnsureExitStub(const IR::LocationDescriptor& target);
     void FlushPendingExitStubs();

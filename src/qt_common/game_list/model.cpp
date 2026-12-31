@@ -95,6 +95,7 @@ void GameListModel::StartScan(QVector<UISettings::GameDir>& game_dirs, const QSt
     scan_in_progress = true;
     content_ready = false;
     scan_rows_shown = false;
+    showing_snapshot = false;
     current_worker = std::make_unique<GameListWorker>(vfs, provider, game_dirs,
                                                       play_time_manager, system, paths,
                                                       publish_snapshot);
