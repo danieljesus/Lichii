@@ -24,6 +24,8 @@ namespace {
 using Shader::ImageFormat;
 using VideoCore::Surface::PixelFormat;
 using Vulkan::HostTexelBytes;
+using Vulkan::ImageViewFormat;
+using Vulkan::ListableViewFormat;
 using Vulkan::StorageViewAllowed;
 using Vulkan::StorageViewImage;
 using Vulkan::TypelessStorageFormat;
@@ -354,11 +356,12 @@ TEST_CASE("On a real device, sRGB views get storage views in a format with stora
         const VkFormat view = Vulkan::MaxwellToVK::SurfaceFormat(
                                   *vk.device, Vulkan::FormatType::Optimal, true, format)
                                   .format;
-        // The list TextureCacheRuntime makes: every compatible view's host format, then the
-        // image's own format.
+        // The list TextureCacheRuntime makes: every compatible view's host format of the same
+        // size, then the image's own format.
         std::vector<VkFormat> list;
         const auto add = [&](VkFormat listed) {
-            if (std::ranges::find(list, listed) == list.end()) {
+            if (ListableViewFormat(created, listed) &&
+                std::ranges::find(list, listed) == list.end()) {
                 list.push_back(listed);
             }
         };
@@ -435,6 +438,102 @@ TEST_CASE("A typeless read is viewed in its declared format only where the image
                                  .view_formats = rgba8_list};
     CHECK(TypelessReadViewAllowed(rgba8, VK_FORMAT_R8G8B8A8_UNORM, WithLists));
     CHECK(TypelessReadViewAllowed(rgba8, VK_FORMAT_R32_UINT, WithLists));
+}
+
+TEST_CASE("View format lists leave out formats of another texel size",
+          "[video_core][texture_cache][storage_view][cross_size_views]") {
+    // B10G11R11 substituted with RGBA16F: listed for an R32_UINT or A8B8G8R8 image of its class
+    // it would be 8 bytes on a 4-byte image, and the B10G11R11 image's list would hold the
+    // class's 4-byte formats on an 8-byte image.
+    CHECK_FALSE(ListableViewFormat(VK_FORMAT_R32_UINT, VK_FORMAT_R16G16B16A16_SFLOAT));
+    CHECK_FALSE(
+        ListableViewFormat(VK_FORMAT_A8B8G8R8_UNORM_PACK32, VK_FORMAT_R16G16B16A16_SFLOAT));
+    CHECK_FALSE(ListableViewFormat(VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_UINT));
+    // Same size, its own format, and formats of no known size are listed as before.
+    CHECK(ListableViewFormat(VK_FORMAT_R32_UINT, VK_FORMAT_B10G11R11_UFLOAT_PACK32));
+    CHECK(ListableViewFormat(VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT));
+    CHECK(ListableViewFormat(VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32_UINT));
+    CHECK(ListableViewFormat(VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_R32_UINT));
+}
+
+TEST_CASE("Views are made in the image's format where their host format has another texel size",
+          "[video_core][texture_cache][storage_view][cross_size_views]") {
+    // Both directions of a substituted B10G11R11.
+    const StorageViewImage rgba16f{.created_format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                   .texel_bytes = 8};
+    CHECK(ImageViewFormat(rgba16f, VK_FORMAT_R32_UINT) == VK_FORMAT_R16G16B16A16_SFLOAT);
+    CHECK(ImageViewFormat(rgba16f, VK_FORMAT_A8B8G8R8_UNORM_PACK32) ==
+          VK_FORMAT_R16G16B16A16_SFLOAT);
+    const StorageViewImage r32{.created_format = VK_FORMAT_R32_UINT, .texel_bytes = 4};
+    CHECK(ImageViewFormat(r32, VK_FORMAT_R16G16B16A16_SFLOAT) == VK_FORMAT_R32_UINT);
+    // Same size keeps the view's format.
+    CHECK(ImageViewFormat(r32, VK_FORMAT_A8B8G8R8_SRGB_PACK32) == VK_FORMAT_A8B8G8R8_SRGB_PACK32);
+    CHECK(ImageViewFormat(rgba16f, VK_FORMAT_R32G32_UINT) == VK_FORMAT_R32G32_UINT);
+    // Depth images, images of unknown format and views of unknown size keep it too.
+    const StorageViewImage depth{.created_format = VK_FORMAT_D32_SFLOAT,
+                                 .texel_bytes = 4,
+                                 .has_color = false};
+    CHECK(ImageViewFormat(depth, VK_FORMAT_R16G16B16A16_SFLOAT) == VK_FORMAT_R16G16B16A16_SFLOAT);
+    CHECK(ImageViewFormat(StorageViewImage{}, VK_FORMAT_R32_UINT) == VK_FORMAT_R32_UINT);
+    CHECK(ImageViewFormat(r32, VK_FORMAT_D24_UNORM_S8_UINT) == VK_FORMAT_D24_UNORM_S8_UINT);
+}
+
+TEST_CASE("On a device that substitutes no size, view lists and view formats are unchanged",
+          "[video_core][texture_cache][storage_view][cross_size_views][vulkan]") {
+    // Every guest format's list and views, as TextureCacheRuntime and ImageView make them, on a
+    // real driver (lavapipe in CI): neither rule drops or changes anything there.
+    VideoCore::Tests::VulkanTestDevice vk;
+    // Calls `pair` with the host formats of every image and view of compatible guest formats.
+    const auto for_each_pair = [&vk](auto&& pair) {
+        for (const auto recompression :
+             {Settings::AstcRecompression::Uncompressed, Settings::AstcRecompression::Bc3}) {
+            Settings::SetAstcRecompressionOverride(recompression);
+            for (u32 a = 0; a < VideoCore::Surface::MaxPixelFormat; ++a) {
+                const auto image_format = static_cast<PixelFormat>(a);
+                const VkFormat created =
+                    Vulkan::MaxwellToVK::SurfaceFormat(*vk.device, Vulkan::FormatType::Optimal,
+                                                       false, image_format)
+                        .format;
+                for (u32 b = 0; b < VideoCore::Surface::MaxPixelFormat; ++b) {
+                    const auto view_format = static_cast<PixelFormat>(b);
+                    if (!VideoCore::Surface::IsViewCompatible(image_format, view_format, false,
+                                                              true)) {
+                        continue;
+                    }
+                    const VkFormat view =
+                        Vulkan::MaxwellToVK::SurfaceFormat(*vk.device, Vulkan::FormatType::Optimal,
+                                                           true, view_format)
+                            .format;
+                    pair(a, created, b, view);
+                }
+            }
+        }
+        Settings::SetAstcRecompressionOverride(std::nullopt);
+    };
+    // The precondition: a device that lacks a feature SurfaceFormat asks of a format creates it
+    // in a substitute of another texel size (B10G11R11 as RGBA16F, say), and then the rules do
+    // change the pairs it touches, as the tests above check.
+    u32 substituted_pairs = 0;
+    for_each_pair([&](u32, VkFormat created, u32, VkFormat view) {
+        const u32 image_bytes = HostTexelBytes(created);
+        const u32 view_bytes = HostTexelBytes(view);
+        if (image_bytes != 0 && view_bytes != 0 && image_bytes != view_bytes) {
+            ++substituted_pairs;
+        }
+    });
+    if (substituted_pairs != 0) {
+        SKIP("This device creates " << substituted_pairs
+                                    << " compatible image and view formats at different texel "
+                                       "sizes");
+    }
+    for_each_pair([](u32 a, VkFormat created, u32 b, VkFormat view) {
+        const StorageViewImage image{.created_format = created,
+                                     .texel_bytes = HostTexelBytes(created)};
+        INFO("image " << a << " (VkFormat " << static_cast<u32>(created) << "), view " << b
+                      << " (VkFormat " << static_cast<u32>(view) << ")");
+        CHECK(ListableViewFormat(created, view));
+        CHECK(ImageViewFormat(image, view) == view);
+    });
 }
 
 TEST_CASE("Every host format SurfaceFormat creates an image in has a texel size",
