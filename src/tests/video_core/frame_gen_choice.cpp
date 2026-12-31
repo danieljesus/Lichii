@@ -74,3 +74,11 @@ TEST_CASE("LSFG 4.0 keeps fixed sample times when present buffers run short", "[
     REQUIRE(SelectLsfg4Outputs(4, 2).first == 1);
     REQUIRE(SelectLsfg4Outputs(4, 1).count == 1);
 }
+
+TEST_CASE("The classic optical flow type runs as chosen", "[video_core]") {
+    for (const DlssgBlock block : {DlssgBlock::None, DlssgBlock::NoStreamline, DlssgBlock::DlssOff,
+                                   DlssgBlock::NoGameInputs, DlssgBlock::NotLoaded}) {
+        REQUIRE(ActiveFrameGenType(FrameGenType::OpticalFlowClassic, block) ==
+                FrameGenType::OpticalFlowClassic);
+    }
+}

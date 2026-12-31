@@ -35,11 +35,19 @@ constexpr u64 LSFG_REQUIRED_FRAMES = 2;
 constexpr u32 LSFG_RECURRENCE_FRAMES = 2;
 constexpr auto ACTIVITY_LOG_INTERVAL = std::chrono::seconds(10);
 
+/// Both optical flow types, the current estimator and the classic one, run the same way here.
+[[nodiscard]] constexpr bool IsOpticalFlow(Settings::FrameGenType type) {
+    return type == Settings::FrameGenType::OpticalFlow ||
+           type == Settings::FrameGenType::OpticalFlowClassic;
+}
+
 [[nodiscard]] std::string ModeText(Settings::FrameGenType active) {
-    const char* type = active == Settings::FrameGenType::OpticalFlow ? "optical flow"
-                       : active == Settings::FrameGenType::FlyHigh   ? "FlyHigh"
-                       : active == Settings::FrameGenType::Lsfg4     ? "LSFG 4.0"
-                                                                     : "LSFG";
+    const char* type = active == Settings::FrameGenType::OpticalFlowClassic
+                           ? "optical flow (classic)"
+                       : active == Settings::FrameGenType::OpticalFlow ? "optical flow"
+                       : active == Settings::FrameGenType::FlyHigh     ? "FlyHigh"
+                       : active == Settings::FrameGenType::Lsfg4       ? "LSFG 4.0"
+                                                                       : "LSFG";
     const u32 target_rate = Settings::values.frame_gen_target_rate.GetValue();
     if (target_rate != 0) {
         const u32 maximum =
@@ -390,7 +398,7 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
     generated_frames.fetch_add(GeneratedFrameCount(), std::memory_order_relaxed);
     LogActivity();
 
-    const bool use_optical_flow = type == Settings::FrameGenType::OpticalFlow;
+    const bool use_optical_flow = IsOpticalFlow(type);
 
     if (use_optical_flow && optical_flow_chain) {
         scheduler.RequestOutsideRenderPassOperationContext();
@@ -546,7 +554,7 @@ size_t FrameGen::GeneratedFrameCount() const {
 }
 
 void FrameGen::GenerateInto(const Device& device, Frame* destination, size_t generation) {
-    const bool use_optical_flow = built_type == Settings::FrameGenType::OpticalFlow;
+    const bool use_optical_flow = IsOpticalFlow(built_type);
 
 #ifdef HAS_LSFG4
     if (lsfg4) {
@@ -644,8 +652,9 @@ void FrameGen::Rebuild(const Device& device, VkExtent2D extent, VkFormat format,
     built_type = type;
     built_multiplier = multiplier;
 
-    if (built_type == Settings::FrameGenType::OpticalFlow) {
-        optical_flow_chain.emplace(device, memory_allocator, extent, format);
+    if (IsOpticalFlow(built_type)) {
+        optical_flow_chain.emplace(device, memory_allocator, extent, format,
+                                   built_type == Settings::FrameGenType::OpticalFlowClassic);
 #ifdef HAS_LSFG4
     } else if (built_type == Settings::FrameGenType::Lsfg4) {
         try {

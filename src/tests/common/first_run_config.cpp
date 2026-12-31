@@ -846,6 +846,69 @@ TEST_CASE("render_thread defaults to true and migrates older disabled configs on
     Settings::RestoreGlobalState(false);
 }
 
+TEST_CASE("The classic frame generation type of builds 13 to 15 keeps its meaning", "[config]") {
+    using Settings::FrameGenType;
+    const ConfigDirectory directory;
+    auto& type = Settings::values.frame_gen_type;
+    const std::string saved = "frame_gen_type\\default=false\nframe_gen_type=4\n";
+    const std::string fork = "precompiled_prepare\\default=true\nprecompiled_prepare=0\n";
+
+    SECTION("A 4 one of those builds saved is the classic type, once") {
+        directory.Write("fork.ini", "[Renderer]\n" + fork + saved);
+        {
+            FileConfig config{std::string{"fork"}};
+            CHECK(type.GetValue() == FrameGenType::OpticalFlowClassic);
+        }
+        {
+            FileConfig config{std::string{"fork"}};
+            CHECK(type.GetValue() == FrameGenType::OpticalFlowClassic);
+            // LSFG 4.0 chosen later stays, here and after an upstream build saved the file, which
+            // keeps the marker.
+            type.SetValue(FrameGenType::Lsfg4);
+            config.SaveValues();
+        }
+        FileConfig config{std::string{"fork"}};
+        CHECK(type.GetValue() == FrameGenType::Lsfg4);
+    }
+    SECTION("A 4 an upstream build saved is LSFG 4.0") {
+        directory.Write("upstream.ini", "[Renderer]\n" + saved);
+        FileConfig config{std::string{"upstream"}};
+        CHECK(type.GetValue() == FrameGenType::Lsfg4);
+        config.Reload();
+        CHECK(type.GetValue() == FrameGenType::Lsfg4);
+    }
+    SECTION("A game's own value, whatever the global one is") {
+        directory.Write("global.ini", "[Renderer]\nframe_gen_type_renumbered=true\n" + fork +
+                                          saved);
+        directory.Write("custom/own.ini", "[Renderer]\nprecompiled_prepare\\use_global=true\n"
+                                          "frame_gen_type\\use_global=false\n" + saved);
+        directory.Write("custom/follows.ini", "[Renderer]\nprecompiled_prepare\\use_global=true\n"
+                                              "frame_gen_type\\use_global=true\n");
+        FileConfig global{std::string{"global"}};
+        CHECK(type.GetValue() == FrameGenType::Lsfg4);
+        {
+            FileConfig game{std::string{"follows"}, Config::ConfigType::PerGameConfig};
+            CHECK(type.UsingGlobal());
+            CHECK(type.GetValue() == FrameGenType::Lsfg4);
+        }
+        {
+            FileConfig game{std::string{"own"}, Config::ConfigType::PerGameConfig};
+            CHECK_FALSE(type.UsingGlobal());
+            CHECK(type.GetValue() == FrameGenType::OpticalFlowClassic);
+        }
+        type.SetGlobal(true);
+        CHECK(type.GetValue() == FrameGenType::Lsfg4);
+    }
+    SECTION("A number no build here knows is the default type") {
+        for (const char* const number : {"5", "99", "101"}) {
+            directory.Write("later.ini", "[Renderer]\nframe_gen_type\\default=false\n"
+                                         "frame_gen_type=" + std::string{number} + "\n");
+            FileConfig config{std::string{"later"}};
+            CHECK(type.GetValue() == FrameGenType::OpticalFlow);
+        }
+    }
+}
+
 TEST_CASE("Desktop game configs follow the global value of settings Game settings hides",
           "[config]") {
     ConfigDirectory directory;

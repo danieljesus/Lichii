@@ -13,7 +13,7 @@
 #include "video_core/renderer_vulkan/present/frame_gen_pacer.h"
 #include "video_core/renderer_vulkan/present/lsfg_chain.h"
 #include "video_core/renderer_vulkan/present/lsfg_shaders.h"
-#include "video_core/renderer_vulkan/present/optical_flow_frame_gen.h"
+#include "video_core/renderer_vulkan/present/optical_flow_estimator.h"
 #ifdef HAS_LSFG4
 #include "video_core/renderer_vulkan/present/lsfg4_frame_gen.h"
 #endif
@@ -71,7 +71,7 @@ private:
 
     std::optional<LsfgShaders> shaders;
     std::optional<LsfgChain> chain;
-    std::optional<OpticalFlowFrameGen> optical_flow_chain;
+    std::optional<OpticalFlowEstimator> optical_flow_chain;
 #ifdef HAS_LSFG4
     std::optional<Lsfg4FrameGen> lsfg4;
     size_t first_output{};

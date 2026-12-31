@@ -663,6 +663,21 @@ void Config::ReadRendererValues() {
         }
     }
 
+    // One-time upgrade: builds 13 to 15 stored the classic optical flow type as 4, now LSFG 4.0.
+    // Only a file one of them saved holds it: precompiled_prepare is a setting upstream doesn't
+    // have, so a 4 without it is LSFG 4.0 from an upstream build. Upstream keeps keys it doesn't
+    // know, so the marker stays when both use the file in turn.
+    const std::string section = GetSection();
+    const bool from_fork = Exists(section, "precompiled_prepare") ||
+                           Exists(section, "precompiled_prepare\\use_global");
+    if (from_fork && !ReadBooleanSetting(std::string("frame_gen_type_renumbered"), false)) {
+        auto& type = Settings::values.frame_gen_type;
+        if ((global || !type.UsingGlobal()) &&
+            type.GetValue() == Settings::FrameGenType::Lsfg4) {
+            type.SetValue(Settings::FrameGenType::OpticalFlowClassic);
+        }
+    }
+
     Settings::RefreshNvidiaDlssRuntimeSettings();
 
     EndGroup();
@@ -972,6 +987,7 @@ void Config::SaveRendererValues() {
     WriteCategory(Settings::Category::RendererExtensions);
     WriteCategory(Settings::Category::RendererDebug);
     WriteBooleanSetting(std::string("render_thread_default_migrated"), true);
+    WriteBooleanSetting(std::string("frame_gen_type_renumbered"), true);
 
     EndGroup();
 }

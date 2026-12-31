@@ -202,7 +202,41 @@ ENUM(MeshShaderMode, Automatic, Native, Compute);
 ENUM(GpuLogLevel, Off, Errors, Standard, Verbose, All)
 ENUM(GameListMode, TreeView, GridView, CarouselView);
 ENUM(SpeedMode, Standard, Turbo, Slow);
-ENUM(FrameGenType, Lsfg, OpticalFlow, NvidiaDlssG, FlyHigh, Lsfg4);
+// The values are stored in configs. OpticalFlowClassic is this fork's own, the estimator from
+// before #2386, and stays far from the numbers upstream takes next. Builds 13 to 15 stored it as
+// 4, which is LSFG 4.0 now (see Config::ReadRendererValues); they read 100 as their last type, it.
+enum class FrameGenType : u32 {
+    Lsfg = 0,
+    OpticalFlow = 1,
+    NvidiaDlssG = 2,
+    FlyHigh = 3,
+    Lsfg4 = 4,
+    OpticalFlowClassic = 100,
+};
+template <>
+inline std::vector<std::pair<std::string_view, FrameGenType>>
+EnumMetadata<FrameGenType>::Canonicalizations() {
+    return {
+        {"Lsfg", FrameGenType::Lsfg},
+        {"OpticalFlow", FrameGenType::OpticalFlow},
+        {"NvidiaDlssG", FrameGenType::NvidiaDlssG},
+        {"FlyHigh", FrameGenType::FlyHigh},
+        {"Lsfg4", FrameGenType::Lsfg4},
+        {"OpticalFlowClassic", FrameGenType::OpticalFlowClassic},
+    };
+}
+template <>
+inline u32 EnumMetadata<FrameGenType>::Index() {
+    return __COUNTER__;
+}
+template <>
+inline FrameGenType EnumMetadata<FrameGenType>::GetFirst() {
+    return FrameGenType::Lsfg;
+}
+template <>
+inline FrameGenType EnumMetadata<FrameGenType>::GetLast() {
+    return FrameGenType::OpticalFlowClassic;
+}
 ENUM(UpdateChannel, Unset, Stable, Nightly);
 ENUM(GraphicsPath, Hle, Emulated);
 

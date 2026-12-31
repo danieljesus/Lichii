@@ -23,6 +23,11 @@ template <typename Type>
     if constexpr (std::is_same_v<Type, RendererBackend>) {
         // Legacy configs with OpenGL (0, 3, 4) or any unsupported value fall back to Vulkan.
         return val == RendererBackend::Null ? RendererBackend::Null : RendererBackend::Vulkan;
+    } else if constexpr (std::is_same_v<Type, FrameGenType>) {
+        // The numbers have a gap: one of a later build's types gives the default.
+        return val <= FrameGenType::Lsfg4 || val == FrameGenType::OpticalFlowClassic
+                   ? val
+                   : FrameGenType::OpticalFlow;
     } else {
         const auto r_min = std::underlying_type_t<Type>(EnumMetadata<Type>::GetFirst());
         const auto r_max = std::underlying_type_t<Type>(EnumMetadata<Type>::GetLast());

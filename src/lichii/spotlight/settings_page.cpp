@@ -4216,6 +4216,8 @@ QString SettingsPage::ClosedSettingLabel(const QComboBox* source, u32 setting_id
             return tr("DLSS FG");
         case Settings::FrameGenType::FlyHigh:
             return tr("FlyHigh");
+        case Settings::FrameGenType::OpticalFlowClassic:
+            return tr("Classic Flow");
         }
     } else if (setting_id == Settings::values.scaling_filter.Id()) {
         switch (static_cast<Settings::ScalingFilter>(value)) {
