@@ -172,14 +172,16 @@ WriteResult AppendToLog(const std::filesystem::path& file, std::span<const u8> r
     }
     // A record cut off by a crash leaves the end off a record boundary.
     const u64 padding = (RecordAlignment - size % RecordAlignment) % RecordAlignment;
-    bytes.resize(padding);
-    bytes.insert(bytes.end(), records.begin(), records.end());
+    if (padding != 0) {
+        bytes.resize(padding);
+        bytes.insert(bytes.end(), records.begin(), records.end());
+        records = bytes;
+    }
     bool written{};
     {
         const IOFile target{file, FileAccessMode::Append, FileType::BinaryFile,
                             FileShareFlag::ShareReadWrite};
-        written = target.IsOpen() &&
-                  target.WriteSpan(std::span<const u8>{bytes}) == bytes.size() && target.Flush();
+        written = target.IsOpen() && target.WriteSpan(records) == records.size() && target.Flush();
     }
     if (written) {
         if (records_offset) {

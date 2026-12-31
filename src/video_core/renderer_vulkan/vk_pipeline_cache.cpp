@@ -1985,7 +1985,7 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
     // (a pipeline key holds the code's hash alone, so one built from the old record would be hit
     // with the new texture bound buffer). Their own records follow last, so that a load cut short
     // does this again at the next boot.
-    std::vector<CacheV2::LogAppend> relinked_appends;
+    std::shared_ptr<const std::vector<CacheV2::LogAppend>> relinked_appends;
     std::vector<CacheV2::LogRecord> relinked_records;
     std::unordered_set<u64> replaced_records;
     if (build_at_boot && !stale_programs.empty() && !stop_loading.stop_requested()) {
@@ -1995,12 +1995,12 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
         };
         RevalidatedPrograms revalidated =
             RevalidateProgramRecords(std::move(stale_programs), for_each);
-        relinked_appends =
+        relinked_appends = std::make_shared<const std::vector<CacheV2::LogAppend>>(
             RelinkPipelineRecords(log->parsed.live, revalidated.relinked,
-                                  [&stop_loading] { return stop_loading.stop_requested(); });
+                                  [&stop_loading] { return stop_loading.stop_requested(); }));
         if (!stop_loading.stop_requested()) {
-            for (const CacheV2::LogAppend& append : relinked_appends) {
-                cache_v2->Writer().Append(append.kind, append.key, append.payload);
+            for (const CacheV2::LogAppend& append : *relinked_appends) {
+                cache_v2->Writer().Append({relinked_appends, &append});
                 replaced_records.insert(append.key);
                 if (append.kind == RecordKind::Tombstone) {
                     continue;
@@ -2011,9 +2011,9 @@ void PipelineCache::LoadPipelinesV2(u64 title_id,
                                             .offset = 0,
                                             .payload = append.payload});
             }
-            for (const CacheV2::LogAppend& append :
-                 RelinkUsedPipelines(log->parsed.live, relinked_appends, MaxUsedPipelineAge(device),
-                                     used_pipelines, &used_compute_pipelines)) {
+            for (const CacheV2::LogAppend& append : RelinkUsedPipelines(
+                     log->parsed.live, *relinked_appends, MaxUsedPipelineAge(device),
+                     used_pipelines, &used_compute_pipelines)) {
                 cache_v2->Writer().Append(append.kind, append.key, append.payload);
             }
             for (const CacheV2::ProgramRecord& program : revalidated.unchanged) {

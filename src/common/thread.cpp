@@ -615,8 +615,18 @@ std::vector<Common::LogicalProcessor> LinuxProcessors() {
         // often on x86 ones that are.
         const u32 capacity =
             read(cpu, "cpu_capacity").value_or(CPU_ISSET(cpu, &efficiency) ? 512U : 1024U);
-        processors.push_back({static_cast<u32>(cpu), (*package << 16) | *core,
-                              static_cast<u8>((std::min)(capacity, 1024U) >> 3)});
+        Common::LogicalProcessor processor{static_cast<u32>(cpu), (*package << 16) | *core,
+                                           static_cast<u8>((std::min)(capacity, 1024U) >> 3)};
+        if (read(cpu, "cache/index3/level") == 3U) {
+            processor.cache_domain = read(cpu, "cache/index3/id").value_or(0);
+            processor.cache_size = read(cpu, "cache/index3/size").value_or(0); // "32768K"
+            const cpu_set_t shared =
+                ReadCpuList(("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
+                             "/cache/index3/shared_cpu_list")
+                                .c_str());
+            processor.cache_processors = static_cast<u32>(CPU_COUNT(&shared));
+        }
+        processors.push_back(processor);
     }
     return processors;
 }
@@ -634,7 +644,20 @@ void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
 
 const Common::GpuThreadPinning& LinuxPinningPlan() {
     static const Common::GpuThreadPinning plan = [] {
-        Common::GpuThreadPinning result = Common::PlanGpuThreadPinning(LinuxProcessors());
+        std::vector<Common::LogicalProcessor> processors = LinuxProcessors();
+        Common::GpuThreadPinning result = Common::PlanSplitCcdPinning(processors);
+        if (!result.guest_cores.empty()) {
+            LOG_INFO(Common,
+                     "GPU thread pinning: two CCDs of {} cores; front, back, render and GPU "
+                     "workers on one, a physical core per emulated core on the other",
+                     result.domain_cores);
+            return result;
+        }
+        // Keeping the threads of the other multi-CCD CPUs on one CCD is untested on Linux.
+        for (Common::LogicalProcessor& processor : processors) {
+            processor.cache_domain = 0;
+        }
+        result = Common::PlanGpuThreadPinning(processors);
         if (result.back_core_reserved) {
             LOG_INFO(Common,
                      "GPU thread pinning: {} cores with SMT; while a GPU back thread runs, it "
@@ -906,7 +929,7 @@ void SetCurrentThreadToPerformanceCores() {
 #endif
 }
 
-void PinCurrentThread(PinnedRole role) {
+void PinCurrentThread(PinnedRole role, [[maybe_unused]] std::optional<std::size_t> guest_core) {
 #ifdef _WIN32
     struct PinnedCpuSets {
         std::vector<ULONG> front;
@@ -967,10 +990,14 @@ void PinCurrentThread(PinnedRole role) {
         // thread off its core: a title without a back keeps every CPU.
         return;
     }
-    const std::vector<u32>& cpus = role == PinnedRole::GpuFront    ? plan.front
-                                   : role == PinnedRole::GpuBack   ? plan.back
-                                   : role == PinnedRole::GpuRender ? plan.render
-                                                                   : plan.guest;
+    const bool own_core = guest_core && *guest_core < plan.guest_cores.size();
+    const std::vector<u32>& cpus =
+        role == PinnedRole::GpuFront                                ? plan.front
+        : role == PinnedRole::GpuBack                               ? plan.back
+        : role == PinnedRole::GpuRender                             ? plan.render
+        : role == PinnedRole::GpuWorker && !plan.gpu_worker.empty() ? plan.gpu_worker
+        : role == PinnedRole::GuestCore && own_core                 ? plan.guest_cores[*guest_core]
+                                                                    : plan.guest;
     if (!cpus.empty()) {
         SetCurrentThreadAffinity(cpus);
     }

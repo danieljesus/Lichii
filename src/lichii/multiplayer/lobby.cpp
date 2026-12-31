@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2017 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <QAction>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QLineEdit>
@@ -110,9 +111,10 @@ protected:
 } // namespace
 
 Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
-             std::shared_ptr<Core::AnnounceMultiplayerSession> session, Core::System& system_)
+             std::shared_ptr<Core::AnnounceMultiplayerSession> session, Core::System& system_,
+             Multiplayer::RoomJoin& room_join_)
     : Spotlight::Dialog(parent), ui(std::make_unique<Ui::Lobby>()),
-      announce_multiplayer_session(session), system{system_} {
+      announce_multiplayer_session(session), room_join{room_join_}, system{system_} {
     ui->setupUi(this);
     SetIcon(u"users", Spotlight::Color::Success());
     resize(724, 638);
@@ -120,17 +122,15 @@ Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
         label->setFont(Spotlight::Font(13, 600));
         Spotlight::SetTextColor(label, Spotlight::Color::TextSecondary());
     }
-    ui->search->addAction(
+    search_icon = ui->search->addAction(
         Spotlight::Icon(u"magnifying-glass", Spotlight::Color::TextSecondary(), 16),
         QLineEdit::LeadingPosition);
+    search_inset = new QAction(ui->search);
+    search_inset->setEnabled(false);
     ui->refresh_list->setProperty("kind", QStringLiteral("primary"));
-    ui->refresh_list->setIcon(
-        Spotlight::Icon(u"arrow-clockwise", Spotlight::Color::OnAccent(), 16));
+    UpdateRefreshIcon();
     ui->refresh_list->setMinimumHeight(40);
     ui->room_list->setObjectName(QStringLiteral("LobbyRooms"));
-
-    // setup the watcher for background connections
-    watcher = new QFutureWatcher<void>;
 
     model = new QStandardItemModel(ui->room_list);
 
@@ -214,6 +214,8 @@ void Lobby::PrepareForShow() {
         ui->room_list->setFont(font());
         ui->room_list->header()->setFont(Spotlight::Font(13, 600));
         ui->refresh_list->setProperty("kind", QStringLiteral("primary"));
+        ui->search->removeAction(search_inset);
+        UpdateRefreshIcon();
         SetIcon(u"users", Spotlight::Color::Success());
     }
     if (!Spotlight::IsBigPictureActive()) {
@@ -239,6 +241,11 @@ void Lobby::PrepareForShow() {
     ui->room_list->setFont(Spotlight::Font(metrics.Text()));
     ui->room_list->header()->setFont(Spotlight::Font(metrics.Pixels(17, 12, 12), 600));
     ui->refresh_list->setProperty("kind", QStringLiteral("secondary"));
+    // An empty action first moves the icon clear of the round end the field has here.
+    ui->search->removeAction(search_icon);
+    ui->search->addAction(search_inset, QLineEdit::LeadingPosition);
+    ui->search->addAction(search_icon, QLineEdit::LeadingPosition);
+    UpdateRefreshIcon();
     room_form->buttons->addWidget(room_form->Take(ui->refresh_list));
     room_form->Finish(metrics);
     ui->room_list->setFocus();
@@ -300,6 +307,9 @@ void Lobby::OnExpandRoom(const QModelIndex& index) {
 }
 
 void Lobby::OnJoinRoom(const QModelIndex& source) {
+    if (room_join.Busy()) {
+        return;
+    }
     if (!Network::GetSelectedNetworkInterface()) {
         NetworkMessage::ErrorManager::ShowError(
             NetworkMessage::ErrorManager::NO_INTERFACE_SELECTED);
@@ -350,7 +360,7 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
         proxy->data(connection_index, LobbyItemHost::HostVerifyUIDRole).toString().toStdString();
 
     // attempt to connect in a different thread
-    QFuture<void> f = QtConcurrent::run([nickname, ip, port, password, verify_uid] {
+    auto join = [nickname, ip, port, password, verify_uid](QPromise<void>& promise) {
         std::string token;
 #ifdef ENABLE_WEB_SERVICE
         if (!Settings::values.eden_username.GetValue().empty() &&
@@ -366,14 +376,17 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
             }
         }
 #endif
+        if (promise.isCanceled()) {
+            return;
+        }
         if (auto room_member = Network::GetRoomMember().lock()) {
             room_member->Join(nickname, ip.c_str(), port, 0, Network::NoPreferredIP, password,
                               token);
         }
-    });
-    watcher->setFuture(f);
-
-    // TODO(jroweboy): disable widgets and display a connecting while we wait
+    };
+    if (!room_join.Start(std::move(join))) {
+        return;
+    }
 
     // Save settings
     UISettings::values.multiplayer_nickname = ui->nickname->text().toStdString();
@@ -412,6 +425,11 @@ void Lobby::ResetModel() {
     header->resizeSection(Column::GAME_NAME, 236);
     header->resizeSection(Column::MEMBER, 74);
     header->resizeSection(Column::HOST, 110);
+}
+
+void Lobby::UpdateRefreshIcon() {
+    const QColor ink = room_form ? Spotlight::Color::Text() : Spotlight::Color::OnAccent();
+    ui->refresh_list->setIcon(Spotlight::Icon(u"arrow-clockwise", ink, 16));
 }
 
 void Lobby::RefreshLobby() {
@@ -480,7 +498,7 @@ void Lobby::OnRefreshLobby() {
     // Re-enable the refresh button
     ui->refresh_list->setEnabled(true);
     ui->refresh_list->setText(room_form ? tr("Refresh Lobby") : tr("Refresh List"));
-    ui->refresh_list->setIcon(Spotlight::Icon(u"arrow-clockwise", Spotlight::Color::OnAccent(), 16));
+    UpdateRefreshIcon();
 
     // Set the member list child items to span all columns
     SpanLobbyRows(*ui->room_list, *proxy, *model);

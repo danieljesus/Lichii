@@ -738,7 +738,7 @@ void ConfigurePerGame::BuildSettings() {
         auto* global =
             menu.addAction(Spotlight::Icon(u"globe", Color::MenuInk(), 16), tr("Global settings"));
         menu.addAction(Spotlight::Icon(u"check", Color::Accent(), 16), game_title);
-        if (menu.exec(scope->mapToGlobal(QPoint(0, scope->height()))) == global) {
+        if (menu.exec(scope->mapToGlobal(QPoint(0, scope->height() + 5))) == global) {
             open_global(false);
         }
     });
@@ -1361,6 +1361,7 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
         icon_layout->addWidget(edit_in_file, 0, Qt::AlignLeft);
     }
     side->addWidget(icon_controls);
+    side->addStretch();
     top->addLayout(side, 1);
     layout->addLayout(top);
 

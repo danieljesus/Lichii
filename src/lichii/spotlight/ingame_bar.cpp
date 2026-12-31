@@ -3,12 +3,16 @@
 
 #include "lichii/spotlight/ingame_bar.h"
 
+#include <algorithm>
 #include <cmath>
+#include <QAbstractButton>
+#include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRegularExpression>
 
 #include "lichii/spotlight/nextendo_live.h"
 #include "lichii/spotlight/shader_chip.h"
@@ -17,19 +21,115 @@
 
 namespace Spotlight {
 
-class ConfigurationStatus final : public QWidget {
+/// A pill in the bar that acts on a click. It never takes focus from the game by mouse, and while
+/// disabled it is a plain readout.
+class BarButton : public QAbstractButton {
 public:
-    explicit ConfigurationStatus(QWidget* parent) : QWidget(parent) {
+    explicit BarButton(QWidget* parent) : QAbstractButton(parent) {
         setFixedHeight(26);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::TabFocus);
+        setAttribute(Qt::WA_Hover);
     }
 
     QSize sizeHint() const override {
-        return {QFontMetrics(Font(12, 600)).horizontalAdvance(text) + 32, height()};
+        return size();
     }
 
-    void SetText(QString value, const QString& tooltip) {
-        text = std::move(value);
-        setToolTip(tooltip.isEmpty() ? text : text + QLatin1Char('\n') + tooltip);
+protected:
+    static constexpr int Padding = 11;
+
+    void changeEvent(QEvent* event) override {
+        if (event->type() == QEvent::EnabledChange) {
+            setCursor(isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        }
+        QAbstractButton::changeEvent(event);
+    }
+
+    void PaintPill(QPainter& painter) const {
+        if (!isEnabled()) {
+            return;
+        }
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(HasKeyboardFocus(this) || isChecked() ? QPen(Color::Accent()) : Qt::NoPen);
+        painter.setBrush(isDown()       ? Color::Control()
+                         : underMouse() ? Color::ControlHover()
+                         : isChecked()  ? Color::AccentSoft()
+                                        : Color::Fill());
+        const qreal radius = Radius::Pill(height() - 1);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    }
+};
+
+class ModeButton final : public BarButton {
+public:
+    explicit ModeButton(QWidget* parent) : BarButton(parent) {
+        setFont(Font(12, 600));
+    }
+
+    void SetMode(const QString& mode) {
+        setText(mode);
+        // Both modes take the same width, so the button stays under the pointer.
+        int widest = fontMetrics().horizontalAdvance(mode);
+        for (const char* name : {"Docked", "Handheld"}) {
+            widest = std::max(widest, fontMetrics().horizontalAdvance(
+                                          QCoreApplication::translate("MainWindow", name)));
+        }
+        setFixedWidth(widest + 2 * Padding);
+        setAccessibleName(InGameBar::tr("Console mode: %1").arg(mode));
+        UpdateToolTip();
+        update();
+    }
+
+protected:
+    void changeEvent(QEvent* event) override {
+        if (event->type() == QEvent::EnabledChange) {
+            UpdateToolTip();
+        }
+        BarButton::changeEvent(event);
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        PaintPill(painter);
+        painter.setPen(Color::Text());
+        painter.drawText(rect(), Qt::AlignCenter, text());
+    }
+
+private:
+    void UpdateToolTip() {
+        setToolTip(isEnabled() ? accessibleName() + QLatin1Char('\n') +
+                                     InGameBar::tr("Click to switch between Docked and Handheld")
+                               : accessibleName());
+    }
+};
+
+/// "Vulkan [Docked] Emulated GPU". Only the console mode is a button.
+class ConfigurationStatus final : public QWidget {
+public:
+    explicit ConfigurationStatus(QWidget* parent) : QWidget(parent), mode(new ModeButton(this)) {
+        setFixedHeight(26);
+        setFont(Font(12, 600));
+    }
+
+    ModeButton* Mode() const {
+        return mode;
+    }
+
+    QSize sizeHint() const override {
+        return {PathLeft() + fontMetrics().horizontalAdvance(path), height()};
+    }
+
+    void Set(const QString& renderer_, const QString& mode_, const QString& path_,
+             const QString& tooltip) {
+        renderer = renderer_;
+        path = path_;
+        mode->SetMode(mode_);
+        mode->move(TextLeft + fontMetrics().horizontalAdvance(renderer) + Gap, 0);
+        const QString summary = path.isEmpty()
+                                    ? InGameBar::tr("%1 · %2").arg(renderer, mode_)
+                                    : InGameBar::tr("%1 · %2 · %3").arg(renderer, mode_, path);
+        setToolTip(tooltip.isEmpty() ? summary : summary + QLatin1Char('\n') + tooltip);
         updateGeometry();
         update();
     }
@@ -40,16 +140,26 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Color::Success());
-        painter.drawEllipse(QRect{10, 9, 8, 8});
-        painter.setFont(Font(12, 600));
+        painter.drawEllipse(QRect{8, 9, 8, 8});
         painter.setPen(Color::Text());
-        const auto bounds = rect().adjusted(24, 0, 0, 0);
+        painter.drawText(QRect{TextLeft, 0, mode->x() - TextLeft, height()}, Qt::AlignVCenter,
+                         renderer);
+        const QRect bounds{PathLeft(), 0, width() - PathLeft(), height()};
         painter.drawText(bounds, Qt::AlignVCenter,
-                         painter.fontMetrics().elidedText(text, Qt::ElideMiddle, bounds.width()));
+                         fontMetrics().elidedText(path, Qt::ElideRight, bounds.width()));
     }
 
 private:
-    QString text;
+    static constexpr int TextLeft = 22;
+    static constexpr int Gap = 8;
+
+    int PathLeft() const {
+        return mode->geometry().right() + 1 + Gap;
+    }
+
+    ModeButton* mode;
+    QString renderer;
+    QString path;
 };
 
 class BarChip final : public QWidget {
@@ -88,12 +198,23 @@ private:
     QString text;
 };
 
-/// "60 → 120 FPS · 16.6 ms", painted so that a stats update only repaints.
-class BarMetrics final : public QWidget {
+/// "60 → 120 FPS · 16.6 ms", painted so that a stats update only repaints. A click toggles the
+/// speed limit; it is checked while the limit is off.
+class BarMetrics final : public BarButton {
 public:
-    explicit BarMetrics(QWidget* parent) : QWidget(parent) {
-        setFixedHeight(26);
-        setAttribute(Qt::WA_TransparentForMouseEvents, false);
+    explicit BarMetrics(QWidget* parent) : BarButton(parent) {
+        setCheckable(true);
+        UpdateToolTip();
+    }
+
+    void SetDetails(const QString& details_) {
+        details = details_;
+        UpdateToolTip();
+    }
+
+    void SetUnlocked(bool unlocked) {
+        setChecked(unlocked);
+        UpdateToolTip();
     }
 
     void Set(QString game, QString shown, QString time, bool at_target) {
@@ -113,9 +234,20 @@ public:
     }
 
 protected:
+    // The caller reports the real state, which a click alone does not decide.
+    void nextCheckState() override {}
+
+    void changeEvent(QEvent* event) override {
+        BarButton::changeEvent(event);
+        if (event->type() == QEvent::EnabledChange) {
+            UpdateToolTip();
+        }
+    }
+
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
-        int x = 4;
+        PaintPill(painter);
+        int x = (width() - TextWidth(game_text, shown_text, time_text)) / 2;
         const auto span = [&](const QString& text, const QFont& font, const QColor& ink) {
             painter.setFont(font);
             painter.setPen(ink);
@@ -134,24 +266,42 @@ protected:
     }
 
 private:
+    void UpdateToolTip() {
+        const QString action = isChecked() ? InGameBar::tr("Click to limit the FPS again")
+                                           : InGameBar::tr("Click to unlock the FPS");
+        setAccessibleName(isChecked() ? InGameBar::tr("FPS unlocked")
+                                      : InGameBar::tr("FPS limited"));
+        setToolTip(!isEnabled()        ? details
+                   : details.isEmpty() ? action
+                                       : action + QLatin1Char('\n') + details);
+    }
+
+    /// Digits all count as a wide one, so that the button does not resize with every sample.
     int Width() const {
+        const auto wide = [](QString text) {
+            return text.replace(QRegularExpression(QStringLiteral("[0-9]")), QStringLiteral("0"));
+        };
+        return std::max(TextWidth(game_text, shown_text, time_text),
+                        TextWidth(wide(game_text), wide(shown_text), wide(time_text))) +
+               2 * Padding;
+    }
+
+    static int TextWidth(const QString& game, const QString& shown, const QString& time) {
         const QFontMetrics bold(Font(13, 700));
         const QFontMetrics small(Font(12, 600));
-        int width = 8 + 5 + small.horizontalAdvance(QStringLiteral("·")) + 5 +
-                    QFontMetrics(Font(13, 600)).horizontalAdvance(time_text);
-        if (shown_text.isEmpty()) {
-            width += bold.horizontalAdvance(InGameBar::tr("%1 FPS").arg(game_text));
-        } else {
-            width += bold.horizontalAdvance(game_text) + 5 +
-                     small.horizontalAdvance(QStringLiteral("→")) + 5 +
-                     bold.horizontalAdvance(InGameBar::tr("%1 FPS").arg(shown_text));
+        const int tail = 5 + small.horizontalAdvance(QStringLiteral("·")) + 5 +
+                         QFontMetrics(Font(13, 600)).horizontalAdvance(time);
+        if (shown.isEmpty()) {
+            return bold.horizontalAdvance(InGameBar::tr("%1 FPS").arg(game)) + tail;
         }
-        return width;
+        return bold.horizontalAdvance(game) + 5 + small.horizontalAdvance(QStringLiteral("→")) + 5 +
+               bold.horizontalAdvance(InGameBar::tr("%1 FPS").arg(shown)) + tail;
     }
 
     QString game_text;
     QString shown_text;
     QString time_text;
+    QString details;
     bool on_target = false;
 };
 
@@ -164,6 +314,8 @@ InGameBar::InGameBar(QWidget* parent) : QStatusBar(parent), contents(new QWidget
     layout->setSpacing(8);
 
     configuration = new ConfigurationStatus(contents);
+    connect(configuration->Mode(), &QAbstractButton::clicked, this,
+            &InGameBar::ConsoleModeToggleRequested);
     layout->addWidget(configuration);
 
     shaders = new ShaderChip(contents);
@@ -187,15 +339,23 @@ InGameBar::InGameBar(QWidget* parent) : QStatusBar(parent), contents(new QWidget
     });
 
     metrics = new BarMetrics(contents);
+    connect(metrics, &QAbstractButton::clicked, this, &InGameBar::SpeedLimitToggleRequested);
     layout->addWidget(metrics);
     layout->addSpacing(4);
 }
 
 void InGameBar::SetConfiguration(const QString& renderer, const QString& mode, const QString& path,
                                  const QString& tooltip) {
-    configuration->SetText(path.isEmpty() ? tr("%1 · %2").arg(renderer, mode)
-                                          : tr("%1 · %2 · %3").arg(renderer, mode, path),
-                           tooltip);
+    configuration->Set(renderer, mode, path, tooltip);
+}
+
+void InGameBar::SetConsoleModeEnabled(bool enabled) {
+    configuration->Mode()->setEnabled(enabled);
+}
+
+void InGameBar::SetSpeedLimit(bool limited, bool can_change) {
+    metrics->setEnabled(can_change);
+    metrics->SetUnlocked(!limited);
 }
 
 void InGameBar::SetStats(double fps, double generated, double frame_ms, bool at_target,
@@ -206,7 +366,7 @@ void InGameBar::SetStats(double fps, double generated, double frame_ms, bool at_
                  std::isfinite(frame_ms) && frame_ms > 0 ? tr("%1 ms").arg(frame_ms, 0, 'f', 1)
                                                          : QStringLiteral("—"),
                  at_target);
-    metrics->setToolTip(details);
+    metrics->SetDetails(details);
 }
 
 void InGameBar::SetSpeedStatus(const QString& description) {

@@ -3020,6 +3020,95 @@ TEST_CASE("Jamboree Edition starts its pipe launcher and follows ExecuteProgram"
           (launch_tv ? Common::WallClock::Switch2CNTFRQ : Common::WallClock::CNTFRQ));
 }
 
+TEST_CASE("Jamboree Edition with TV embedded in a Switch 1 update starts its pipe launcher",
+          "[nup][boot-inputs][jamboree]") {
+    constexpr u64 LauncherId = 0x0100965017338000ULL;
+    constexpr u64 TvId = 0x0400965017338001ULL;
+    constexpr auto Build = Common::HexStringToArray<16>("a48358d03301b958fbf997bf3cb2dc86");
+    Service::AM::FrontendAppletParameters params{};
+    params.launch_type = Service::AM::LaunchType::ApplicationInitiated;
+    SECTION("Open File") {}
+    SECTION("Library entry") {
+        params.program_id = TvId;
+    }
+    TempDir t;
+    const auto root = t.path / "dump";
+    std::string main(0x100, '\0');
+    main.replace(0, 4, "NSO0");
+    std::copy(Build.begin(), Build.end(), main.begin() + 0x40);
+    Put(root / "base/exefs/main", main);
+    Put(root / "base/exefs/main.npdm", BootNpdm(LauncherId, false));
+    Put(root / "base/romfs/launcher.bin", "launcher");
+    Put(root / "updates/65536/exefs/main", "update main");
+    Put(root / "updates/65536/exefs/main.npdm", BootNpdm(LauncherId, false));
+    Put(root / "updates/65536/romfs/update.bin", "update");
+    main[0x40] = 'T';
+    Put(root / "updates/65536/program/1/exefs/main", main);
+    Put(root / "updates/65536/program/1/exefs/main.npdm", BootNpdm(TvId, true));
+    Put(root / "updates/65536/program/1/romfs/tv.bin", "tv");
+    const auto archive = t.path / "edition.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+    FileSys::RealVfsFilesystem vfs;
+    const auto file = vfs.OpenFile(archive.string(), FileSys::OpenMode::Read);
+    REQUIRE(file);
+    {
+        FileSys::NupContainer container{file};
+        REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+        REQUIRE(container.GetPackages().size() == 2);
+        CHECK(container.GetPackages()[0].title_id == LauncherId);
+        CHECK(container.GetPackages()[1].title_id == LauncherId);
+        const auto selected = container.SelectProgram();
+        REQUIRE(selected);
+        CHECK(selected->program_id == TvId);
+        CHECK(selected->embedded_program_path == "program/1");
+    }
+    ScopedSystemTestContext context;
+    Core::System system;
+    system.SetFilesystem(std::make_shared<FileSys::RealVfsFilesystem>());
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
+    Loader::AppLoader_NUP boot{file, params.program_index};
+    u64 id{};
+    REQUIRE(boot.ReadProgramId(id) == Loader::ResultStatus::Success);
+    CHECK(id == LauncherId);
+    CHECK(boot.ReadSwitch2ProgramId(id) == std::nullopt);
+    std::array<u8, 0x20> loaded_build{};
+    REQUIRE(boot.ReadMainBuildId(system, loaded_build) == Loader::ResultStatus::Success);
+    CHECK(loaded_build.front() == Build.front());
+    FileSys::VirtualFile romfs;
+    REQUIRE(boot.ReadRomFS(romfs) == Loader::ResultStatus::Success);
+    const auto tree = FileSys::ExtractRomFS(romfs);
+    REQUIRE(tree);
+    REQUIRE(tree->GetFile("launcher.bin"));
+    CHECK(Read(tree->GetFile("launcher.bin")) == "launcher");
+    REQUIRE(tree->GetFile("update.bin"));
+    CHECK(Read(tree->GetFile("update.bin")) == "update");
+    CHECK_FALSE(tree->GetFile("tv.bin"));
+    struct TestWindow final : Core::Frontend::EmuWindow {
+        std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override {
+            FAIL("Allocation failure must not initialize the renderer");
+            return {};
+        }
+        bool IsShown() const override {
+            return false;
+        }
+    } window;
+    const bool previous_switch2 = Settings::CurrentProgramIsSwitch2();
+    const auto previous_frequency = Common::g_wall_clock.GetGuestCNTFRQ();
+    const bool previous_global = Settings::values.memory_layout_mode.UsingGlobal();
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramIsSwitch2(previous_switch2);
+        Common::g_wall_clock.SetGuestCNTFRQ(previous_frequency);
+        Settings::values.memory_layout_mode.SetGlobal(previous_global);
+        Kernel::KSystemControl::SetApplicationProgramId(0);
+    };
+    Settings::values.memory_layout_mode.SetGlobal(false);
+    Common::HostMemoryTestAccess allocations;
+    REQUIRE(system.Load(window, Common::FS::PathToUTF8String(archive), params) ==
+            Core::SystemResultStatus::ErrorMemoryAllocation);
+    CHECK_FALSE(Settings::CurrentProgramIsSwitch2());
+    CHECK(Common::g_wall_clock.GetGuestCNTFRQ() == Common::WallClock::CNTFRQ);
+}
+
 TEST_CASE("Jamboree Edition with one base and a TV update starts its pipe launcher",
           "[nup][boot-inputs][jamboree]") {
     constexpr u64 LauncherId = 0x0100965017338000ULL;

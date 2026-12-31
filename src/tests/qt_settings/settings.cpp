@@ -51,6 +51,7 @@
 #include "lichii/bootmanager.h"
 #include "lichii/bug_report_dialog.h"
 #include "lichii/bug_report_privacy_dialog.h"
+#include "lichii/graphics_start_message.h"
 #include "lichii/hotkeys.h"
 #include "lichii/multiplayer/host_room.h"
 #include "lichii/multiplayer/state.h"
@@ -1129,7 +1130,8 @@ private slots:
 
         Core::System system;
         QWidget parent;
-        HostRoomWindow window(&parent, &library, nullptr, system);
+        Multiplayer::RoomJoin room_join;
+        HostRoomWindow window(&parent, &library, nullptr, system, room_join);
         auto* port = window.findChild<QLineEdit*>(QStringLiteral("port"));
         auto* host = window.findChild<QPushButton*>(QStringLiteral("host"));
         QVERIFY(port && host);
@@ -1489,6 +1491,59 @@ private slots:
             QtConfig reloaded;
             QCOMPARE(UISettings::values.show_fullscreen_hint.GetValue(), false);
         }
+    }
+
+    void GraphicsStartGuidance() {
+        const auto check = [](std::string_view error, const QString& advice) {
+            const QString text = GraphicsStartMessage(error);
+            QVERIFY(text.contains(advice));
+            QVERIFY(text.contains(QString::fromUtf8(error)));
+            QVERIFY(text.contains(QStringLiteral("Log Folder")));
+            QVERIFY(!text.contains(QStringLiteral("outdated")));
+        };
+        check("VK_ERROR_OUT_OF_DEVICE_MEMORY", QStringLiteral("graphics memory"));
+        check("VK_ERROR_OUT_OF_HOST_MEMORY", QStringLiteral("system memory"));
+        check("VK_ERROR_FEATURE_NOT_PRESENT", QStringLiteral("Vulkan feature"));
+        check("VK_ERROR_EXTENSION_NOT_PRESENT", QStringLiteral("Vulkan extension"));
+        check("VK_ERROR_INCOMPATIBLE_DRIVER", QStringLiteral("compatible Vulkan driver"));
+        for (const auto error : {"VK_ERROR_INITIALIZATION_FAILED", "VK_ERROR_OUT_OF_DATE_KHR", ""}) {
+            check(error, QStringLiteral("Log Folder"));
+            QVERIFY(!GraphicsStartMessage(error).contains(QStringLiteral("driver")));
+        }
+    }
+
+    void BugReportOverGameError() {
+        QWidget window;
+        window.resize(900, 700);
+        QWidget game(&window);
+        game.resize(window.size());
+        window.show();
+        QDialog error(&game);
+        error.setWindowModality(Qt::WindowModal);
+        error.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(), &error);
+
+        QPointer<BugReportDialog> panel = new BugReportDialog({.game = true}, &game, &window);
+        panel->Present();
+        auto* const description = panel->findChild<QLineEdit*>();
+        QVERIFY(description);
+        description->setFocus();
+        QTRY_VERIFY(panel->isActiveWindow());
+        QTest::keyClick(panel->windowHandle(), Qt::Key_A);
+        QCOMPARE(description->text(), QStringLiteral("a"));
+        panel->reject();
+        QTRY_VERIFY(!panel);
+        QCOMPARE(QApplication::activeModalWidget(), &error);
+        error.accept();
+
+        panel = new BugReportDialog({.game = true}, &game, &window);
+        panel->Present();
+        QCOMPARE(panel->windowModality(), Qt::NonModal);
+        error.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(), &error);
+        panel->Present();
+        QTRY_COMPARE(QApplication::activeModalWidget(), panel.data());
+        panel->reject();
     }
 
     void BugReportPrivacyFromPanelAndSettings() {

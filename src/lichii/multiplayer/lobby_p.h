@@ -124,7 +124,8 @@ public:
         } else if (role != Qt::DisplayRole) {
             return LobbyItem::data(role);
         }
-        return data(GameNameRole).toString();
+        // Hosts pad names with spaces to sort first; they still line up with the others.
+        return data(GameNameRole).toString().trimmed();
     }
 
     bool operator<(const QStandardItem& other) const override {
