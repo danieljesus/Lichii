@@ -671,10 +671,10 @@ void Config::ReadRendererValues() {
     const bool from_fork = Exists(section, "precompiled_prepare") ||
                            Exists(section, "precompiled_prepare\\use_global");
     if (from_fork && !ReadBooleanSetting(std::string("frame_gen_type_renumbered"), false)) {
-        auto& type = Settings::values.frame_gen_type;
-        if ((global || !type.UsingGlobal()) &&
-            type.GetValue() == Settings::FrameGenType::Lsfg4) {
-            type.SetValue(Settings::FrameGenType::OpticalFlowClassic);
+        auto& frame_gen_type = Settings::values.frame_gen_type;
+        if ((global || !frame_gen_type.UsingGlobal()) &&
+            frame_gen_type.GetValue() == Settings::FrameGenType::Lsfg4) {
+            frame_gen_type.SetValue(Settings::FrameGenType::OpticalFlowClassic);
         }
     }
 
