@@ -95,6 +95,8 @@ answer into what the player reads, and `OutcomeWatch` in `bug_report_upload.h` a
   question has its own connection, in random order and about 40 s apart, so the questions don't show that the reports
   come from one PC. The page above tells the player so.
 - **Still happens** opens the problem again on the server. Without a connection it is kept and sent later.
+- Under an answer, the player can write a reply of up to 1,000 characters. It is sent only with **Send reply**, and holds
+  only the typed text. If it can't be sent, the text stays until Lichii closes, and sending it again saves it once.
 - After an update, a card says once per build which reported problems should be fixed now. In Big Picture it is a window.
   It never shows over a game. The update window names the reports that the update should fix.
 - A server that doesn't tell what happened leaves every report at "Sent".

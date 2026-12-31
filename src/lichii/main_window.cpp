@@ -5809,7 +5809,7 @@ void MainWindow::InstallFilesToNAND(u64 program_id) {
     install_progress->show();
 
     for (const QString& file : files) {
-        // An install removes the installed version of its title before it copies anything.
+        // An install keeps the installed copy until the replacement is complete.
         if (install_progress->wasCanceled()) {
             break;
         }
