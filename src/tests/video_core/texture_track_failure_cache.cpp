@@ -230,13 +230,12 @@ Translated TranslateWithSmallStack(
     return translated;
 }
 
-// Handle program words: an immediate, a constant buffer word, an or, a shift, a slot.
+// Handle program words: an immediate, a constant buffer word, an or, a shift.
 constexpr u32 OpImmediate{static_cast<u32>(Shader::HandleOp::Immediate)};
 constexpr u32 OpCbuf{static_cast<u32>(Shader::HandleOp::Cbuf)};
 constexpr u32 OpOr{static_cast<u32>(Shader::HandleOp::Or)};
 constexpr u32 OpShl{static_cast<u32>(Shader::HandleOp::Shl)};
-constexpr u32 OpTee{static_cast<u32>(Shader::HandleOp::Tee)};
-static_assert(OpImmediate == 0 && OpCbuf == 1 && OpOr == 8 && OpShl == 10 && OpTee == 34);
+static_assert(OpImmediate == 0 && OpCbuf == 1 && OpOr == 8 && OpShl == 10);
 
 constexpr u64 CoordX = Mov32i(2, 0x3F000000);
 constexpr u64 CoordY = Mov32i(3, 0x3F000000);
@@ -328,9 +327,8 @@ TEST_CASE("A miss kept by a search that is then cut is not kept",
     REQUIRE(translated.failure.empty());
     REQUIRE(translated.textures.size() == 1);
     REQUIRE(translated.textures[0].has_program);
-    // As #3018 builds it: (R10 | R11), read as zeros, kept in slot 0; c[1][0x40], kept in slot 1,
-    // shifted once (the phi rule's guess); the two or'ed.
+    // (R10 | R11), read as zeros; c[1][0x40], shifted once (the phi rule's guess); the two or'ed.
     CHECK(translated.textures[0].program == std::vector<u32>{OpImmediate, 0, OpImmediate, 0, OpOr,
-                                                             OpTee, 0, OpCbuf, 1, 0x40, OpTee, 1,
-                                                             OpImmediate, 1, OpShl, OpOr});
+                                                             OpCbuf, 1, 0x40, OpImmediate, 1, OpShl,
+                                                             OpOr});
 }

@@ -2684,3 +2684,451 @@ TEST_CASE("An image write or atomic indexed by an access through a pointer word 
         CHECK(shader.program.info.image_descriptors.empty());
     }
 }
+
+namespace {
+// The handle a program computes with storage buffer 0 holding a different word at each offset
+u32 EvaluateOverStorage(const std::vector<u32>& code) {
+    const auto result{Shader::EvaluateHandleProgram(
+        code, [](u32, u32) -> u32 { throw std::logic_error("Unexpected evaluator cbuf read"); },
+        [](u32 binding, u32 offset) {
+            REQUIRE(binding == 0);
+            return offset * 2654435761U + 12345U;
+        })};
+    REQUIRE(result.has_value());
+    return *result;
+}
+
+// Whether a program keeps a value it loads
+bool HasLoad(const std::vector<u32>& code) {
+    using Op = Shader::HandleOp;
+    for (size_t pc = 0; pc < code.size(); ++pc) {
+        switch (static_cast<Op>(code[pc])) {
+        case Op::Load:
+            return true;
+        case Op::Cbuf:
+            pc += 2;
+            break;
+        case Op::Immediate:
+        case Op::CbufDynamic:
+        case Op::Storage:
+        case Op::Tee:
+            ++pc;
+            break;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+} // namespace
+
+TEST_CASE("Textures share a handle program whatever uses its values have",
+          "[video_core][texture_handles]") {
+    // The same expression in three sets of instructions: plain; with more uses, by instructions
+    // nothing uses, as an instruction replaced with one of these leaves; and read through an
+    // Identity, which is then the only use of the value.
+    const bool shared_value{GENERATE(false, true)};
+    CAPTURE(shared_value);
+    enum class Uses { Plain, Unused, ThroughIdentity };
+    HandleProgram shader;
+    std::vector<const IR::Inst*> samples;
+    for (const Uses uses : {Uses::Plain, Uses::Unused, Uses::ThroughIdentity}) {
+        const auto storage{[&](u32 offset) {
+            const Value word{shader.Storage(offset)};
+            return uses == Uses::ThroughIdentity ? shader.Emit(Opcode::Identity, {word}) : word;
+        }};
+        const Value low{storage(0)};
+        const Value high{shared_value ? low : storage(4)};
+        const Value sum{shader.Add(low, high)};
+        const Value handle{shader.Emit(Opcode::BitwiseOr32, {sum, Value{0x100U}})};
+        if (uses == Uses::Unused) {
+            for (const Value& value : {low, high, sum, handle}) {
+                shader.Add(value, Value{0U}).Inst()->ReplaceUsesWith(value);
+            }
+        }
+        samples.push_back(&shader.Sample(handle));
+    }
+    shader.Run();
+
+    const auto& programs{shader.program.info.handle_programs};
+    REQUIRE(programs.size() == 1);
+    CHECK(shader.program.info.texture_descriptors.size() == 1);
+    for (const IR::Inst* const sample : samples) {
+        CHECK(shader.Descriptor(*sample).handle_program == 0);
+    }
+    // A value is kept in a slot only where the program loads it again.
+    CHECK(HasLoad(programs[0]) == shared_value);
+    const u32 low{12345U};
+    const u32 high{shared_value ? low : 4 * 2654435761U + 12345U};
+    CHECK(EvaluateOverStorage(programs[0]) == ((low + high) | 0x100U));
+}
+
+TEST_CASE("Textures share a handle program whether its values are read once or repeated",
+          "[video_core][texture_handles]") {
+    // Each expression built from one set of instructions, and with new ones wherever a value comes
+    // again
+    enum class Shape { Word, Sum, Nested, Address, Select, Constant };
+    const Shape shape{GENERATE(Shape::Word, Shape::Sum, Shape::Nested, Shape::Address,
+                               Shape::Select, Shape::Constant)};
+    CAPTURE(static_cast<int>(shape));
+    HandleProgram shader;
+    std::vector<const IR::Inst*> samples;
+    for (const bool repeated : {false, true}) {
+        const auto twice{[&](const auto& build) {
+            const Value first{build()};
+            return std::pair{first, repeated ? build() : first};
+        }};
+        const auto word{[&] { return shader.Storage(0); }};
+        const auto sum{[&] {
+            const auto [a, b]{twice(word)};
+            return shader.Add(a, b);
+        }};
+        Value handle;
+        switch (shape) {
+        case Shape::Word:
+            handle = sum();
+            break;
+        case Shape::Sum: {
+            const auto [a, b]{twice(sum)};
+            handle = shader.Emit(Opcode::BitwiseXor32, {a, shader.Add(b, Value{8U})});
+            break;
+        }
+        case Shape::Nested: {
+            const auto [a, b]{twice([&] {
+                const auto [c, d]{twice(sum)};
+                return shader.Emit(Opcode::ISub32, {shader.Add(c, shader.Storage(4)), d});
+            })};
+            handle = shader.Emit(Opcode::IMul32, {a, b});
+            break;
+        }
+        case Shape::Address: {
+            const auto [a, b]{twice([&] {
+                const Value offset{shader.Emit(Opcode::BitwiseAnd32, {sum(), Value{0xfcU}})};
+                return shader.Emit(Opcode::LoadStorage32, {Value{0U}, offset});
+            })};
+            handle = shader.Add(a, b);
+            break;
+        }
+        case Shape::Select: {
+            const auto [a, b]{twice(sum)};
+            const Value condition{shader.Emit(Opcode::INotEqual, {a, Value{0U}})};
+            handle = shader.Emit(Opcode::SelectU32, {condition, b, shader.Storage(4)});
+            break;
+        }
+        case Shape::Constant: {
+            // An immediate read through an instruction in one of them
+            const Value five{repeated ? shader.Emit(Opcode::Identity, {Value{5U}}) : Value{5U}};
+            handle = shader.Add(shader.Add(shader.Storage(0), five), Value{5U});
+            break;
+        }
+        }
+        samples.push_back(&shader.Sample(handle));
+    }
+    shader.Run();
+
+    const auto& programs{shader.program.info.handle_programs};
+    REQUIRE(programs.size() == 1);
+    CHECK(shader.program.info.texture_descriptors.size() == 1);
+    for (const IR::Inst* const sample : samples) {
+        CHECK(shader.Descriptor(*sample).handle_program == 0);
+    }
+    const auto at{[](u32 offset) { return offset * 2654435761U + 12345U; }};
+    const u32 word{at(0)};
+    const u32 sum{word + word};
+    u32 expected{};
+    switch (shape) {
+    case Shape::Word:
+        expected = sum;
+        break;
+    case Shape::Sum:
+        expected = sum ^ (sum + 8);
+        break;
+    case Shape::Nested:
+        expected = at(4) * at(4);
+        break;
+    case Shape::Address:
+        expected = 2 * at(sum & 0xfc);
+        break;
+    case Shape::Select:
+        expected = sum;
+        break;
+    case Shape::Constant:
+        expected = word + 10;
+        break;
+    }
+    CHECK(EvaluateOverStorage(programs[0]) == expected);
+}
+
+TEST_CASE("Textures share a handle program with more shared values than slots",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    u32 expected{};
+    for (const bool repeated : {false, true}) {
+        // The sum of 300 words, each added to itself, as 20 sums of 15
+        expected = 0;
+        Value handle{0U};
+        for (u32 group = 0; group < 20; ++group) {
+            Value sum{0U};
+            for (u32 offset = group * 60; offset < group * 60 + 60; offset += 4) {
+                const Value word{shader.Storage(offset)};
+                sum = shader.Add(sum, shader.Add(word, repeated ? shader.Storage(offset) : word));
+                expected += 2 * (offset * 2654435761U + 12345U);
+            }
+            handle = shader.Add(handle, sum);
+        }
+        shader.Sample(handle);
+    }
+    shader.Run();
+
+    REQUIRE(shader.program.info.handle_programs.size() == 1);
+    CHECK(shader.program.info.texture_descriptors.size() == 1);
+    CHECK(EvaluateOverStorage(shader.program.info.handle_programs[0]) == expected);
+}
+
+TEST_CASE("A handle with too many values to keep takes the program of an equal one",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    u32 expected{};
+    // The second texture reads its 300 words once each and uses them twice, which leaves no slot
+    // for the sums that double: alone, it would be too long and have no program.
+    for (const bool repeated : {true, false}) {
+        expected = 0;
+        Value handle{0U};
+        for (u32 group = 0; group < 20; ++group) {
+            Value sum{0U};
+            for (u32 offset = group * 60; offset < group * 60 + 60; offset += 4) {
+                const Value word{shader.Storage(offset)};
+                sum = shader.Add(sum, shader.Add(word, repeated ? shader.Storage(offset) : word));
+                expected += 2 * (offset * 2654435761U + 12345U);
+            }
+            handle = shader.Add(handle, sum);
+        }
+        Value doubled{shader.Storage(1200)};
+        for (u32 i = 0; i < 13; ++i) {
+            doubled = shader.Add(doubled, doubled);
+        }
+        expected += (1200 * 2654435761U + 12345U) << 13;
+        shader.Sample(shader.Add(handle, doubled));
+    }
+    shader.Run();
+
+    REQUIRE(shader.program.info.handle_programs.size() == 1);
+    CHECK(shader.program.info.texture_descriptors.size() == 1);
+    CHECK(EvaluateOverStorage(shader.program.info.handle_programs[0]) == expected);
+}
+
+TEST_CASE("A program that takes another Phi input isn't shared with the handle it left out",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const auto at{[](u32 offset) { return offset * 2654435761U + 12345U; }};
+    u32 sum{at(0)};
+    // A word plus 300 others, each added to itself, as 20 sums of 15
+    const Value word{shader.Storage(0)};
+    const auto add_words{[&](bool repeated) {
+        Value total{word};
+        for (u32 group = 0; group < 20; ++group) {
+            Value part{0U};
+            for (u32 i = 0; i < 15; ++i) {
+                const u32 offset{(group * 15 + i + 1) * 4};
+                const Value other{shader.Storage(offset)};
+                part =
+                    shader.Add(part, shader.Add(other, repeated ? shader.Storage(offset) : other));
+                if (repeated) {
+                    sum += 2 * at(offset);
+                }
+            }
+            total = shader.Add(total, part);
+        }
+        return total;
+    }};
+    const Value shared{add_words(false)};
+    const Value separate{add_words(true)};
+    Value doubled{shader.Storage(1204)};
+    for (u32 i = 0; i < 13; ++i) {
+        doubled = shader.Add(doubled, doubled);
+    }
+    // The first texture's words leave no slot for the sums that double. With them the Phi's first
+    // input gets too long, so the program takes the second. The other texture has room for them.
+    const auto& phi_sample{shader.Sample(shader.Add(shared, shader.Phi(doubled, word)))};
+    const auto& sample{shader.Sample(shader.Add(separate, doubled))};
+    shader.Run();
+
+    const auto& programs{shader.program.info.handle_programs};
+    REQUIRE(programs.size() == 2);
+    CHECK(shader.program.info.texture_descriptors.size() == 2);
+    const auto evaluate{[&](const IR::Inst& inst) {
+        return EvaluateOverStorage(programs.at(shader.Descriptor(inst).handle_program));
+    }};
+    CHECK(evaluate(phi_sample) == sum + at(0));
+    CHECK(evaluate(sample) == sum + (at(1204) << 13));
+}
+
+TEST_CASE("Joined programs of one handle are one, whether its values are read once or repeated",
+          "[video_core][texture_handles]") {
+    HandleProgram vertex_a;
+    HandleProgram vertex_b;
+    const Value once{vertex_a.Storage(4)};
+    vertex_a.Sample(vertex_a.Add(once, once));
+    // Its buffer 1 is the other half's buffer 0
+    const auto word{[&] { return vertex_b.Emit(Opcode::LoadStorage32, {Value{1U}, Value{4U}}); }};
+    vertex_b.Sample(vertex_b.Storage(4));
+    vertex_b.Sample(vertex_b.Add(word(), word()));
+    vertex_a.Run();
+    vertex_b.Run();
+    Shader::Info& base{vertex_a.program.info};
+    REQUIRE(base.handle_programs.size() == 1);
+    REQUIRE(vertex_b.program.info.handle_programs.size() == 2);
+    const std::vector<u32> kept{base.handle_programs[0]};
+    const std::array storage_bindings{1U, 0U};
+    const Shader::Optimization::JoinedDescriptors joined{
+        Shader::Optimization::JoinTextureInfo(base, vertex_b.program.info, storage_bindings)};
+    REQUIRE(base.handle_programs.size() == 2);
+    CHECK(base.handle_programs[0] == kept);
+    CHECK(base.texture_descriptors.size() == 2);
+    CHECK(joined.textures == std::vector<u32>{1, 0});
+}
+
+TEST_CASE("Handles of different values keep their own programs", "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const Value a{shader.Storage(0)};
+    const Value b{shader.Storage(4)};
+    const Value address{shader.Emit(Opcode::BitwiseAnd32, {b, Value{0xfcU}})};
+    // Read at an address in a constant buffer
+    const auto through{[&](u32 buffer, u32 offset) {
+        return shader.Emit(
+            Opcode::LoadStorage32,
+            {Value{0U}, shader.Emit(Opcode::GetCbufU32, {Value{buffer}, Value{offset}})});
+    }};
+    // Read at an index each invocation has
+    const Value invocation{shader.Emit(Opcode::SampleId)};
+    const Value scaled{shader.Emit(Opcode::ShiftLeftLogical32, {invocation, Value{3U}})};
+    const auto table{[&](u32 binding, u32 base) {
+        return shader.Emit(Opcode::LoadStorage32,
+                           {Value{binding}, shader.Add(scaled, Value{base})});
+    }};
+    const std::array handles{
+        shader.Add(a, a),
+        shader.Add(a, b),
+        shader.Add(b, a),
+        shader.Emit(Opcode::ISub32, {a, b}),
+        shader.Emit(Opcode::LoadStorage32, {Value{1U}, Value{0U}}),
+        shader.Add(shader.Add(a, b), a),
+        shader.Add(a, shader.Add(b, a)),
+        shader.Add(a, Value{1U}),
+        shader.Add(a, Value{2U}),
+        through(2U, 0x10U),
+        through(2U, 0x14U),
+        through(3U, 0x10U),
+        shader.Add(a, shader.Emit(Opcode::GetCbufU32, {Value{2U}, address})),
+        shader.Add(a, shader.Emit(Opcode::GetCbufU32, {Value{3U}, address})),
+        table(0U, 0x100U),
+        table(0U, 0x200U),
+        table(1U, 0x100U),
+    };
+    std::vector<const IR::Inst*> samples;
+    for (const Value& handle : handles) {
+        samples.push_back(&shader.Sample(handle));
+    }
+    shader.Run();
+    for (size_t i = 0; i < samples.size(); ++i) {
+        CAPTURE(i);
+        CHECK(shader.Descriptor(*samples[i]).handle_program == i);
+    }
+    CHECK(shader.program.info.handle_programs.size() == handles.size());
+    CHECK(shader.program.info.texture_descriptors.size() == handles.size());
+}
+
+TEST_CASE("A shared handle leaves its descriptor to the other textures",
+          "[video_core][texture_handles]") {
+    // The same handle from two reads of a word and from one read used twice, through an addition
+    // of zero that folds. The host has 16 samplers and images, and an indexed array takes what the
+    // handles leave.
+    const u32 scalars{GENERATE(13U, 14U)};
+    const bool set_limit{GENERATE(false, true)};
+    CAPTURE(scalars, set_limit);
+    HandleProgram shader;
+    const auto handle{[&](Value low, Value high) {
+        return shader.Emit(Opcode::BitwiseOr32, {shader.Add(low, high), Value{0x100U}});
+    }};
+    const IR::Inst& repeated{shader.Sample(handle(shader.Storage(0), shader.Storage(0)))};
+    const Value folded{shader.Add(shader.Storage(0), Value{0U})};
+    const IR::Inst& shared{shader.Sample(handle(folded, folded))};
+    for (u32 i = 0; i < scalars; ++i) {
+        shader.Sample(shader.Storage(0x100 + 4 * i));
+    }
+    const Value offset{shader.Emit(Opcode::ShiftLeftLogical32, {shader.Storage(4), Value{4U}})};
+    const IR::Inst& array{shader.Sample(shader.Emit(Opcode::GetCbufU32, {Value{0U}, offset}))};
+    Shader::Optimization::ConstantPropagationPass(shader.env, shader.program);
+    REQUIRE(folded.Inst()->GetOpcode() == Opcode::Identity);
+    shader.Run();
+
+    CHECK(shader.Descriptor(repeated).handle_program == shader.Descriptor(shared).handle_program);
+    Shader::HostTranslateInfo host;
+    host.ApplyDescriptorLimitPolicy();
+    host.max_per_stage_resources = 64;
+    host.max_per_stage_descriptor_samplers = set_limit ? 64 : 16;
+    host.max_per_stage_descriptor_sampled_images = set_limit ? 64 : 16;
+    host.max_descriptor_set_samplers = set_limit ? 16 : 64;
+    host.max_descriptor_set_sampled_images = set_limit ? 16 : 64;
+    REQUIRE_NOTHROW(Shader::Optimization::LimitSampledTextureArrays(shader.program, host));
+    CHECK(shader.Descriptor(array).count == 15 - scalars);
+    CHECK(Shader::NumDescriptors(shader.program.info.texture_descriptors) == 16);
+}
+
+TEST_CASE("A handle with more shared values than slots still has a program",
+          "[video_core][texture_handles]") {
+    // Twice the sum of count words, each read twice: added to itself, or in two sums of all of
+    // them. Past the slots a program can name, the words are computed again.
+    const u32 count{GENERATE(255U, 256U, 257U, 400U)};
+    const bool two_sums{GENERATE(false, true)};
+    CAPTURE(count, two_sums);
+    HandleProgram shader;
+    const auto sum{[&](std::vector<Value> level) {
+        while (level.size() > 1) {
+            std::vector<Value> next;
+            for (size_t i = 0; i + 1 < level.size(); i += 2) {
+                next.push_back(shader.Add(level[i], level[i + 1]));
+            }
+            if (level.size() % 2 != 0) {
+                next.push_back(level.back());
+            }
+            level = std::move(next);
+        }
+        return level.front();
+    }};
+    std::vector<Value> words;
+    u32 expected{};
+    for (u32 i = 0; i < count; ++i) {
+        words.push_back(shader.Storage(i * 4));
+        expected += 2 * (i * 4 * 2654435761U + 12345U);
+    }
+    Value handle;
+    if (two_sums) {
+        handle = shader.Add(sum(words), sum(words));
+    } else {
+        std::ranges::transform(words, words.begin(),
+                               [&](Value word) { return shader.Add(word, word); });
+        handle = sum(words);
+    }
+    auto& sample{shader.Sample(handle)};
+    shader.Run();
+
+    const u32 index{shader.Descriptor(sample).handle_program};
+    REQUIRE(index < shader.program.info.handle_programs.size());
+    CHECK(EvaluateOverStorage(shader.program.info.handle_programs[index]) == expected);
+}
+
+TEST_CASE("A handle program keeps a value until its last use", "[video_core][texture_handles]") {
+    // The first word is read again after the second one is kept: they need a slot each.
+    HandleProgram shader;
+    const Value first{shader.Storage(0)};
+    const Value second{shader.Storage(4)};
+    const Value twice{shader.Add(shader.Add(first, first), shader.Add(second, second))};
+    shader.Sample(shader.Add(twice, first));
+    shader.Run();
+
+    REQUIRE(shader.program.info.handle_programs.size() == 1);
+    const u32 low{12345U};
+    const u32 high{4 * 2654435761U + 12345U};
+    CHECK(EvaluateOverStorage(shader.program.info.handle_programs[0]) == 3 * low + 2 * high);
+}

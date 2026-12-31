@@ -505,6 +505,9 @@ enum class HandleOp : u32 {
     Index,  ///< the element of the descriptor array being computed (see TextureDescriptor)
 };
 
+/// The slots Tee and Load can name
+inline constexpr size_t MaxHandleSlots{256};
+
 /// How many values EvaluateHandleProgram keeps at once. The texture pass uses no program that needs
 /// more, and nests its build too little to make one (see MaxHandleDepth there).
 inline constexpr size_t MAX_HANDLE_PROGRAM_STACK = 1024;
@@ -563,8 +566,8 @@ template <size_t StackSize, typename ReadCbuf, typename ReadStorage>
 std::optional<u32> RunHandleProgram(std::span<const u32> code, ReadCbuf& read_cbuf,
                                     ReadStorage& read_storage, u32 element) {
     std::array<u32, StackSize> stack;
-    std::array<u32, 256> slots;
-    std::array<u64, 4> written_slots{};
+    std::array<u32, MaxHandleSlots> slots;
+    std::array<u64, MaxHandleSlots / 64> written_slots{};
     size_t size = 0;
     const auto pop = [&]() -> u32 { return size > 0 ? stack[--size] : 0; };
     const auto push = [&](u32 value) { stack[size++] = value; };

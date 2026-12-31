@@ -152,9 +152,8 @@ std::vector<std::vector<u32>> HandlePrograms(std::vector<u64> words) {
 constexpr u32 OpImmediate{static_cast<u32>(Shader::HandleOp::Immediate)};
 constexpr u32 OpCbuf{static_cast<u32>(Shader::HandleOp::Cbuf)};
 constexpr u32 OpShl{static_cast<u32>(Shader::HandleOp::Shl)};
-constexpr u32 OpTee{static_cast<u32>(Shader::HandleOp::Tee)};
 // As the programs measured on macOS encode them.
-static_assert(OpImmediate == 0 && OpCbuf == 1 && OpShl == 10 && OpTee == 34);
+static_assert(OpImmediate == 0 && OpCbuf == 1 && OpShl == 10);
 
 constexpr u64 CoordX = Mov32i(2, 0x3F000000);
 constexpr u64 CoordY = Mov32i(3, 0x3F000000);
@@ -176,10 +175,9 @@ TEST_CASE("A handle shifted around a loop gets the phi rule's binding, without o
     const std::vector<std::vector<u32>> programs{HandlePrograms(words)};
     CHECK(Shader::Optimization::TrackCalls() - calls_before <= 4);
     REQUIRE(programs.size() == 1);
-    // c[1][0x40], kept in slot 0, << 1. The word is kept in a slot because it has more than one
-    // use when the texture pass runs (dead code elimination runs later): a change in what the
-    // earlier passes leave would change that part of the program, not the binding.
-    CHECK(programs[0] == std::vector<u32>{OpCbuf, 1, 0x40, OpTee, 0, OpImmediate, 1, OpShl});
+    // c[1][0x40] << 1. The program loads the word once, so it keeps it in no slot, though the word
+    // has more uses when the texture pass runs (dead code elimination runs later).
+    CHECK(programs[0] == std::vector<u32>{OpCbuf, 1, 0x40, OpImmediate, 1, OpShl});
 }
 
 TEST_CASE("Two handles of the same loop are bound the same in either order",
@@ -204,7 +202,7 @@ TEST_CASE("Two handles of the same loop are bound the same in either order",
     // The phi's handle is the entry word; the shifted one is it << 1 (the phi rule's guess).
     CHECK(phi_first == std::vector<std::vector<u32>>{
                            {OpCbuf, 1, 0x40},
-                           {OpCbuf, 1, 0x40, OpTee, 0, OpImmediate, 1, OpShl},
+                           {OpCbuf, 1, 0x40, OpImmediate, 1, OpShl},
                        });
 }
 

@@ -376,6 +376,13 @@ void Inst::ClearArgs() {
 }
 
 void Inst::ReplaceUsesWith(Value replacement) {
+    // Point at what the replacement resolves to. Pointing at an Identity would chain them: a pass
+    // that folds each of a run of instructions into the previous one (ConstantPropagation on a
+    // select of selects whose conditions it folded) left a chain as long as the run, which every
+    // later IsImmediate, Resolve or InstRecursive walked again.
+    while (replacement.IsIdentity()) {
+        replacement = replacement.Inst()->Arg(0);
+    }
     Invalidate();
     ReplaceOpcode(Opcode::Identity);
     if (!replacement.IsImmediate()) {
