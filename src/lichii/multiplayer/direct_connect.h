@@ -16,6 +16,7 @@ class DirectConnect;
 
 namespace Multiplayer {
 class RoomForm;
+class RoomJoin;
 }
 
 namespace Core {
@@ -26,7 +27,8 @@ class DirectConnectWindow : public Spotlight::Dialog {
     Q_OBJECT
 
 public:
-    explicit DirectConnectWindow(Core::System& system_, QWidget* parent = nullptr);
+    explicit DirectConnectWindow(Core::System& system_, Multiplayer::RoomJoin& room_join_,
+                                 QWidget* parent);
     ~DirectConnectWindow();
 
     void RetranslateUi();
@@ -48,7 +50,8 @@ private:
     void BeginConnecting();
     void EndConnecting();
 
-    QFutureWatcher<void>* watcher;
+    Multiplayer::RoomJoin& room_join;
+    QFutureWatcher<void> watcher;
     std::unique_ptr<Ui::DirectConnect> ui;
     std::unique_ptr<Multiplayer::RoomForm> room_form;
     Validation validation;

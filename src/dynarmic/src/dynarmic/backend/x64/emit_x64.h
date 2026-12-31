@@ -218,9 +218,21 @@ struct EmitContext {
     LabelPool& shared_labels;
 };
 
-/// True when the producer of a U32 value always writes it with a 32-bit instruction, so its
-/// host register is already zero-extended to 64 bits.
-bool IsZeroExtendedU32Producer(IR::Inst* inst) noexcept;
+/// True when the producer of a U8, U16 or U32 value always clears the bits above it, so its host
+/// register is already zero-extended to 64 bits. `extended` also counts the atomics.
+bool IsZeroExtendedU8Producer(IR::Inst* inst) noexcept;
+bool IsZeroExtendedU16Producer(IR::Inst* inst) noexcept;
+bool IsZeroExtendedU32Producer(IR::Inst* inst, bool extended = false) noexcept;
+
+/// True when an XMM-resident value is guaranteed to have bits [127:32] cleared.
+bool HasZeroUpper96BitsInXmm(const IR::Inst* inst, bool allow_dn0_fp = false, int depth = 0) noexcept;
+
+/// True when an XMM-resident value is guaranteed to have bits [127:64] cleared.
+bool HasZeroUpper64BitsInXmm(const IR::Inst* inst, bool allow_dn0_fp = false, int depth = 0) noexcept;
+
+inline std::vector<DeferredEmit>& ColdDeferredEmits(BlockOfCode& code, EmitContext& ctx) {
+    return code.fp_codegen && code.HasFarCode() ? ctx.far_deferred_emits : ctx.deferred_emits;
+}
 
 class EmitX64 {
 public:

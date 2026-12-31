@@ -201,9 +201,25 @@ void Hero::SetTitle(const QString& text) {
     UpdateTitle();
 }
 
+void Hero::SetBoxArt(bool shown) {
+    box_art = shown;
+    UpdateTitle();
+}
+
+QRectF Hero::BoxArtRect() const {
+    if (width() < 720) {
+        return {};
+    }
+    const qreal side = std::min(height() * 0.76, width() * 0.27);
+    return {width() * 0.94 - side, (height() - side) / 2, side, side};
+}
+
 void Hero::UpdateTitle() {
-    const QString elided =
-        title->fontMetrics().elidedText(title_text, Qt::ElideRight, title->width());
+    int room = title->width();
+    if (const QRectF icon = BoxArtRect(); box_art && !icon.isNull()) {
+        room = std::min(room, qFloor(icon.left()) - 24 - title->x());
+    }
+    const QString elided = title->fontMetrics().elidedText(title_text, Qt::ElideRight, room);
     title->setText(elided);
     title->setToolTip(elided == title_text ? QString{} : title_text.toHtmlEscaped());
 }

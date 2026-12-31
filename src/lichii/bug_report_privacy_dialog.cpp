@@ -103,8 +103,7 @@ void BugReportPrivacyDialog::Open(QWidget* parent) {
 }
 
 void BugReportPrivacyDialog::AddSettingsRow(Spotlight::SettingsPage& page, int category) {
-    auto* const read =
-        new Spotlight::PillButton(tr("Read"), {}, Spotlight::PillButton::Kind::Control, 32);
+    auto* const read = new Spotlight::PillButton(tr("Read"));
     connect(read, &QAbstractButton::clicked, &page, [&page] { Open(page.window()); });
     page.AddAdvancedRow(category, QString::fromLatin1(SettingsKey), tr("Privacy"),
                         tr("What a report holds, who sees it and how to delete it"), read);

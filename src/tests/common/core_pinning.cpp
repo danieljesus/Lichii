@@ -322,6 +322,125 @@ TEST_CASE("Core pinning: dual-CCD 12 cores keeps GPU threads on CCD0 and spans g
     CheckCoresAreDedicated(processors, plan);
 }
 
+// The two CCDs of a Ryzen 9 5900X as Linux lists them: the first siblings of all cores, then the
+// second ones, with core ids 0-5 and 8-13.
+std::vector<LogicalProcessor> Ryzen5900X() {
+    std::vector<LogicalProcessor> processors;
+    for (u32 cpu = 0; cpu < 24; ++cpu) {
+        const u32 core = cpu % 12;
+        processors.push_back({cpu, core < 6 ? core : core + 2, 128, core / 6, 32768, 12});
+    }
+    return processors;
+}
+
+TEST_CASE("Core pinning: two CCDs of six cores split GPU threads and guest cores",
+          "[common][core_pinning]") {
+    const auto processors = Ryzen5900X();
+    const auto plan = Common::PlanSplitCcdPinning(processors);
+    CHECK(plan.performance_cores == 12);
+    CHECK(plan.domain_cores == 6);
+    CHECK(plan.render_core_dedicated);
+    CHECK(plan.front == std::vector<u32>{1, 13});
+    CHECK(plan.back == std::vector<u32>{2, 14});
+    CHECK(plan.render == std::vector<u32>{3, 15});
+    CHECK(plan.gpu_worker == std::vector<u32>{0, 12, 4, 16, 5, 17});
+    CHECK(Sorted(plan.guest) == std::vector<u32>{6, 7, 8, 9, 10, 11, 18, 19, 20, 21, 22, 23});
+    REQUIRE(plan.guest_cores.size() == 6);
+    for (u32 core = 0; core < 6; ++core) {
+        CHECK(plan.guest_cores[core] == std::vector<u32>{6 + core, 18 + core});
+    }
+}
+
+TEST_CASE("Core pinning: the split plan needs two equal CCDs with all twelve cores",
+          "[common][core_pinning]") {
+    const auto is_split = [](const std::vector<LogicalProcessor>& processors) {
+        const auto plan = Common::PlanSplitCcdPinning(processors);
+        const bool split = !plan.guest_cores.empty();
+        CHECK(plan.front.empty() == !split);
+        CHECK(plan.gpu_worker.empty() == !split);
+        return split;
+    };
+    const auto ccds = [](const std::vector<u32>& sizes) {
+        std::vector<LogicalProcessor> processors;
+        u32 domain = 0;
+        for (const u32 cores : sizes) {
+            const std::size_t first = processors.size();
+            AddCores(processors, cores, 2, 0, domain++);
+            for (std::size_t i = first; i < processors.size(); ++i) {
+                processors[i].cache_size = 32768;
+                processors[i].cache_processors = 2 * cores;
+            }
+        }
+        return processors;
+    };
+    CHECK(is_split(Ryzen5900X()));
+    CHECK(is_split(ccds({6, 6})));
+    CHECK(!is_split({}));
+    const std::vector<std::vector<u32>> others{{6},    {8},    {10},   {12},         {4, 4},
+                                               {8, 8}, {4, 8}, {6, 8}, {6, 6, 6, 6}, {3, 3, 3, 3}};
+    for (const std::vector<u32>& sizes : others) {
+        CHECK(!is_split(ccds(sizes)));
+    }
+
+    SECTION("limited to some of the cores") {
+        auto processors = Ryzen5900X();
+        std::erase_if(processors, [](const auto& processor) { return processor.id % 12 == 11; });
+        CHECK(!is_split(processors));
+        std::erase_if(processors, [](const auto& processor) { return processor.id % 12 >= 6; });
+        CHECK(!is_split(processors));
+    }
+    SECTION("limited to six cores of each larger CCD") {
+        auto processors = ccds({8, 8});
+        std::erase_if(processors, [](const auto& processor) { return processor.core % 8 >= 6; });
+        REQUIRE(processors.size() == 24);
+        CHECK(!is_split(processors));
+    }
+    SECTION("limited to one processor of each core") {
+        auto processors = Ryzen5900X();
+        std::erase_if(processors, [](const auto& processor) { return processor.id >= 12; });
+        CHECK(!is_split(processors));
+    }
+    SECTION("without SMT") {
+        auto processors = Ryzen5900X();
+        std::erase_if(processors, [](const auto& processor) { return processor.id >= 12; });
+        for (LogicalProcessor& processor : processors) {
+            processor.cache_processors = 6;
+        }
+        const auto plan = Common::PlanSplitCcdPinning(processors);
+        CHECK(plan.back == std::vector<u32>{2});
+        REQUIRE(plan.guest_cores.size() == 6);
+        CHECK(plan.guest_cores[5] == std::vector<u32>{11});
+    }
+    SECTION("one CCD with more cache") {
+        auto processors = Ryzen5900X();
+        for (LogicalProcessor& processor : processors) {
+            processor.cache_size = processor.cache_domain == 0 ? 98304 : 32768;
+        }
+        CHECK(!is_split(processors));
+    }
+    SECTION("cache size unknown") {
+        auto processors = Ryzen5900X();
+        for (LogicalProcessor& processor : processors) {
+            processor.cache_size = 0;
+        }
+        CHECK(!is_split(processors));
+    }
+    SECTION("one CCD of slower cores") {
+        auto processors = Ryzen5900X();
+        for (LogicalProcessor& processor : processors) {
+            processor.efficiency_class = processor.cache_domain == 0 ? 128 : 64;
+        }
+        CHECK(!is_split(processors));
+    }
+    SECTION("two packages") {
+        auto processors = Ryzen5900X();
+        for (LogicalProcessor& processor : processors) {
+            processor.core |= processor.cache_domain << 16;
+        }
+        CHECK(!is_split(processors));
+    }
+}
+
 TEST_CASE("Core pinning: dual-CCX 4+4 cores spans both domains with GPU threads on CCX0",
           "[common][core_pinning]") {
     std::vector<LogicalProcessor> processors;

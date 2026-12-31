@@ -25,7 +25,7 @@ Why these numbers: Cloudflare Free and Pro refuse a request body over 100 MB, so
 There is no secret in the app. For each report the app makes 32 random bytes from the system's secure generator, encodes them as base64url without padding (43 characters), and sends `Authorization: Bearer <key>` on every call for that report.
 
 - The server stores only the SHA-256 of the key.
-- The key allows upload, status, "Still happens" and deletion for that one report. Nothing else.
+- The key allows upload, status, "Still happens", replies and deletion for that one report. Nothing else.
 - Store it in the local queue with the report ID. Never put it in the ZIP, the log or the UI.
 - Make a new key for every report. Never reuse one, or it becomes an install ID.
 
@@ -169,7 +169,7 @@ that leaves it out, so without it the app keeps showing what it knew.
 
 | `status` | Meaning |
 |---|---|
-| `received` | Nobody has looked at it yet |
+| `received` | Nobody has looked at it yet. With an `answer`, someone has, and the answer is what the player needs |
 | `in_progress` | Someone is working on it |
 | `should_be_fixed` | The fix is merged. Never call it "fixed" without "should be" |
 | `not_fixed` | It was marked fixed and came back. `reopened_in` is the build where, or `null` when that isn't a published build |
@@ -203,6 +203,22 @@ and `outcome.status` becomes `not_fixed`. In any other state nothing changes, so
 **200** with the same body as endpoint 4. **400** `invalid_request` when `build` isn't the tag of a published build. A server from
 before this call answers **404** `not_found`, so use it only when endpoint 4 gave an `outcome`.
 
+### 8. `POST /v1/reports/{id}/reply`
+
+`{ "text": "Yes, but only in handheld mode" }`: what the player wrote back to the `answer`, as plain text of 1 to 1,000 characters
+without the spaces around it. Send it only when the player presses the button, and send nothing else with it.
+
+**200** with the same body as endpoint 4 means the reply is saved. The maintainers see it with the report. No call gives it back,
+and it is deleted with the report.
+
+- **Repeating it is safe.** The same text for the same report is saved once, until the answer changes. After that, the same words
+  are a reply to the new answer.
+- **404** `not_found` has two meanings: the report is gone, or the server is from before this call. Ask endpoint 4 to tell them
+  apart: it gives **404** too when the report is gone.
+- **400** `invalid_request`: the text is empty or too long.
+- **409** `too_many_replies`: this report already has 20 replies.
+- **429** `rate_limited`: an address can send 10 replies an hour and 30 a day, apart from its limits for reports.
+
 ## Errors
 
 Errors from the server have this body:
@@ -220,6 +236,7 @@ Cloudflare can answer first with an HTML page. If the body is not this JSON, act
 | 404 | `not_found` | Unknown ID, wrong key, deleted or expired (all look the same). While sending, create again once with a **new** key, then stop. When asking about a sent report, it is no longer on the server |
 | 409 | `key_reused` | Same key, different file. Make a new key and create again |
 | 409 | `parts_missing` | Send `missing_parts`, then complete again |
+| 409 | `too_many_replies` | Keep the text and say that this report can't take more replies |
 | 409 | `already_complete` | A part sent after completion. Treat the report as sent |
 | 413 | `too_large` | The body has `max_bytes`. Pack a smaller ZIP once, with a new key |
 | 422 | `part_mismatch` | Wrong part size or hash. Read that part again and resend, at most 3 times |
@@ -253,6 +270,7 @@ Cloudflare can answer first with an HTML page. If the body is not this JSON, act
 | Files in the ZIP | 20,000 |
 | Unpacked size | 2 GiB, the same as `bundle_index.py` today. Change both together |
 | New reports per address | 10 an hour, 30 a day |
+| Replies | 1,000 characters, 10 an hour and 30 a day per address, 20 per report |
 | Unfinished uploads per address | 3 |
 | Whole server | 20 unfinished uploads, 10 GiB of new data a day, 20 GiB stored |
 

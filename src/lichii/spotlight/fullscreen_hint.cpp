@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPropertyAnimation>
@@ -14,18 +15,22 @@
 #include "lichii/spotlight/theme.h"
 
 namespace Spotlight {
-namespace {
 
-Qt::WindowFlags Flags(FullscreenHint::Kind kind) {
-    if (kind == FullscreenHint::Kind::EmbeddedScreenshot) {
+Qt::WindowFlags FullscreenHint::Flags(Kind kind) {
+    if (kind == Kind::EmbeddedScreenshot) {
         return Qt::Widget | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus;
     }
-    const auto type = IsBigPictureActive() ? Qt::ToolTip : Qt::Tool;
+    const bool wayland_screenshot =
+        kind == Kind::Screenshot &&
+        QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+    const auto type = IsBigPictureActive() || wayland_screenshot ? Qt::ToolTip : Qt::Tool;
     const auto flags = type | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint;
-    return kind != FullscreenHint::Kind::Controls
+    return kind != Kind::Controls
                ? flags | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus
                : flags;
 }
+
+namespace {
 
 int KeyWidth(const QString& key) {
     return QFontMetrics(Font(11, 600)).horizontalAdvance(key) + 16;

@@ -279,6 +279,9 @@ details[open] > summary { margin-bottom: 10px; }
 .report-head > .actions { flex-wrap: nowrap; }
 .button.on { background: #fff; color: var(--ink); }
 .written { margin: 0 var(--gutter) 40px; }
+.replies ul { display: grid; gap: 10px; }
+.replies .quiet { padding-top: 8px; }
+.report-head ~ .replies { margin: 0 var(--gutter) 40px; }
 .dropped { display: flex; gap: 8px; padding-top: 14px; }
 .dropped .icon { margin-top: 1px; }
 .captures [role="status"]:not(:empty) { padding-top: 14px; }
@@ -460,7 +463,7 @@ dialog textarea { min-height: 280px; resize: vertical; font: 400 12px/18px "IBM 
   .overview, .lower { gap: 28px; }
   .summary > div { grid-template-columns: 120px minmax(0, 1fr); }
   .thumbs { grid-auto-columns: 180px; gap: 12px; }
-  .written { margin: 0 20px 28px; }
+  .written, .report-head ~ .replies { margin: 0 20px 28px; }
   .log-lines li:not(.more-line, .whole) { grid-template-columns: auto auto minmax(0, 1fr); gap: 0 10px; }
   .log-lines .message { grid-column: 1 / -1; }
   .log-tools .chip { height: 32px; border-radius: 16px; }

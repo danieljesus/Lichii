@@ -303,7 +303,11 @@ WhatsNewDialog::WhatsNewDialog(quint32 build, QDate build_date, bool include_pen
             history->setColumnStretch(i, 1);
         }
     }
-    previous = NavigationButton(tr("Previous release"), QStringLiteral("caret-left"), true);
+    const auto back_caret =
+        isRightToLeft() ? QStringLiteral("caret-right") : QStringLiteral("caret-left");
+    const auto forward_caret =
+        isRightToLeft() ? QStringLiteral("caret-left") : QStringLiteral("caret-right");
+    previous = NavigationButton(tr("Previous release"), back_caret, true);
     previous->setObjectName(QStringLiteral("WhatsNewPrevious"));
     connect(previous, &QToolButton::clicked, this, [this] { ShowRelease(current_index + 1); });
     history->addWidget(previous, 0, 0, Qt::AlignLeading);
@@ -318,9 +322,11 @@ WhatsNewDialog::WhatsNewDialog(quint32 build, QDate build_date, bool include_pen
     });
     history->addWidget(archive, 0, 1, Qt::AlignHCenter);
 
-    next = NavigationButton(tr("Next release"), QStringLiteral("caret-right"), true);
+    next = NavigationButton(tr("Next release"), forward_caret, true);
     next->setObjectName(QStringLiteral("WhatsNewNext"));
     next->setText(tr("Next"));
+    // The caret points away from the text, on its far side.
+    next->setLayoutDirection(isRightToLeft() ? Qt::LeftToRight : Qt::RightToLeft);
     connect(next, &QToolButton::clicked, this, [this] { ShowRelease(current_index - 1); });
     history->addWidget(next, look.phone ? 1 : 0, look.phone ? 0 : 2,
                        (isRightToLeft() ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignAbsolute);

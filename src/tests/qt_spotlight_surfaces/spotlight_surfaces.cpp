@@ -145,13 +145,24 @@ private slots:
         QWidget game;
         game.resize(640, 360);
         game.show();
+        const bool wayland = QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+        if (wayland) {
+            QVERIFY(QTest::qWaitForWindowExposed(&game));
+            QTRY_COMPARE(QGuiApplication::focusWindow(), game.windowHandle());
+        }
         const auto frame = RenderWidget(&game, Qt::black);
         FullscreenHint notice(FullscreenHint::Kind::Screenshot, &game);
         for (const bool controller : {false, true}) {
             Spotlight::SetBigPictureActive(controller);
             notice.ShowScreenshot(&game, {});
             QVERIFY(notice.isVisible());
-            QCOMPARE(notice.windowType(), controller ? Qt::ToolTip : Qt::Tool);
+            if (wayland) {
+                QVERIFY(QTest::qWaitForWindowExposed(&notice));
+                QGuiApplication::sync();
+                QCOMPARE(QGuiApplication::focusWindow(), game.windowHandle());
+            }
+            QCOMPARE(notice.windowType(), controller || wayland ? Qt::ToolTip : Qt::Tool);
+            QVERIFY(!QApplication::activePopupWidget());
             QVERIFY(notice.windowFlags().testFlag(Qt::WindowTransparentForInput));
             QVERIFY(notice.windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus));
             QVERIFY(notice.testAttribute(Qt::WA_ShowWithoutActivating));
