@@ -1075,7 +1075,8 @@ jobs:
           export LDAI_OUTPUT="lichii-${GITHUB_SHA}-${{ matrix.platform }}.AppImage"
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="$arch"
-          mkdir -p AppDir/usr/bin AppDir/usr/share/licenses
+          mkdir -p AppDir/usr/bin AppDir/usr/share/licenses/lichii
+          cp LICENSE.txt AppDir/usr/share/licenses/lichii/
           if [ "$arch" = x86_64 ]; then
             cp -r build/release/bin/licenses/vtx-hle AppDir/usr/share/licenses/
           fi
@@ -1131,6 +1132,15 @@ jobs:
           for notice in LICENSE NOTICE.md README.md third_party/dxbc/LICENSE.md third_party/dxbc/Khronos.txt third_party/picosha2/LICENSE; do
             cmp "externals/lsfg4-vk/$notice" "lichii/usr/share/licenses/lsfg4-vk/$notice"
           done
+          # The GPL has to come with every copy of the program.
+          license=usr/share/licenses/lichii/LICENSE.txt
+          tar -xzOf "lichii-${GITHUB_SHA}-${{ matrix.platform }}.tar.gz" "lichii/$license" |
+            cmp LICENSE.txt -
+          extract="$RUNNER_TEMP/appimage-license"
+          mkdir -p "$extract"
+          (cd "$extract" &&
+            "$GITHUB_WORKSPACE/$LDAI_OUTPUT" --appimage-extract "$license" > /dev/null)
+          cmp LICENSE.txt "$extract/squashfs-root/$license"
           if find lichii -iname 'lossless.dll*' -print -quit | grep -q .; then
             echo "::error::The package contains Lossless Scaling data"
             exit 1
@@ -1212,6 +1222,7 @@ jobs:
             strip -S "$program"
           done
           cp build/release/bin/eden-cli "$app/Contents/MacOS/eden-cli"
+          cp LICENSE.txt "$app/Contents/Resources/"
           macdeployqt=$(command -v macdeployqt || echo "$(brew --prefix qttools)/bin/macdeployqt")
           "$macdeployqt" "$app" \
             -executable="$app/Contents/MacOS/eden-cli" -libpath="$(brew --prefix)/lib" \
@@ -1347,6 +1358,8 @@ jobs:
             codesign --force --sign - --entitlements dist/eglantine.entitlements "$app"
           fi
           codesign --verify --deep --strict "$app"
+          # The GPL has to come with every copy of the program.
+          cmp LICENSE.txt "$app/Contents/Resources/LICENSE.txt"
           # Build the zip and dmg in parallel.
           dmgdir=$(mktemp -d)
           trap 'rm -rf "$dmgdir"' EXIT
