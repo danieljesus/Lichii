@@ -426,8 +426,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       system_tab{
           [this] { return std::make_unique<ConfigureSystem>(system, nullptr, *builder, this); }},
       web_tab{std::make_unique<ConfigureWeb>(this)} {
-    Settings::SetConfiguringGlobal(true);
-
     ui->setupUi(this);
     Spotlight::FadeInOnShow(this);
 

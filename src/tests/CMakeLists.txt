@@ -408,6 +408,7 @@ add_executable(tests
     video_core/vk_framebuffer_clear.cpp
     video_core/vk_alpha_coverage_state.cpp
     video_core/window_filters.cpp
+    video_core/window_adapt_fallback.cpp
     video_core/vk_depth_reinterpret.cpp
     video_core/line_rasterization.cpp
     video_core/vk_upload_staging_memory.cpp
@@ -955,6 +956,7 @@ add_executable(shader_translation_tests
     ../video_core/stage_cache.cpp)
 target_sources(shader_translation_tests PRIVATE video_core/unreachable_software_hmma.cpp)
 target_sources(shader_translation_tests PRIVATE video_core/unreached_code.cpp)
+target_sources(shader_translation_tests PRIVATE video_core/ssa_fixed_variables.cpp)
 target_link_libraries(shader_translation_tests PRIVATE common shader_recompiler
     Catch2::Catch2WithMain Threads::Threads)
 target_sources(shader_translation_tests PRIVATE video_core/storage_image_sampled_type.cpp)

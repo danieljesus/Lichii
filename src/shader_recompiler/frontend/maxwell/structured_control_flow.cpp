@@ -7,13 +7,13 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "common/container/unordered_map.h"
 
 #include <fmt/ranges.h>
 
+#include <boost/container/flat_set.hpp>
 #include <boost/intrusive/list.hpp>
 
 #include <ranges>
@@ -1029,7 +1029,8 @@ private:
     /// a condition that is false. No reached block uses the values: until the SSA pass, those only
     /// cross blocks through registers, predicates and other variables.
     void EmptyUnreachedBlocks() {
-        std::unordered_set<const IR::Block*> reached{syntax_list.front().data.block};
+        boost::container::flat_set<const IR::Block*> reached;
+        reached.insert(syntax_list.front().data.block);
         std::vector<const IR::Block*> pending{syntax_list.front().data.block};
         while (!pending.empty()) {
             const IR::Block* const block{pending.back()};

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include <QDialog>
+#include "common/settings.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/util/vk.h"
 
@@ -162,6 +163,7 @@ private:
     bool OpenGetStarted(int controls, const QList<Spotlight::PresetCard*>& presets,
                         QWidget* wizard_parent = nullptr);
 
+    Settings::ConfiguringGlobalScope configuring_global_scope{true};
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
     QtConfig& config;

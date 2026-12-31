@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "video_core/framebuffer_config.h"
+#include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/fsr3.h"
 #include "video_core/renderer_vulkan/present/sgsr.h"
@@ -78,7 +79,10 @@ bool IsReduced(const VkExtent2D& picture, const Common::Rectangle<f32>& crop,
 
 } // Anonymous namespace
 
-Layer::Layer(const Device& device, MemoryAllocator& memory_allocator_, Scheduler& scheduler_, Tegra::MaxwellDeviceMemoryManager& device_memory_, size_t image_count_, VkExtent2D output_size, VkDescriptorSetLayout layout, const PresentFilters& filters_)
+Layer::Layer(const Device& device, MemoryAllocator& memory_allocator_, Scheduler& scheduler_,
+             Tegra::MaxwellDeviceMemoryManager& device_memory_, size_t image_count_,
+             VkExtent2D output_size, VkDescriptorSetLayout layout, const PresentFilters& filters_,
+             Settings::ScalingFilter scaling_filter, ScalingFilterFallback& filter_fallback)
     : memory_allocator(memory_allocator_)
     , scheduler(scheduler_)
     , device_memory(device_memory_)
@@ -87,14 +91,30 @@ Layer::Layer(const Device& device, MemoryAllocator& memory_allocator_, Scheduler
 {
     CreateDescriptorPool(device);
     CreateDescriptorSets(device, layout);
-    if (filters.get_scaling_filter() == Settings::ScalingFilter::Fsr) {
-        sr_filter.emplace<FSR>(device, memory_allocator, image_count, output_size);
-    } else if (filters.get_scaling_filter() == Settings::ScalingFilter::Sgsr) {
-        sr_filter.emplace<SGSR>(device, memory_allocator, image_count, output_size, false);
-    } else if (filters.get_scaling_filter() == Settings::ScalingFilter::SgsrEdge) {
-        sr_filter.emplace<SGSR>(device, memory_allocator, image_count, output_size, true);
-    } else if (filters.get_scaling_filter() == Settings::ScalingFilter::Fsr3) {
-        sr_filter.emplace<FSR3>(device, memory_allocator, image_count, output_size);
+    try {
+        switch (scaling_filter) {
+        case Settings::ScalingFilter::Fsr:
+            sr_filter.emplace<FSR>(device, memory_allocator, image_count, output_size);
+            break;
+        case Settings::ScalingFilter::Sgsr:
+            sr_filter.emplace<SGSR>(device, memory_allocator, image_count, output_size, false);
+            break;
+        case Settings::ScalingFilter::SgsrEdge:
+            sr_filter.emplace<SGSR>(device, memory_allocator, image_count, output_size, true);
+            break;
+        case Settings::ScalingFilter::Fsr3:
+            sr_filter.emplace<FSR3>(device, memory_allocator, image_count, output_size);
+            break;
+        default:
+            break;
+        }
+    } catch (const vk::Exception& exception) {
+        if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+            throw;
+        }
+        filter_fallback.Refuse(scaling_filter, exception.GetResult());
+        scaling_filter_failed = true;
+        sr_filter.emplace<std::monostate>();
     }
 }
 

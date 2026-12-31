@@ -1166,6 +1166,39 @@ private slots:
     }
 #endif
 
+    void ConfiguringGlobalScopesRestorePrevious() {
+        const bool original = Settings::IsConfiguringGlobal();
+        SCOPE_EXIT {
+            Settings::SetConfiguringGlobal(original);
+        };
+        Settings::SetConfiguringGlobal(true);
+        {
+            Settings::ConfiguringGlobalScope global_scope{true};
+            QVERIFY(Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+                {
+                    Settings::ConfiguringGlobalScope nested_global_scope{true};
+                    QVERIFY(Settings::IsConfiguringGlobal());
+                }
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+        {
+            Settings::ConfiguringGlobalScope per_game_scope{false};
+            QVERIFY(!Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope nested_per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(!Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+    }
+
     void PresetsAndInheritance() {
         Settings::SetConfiguringGlobal(false);
         QWidget source;

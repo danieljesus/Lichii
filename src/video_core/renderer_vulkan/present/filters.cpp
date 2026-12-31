@@ -6,9 +6,12 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <string_view>
 #include <vulkan/vulkan_core.h>
 #include "common/assert.h"
 #include "common/common_types.h"
+#include "common/logging.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 
 #include "video_core/host_shaders/present_area_frag_spv.h"
 #include "video_core/host_shaders/present_bicubic_frag_spv.h"
@@ -101,6 +104,110 @@ std::unique_ptr<WindowAdaptPass> MakeArea(const Device& device, VkFormat frame_f
 std::unique_ptr<WindowAdaptPass> MakeMmpx(const Device& device, VkFormat frame_format) {
     return std::make_unique<WindowAdaptPass>(device, frame_format, CreateNearestNeighborSampler(device),
                                              BuildShader(device, PRESENT_MMPX_FRAG_SPV));
+}
+
+namespace {
+
+std::string_view ScalingFilterName(Settings::ScalingFilter filter) {
+    for (const auto& [name, value] :
+         Settings::EnumMetadata<Settings::ScalingFilter>::Canonicalizations()) {
+        if (value == filter) {
+            return name;
+        }
+    }
+    return "Unknown";
+}
+
+} // Anonymous namespace
+
+Settings::ScalingFilter ScalingFilterFallback::Resolve(Settings::ScalingFilter requested) {
+    if (refused && *refused != requested) {
+        refused.reset();
+    }
+    if (refused) {
+        return Settings::ScalingFilter::Bilinear;
+    }
+    return requested;
+}
+
+void ScalingFilterFallback::Refuse(Settings::ScalingFilter filter, VkResult result) {
+    if (refused && *refused == filter) {
+        return;
+    }
+    LOG_WARNING(Render_Vulkan,
+                "Scaling filter {} could not create its pipeline ({}); using Bilinear",
+                ScalingFilterName(filter), string_VkResult(result));
+    refused = filter;
+}
+
+bool WindowAdaptUsesFilterPass(Settings::ScalingFilter filter) {
+    switch (filter) {
+    case Settings::ScalingFilter::NearestNeighbor:
+    case Settings::ScalingFilter::Bicubic:
+    case Settings::ScalingFilter::Gaussian:
+    case Settings::ScalingFilter::Lanczos:
+    case Settings::ScalingFilter::ScaleForce:
+    case Settings::ScalingFilter::Fsr:
+    case Settings::ScalingFilter::Area:
+    case Settings::ScalingFilter::ZeroTangent:
+    case Settings::ScalingFilter::BSpline:
+    case Settings::ScalingFilter::Mitchell:
+    case Settings::ScalingFilter::Spline1:
+    case Settings::ScalingFilter::Mmpx:
+    case Settings::ScalingFilter::Fsr3:
+        return true;
+    default:
+        return false;
+    }
+}
+
+std::unique_ptr<WindowAdaptPass> MakeWindowAdaptPass(const Device& device, VkFormat frame_format,
+                                                     Settings::ScalingFilter filter,
+                                                     ScalingFilterFallback& fallback) {
+    const Settings::ScalingFilter selected = fallback.Resolve(filter);
+    if (!WindowAdaptUsesFilterPass(selected)) {
+        return MakeBilinear(device, frame_format);
+    }
+    try {
+        switch (selected) {
+        case Settings::ScalingFilter::NearestNeighbor:
+            return MakeNearestNeighbor(device, frame_format);
+        case Settings::ScalingFilter::Bicubic:
+            return MakeBicubic(device, frame_format, VK_CUBIC_FILTER_WEIGHTS_CATMULL_ROM_QCOM);
+        case Settings::ScalingFilter::ZeroTangent:
+            return MakeBicubic(device, frame_format,
+                               VK_CUBIC_FILTER_WEIGHTS_ZERO_TANGENT_CARDINAL_QCOM);
+        case Settings::ScalingFilter::BSpline:
+            return MakeBicubic(device, frame_format, VK_CUBIC_FILTER_WEIGHTS_B_SPLINE_QCOM);
+        case Settings::ScalingFilter::Mitchell:
+            return MakeBicubic(device, frame_format,
+                               VK_CUBIC_FILTER_WEIGHTS_MITCHELL_NETRAVALI_QCOM);
+        case Settings::ScalingFilter::Spline1:
+            return MakeSpline1(device, frame_format);
+        case Settings::ScalingFilter::Gaussian:
+            return MakeGaussian(device, frame_format);
+        case Settings::ScalingFilter::Lanczos:
+            return MakeLanczos(device, frame_format);
+        case Settings::ScalingFilter::ScaleForce:
+            return MakeScaleForce(device, frame_format);
+        case Settings::ScalingFilter::Area:
+            return MakeArea(device, frame_format);
+        case Settings::ScalingFilter::Mmpx:
+            return MakeMmpx(device, frame_format);
+        case Settings::ScalingFilter::Fsr:
+        case Settings::ScalingFilter::Fsr3:
+            return MakeFsr(device, frame_format);
+        default:
+            break;
+        }
+    } catch (const vk::Exception& exception) {
+        if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+            throw;
+        }
+        fallback.Refuse(selected, exception.GetResult());
+        return MakeBilinear(device, frame_format);
+    }
+    UNREACHABLE();
 }
 
 } // namespace Vulkan

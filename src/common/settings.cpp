@@ -566,6 +566,14 @@ void SetConfiguringGlobal(bool is_global) {
     configuring_global = is_global;
 }
 
+ConfiguringGlobalScope::ConfiguringGlobalScope(bool is_global) : previous{configuring_global} {
+    configuring_global = is_global;
+}
+
+ConfiguringGlobalScope::~ConfiguringGlobalScope() {
+    configuring_global = previous;
+}
+
 bool OnlineSpeedLocked() {
     return Common::Nextendo::GameSpeedLocked();
 }

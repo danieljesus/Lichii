@@ -37,7 +37,8 @@ enum class PixelFormat : u32;
 
 namespace Settings {
 enum class AntiAliasing : u32;
-}
+enum class ScalingFilter : u32;
+} // namespace Settings
 
 namespace Vulkan {
 
@@ -46,6 +47,7 @@ class Device;
 class MemoryAllocator;
 struct PresentPushConstants;
 class RasterizerVulkan;
+class ScalingFilterFallback;
 class Scheduler;
 
 class Layer final {
@@ -53,8 +55,14 @@ public:
     explicit Layer(const Device& device, MemoryAllocator& memory_allocator, Scheduler& scheduler,
                    Tegra::MaxwellDeviceMemoryManager& device_memory, size_t image_count,
                    VkExtent2D output_size, VkDescriptorSetLayout layout,
-                   const PresentFilters& filters);
+                   const PresentFilters& filters, Settings::ScalingFilter scaling_filter,
+                   ScalingFilterFallback& filter_fallback);
     ~Layer();
+
+    /// True when the selected scaling filter's pipeline was refused and the layer has no upscaler.
+    [[nodiscard]] bool ScalingFilterFailed() const noexcept {
+        return scaling_filter_failed;
+    }
 
     /// Prepares layer descriptors and push constants. The layer is converted to the frame's
     /// encoding (output); an HDR frame bypasses anti-aliasing, post-processing and upscaling.
@@ -125,6 +133,7 @@ private:
     std::variant<std::monostate, FXAA, SMAA> anti_alias{};
     std::optional<HdrConvert> hdr_convert{};
     std::variant<std::monostate, SGSR, FSR, FSR3> sr_filter{};
+    bool scaling_filter_failed{};
     bool reduce_logged{};
 #ifdef HAS_RESHADE
     std::optional<PostProcessChain> post_process{};
