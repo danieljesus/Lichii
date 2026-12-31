@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// An indirect branch's table is tracked by walking back from the branch to the program's start.
+// An indirect branch's table is tracked by walking back from the branch to a given location: from
+// the control flow analysis, the lowest instruction analyzed, which is the program's start unless
+// the program calls or branches below it. These programs don't, so the walk ends at their start.
 // A program whose first location is 8 (one at address 0, or one at 8) starts at the lowest location
 // there is: the walk has to stop there instead of stepping back past it, which wraps the offset to
 // the top of the address space. The four cases at address 0 and 8 that refuse a table read without
@@ -111,8 +113,8 @@ struct TooManyReads : std::runtime_error {
 
 // A compute program at `start`: its instructions at the locations that follow the start, past the
 // scheduling words. Every other read returns zero, like unmapped memory. More reads than
-// `max_reads` throw TooManyReads: a walk that does not stop at the program's start reads on
-// without end.
+// `max_reads` throw TooManyReads: a walk that does not stop at the location it is given, here the
+// program's start, reads on without end.
 class BoundedEnvironment final : public Shader::Environment {
 public:
     BoundedEnvironment(u32 start, const std::vector<u64>& instructions, size_t max_reads_)
@@ -175,6 +177,12 @@ private:
     size_t max_reads{};
 };
 
+// The table of the indirect branch at `brx`, with no limit on reads but the environment's.
+auto TrackTable(Shader::Environment& env, Location brx, Location start) {
+    u32 reads_left{~0U};
+    return Shader::Maxwell::TrackIndirectBranchTable(env, brx, start, reads_left);
+}
+
 // The location of the `index`th instruction of a program at `start`, past the scheduling words.
 Location InstructionAt(u32 start, int index) {
     return Location{start} + index;
@@ -198,8 +206,7 @@ TEST_CASE("A program whose first location is 8 and holds a BRX tracks nothing an
         BoundedEnvironment env{start, {Brx(1)}, 64};
         const Location brx{InstructionAt(start, 0)};
         REQUIRE(brx.Offset() == 8);
-        REQUIRE_FALSE(
-            Shader::Maxwell::TrackIndirectBranchTable(env, brx, Location{start}).has_value());
+        REQUIRE_FALSE(TrackTable(env, brx, Location{start}).has_value());
         REQUIRE(env.reads == 2);
     }
 }
@@ -208,8 +215,7 @@ TEST_CASE("A program whose first location is 8 with no table load before its BRX
           "and stops",
           "[shader][brx_track]") {
     BoundedEnvironment env{0, {Nop(), Nop(), Nop(), Nop(), Brx(1)}, 64};
-    REQUIRE_FALSE(Shader::Maxwell::TrackIndirectBranchTable(env, InstructionAt(0, 4), Location{0})
-                      .has_value());
+    REQUIRE_FALSE(TrackTable(env, InstructionAt(0, 4), Location{0}).has_value());
     REQUIRE(env.reads == 6);
 }
 
@@ -218,15 +224,13 @@ TEST_CASE("A walk that finds its load at location 8 does not go on past it",
     // The LDC is the program's first instruction, and nothing before it shifts its source: the
     // shift is looked for from where the load was found, which is the start.
     BoundedEnvironment env{0, {Ldc(1, 2, 0, 0x10), Brx(1)}, 64};
-    REQUIRE_FALSE(Shader::Maxwell::TrackIndirectBranchTable(env, InstructionAt(0, 1), Location{0})
-                      .has_value());
+    REQUIRE_FALSE(TrackTable(env, InstructionAt(0, 1), Location{0}).has_value());
     REQUIRE(env.reads == 3);
 }
 
 TEST_CASE("A table whose bound is at location 8 is tracked", "[shader][brx_track]") {
     BoundedEnvironment env{0, {ImnmxImm(3, 4, 5), ShlImm(2, 3, 2), Ldc(1, 2, 1, 0x20), Brx(1)}, 64};
-    const auto table{
-        Shader::Maxwell::TrackIndirectBranchTable(env, InstructionAt(0, 3), Location{0})};
+    const auto table{TrackTable(env, InstructionAt(0, 3), Location{0})};
     REQUIRE(table.has_value());
     REQUIRE(table->cbuf_index == 1);
     REQUIRE(table->cbuf_offset == 0x20);
@@ -234,14 +238,27 @@ TEST_CASE("A table whose bound is at location 8 is tracked", "[shader][brx_track
     REQUIRE(env.reads == 5);
 }
 
+TEST_CASE("A table search stops when it has no reads left", "[shader][brx_track]") {
+    // The table is six instructions back, the branch included.
+    const std::vector<u64> program{
+        ImnmxImm(3, 4, 5), ShlImm(2, 3, 2), Ldc(1, 2, 1, 0x20), Nop(), Nop(), Brx(1)};
+    for (const u32 allowed : {0U, 3U, 5U, 6U, 100U}) {
+        INFO("allowed " << allowed);
+        BoundedEnvironment env{0, program, 64};
+        u32 reads_left{allowed};
+        const auto table{Shader::Maxwell::TrackIndirectBranchTable(env, InstructionAt(0, 5),
+                                                                   Location{0}, reads_left)};
+        CHECK(table.has_value() == (allowed >= 6));
+        CHECK(reads_left == (allowed >= 6 ? allowed - 6 : 0));
+    }
+}
+
 TEST_CASE("A walk from a first location above 8 stops at the start as before",
           "[shader][brx_track]") {
     for (const u32 start : {u32{0x20}, u32{0x50}, u32{0x100}}) {
         INFO("start " << start);
         BoundedEnvironment env{start, {Nop(), Nop(), Brx(1)}, 64};
-        REQUIRE_FALSE(
-            Shader::Maxwell::TrackIndirectBranchTable(env, InstructionAt(start, 2), Location{start})
-                .has_value());
+        REQUIRE_FALSE(TrackTable(env, InstructionAt(start, 2), Location{start}).has_value());
         REQUIRE(env.reads == 4);
     }
 }

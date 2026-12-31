@@ -19,14 +19,14 @@ namespace {
 // is updated, and CountVisitedInfoFields lets a test check that each Visit function lists that
 // many fields. A count misses a field replaced by another of the same count: compare the lists
 // with the structs then too.
-static_assert(Common::AggregateFieldCount<Info> == 94,
+static_assert(Common::AggregateFieldCount<Info> == 98,
               "Shader::Info changed: list the new fields in VisitInfo, then update this count");
 static_assert(Common::AggregateFieldCount<ConstantBufferDescriptor> == 2 &&
-                  Common::AggregateFieldCount<StorageBufferDescriptor> == 6 &&
+                  Common::AggregateFieldCount<StorageBufferDescriptor> == 7 &&
                   Common::AggregateFieldCount<TextureBufferDescriptor> == 10 &&
                   Common::AggregateFieldCount<ImageBufferDescriptor> == 9 &&
                   Common::AggregateFieldCount<TextureDescriptor> == 16 &&
-                  Common::AggregateFieldCount<ImageDescriptor> == 12,
+                  Common::AggregateFieldCount<ImageDescriptor> == 13,
               "A Shader::Info descriptor changed: list the new fields in its Visit function below, "
               "then update these counts");
 static_assert(Common::AggregateFieldCount<StorageWriteExtent> == 8,
@@ -37,12 +37,12 @@ static_assert(Common::AggregateFieldCount<VaryingState> == 1,
 // The sizes on 64-bit MSVC, which the counts above replace as the check (kept: a size that
 // changes with the same count is a member whose type changed).
 #if defined(_MSC_VER) && defined(_WIN64)
-static_assert(sizeof(Info) == 7088,
+static_assert(sizeof(Info) == 7384,
               "Shader::Info changed: list the new fields in VisitInfo, then update this size");
 // The descriptors are held in vectors, so a field they grow does not change sizeof(Info).
-static_assert(sizeof(ConstantBufferDescriptor) == 8 && sizeof(StorageBufferDescriptor) == 80 &&
+static_assert(sizeof(ConstantBufferDescriptor) == 8 && sizeof(StorageBufferDescriptor) == 84 &&
                   sizeof(TextureBufferDescriptor) == 40 && sizeof(ImageBufferDescriptor) == 28 &&
-                  sizeof(TextureDescriptor) == 48 && sizeof(ImageDescriptor) == 44,
+                  sizeof(TextureDescriptor) == 48 && sizeof(ImageDescriptor) == 48,
               "A Shader::Info descriptor changed: list the new fields in its Visit function below, "
               "then update these sizes and PrecompiledInfosMagic (vk_pipeline_cache.cpp)");
 static_assert(sizeof(StorageWriteExtent) == 60,
@@ -233,6 +233,7 @@ void VisitStorageBuffer(Io& io, D& d) {
     io(d.is_written);
     io(d.indirect_offset);
     VisitWriteExtent(io, d.write_extent);
+    io(d.is_bindless_cbuf);
 }
 template <typename Io, typename D>
 void VisitTextureBuffer(Io& io, D& d) {
@@ -292,6 +293,7 @@ void VisitImage(Io& io, D& d) {
     io(d.is_byte_addressed);
     io(d.handle_program);
     io(d.read_format);
+    io(d.is_pixel_state);
 }
 
 template <typename Io, typename D>
@@ -347,6 +349,8 @@ void VisitInfo(Io& io, I& info) {
     io(info.frag_color_components);
     io(info.stores_sample_mask);
     io(info.stores_frag_depth);
+    io(info.loads_tess_level_outer);
+    io(info.loads_tess_level_inner);
     io(info.stores_tess_level_outer);
     io(info.stores_tess_level_inner);
     io(info.stores_indexed_attributes);
@@ -396,6 +400,7 @@ void VisitInfo(Io& io, I& info) {
     io(info.uses_cooperative_matrix);
     io(info.orders_warp_shared_memory);
     io(info.native_global_bounds);
+    io(info.storage_buffer_array);
     io(info.uses_atomic_image_u32);
     io(info.uses_shadow_lod);
     io(info.uses_rescaling_uniform);
@@ -418,6 +423,7 @@ void VisitInfo(Io& io, I& info) {
     io(info.texture_descriptors);
     io(info.handle_programs);
     io(info.image_descriptors);
+    io(info.rect_textures);
 }
 
 } // Anonymous namespace

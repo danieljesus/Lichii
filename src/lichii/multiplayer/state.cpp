@@ -19,6 +19,7 @@
 #include "lichii/multiplayer/lobby.h"
 #include "lichii/multiplayer/message.h"
 #include "lichii/multiplayer/state.h"
+#include "lichii/spotlight/dialog.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/util/clickable_label.h"
 
@@ -75,6 +76,7 @@ void MultiplayerState::Close() {
             member->Unbind(error_callback_handle);
         }
     }
+    room_join.Close();
     if (host_room) {
         host_room->close();
     }
@@ -238,16 +240,19 @@ void MultiplayerState::UpdateThemedIcons() {
         client_room->UpdateIconDisplay();
 }
 
-static void BringWidgetToFront(QWidget* widget) {
-    widget->show();
+static void BringWidgetToFront(Spotlight::Dialog* widget) {
+    widget->ShowWithControllerFocus();
     widget->activateWindow();
     widget->raise();
 }
 
 void MultiplayerState::OnViewLobby() {
     if (lobby == nullptr) {
-        lobby = new Lobby(this, game_list_model, announce_multiplayer_session, system);
+        lobby = new Lobby(this, game_list_model, announce_multiplayer_session, system, room_join);
         connect(lobby, &Lobby::SaveConfig, this, &MultiplayerState::OnSaveConfig);
+    }
+    if (!lobby->isVisible()) {
+        lobby->PrepareForShow();
     }
     lobby->RefreshLobby();
     BringWidgetToFront(lobby);
@@ -255,14 +260,18 @@ void MultiplayerState::OnViewLobby() {
 
 void MultiplayerState::OnCreateRoom() {
     if (host_room == nullptr) {
-        host_room = new HostRoomWindow(this, game_list_model, announce_multiplayer_session, system);
+        host_room = new HostRoomWindow(this, game_list_model, announce_multiplayer_session, system,
+                                       room_join);
         connect(host_room, &HostRoomWindow::SaveConfig, this, &MultiplayerState::OnSaveConfig);
+    }
+    if (!host_room->isVisible()) {
+        host_room->PrepareForShow();
     }
     BringWidgetToFront(host_room);
 }
 
 bool MultiplayerState::OnCloseRoom() {
-    if (!NetworkMessage::WarnCloseRoom())
+    if (room_join.Busy() || !NetworkMessage::WarnCloseRoom())
         return false;
     if (auto room = Network::GetRoom().lock()) {
         // if you are in a room, leave it
@@ -301,11 +310,17 @@ void MultiplayerState::HideNotification() {
 
 void MultiplayerState::OnOpenNetworkRoom() {
     if (auto member = Network::GetRoomMember().lock()) {
+        if (room_join.Busy() && member->GetState() == Network::RoomMember::State::Joining) {
+            return;
+        }
         if (member->IsConnected()) {
             if (client_room == nullptr) {
                 client_room = new ClientRoomWindow(this);
                 connect(client_room, &ClientRoomWindow::ShowNotification, this,
                         &MultiplayerState::ShowNotification);
+            }
+            if (!client_room->isVisible()) {
+                client_room->PrepareForShow();
             }
             BringWidgetToFront(client_room);
             return;
@@ -318,9 +333,12 @@ void MultiplayerState::OnOpenNetworkRoom() {
 
 void MultiplayerState::OnDirectConnectToRoom() {
     if (direct_connect == nullptr) {
-        direct_connect = new DirectConnectWindow(system, this);
+        direct_connect = new DirectConnectWindow(system, room_join, this);
         connect(direct_connect, &DirectConnectWindow::SaveConfig, this,
                 &MultiplayerState::OnSaveConfig);
+    }
+    if (!direct_connect->isVisible()) {
+        direct_connect->PrepareForShow();
     }
     BringWidgetToFront(direct_connect);
 }

@@ -2,10 +2,34 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+
+TEST_CASE("Ampere F2I.FTZ.U32.TRUNC.NTZ converts an immediate", "[video_core][ampere]") {
+    using Shader::Ampere::Instruction;
+    using Shader::Ampere::LowerToMaxwell;
+    const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
+    const std::pair<u32, u32> cases[]{
+        {0x7fc00000, 0}, {0xffc00001, 0}, {0x00000001, 0}, {0xbf800000, 0},
+        {0x40700000, 3}, {0x4f7fffff, 0xffffff00}, {0x4f800000, ~0U}, {0x7f800000, ~0U},
+    };
+    for (const auto& [bits, expected] : cases) {
+        const Instruction convert{{0x0006a905, bits, 0x0021f000, 0}};
+        const auto lowered = LowerToMaxwell(std::array{convert, exit});
+        REQUIRE(static_cast<bool>(lowered));
+        REQUIRE(lowered.instructions.front() == (0x01000000000af006ULL | (u64{expected} << 20)));
+    }
+
+    const Instruction other_mode{{0x00067905, 0x7fc00000, 0x0021d000, 0}};
+    REQUIRE_FALSE(LowerToMaxwell(std::array{other_mode, exit}));
+    const Instruction nonzero_ra{{0x01067905, 0x7fc00000, 0x0021f000, 0}};
+    REQUIRE_FALSE(LowerToMaxwell(std::array{nonzero_ra, exit}));
+    const Instruction reserved_bit{{0x00067905, 0x7fc00000, 0x0021f000, 1}};
+    REQUIRE_FALSE(LowerToMaxwell(std::array{reserved_bit, exit}));
+}
 
 TEST_CASE("Ampere F2I round up preserves conversion mode", "[video_core][ampere]") {
     using Shader::Ampere::Instruction;
@@ -31,6 +55,33 @@ TEST_CASE("Ampere F2I round up preserves conversion mode", "[video_core][ampere]
 
     const Instruction unsupported{{0x00067305, 0x00000009, 0x0020b001, 0}};
     REQUIRE_FALSE(static_cast<bool>(LowerToMaxwell(std::array{unsupported, exit})));
+}
+
+TEST_CASE("Ampere F2I to U16 keeps every rounding, with and without FTZ", "[video_core][ampere]") {
+    using Shader::Ampere::Instruction;
+    using Shader::Ampere::LowerToMaxwell;
+    const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
+    // PRAGMATA and Kunitsu-Gami compute: F2I.U16.CEIL.NTZ R7, R7 is mode 0x0020a800.
+    for (const u32 rounding : {0U, 1U, 2U, 3U}) {
+        for (const u32 ftz : {0U, 1U}) {
+            CAPTURE(rounding, ftz);
+            const Instruction convert{{0x00077305, 0x00000007,
+                                       0x00202800U | (rounding << 14) | (ftz << 16), 0x000e6200}};
+            const auto lowered = LowerToMaxwell(std::array{convert, exit});
+            INFO(lowered.error);
+            REQUIRE(static_cast<bool>(lowered));
+            const auto conversion = std::ranges::find_if(lowered.instructions, [](u64 word) {
+                return (word >> 48) == 0x5cb0;
+            });
+            REQUIRE(conversion != lowered.instructions.end());
+            CHECK((*conversion & 0xff) == 7);
+            CHECK(((*conversion >> 8) & 3) == 1);  // U16
+            CHECK(((*conversion >> 10) & 3) == 2); // F32
+            CHECK(((*conversion >> 12) & 1) == 0); // unsigned
+            CHECK(((*conversion >> 39) & 3) == rounding);
+            CHECK(((*conversion >> 44) & 1) == ftz);
+        }
+    }
 }
 
 TEST_CASE("Ampere F2I signed byte retains signed truncation and FTZ", "[video_core][ampere]") {

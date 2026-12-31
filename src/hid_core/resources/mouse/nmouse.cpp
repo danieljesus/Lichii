@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "common/joycon2link_optical.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -80,6 +81,15 @@ void NmouseWire::Pointer::SetPosition(s32 x, s32 y) {
     host_position.reset();
 }
 
+void NmouseWire::Pointer::MoveRelative(s32 dx, s32 dy) {
+    const auto position = guest_position.value_or(
+        last.attributes ? std::array{last.x, last.y} : std::array{width / 2, height / 2});
+    const auto advance = [](s32 origin, s32 delta, s32 extent) {
+        return static_cast<s32>(std::clamp<s64>(static_cast<s64>(origin) + delta, 0, extent));
+    };
+    SetPosition(advance(position[0], dx, width), advance(position[1], dy, height));
+}
+
 NmouseWire::DeviceState NmouseWire::Pointer::Sample(f32 x, f32 y, bool primary, bool secondary,
                                                    bool enabled) {
     DeviceState state{};
@@ -113,15 +123,17 @@ struct Nmouse::Session {
     Kernel::KScopedAutoObject<Kernel::KTransferMemory> transfer;
     NmouseWire::Pointer pointer;
     std::array<NmouseWire::DeviceLifo, 2> lifos{};
+    const bool prefer_left;
     bool use_left;
     s64 last_update_ns{};
+    u64 optical_cursor{};
     bool logged_position_request{};
     bool logged_active{};
     bool logged_movement{};
     bool logged_buttons{};
 
     Session(Kernel::KernelCore& kernel, Kernel::KTransferMemory& memory, bool left)
-        : transfer{kernel, &memory}, use_left{left} {}
+        : transfer{kernel, &memory}, prefer_left{left}, use_left{left} {}
 
     bool Write(std::size_t offset, const void* data, std::size_t size) {
         return transfer->GetOwner()->GetMemory().WriteBlock(transfer->GetSourceAddress() + offset,
@@ -218,37 +230,69 @@ Result Nmouse::SetPosition(u64 aruid, u64 handle, s32 x, s32 y) {
     R_SUCCEED();
 }
 
-std::optional<Core::HID::NpadButton> Nmouse::Update(u64 aruid, bool pair_active) {
+std::optional<Core::HID::NpadButton> Nmouse::Update(u64 aruid, Core::HID::NpadStyleIndex type) {
     using Core::HID::NpadButton;
+    using Core::HID::NpadStyleIndex;
     std::scoped_lock lock{mutex};
     const auto it = sessions.find(aruid);
     if (it == sessions.end()) {
         return std::nullopt;
     }
     auto& session = *it->second;
+    const bool connected = type != NpadStyleIndex::None;
+    const bool pair_active = type == NpadStyleIndex::JoyconDual;
+    const bool use_left =
+        type == NpadStyleIndex::JoyconLeft || ((pair_active || !connected) && session.prefer_left);
+    const bool hand_changed = use_left != session.use_left;
+    if (hand_changed) {
+        const u32 type_set = use_left ? 2u : 4u;
+        if (!session.Write(NmouseWire::InfoOffset, &type_set, sizeof(type_set))) {
+            sessions.erase(it);
+            return std::nullopt;
+        }
+        session.use_left = use_left;
+        session.optical_cursor = 0;
+        session.pointer.ResetHostPosition();
+    }
     const auto now_ns = hid_core.kernel.System().CoreTiming().GetGlobalTimeNs().count();
     const bool host_active = hid_core.IsNmouseHostActive();
-    const bool enabled = pair_active && host_active;
+    const std::size_t hand = session.use_left ? 0 : 1;
+    const bool active = connected && host_active;
+    if (active) {
+        Common::JoyCon2LinkOptical::Request(hand);
+    }
+    const auto optical = active ? Common::JoyCon2LinkOptical::Read(hand, session.optical_cursor)
+                                : std::nullopt;
+    const bool enabled = active && (!optical || optical->on_surface);
     const auto* devices = hid_core.GetEmulatedDevices();
     const auto buttons = devices->GetMouseButtons();
     const bool right_click =
-        buttons.right != 0 && GetJcmsBothHandsButton() != JcmsBothHandsButton::MouseRight;
+        buttons.right != 0 &&
+        (!pair_active || GetJcmsBothHandsButton() != JcmsBothHandsButton::MouseRight);
     const auto mouse_pad_buttons =
         NmouseWire::GetNpadButtons(buttons.left != 0, right_click, session.use_left);
     const auto physical_buttons =
         enabled ? hid_core.GetEmulatedControllerByIndex(0)->GetNpadButtons().raw : NpadButton::None;
-    const auto pad_buttons = mouse_pad_buttons | physical_buttons;
+    const auto pad_buttons = optical ? physical_buttons : mouse_pad_buttons | physical_buttons;
     const bool primary = True(pad_buttons & NmouseWire::GetNpadButtons(true, false, session.use_left));
     const bool secondary =
         True(pad_buttons & NmouseWire::GetNpadButtons(false, true, session.use_left));
     const auto pointer_buttons = (primary ? 1u : 0u) | (secondary ? 2u : 0u);
-    if (now_ns - session.last_update_ns >= 8'000'000 ||
+    if (hand_changed || now_ns - session.last_update_ns >= 8'000'000 ||
         enabled != (session.pointer.last.attributes != 0) ||
         (enabled && pointer_buttons != session.pointer.last.buttons)) {
-        const auto position = devices->GetMousePosition();
         const auto previous = session.pointer.last;
-        const auto sample =
-            session.pointer.Sample(position.x, position.y, primary, secondary, enabled);
+        if (optical && enabled) {
+            session.pointer.MoveRelative(optical->dx, optical->dy);
+        } else if (session.optical_cursor != 0) {
+            // Anchor the first desktop sample without moving the guest pointer.
+            session.pointer.ResetHostPosition();
+        }
+        session.optical_cursor = optical ? optical->sequence : 0;
+        const auto position = devices->GetMousePosition();
+        const auto sample = session.pointer.Sample(optical ? 0.0f : position.x,
+                                                   optical ? 0.0f : position.y,
+                                                   primary, secondary, enabled);
         session.last_update_ns = now_ns;
         for (std::size_t index = 0; index < session.lifos.size(); ++index) {
             auto& lifo = session.lifos[index];
@@ -284,7 +328,7 @@ std::optional<Core::HID::NpadButton> Nmouse::Update(u64 aruid, bool pair_active)
             session.logged_buttons = true;
         }
     }
-    if (!pair_active) {
+    if (!connected) {
         return std::nullopt;
     }
     if (!enabled) {

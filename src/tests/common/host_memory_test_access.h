@@ -43,6 +43,14 @@ public:
         return control.backing_size;
     }
 
+    void FailPosixBackingResize() {
+        control.fail_posix_backing_resize = true;
+    }
+
+    size_t PosixBackingResizeAttempts() const {
+        return control.posix_backing_resize_attempts;
+    }
+
     size_t FastmemAttempts() const {
         return control.fastmem_attempts;
     }
@@ -87,6 +95,13 @@ public:
     static size_t CommitsLeft(const HostMemory& memory) {
         return memory.commits_left_for_test;
     }
+
+    /// The most HasCommitRoom allows, as when Windows is nearly out of commit.
+    static void SetCommitRoom(HostMemory& memory, size_t bytes) {
+        memory.commit_room_for_test = bytes;
+    }
+
+    static constexpr size_t UnlimitedCommitRoom = HostMemory::NoCommitLimit;
 
 private:
     HostMemory::AllocationTestControl* previous;

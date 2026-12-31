@@ -208,6 +208,14 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
     if (combobox_enumerations.contains(type)) {
         enumeration = &combobox_enumerations.at(type);
         for (const auto& [id, name] : *enumeration) {
+#ifndef HAS_LSFG4
+            // Filter before selecting an index. A profile from a build with LSFG 4.0 should
+            // keep its original value until the user deliberately chooses another backend.
+            if (type == Settings::EnumMetadata<Settings::FrameGenType>::Index() &&
+                id == static_cast<u32>(Settings::FrameGenType::Lsfg4)) {
+                continue;
+            }
+#endif
             if (type == Settings::EnumMetadata<Settings::AppletMode>::Index() &&
                 id == static_cast<u32>(Settings::AppletMode::Disabled) &&
                 setting.Id() != Settings::values.controller_applet_mode.Id()) {

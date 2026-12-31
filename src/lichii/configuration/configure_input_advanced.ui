@@ -2564,7 +2564,7 @@
                     <item>
                       <widget class="QCheckBox" name="joycon2_mouse_left">
                         <property name="toolTip">
-                          <string>Restart the game after changing hands. Hold middle-click to place and move the other Joy-Con 2 while the first stays down.</string>
+                          <string>A single Joy-Con 2 always uses its own side. For a pair, restart the game after changing hands. Hold middle-click to place and move the other Joy-Con 2 while the first stays down.</string>
                         </property>
                         <property name="text">
                           <string>Use left Joy-Con 2 for mouse mode</string>
@@ -2751,6 +2751,16 @@
                        </property>
                        <property name="text">
                          <string>Enable direct JoyCon driver</string>
+                       </property>
+                     </widget>
+                   </item>
+                   <item row="10" column="0">
+                     <widget class="QCheckBox" name="enable_joycon2link_direct">
+                       <property name="text">
+                         <string>Enable JoyCon2Link Direct</string>
+                       </property>
+                       <property name="toolTip">
+                         <string>Requires restarting Lichii</string>
                        </property>
                      </widget>
                    </item>

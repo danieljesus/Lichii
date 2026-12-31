@@ -82,7 +82,21 @@ public:
     }
 
     [[nodiscard]] bool Empty() const noexcept {
-        return data.empty();
+        return data.empty() && write_wait == 0;
+    }
+
+    /// The host GPU completes the write stamped `stamp` before the commands are played.
+    void WaitForWrite(u64 stamp) noexcept {
+        write_wait = (std::max)(write_wait, stamp);
+    }
+
+    /// The newest write to wait for, 0 when there is none.
+    [[nodiscard]] u64 WriteWait() const noexcept {
+        return write_wait;
+    }
+
+    [[nodiscard]] u64 TakeWriteWait() noexcept {
+        return std::exchange(write_wait, 0);
     }
 
     [[nodiscard]] size_t Records() const noexcept {
@@ -96,11 +110,13 @@ public:
     void Clear() noexcept {
         data.clear();
         records = 0;
+        write_wait = 0;
     }
 
     void Swap(CommandArena& other) noexcept {
         data.swap(other.data);
         std::swap(records, other.records);
+        std::swap(write_wait, other.write_wait);
     }
 
 private:
@@ -113,6 +129,7 @@ private:
 
     boost::container::small_vector<u8, 256> data; ///< A draw's buffer commands, mostly inline
     size_t records{};
+    u64 write_wait{};
 };
 
 /// The buffer side's clock. The recording thread stamps what it records (staging memory, buffer
@@ -234,12 +251,14 @@ private:
             return;
         }
         // Stamps skipped here read as mapped from now on, and their slots can answer for older
-        // stamps: give them this tick, which is never earlier than theirs.
-        const u64 skipped = (std::min)(stamp - edge_max_stamp - 1, Window - 1);
+        // stamps: give them this tick, which is never earlier than theirs. The edge starts at the
+        // first of them, so they keep it past the window too.
+        const u64 first = edge_max_stamp + 1;
+        const u64 skipped = (std::min)(stamp - first, Window - 1);
         RaiseSlots(stamp - skipped, skipped, tick);
         edge_max_stamp = stamp;
         if (tick != last_edge_tick) {
-            AddEdge(stamp, tick);
+            AddEdge(first, tick);
         }
     }
 

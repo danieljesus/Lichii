@@ -26,13 +26,17 @@
 #include "common/dkb_frame_trace.h"
 #include "common/logging.h"
 #include "common/polyfill_thread.h"
-#include "common/settings.h"
 #include "video_core/gpu_split.h"
 #include "video_core/renderer_vulkan/vk_buffer_arena.h"
+#include "video_core/renderer_vulkan/vk_compute_buffer_copy.h"
 #include "video_core/renderer_vulkan/fragment_barrier_state.h"
 #include "video_core/renderer_vulkan/frame_pacer.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+
+namespace Settings {
+bool SpeedLimitEnabled();
+}
 
 namespace VideoCommon {
 template <typename Trait>
@@ -280,6 +284,22 @@ public:
 
     /// Returns true when the descriptor buffer chunk has to be bound into the command buffer.
     bool UpdateDescriptorBufferChunk(u32 descriptor_chunk);
+
+    /// A dispatch that binds in its own command binds its descriptor buffer chunk there. With
+    /// the compute copier every dispatch does, so the next user binds its chunk again. Returns
+    /// true (the dispatch binds).
+    bool BindDeferredDescriptorBufferChunk() {
+        if (buffer_copy) {
+            JoinRecorders();
+            state.descriptor_buffer_bound = false;
+        }
+        return true;
+    }
+
+    /// The compute copier of the query value, list slot and upload batch copies, or null.
+    [[nodiscard]] const ComputeBufferCopy* BufferCopy() const noexcept {
+        return buffer_copy.get();
+    }
 
     /// Marks that the active render pass has enabled transform feedback.
     void NoteTransformFeedback() noexcept {
@@ -797,7 +817,7 @@ private:
 
     void EndRenderPass();
 
-    void AcquireNewChunk();
+    std::unique_ptr<CommandChunk> AcquireNewChunk();
 
     static void JoinActiveRecorders(std::source_location site);
 
@@ -895,6 +915,10 @@ private:
     /// The pending sample covers exactly one frame, so its busy time can be shown.
     bool trace_gpu_publish{};
 
+    s64 trace_frame_end_ns{};
+    s64 trace_sample_begin_ns{};
+    s64 trace_sample_end_ns{};
+
     std::atomic<u32> gpu_busy_marks{};
     struct GpuBusySample {
         double ms;
@@ -931,6 +955,8 @@ private:
     std::condition_variable empty_cv;
     bool worker_waiting{}; ///< The worker is waiting for work (guarded by queue_mutex)
     u32 empty_waiters{};   ///< Threads waiting for work_queue.empty() (guarded by queue_mutex)
+    /// Ahead of the worker thread, which ends before it goes.
+    std::unique_ptr<ComputeBufferCopy> buffer_copy;
     std::jthread worker_thread;
 
     FramePacer frame_pacer;

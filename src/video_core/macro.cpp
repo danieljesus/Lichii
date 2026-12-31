@@ -26,6 +26,7 @@
 #include "common/settings.h"
 #include "common/container_hash.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/engines/primitive_restart.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/gpu_split.h"
@@ -75,6 +76,11 @@ bool IsTopologySafe(Maxwell3D::Regs::PrimitiveTopology topology) {
 } // Anonymous namespace
 
 void HLE_DrawArraysIndirect::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..4].
+    if (parameters.size() < 5) {
+        LOG_ERROR(HW_GPU, "HLE_DrawArraysIndirect called with {} parameters", parameters.size());
+        return;
+    }
     auto topology = static_cast<Maxwell3D::Regs::PrimitiveTopology>(parameters[0]);
     if (!maxwell3d.AnyParametersDirty() || !IsTopologySafe(topology)) {
         Fallback(system, maxwell3d, parameters);
@@ -134,6 +140,11 @@ void HLE_DrawArraysIndirect::Fallback(Core::System& system, Engines::Maxwell3D& 
 }
 
 void HLE_DrawIndexedIndirect::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..5].
+    if (parameters.size() < 6) {
+        LOG_ERROR(HW_GPU, "HLE_DrawIndexedIndirect called with {} parameters", parameters.size());
+        return;
+    }
     auto topology = static_cast<Maxwell3D::Regs::PrimitiveTopology>(parameters[0]);
     if (!maxwell3d.AnyParametersDirty() || !IsTopologySafe(topology)) {
         Fallback(system, maxwell3d, parameters);
@@ -195,6 +206,11 @@ void HLE_DrawIndexedIndirect::Fallback(Core::System& system, Engines::Maxwell3D&
     }
 }
 void HLE_MultiLayerClear::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..0].
+    if (parameters.size() < 1) {
+        LOG_ERROR(HW_GPU, "HLE_MultiLayerClear called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     ASSERT(parameters.size() == 1);
 
@@ -207,6 +223,11 @@ void HLE_MultiLayerClear::Execute(Core::System& system, Engines::Maxwell3D& maxw
     maxwell3d.draw_manager.Clear(maxwell3d, num_layers);
 }
 void HLE_MultiDrawIndexedIndirectCount::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..4].
+    if (parameters.size() < 5) {
+        LOG_ERROR(HW_GPU, "HLE_MultiDrawIndexedIndirectCount called with {} parameters", parameters.size());
+        return;
+    }
     const auto topology = Maxwell3D::Regs::PrimitiveTopology(parameters[2]);
     if (IsTopologySafe(topology)) {
         const u32 start_indirect = parameters[0];
@@ -279,6 +300,11 @@ void HLE_MultiDrawIndexedIndirectCount::Fallback(Core::System& system, Engines::
     }
 }
 void HLE_DrawIndirectByteCount::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..2].
+    if (parameters.size() < 3) {
+        LOG_ERROR(HW_GPU, "HLE_DrawIndirectByteCount called with {} parameters", parameters.size());
+        return;
+    }
     const bool force = maxwell3d.Rasterizer().HasDrawTransformFeedback();
     if (force) {
         auto topology = Maxwell3D::Regs::PrimitiveTopology(parameters[0] & 0xFFFFU);
@@ -304,9 +330,18 @@ void HLE_DrawIndirectByteCount::Fallback(Core::System& system, Engines::Maxwell3
     maxwell3d.regs.draw.begin = parameters[0];
     maxwell3d.regs.draw_auto_stride = parameters[1];
     maxwell3d.regs.draw_auto_byte_count = parameters[2];
+    if (maxwell3d.regs.draw_auto_stride == 0) {
+        LOG_ERROR(HW_GPU, "HLE_DrawIndirectByteCount called with a zero stride");
+        return;
+    }
     maxwell3d.draw_manager.DrawArray(maxwell3d, maxwell3d.regs.draw.topology, 0, maxwell3d.regs.draw_auto_byte_count / maxwell3d.regs.draw_auto_stride, 0, 1);
 }
 void HLE_C713C83D8F63CCF3::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..0].
+    if (parameters.size() < 1) {
+        LOG_ERROR(HW_GPU, "HLE_C713C83D8F63CCF3 called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     const u32 offset = (parameters[0] & 0x3FFFFFFF) << 2;
     const u32 address = maxwell3d.regs.shadow_scratch[24];
@@ -317,8 +352,16 @@ void HLE_C713C83D8F63CCF3::Execute(Core::System& system, Engines::Maxwell3D& max
     const_buffer.offset = offset;
 }
 void HLE_D7333D26E0A93EDE::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..0].
+    if (parameters.size() < 1) {
+        LOG_ERROR(HW_GPU, "HLE_D7333D26E0A93EDE called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     const size_t index = parameters[0];
+    if (47 + index >= maxwell3d.regs.shadow_scratch.size()) {
+        return;
+    }
     const u32 address = maxwell3d.regs.shadow_scratch[42 + index];
     const u32 size = maxwell3d.regs.shadow_scratch[47 + index];
     auto& const_buffer = maxwell3d.regs.const_buffer;
@@ -327,14 +370,26 @@ void HLE_D7333D26E0A93EDE::Execute(Core::System& system, Engines::Maxwell3D& max
     const_buffer.address_low = address << 8;
 }
 void HLE_BindShader::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..4].
+    if (parameters.size() < 5) {
+        LOG_ERROR(HW_GPU, "HLE_BindShader called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     auto& regs = maxwell3d.regs;
     const u32 index = parameters[0];
+    if (index >= regs.pipelines.size() || 34 + size_t{index} >= regs.shadow_scratch.size()) {
+        return;
+    }
+    const size_t bind_group_id = parameters[3] & 0x7F;
+    if (bind_group_id >= std::size(regs.bind_groups)) {
+        return;
+    }
     if ((parameters[1] - regs.shadow_scratch[28 + index]) == 0) {
         return;
     }
 
-    regs.pipelines[index & 0xF].offset = parameters[2];
+    regs.pipelines[index].offset = parameters[2];
     maxwell3d.dirty.flags[VideoCommon::Dirty::Shaders] = true;
     regs.shadow_scratch[28 + index] = parameters[1];
     regs.shadow_scratch[34 + index] = parameters[2];
@@ -345,12 +400,16 @@ void HLE_BindShader::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d
     const_buffer.address_high = (address >> 24) & 0xFF;
     const_buffer.address_low = address << 8;
 
-    const size_t bind_group_id = parameters[3] & 0x7F;
     auto& bind_group = regs.bind_groups[bind_group_id];
     bind_group.raw_config = 0x11;
     maxwell3d.ProcessCBBind(bind_group_id);
 }
 void HLE_SetRasterBoundingBox::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..0].
+    if (parameters.size() < 1) {
+        LOG_ERROR(HW_GPU, "HLE_SetRasterBoundingBox called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     const u32 raster_mode = parameters[0];
     auto& regs = maxwell3d.regs;
@@ -360,6 +419,11 @@ void HLE_SetRasterBoundingBox::Execute(Core::System& system, Engines::Maxwell3D&
     regs.raster_bounding_box.pad.Assign(scratch_data & raster_enabled);
 }
 void HLE_ClearConstBuffer::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..2].
+    if (parameters.size() < 3) {
+        LOG_ERROR(HW_GPU, "HLE_ClearConstBuffer called with {} parameters", parameters.size());
+        return;
+    }
     static constexpr std::array<u32, 0x7000> zeroes{}; //must be bigger than either 7000 or 5F00
     maxwell3d.RefreshParameters();
     auto& regs = maxwell3d.regs;
@@ -370,6 +434,11 @@ void HLE_ClearConstBuffer::Execute(Core::System& system, Engines::Maxwell3D& max
     maxwell3d.ProcessCBMultiData(zeroes.data(), parameters[2] * 4);
 }
 void HLE_ClearMemory::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..2].
+    if (parameters.size() < 3) {
+        LOG_ERROR(HW_GPU, "HLE_ClearMemory called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     const u32 needed_memory = parameters[2] / sizeof(u32);
     if (needed_memory > zero_memory.size()) {
@@ -384,6 +453,11 @@ void HLE_ClearMemory::Execute(Core::System& system, Engines::Maxwell3D& maxwell3
     maxwell3d.CallMultiMethod(system, size_t(MAXWELL3D_REG_INDEX(inline_data)), zero_memory.data(), needed_memory, needed_memory);
 }
 void HLE_TransformFeedbackSetup::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
+    // Guest macro arguments: the HLE body reads parameters[0..1].
+    if (parameters.size() < 2) {
+        LOG_ERROR(HW_GPU, "HLE_TransformFeedbackSetup called with {} parameters", parameters.size());
+        return;
+    }
     maxwell3d.RefreshParameters();
     auto& regs = maxwell3d.regs;
     regs.transform_feedback_enabled = 1;
@@ -431,6 +505,9 @@ void HLE_TransformFeedbackSetup::Execute(Core::System& system, Engines::Maxwell3
 void MacroInterpreterImpl::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> params, u32 method) {
     Reset();
 
+    if (params.empty()) {
+        return;
+    }
     registers[1] = params[0];
     parameters.resize(params.size());
     std::memcpy(parameters.data(), params.data(), params.size() * sizeof(u32));
@@ -462,6 +539,11 @@ void MacroInterpreterImpl::Reset() {
 /// the interpreter should keep running.
 /// @param is_delay_slot Whether the current step is being executed due to a delay slot in a previous instruction.
 bool MacroInterpreterImpl::Step(Core::System& system, Engines::Maxwell3D& maxwell3d, bool is_delay_slot) {
+    // The macro code is guest data: a branch or a missing exit can leave pc outside it.
+    if ((pc % sizeof(u32)) != 0 || pc / sizeof(u32) >= code.size()) {
+        LOG_ERROR(HW_GPU, "Macro program counter {:#x} is outside the macro code", pc);
+        return false;
+    }
     u32 base_address = pc;
 
     Macro::Opcode opcode = GetOpcode();
@@ -684,7 +766,11 @@ u32 MacroInterpreterImpl::Read(Engines::Maxwell3D& maxwell3d, u32 method) const 
 
 /// Returns the next parameter in the parameter queue.
 u32 MacroInterpreterImpl::FetchParameter() {
-    ASSERT(next_parameter_index < parameters.size());
+    if (next_parameter_index >= parameters.size()) {
+        LOG_ERROR(HW_GPU, "Macro fetched parameter {} of {}", next_parameter_index,
+                  parameters.size());
+        return 0;
+    }
     return parameters[next_parameter_index++];
 }
 
@@ -1419,11 +1505,12 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                     VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
                     maxwell3d.CallMethod(system, address, value, true);
                 }
-                // Turing MME memory reads (methods 0x550 SET_MME_MEM_ADDRESS_A/B, 0x558 data RAM
-                // address, 0x55c MME_DMA_READ into data RAM, 0x560 MME_DMA_READ_FIFOED into
-                // the load FIFO, which the macro then reads after a load barrier).
+                // Turing/Ampere MME DMA methods: 0x550 SET_MME_MEM_ADDRESS_A/B, 0x558 data RAM
+                // address, 0x55c MME_DMA_READ, 0x560 MME_DMA_READ_FIFOED, 0x564 MME_DMA_WRITE,
+                // 0x568 MME_DMA_REDUCTION, 0x570 MME_DMA_SYNC.
                 constexpr u32 MemAddressA = 0x154, MemAddressB = 0x155, DataRamAddress = 0x156;
-                constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158;
+                constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158, DmaWrite = 0x159;
+                constexpr u32 DmaReduction = 0x15a, DmaSync = 0x15c;
                 if (address == DmaRead || address == DmaReadFifoed) {
                     read_memory = true;
                     const GPUVAddr source = (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff} << 32) |
@@ -1446,6 +1533,8 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                     // fence: write them out, or occlusion predicates read stale values.
                     const bool owns_caches = !VideoCommon::GpuSplit::Get().Active() ||
                                              VideoCommon::GpuSplit::OnBackThread();
+                    VideoCommon::GpuSplit::Get().LandAcquiredReleases(maxwell3d.Rasterizer(), memory,
+                                                                      source, read_bytes);
                     if (owns_caches && VideoCommon::QueryDma::TraceEnabled() &&
                         VideoCommon::QueryDma::HasPendingQueries(memory, maxwell3d.Rasterizer(),
                                                                  source, read_bytes)) {
@@ -1498,6 +1587,66 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                             }
                             (*native_interpreter.active_dram)[ram + i] = word;
                         }
+                    }
+                } else if (address == DmaWrite) {
+                    const GPUVAddr dest =
+                        (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff} << 32) |
+                        maxwell3d.GetRegisterValue(MemAddressB);
+                    auto& memory = maxwell3d.GetMemoryManager();
+                    const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
+                    const u32 word_count = std::min<u32>(value, 0x1000);
+                    if (word_count > 0) {
+                        std::array<u32, 0x1000> dma_words;
+                        const auto& dram = *native_interpreter.active_dram;
+                        for (u32 i = 0; i < word_count; ++i) {
+                            dma_words[i] = ram + i < dram.size() ? dram[ram + i] : 0U;
+                        }
+                        VideoCommon::GpuSplit::Get().LandAcquiredReleases(
+                            maxwell3d.Rasterizer(), memory, dest, size_t{word_count} * sizeof(u32));
+                        memory.WriteBlock(dest, dma_words.data(), size_t{word_count} * sizeof(u32));
+                    }
+                } else if (address == DmaReduction) {
+                    read_memory = true;
+                    const GPUVAddr dest =
+                        (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff} << 32) |
+                        maxwell3d.GetRegisterValue(MemAddressB);
+                    auto& memory = maxwell3d.GetMemoryManager();
+                    const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
+                    const bool is_64 = ((value >> 8) & 1) != 0;
+                    const size_t bytes = is_64 ? sizeof(u64) : sizeof(u32);
+                    VideoCommon::GpuSplit::Get().LandAcquiredReleases(maxwell3d.Rasterizer(), memory,
+                                                                      dest, bytes);
+                    const bool owns_caches = !VideoCommon::GpuSplit::Get().Active() ||
+                                             VideoCommon::GpuSplit::OnBackThread();
+                    if (owns_caches) {
+                        VideoCommon::QueryDma::FlushPending(memory, maxwell3d.Rasterizer(), dest,
+                                                            bytes);
+                    }
+                    if (memory.IsMemoryDirty(dest, bytes, VideoCommon::CacheType::BufferCache)) {
+                        memory.FlushRegion(dest, bytes, VideoCommon::CacheType::BufferCache);
+                    }
+                    const auto& dram = *native_interpreter.active_dram;
+                    if (is_64) {
+                        const u64 lo = ram < dram.size() ? dram[ram] : 0U;
+                        const u64 hi = ram + 1 < dram.size() ? dram[ram + 1] : 0U;
+                        const u64 operand = lo | (hi << 32);
+                        const u64 current = memory.Read<u64>(dest);
+                        const u64 updated =
+                            TuringMacroInterpreter::ApplyDmaReduction<u64, s64>(value, current,
+                                                                                operand);
+                        memory.WriteBlock(dest, &updated, sizeof(updated));
+                    } else {
+                        const u32 operand = ram < dram.size() ? dram[ram] : 0U;
+                        const u32 current = memory.Read<u32>(dest);
+                        const u32 updated =
+                            TuringMacroInterpreter::ApplyDmaReduction<u32, s32>(value, current,
+                                                                                operand);
+                        memory.WriteBlock(dest, &updated, sizeof(updated));
+                    }
+                } else if (address == DmaSync) {
+                    const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
+                    if (ram < native_interpreter.active_dram->size()) {
+                        (*native_interpreter.active_dram)[ram] = value;
                     }
                 }
                 return true;
@@ -1590,8 +1739,27 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
         }
         return;
     }
-    const auto execute_variant = [&system, &maxwell3d, &parameters,
+    const auto execute_variant = [this, &system, &maxwell3d, &parameters,
                                   method](AnyCachedMacro& cached) {
+        const auto& regs = maxwell3d.regs;
+        if (regs.primitive_restart.enabled && regs.primitive_restart.index != ~0U &&
+            regs.index_buffer.format == Maxwell3D::Regs::IndexFormat::UnsignedInt &&
+            (std::holds_alternative<HLE_DrawIndexedIndirect>(cached) ||
+             std::holds_alternative<HLE_MultiDrawIndexedIndirectCount>(cached)) &&
+            maxwell3d.Rasterizer().NeedsRestartIndexRebase()) [[unlikely]] {
+            maxwell3d.RefreshParameters();
+            const size_t topology_word = std::holds_alternative<HLE_DrawIndexedIndirect>(cached) ? 0 : 2;
+            if (parameters.size() > topology_word) {
+                const auto topology = Engines::EffectiveTopology(
+                    regs, static_cast<Maxwell3D::Regs::PrimitiveTopology>(parameters[topology_word]));
+                if (Engines::CustomRestartIndex(regs.primitive_restart, topology,
+                                               regs.index_buffer.format) != ~0U) {
+                    MacroInterpreterImpl{uploaded_macro_code.at(method)}.Execute(
+                        system, maxwell3d, parameters, method);
+                    return;
+                }
+            }
+        }
         if (std::holds_alternative<MacroInterpreterImpl>(cached) ||
             std::holds_alternative<std::unique_ptr<DynamicCachedMacro>>(cached) ||
             Settings::values.disable_macro_hle) {

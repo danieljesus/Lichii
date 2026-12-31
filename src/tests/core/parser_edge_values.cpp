@@ -410,15 +410,16 @@ TEST_CASE("NUP size and offset fields at edge values", "[core][file_sys][edge_va
             if (nup.GetStatus() != Loader::ResultStatus::Success) {
                 continue;
             }
-            // Accepted: every file it lists opens with its recorded size, and its extent lies in
-            // the file.
+            // Accepted: every file it lists opens with its stored length, whatever size it
+            // records (an empty one stores nothing), and its extent lies in the file.
             for (std::size_t i = 0; i < nup.GetFileCount(); ++i) {
                 const auto file = nup.OpenFile(i);
                 REQUIRE(file != nullptr);
-                u64 recorded{};
-                std::memcpy(&recorded, bytes.data() + NupFile + 0x08, sizeof(recorded));
-                CHECK(file->GetSize() == recorded);
-                CHECK(file->GetSize() <= bytes.size());
+                const u64 offset = Get<u64>(bytes, NupFile + 0x10);
+                const u64 stored = Get<u64>(bytes, NupFile + 0x18);
+                CHECK(file->GetSize() == stored);
+                CHECK(offset <= bytes.size());
+                CHECK(stored <= bytes.size() - offset);
             }
         }
     }

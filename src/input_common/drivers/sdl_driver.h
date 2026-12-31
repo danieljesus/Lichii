@@ -47,10 +47,13 @@ public:
 
     /// Handle SDL_Events for joysticks from SDL_PollEvent
     void HandleGameControllerEvent(const SDL_Event& event);
+    static bool IsDispatchingGamepadInput();
 
     /// Get the nth joystick with the corresponding GUID
     std::shared_ptr<SDLJoystick> GetSDLJoystickBySDLID(SDL_JoystickID sdl_id);
     std::shared_ptr<SDLJoystick> GetSDLJoystickByGamepadID(SDL_JoystickID sdl_id);
+    Common::ParamPackage GetGamepadDevice(SDL_JoystickID id);
+    std::vector<Settings::NativeButton::Values> GetPressedGamepadButtons();
 
     /**
      * Check how many identical joysticks (by guid) were connected before the one with sdl_id and so
@@ -84,6 +87,10 @@ public:
 private:
     void InitJoystick(SDL_JoystickID joystick_id);
     void CloseJoystick(SDL_Joystick* sdl_joystick);
+
+    /// Gives the joystick its number in the list of devices: its port, or the next free number when
+    /// a controller with another GUID but the same name has that one. Ports count per GUID.
+    void LabelJoystick(SDLJoystick& joystick);
 
     /// Needs to be called before SDL_QuitSubSystem.
     void CloseJoysticks();

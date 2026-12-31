@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "common/common_types.h"
+#include "common/game_ids.h"
 
 namespace Vulkan {
 
@@ -85,19 +86,31 @@ constexpr NativeDrawAction DecideNativePending(NativePendingMode mode, bool can_
     return NativeDrawAction::WaitTimed;
 }
 
+/// Whether an unbuilt compute program must be waited for, even when its outputs hold earlier shader
+/// results. Kirby Air Riders empties an emitter before another effect uses it. Without that, the
+/// next effect gives the old blocks back with its own page count, and pages end up free twice.
+/// @param program_id  Title the program belongs to.
+/// @param shader_hash Hash of the compute program.
+constexpr bool DispatchMustRun(u64 program_id, u64 shader_hash) {
+    return program_id == Common::GameIds::KirbyAirRidersProgramId &&
+           shader_hash == 0x7d63fb0c018396d9ULL;
+}
+
 /// Waits for a pending pipeline at most what is left of this frame's wait budget, and takes the
 /// time spent from it.
 /// @param budget_left_us Microseconds left of this frame's wait budget.
 /// @param used_us        Adds the time spent, for the log.
 /// @param wait_for       Waits up to the given time for the build; true once it is built.
 /// @return True when the pipeline is built.
-template <typename WaitFor>
+template <typename Clock = std::chrono::steady_clock, typename WaitFor>
 bool WaitWithinBudget(s64& budget_left_us, s64& used_us, WaitFor&& wait_for) {
-    const auto begin = std::chrono::steady_clock::now();
+    if (budget_left_us <= 0) {
+        return false;
+    }
+    const auto begin = Clock::now();
     const bool built = wait_for(std::chrono::microseconds{budget_left_us});
-    const s64 spent = std::chrono::duration_cast<std::chrono::microseconds>(
-                          std::chrono::steady_clock::now() - begin)
-                          .count();
+    const s64 spent =
+        std::chrono::ceil<std::chrono::microseconds>(Clock::now() - begin).count();
     budget_left_us -= spent;
     used_us += spent;
     return built;

@@ -93,23 +93,37 @@ NvResult WrapGeneric(F&& callable, std::span<const u8> input, std::span<const u8
     NvResult result = callable(fixed, var_args, inl_in_var_args, inl_out_var_args);
 
     // Copy outputs.
+    size_t output_written = 0;
     if constexpr (HasFixedArg) {
         if (output.size() > 0) {
-            std::memcpy(output.data(), &fixed, (std::min)(output.size(), sizeof(FixedArg)));
+            output_written = (std::min)(output.size(), sizeof(FixedArg));
+            std::memcpy(output.data(), &fixed, output_written);
         }
     }
 
     if constexpr (HasVarArg) {
         if (num_var_args > 0 && output.size() > var_offset) {
             const size_t max_var_size = output.size() - var_offset;
-            std::memcpy(output.data() + var_offset, var_args.data(), (std::min)(max_var_size, num_var_args * sizeof(VarArg)));
+            const size_t var_written = (std::min)(max_var_size, num_var_args * sizeof(VarArg));
+            std::memcpy(output.data() + var_offset, var_args.data(), var_written);
+            output_written = var_offset + var_written;
+        }
+    }
+
+    if constexpr (HasFixedArg || HasVarArg) {
+        if (output_written < output.size()) {
+            std::memset(output.data() + output_written, 0, output.size() - output_written);
         }
     }
 
     // Copy inline outputs.
     if constexpr (HasInlOutVarArg) {
-        if (num_inl_out_var_args > 0) {
-            std::memcpy(inline_output.data(), inl_out_var_args.data(), num_inl_out_var_args * sizeof(InlOutVarArg));
+        const size_t inl_written = num_inl_out_var_args * sizeof(InlOutVarArg);
+        if (inl_written > 0) {
+            std::memcpy(inline_output.data(), inl_out_var_args.data(), inl_written);
+        }
+        if (inl_written < inline_output.size()) {
+            std::memset(inline_output.data() + inl_written, 0, inline_output.size() - inl_written);
         }
     }
 
@@ -134,7 +148,8 @@ NvResult WrapFixedInlOut(Self* self, F&& callable, std::span<const u8> input, st
     using InlOutVarArg = typename std::remove_reference_t<decltype(IoctlTwoArgTraits::GetSecondArgImpl(callable))>::value_type;
 
     const auto Callable = [&](auto& fixed, auto& var, auto& inl_in, auto& inl_out) -> NvResult {
-        return (self->*callable)(fixed, inl_out, std::forward<Rest>(rest)...);
+        return (self->*callable)(fixed, std::span{inl_out.data(), inl_out.size()},
+                                 std::forward<Rest>(rest)...);
     };
 
     return WrapGeneric<FixedArg, Null, Null, InlOutVarArg>(std::move(Callable), input, {}, output, inline_output);
@@ -145,7 +160,8 @@ NvResult WrapVariable(Self* self, F&& callable, std::span<const u8> input, std::
     using VarArg = typename std::remove_reference_t<decltype(IoctlOneArgTraits::GetFirstArgImpl(callable))>::value_type;
 
     const auto Callable = [&](auto& fixed, auto& var, auto& inl_in, auto& inl_out) -> NvResult {
-        return (self->*callable)(var, std::forward<Rest>(rest)...);
+        return (self->*callable)(std::span{var.data(), var.size()},
+                                 std::forward<Rest>(rest)...);
     };
 
     return WrapGeneric<Null, VarArg, Null, Null>(std::move(Callable), input, {}, output, {});

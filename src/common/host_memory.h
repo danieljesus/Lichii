@@ -67,6 +67,11 @@ public:
     /// last full clear) is skipped: clearing it only made the host give every page real memory.
     void ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value);
 
+#ifdef LICHII_ENABLE_VTX_HLE
+    [[nodiscard]] bool PinHostRange(const void* host, size_t length);
+    void UnpinHostRange(const void* host, size_t length);
+#endif
+
     /// Memory written once and read again rarely: its pages leave the working set (backing and,
     /// when given, its view at virtual_offset), so the OS compresses or pages them out first when
     /// it needs RAM. The contents stay; using the pages brings them back.
@@ -98,9 +103,30 @@ public:
 
     /// Windows: commits the section pages behind [physical_offset, physical_offset + length), 64
     /// KiB at a time and once each. A committed page can't be decommitted again. Elsewhere, and
-    /// when the section was committed whole (EDEN_BACKING_COMMIT_ALL=1), it does nothing. False
+    /// when the section was committed whole (no fault handler for it), it does nothing. False
     /// for a range that ends past the backing, and when Windows is out of commit.
     [[nodiscard]] bool CommitBacking(size_t physical_offset, size_t length);
+
+    /// Bytes of the range that CommitBacking has yet to commit. 0 where it does nothing.
+    [[nodiscard]] size_t UncommittedBytes(size_t physical_offset, size_t length) const noexcept;
+
+    /// Whether Windows can commit this many bytes and leave some for the emulator itself. A commit
+    /// can't be undone: one refused halfway would leave the process with nothing. True elsewhere.
+    [[nodiscard]] bool HasCommitRoom(size_t bytes) const;
+
+    /// Guest memory in this process that is reserved and not committed yet (Windows).
+    [[nodiscard]] static u64 UncommittedGuestBytes() noexcept;
+
+    /// GetProcessCommitRoom without what guest memory may still commit: the room for memory that
+    /// can be given up, like cached textures.
+    [[nodiscard]] static std::optional<u64> SpareCommitRoom();
+
+    /// Times this process refused guest memory because Windows was out of commit.
+    [[nodiscard]] static u64 RefusedCommits() noexcept;
+
+    /// Guest memory in this process that the system doesn't count as private: what is committed on
+    /// Windows and in use on Linux. 0 elsewhere. Safe in a crash handler.
+    [[nodiscard]] static u64 SharedGuestBytes() noexcept;
 
     /// Bytes of this guest memory committed so far (Windows, reserved section only).
     [[nodiscard]] u64 CommittedBytes() const noexcept;
@@ -157,6 +183,8 @@ private:
         size_t fastmem_attempts{};
         size_t fallback_attempts{};
         bool fail_fault_handler{}; ///< Windows: as if the fault handler's registration failed
+        bool fail_posix_backing_resize{};
+        size_t posix_backing_resize_attempts{};
     };
     static thread_local AllocationTestControl* allocation_test_control;
     /// Windows: the fault handler calls `pause` once it has accepted a fault, before it commits
@@ -183,6 +211,10 @@ private:
     static constexpr u8 GranuleUsed = 1 << 0;   ///< Handed out at least once
     static constexpr u8 GranuleDirty = 1 << 1;  ///< May hold non-zero data
     static constexpr u8 GranuleCommitted = 1 << 2; ///< Windows: section pages committed
+#if defined(LICHII_ENABLE_VTX_HLE) && defined(__linux__)
+    static constexpr u8 GranulePinned = 1 << 3;
+    static constexpr u8 GranulePunching = 1 << 4;
+#endif
     std::unique_ptr<std::atomic<u8>[]> granules;
     size_t num_granules{};
     // Windows requires it for kernels whom lack proper support for some functions!
@@ -190,6 +222,7 @@ private:
     static constexpr size_t NoCommitLimit = ~size_t{0};
     size_t commits_left_for_test{NoCommitLimit}; ///< Tests: CommitBacking calls left to succeed
     bool refuse_one_commit_for_test{}; ///< Tests: the calls after the refused one succeed again
+    size_t commit_room_for_test{NoCommitLimit}; ///< Tests: the most HasCommitRoom allows
 };
 
 } // namespace Common

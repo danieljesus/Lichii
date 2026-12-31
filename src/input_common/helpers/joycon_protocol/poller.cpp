@@ -10,13 +10,11 @@ namespace InputCommon::Joycon {
 
 JoyconPoller::JoyconPoller(ControllerType device_type_, JoyStickCalibration left_stick_calibration_,
                            JoyStickCalibration right_stick_calibration_,
-                           MotionCalibration motion_calibration_)
+                           MotionCalibration motion_calibration_,
+                           const JoyconCallbacks& callbacks_)
     : device_type{device_type_}, left_stick_calibration{left_stick_calibration_},
-      right_stick_calibration{right_stick_calibration_}, motion_calibration{motion_calibration_} {}
-
-void JoyconPoller::SetCallbacks(const JoyconCallbacks& callbacks_) {
-    callbacks = std::move(callbacks_);
-}
+      right_stick_calibration{right_stick_calibration_}, motion_calibration{motion_calibration_},
+      callbacks{callbacks_} {}
 
 void JoyconPoller::ReadActiveMode(std::span<u8> buffer, const MotionStatus& motion_status,
                                   const RingStatus& ring_status) {
@@ -339,11 +337,6 @@ f32 JoyconPoller::GetGyroValue(s16 raw, const MotionSensorCalibration& cal,
         return value;
     }
     return value;
-}
-
-s16 JoyconPoller::GetRawIMUValues(std::size_t sensor, size_t axis,
-                                  const InputReportActive& input) const {
-    return input.motion_input[(sensor * 3) + axis];
 }
 
 MotionData JoyconPoller::GetMotionInput(const InputReportActive& input,

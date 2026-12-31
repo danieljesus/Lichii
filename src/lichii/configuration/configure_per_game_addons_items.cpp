@@ -33,7 +33,8 @@ QString ConfigurePerGameAddons::AddonKey(const QStandardItem& item) {
     // The stored name, not the text shown, which may be translated.
     const QString name = DisplayNames::StoredAddonName(item, STORED_NAME);
     const auto version = item.data(NUMERIC_VERSION);
-    if (version.isValid() && name == QStringLiteral("Update")) {
+    if (version.isValid() &&
+        item.data(PATCH_TYPE).toInt() == static_cast<int>(FileSys::PatchType::Update)) {
         return QStringLiteral("Update@%1").arg(version.toUInt());
     }
     return name;

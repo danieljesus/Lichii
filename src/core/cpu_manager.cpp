@@ -65,6 +65,7 @@ bool CpuManager::Initialize([[maybe_unused]] Kernel::KProcess* process) {
 }
 
 void CpuManager::Shutdown() {
+    guest_cores_started = false;
     for (std::size_t core = 0; core < num_cores; core++) {
         if (core_data[core].host_thread.joinable()) {
             core_data[core].host_thread.request_stop();
@@ -212,7 +213,8 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
     if (Settings::values.pin_gpu_threads.GetValue()) {
-        Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+        Common::PinCurrentThread(Common::PinnedRole::GuestCore,
+                                 is_multicore ? std::optional{core} : std::nullopt);
     }
     auto& data = core_data[core];
     data.host_context = Common::Fiber::ThreadToFiber();

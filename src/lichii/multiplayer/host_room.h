@@ -18,6 +18,11 @@ namespace Ui {
 class HostRoom;
 }
 
+namespace Multiplayer {
+class RoomForm;
+class RoomJoin;
+}
+
 namespace Core {
 class System;
 class AnnounceMultiplayerSession;
@@ -42,7 +47,7 @@ class HostRoomWindow : public Spotlight::Dialog {
 public:
     explicit HostRoomWindow(QWidget* parent, QStandardItemModel* list,
                             std::shared_ptr<Core::AnnounceMultiplayerSession> session,
-                            Core::System& system_);
+                            Core::System& system_, const Multiplayer::RoomJoin& room_join_);
     ~HostRoomWindow();
 
     /**
@@ -51,6 +56,7 @@ public:
      */
     void UpdateGameList(QStandardItemModel* list);
     void RetranslateUi();
+    void PrepareForShow();
 
 signals:
     void SaveConfig();
@@ -60,12 +66,14 @@ private:
     std::unique_ptr<Network::VerifyUser::Backend> CreateVerifyBackend(bool use_validation) const;
 
     std::unique_ptr<Ui::HostRoom> ui;
+    std::unique_ptr<Multiplayer::RoomForm> room_form;
     std::weak_ptr<Core::AnnounceMultiplayerSession> announce_multiplayer_session;
     QStandardItemModel* game_list;
     ComboBoxProxyModel* proxy;
     Spotlight::SegmentedControl* host_type;
     Validation validation;
     Core::System& system;
+    const Multiplayer::RoomJoin& room_join;
 };
 
 /**

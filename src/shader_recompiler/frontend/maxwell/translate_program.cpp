@@ -11,6 +11,7 @@
 #include <vector>
 #include <queue>
 
+#include "common/game_presets.h"
 #include "common/settings.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
@@ -45,11 +46,9 @@ IR::BlockList GenerateBlocks(const IR::AbstractSyntaxList& syntax_list) {
 }
 
 void RemoveUnreachableBlocks(IR::Program& program) {
-    // Some blocks might be unreachable if a function call exists unconditionally
-    // If this happens the number of blocks and post order blocks will mismatch
-    if (program.blocks.size() == program.post_order_blocks.size()) {
-        return;
-    }
+    // Some blocks might be unreachable if a function call exists unconditionally. BuildASL left
+    // them empty; the ones that nothing comes before go. The number of blocks doesn't tell whether
+    // there are any: the pass that joins demotes takes reached blocks out of the syntax list.
     const auto begin{program.blocks.begin() + 1};
     const auto end{program.blocks.end()};
     const auto pred{[](IR::Block* block) { return block->ImmPredecessors().empty(); }};
@@ -341,6 +340,32 @@ void AddMeshLines(const ProgramHeader& sph, boost::container::static_vector<u32,
     }
 }
 
+// A tessellation control program's outputs go to tessellation evaluation, never to the
+// rasterizer, so its layer, viewport index and viewport mask stores have no effect. Vulkan has no
+// such outputs there, and the backend would write them to per-vertex arrays without an index:
+// remove the stores.
+void RemoveTessellationControlRasterOutputs(IR::Program& program) {
+    if (program.stage != Stage::TessellationControl) {
+        return;
+    }
+    for (IR::Block* const block : program.blocks) {
+        for (IR::Inst& inst : block->Instructions()) {
+            if (inst.GetOpcode() != IR::Opcode::SetAttribute) {
+                continue;
+            }
+            switch (inst.Arg(0).Attribute()) {
+            case IR::Attribute::Layer:
+            case IR::Attribute::ViewportIndex:
+            case IR::Attribute::ViewportMask:
+                inst.Invalidate();
+                break;
+            default:
+                break;
+            }
+        }
+    }
+}
+
 void TightenOutputVertices(IR::Program& program) {
     if (program.stage != Stage::Geometry || program.is_geometry_passthrough) {
         return;
@@ -419,96 +444,6 @@ const char* StageName(Stage stage) {
         return "mesh";
     }
     return "unknown";
-}
-
-/// The built-in input an instruction of a program in this stage cannot read, or null.
-const char* StageMisuseInput(Stage stage, IR::Attribute attribute) {
-    const bool vertex{stage == Stage::VertexA || stage == Stage::VertexB};
-    const bool compute{stage == Stage::Compute};
-    if (IR::IsGeneric(attribute)) {
-        return compute ? "Generic attribute input" : nullptr;
-    }
-    switch (attribute) {
-    case IR::Attribute::PositionX:
-    case IR::Attribute::PositionY:
-    case IR::Attribute::PositionZ:
-    case IR::Attribute::PositionW:
-        return vertex || compute ? "Position input" : nullptr;
-    case IR::Attribute::PrimitiveId:
-        return vertex || compute ? "PrimitiveId input" : nullptr;
-    case IR::Attribute::Layer:
-        // Vulkan allows a Layer input only in fragment programs. Geometry and tessellation programs
-        // that read it are left alone on purpose, though their module is not valid: a Maxwell
-        // geometry program may read the layer its vertices were given.
-        return vertex || compute ? "Layer input" : nullptr;
-    case IR::Attribute::PointSpriteS:
-    case IR::Attribute::PointSpriteT:
-        return stage != Stage::Fragment ? "PointCoord input" : nullptr;
-    case IR::Attribute::FrontFace:
-        return stage != Stage::Fragment ? "FrontFacing input" : nullptr;
-    case IR::Attribute::VertexId:
-        return !vertex ? "VertexId input" : nullptr;
-    case IR::Attribute::InstanceId:
-        return !vertex ? "InstanceId input" : nullptr;
-    case IR::Attribute::TessellationEvaluationPointU:
-    case IR::Attribute::TessellationEvaluationPointV:
-        return stage != Stage::TessellationEval ? "TessCoord input" : nullptr;
-    default:
-        // BaseVertex, BaseInstance and DrawID are left alone: constant propagation reads them
-        // in place of the driver constants the macro engine replaces, in any graphics stage.
-        return nullptr;
-    }
-}
-
-/// What an instruction of a program in this stage does that the stage cannot have, or null.
-const char* StageMisuse(Stage stage, const IR::Inst& inst) {
-    switch (inst.GetOpcode()) {
-    case IR::Opcode::GetAttribute:
-    case IR::Opcode::GetAttributeU32:
-        return StageMisuseInput(stage, inst.Arg(0).Attribute());
-    case IR::Opcode::SetAttribute:
-        return stage == Stage::Compute ? "Attribute output" : nullptr;
-    case IR::Opcode::EmitVertex:
-        return stage != Stage::Geometry ? "EmitVertex" : nullptr;
-    case IR::Opcode::EndPrimitive:
-        return stage != Stage::Geometry ? "EndPrimitive" : nullptr;
-    case IR::Opcode::DemoteToHelperInvocation:
-        return stage != Stage::Fragment ? "Demote to helper invocation (KIL)" : nullptr;
-    case IR::Opcode::Barrier:
-        return stage != Stage::Compute && stage != Stage::TessellationControl
-                   ? "Execution barrier (BAR)"
-                   : nullptr;
-    case IR::Opcode::LocalInvocationId:
-        // S2R SR_TID: the thread's position in a workgroup, which only compute programs have.
-        return stage != Stage::Compute ? "LocalInvocationId input (S2R SR_TID)" : nullptr;
-    case IR::Opcode::WorkgroupId:
-        // S2R SR_CTAID: the workgroup's position in a dispatch, likewise.
-        return stage != Stage::Compute ? "WorkgroupId input (S2R SR_CTAID)" : nullptr;
-    default:
-        return nullptr;
-    }
-}
-
-// Built-ins and operations exist only in some stages: a vertex program has no fragment's front
-// face, only a geometry program emits vertices, only fragments demote, and so on. The SPIR-V
-// backend declares and emits them in any stage, which makes a module Vulkan does not allow
-// (spirv-val rejects it, and a driver may fail to compile it). Refuse such a program here, for
-// every backend, as a program the recompiler cannot handle. Only instructions count: an input the
-// header declares for indexed attribute access is not a use of it. Task and mesh programs are
-// emulated with programs of other stages, and are not checked.
-// This can fold into the per-instruction stage checks of the shader info pass, once those exist.
-void RejectStageMisuse(const IR::Program& program) {
-    const Stage stage{program.stage};
-    if (stage == Stage::Task || stage == Stage::Mesh) {
-        return;
-    }
-    for (const IR::Block* const block : program.blocks) {
-        for (const IR::Inst& inst : block->Instructions()) {
-            if (const char* const misuse{StageMisuse(stage, inst)}) {
-                throw NotImplementedException("{} in a {} program", misuse, StageName(stage));
-            }
-        }
-    }
 }
 
 // Shared memory is sized only for compute programs (the size of the launch). A program without it
@@ -713,6 +648,15 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     if (Settings::values.resolution_info.active) {
         pass(Step::Rescaling, [&] { Optimization::RescalingPass(program); });
     }
+    // Before dead code elimination, so the values only those stores used go too
+    RemoveTessellationControlRasterOutputs(program);
+    // The fault is known from Kirby Air Riders only. For other games the pass would change most
+    // shaders, and the driver would build them all again. The title is asked for here, since a
+    // game started from the home menu comes after the host info was made.
+    if (host_info.needs_merge_leftover_removal &&
+        Settings::GetCurrentProgramID() == Settings::KirbyAirRidersProgramId) {
+        Optimization::MergeLeftoverPass(program);
+    }
     pass(Step::DeadCodeElimination, [&] {
         Optimization::DeadCodeEliminationPass(program);
         // After dead code elimination, so loads it removes get no barrier
@@ -750,12 +694,13 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     pass(Step::VendorWorkaround, [&] { Optimization::VendorWorkaroundPass(program); });
 
     pass(Step::Interpolation, [&] { CollectInterpolationInfo(env, program); });
-    pass(Step::NvnStorageBuffers, [&] { AddNVNStorageBuffers(program, normalized_host_info); });
+    pass(Step::NvnStorageBuffers, [&] {
+        AddNVNStorageBuffers(program, normalized_host_info);
+        Optimization::ChooseStorageBufferArray(program, normalized_host_info);
+    });
     pass(Step::LimitSampledTextureArrays,
          [&] { Optimization::LimitSampledTextureArrays(program, normalized_host_info); });
-    // After the passes, so a use or access dead code elimination removed is not refused.
-    // Programs this translation makes itself (GenerateGeometryPassthrough) are not checked.
-    RejectStageMisuse(program);
+    // After the passes, so an access dead code elimination removed is not refused.
     RejectSharedMemoryAccessWithoutSharedMemory(program, launch_shared_memory_size);
     return program;
 }

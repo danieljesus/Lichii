@@ -18,6 +18,11 @@
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/nx2_thread_stats.h"
+#ifdef LICHII_ENABLE_VTX_HLE
+#include "core/arm/dynarmic/nvn_scalar_svc.h"
+#include "core/hle/kernel/k_thread.h"
+#include "core/hle/nvn/bridge.h"
+#endif
 #include "dynarmic/interface/A64/config.h"
 #include "video_core/nx2_stutter_trace.h"
 
@@ -291,6 +296,25 @@ void DynarmicCallbacks64::ExceptionRaised(u64 pc, Dynarmic::A64::Exception excep
 }
 
 void DynarmicCallbacks64::CallSVC(u32 svc) {
+#ifdef LICHII_ENABLE_VTX_HLE
+    if (svc >= NvnHle::Thunk::SvcBase && m_parent.m_uses_wall_clock && !m_debugger_enabled) {
+        auto& system = m_parent.m_system;
+        auto* bridge = NvnHle::Bridge::ScalarCandidate(svc);
+        if (bridge && NvnHle::Bridge::CanRunScalar(
+                          system, m_parent, Kernel::GetCurrentThreadPointer(system.Kernel()),
+                          m_process, static_cast<u32>(m_parent.m_core_index)) &&
+            TryNvnScalarSvc(
+                *m_parent.m_jit, svc,
+                [&](u64 pc, auto& words) {
+                    return m_memory.TryReadNormalPage(pc, words.data(), sizeof(words));
+                },
+                [&](u64 pc, u64& cmd_va, const auto& values) {
+                    return bridge->TryHandleScalar(system, m_process, svc, pc, cmd_va, values);
+                })) {
+            return;
+        }
+    }
+#endif
     m_parent.m_svc = svc;
     m_parent.m_jit->HaltExecution(SupervisorCall);
 }
@@ -557,6 +581,11 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         // W-register writes and zero-extends of values a 32-bit instruction produced skip the
         // second `mov r32, r32`.
         config.elide_redundant_zext = true;
+        // Shifted adds become one LEA, X reads see an earlier W write without a trip through the
+        // guest state, and results no longer overwrite an operand that is still needed.
+        config.integer_codegen = true;
+        // ldr/str of an S or D register: one XMM load or store instead of a trip through a GPR.
+        config.fp_memory_in_xmm = true;
         // ldr/str [xN, #imm]: the immediate goes into the fastmem addressing mode instead of a
         // separate LEA (and often a register copy).
         config.fold_address_offsets = true;
@@ -584,6 +613,13 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         // address: the CPU's return predictor predicts guest returns instead of one shared
         // indirect jump through the return stack buffer (multicore only, no cycle counter).
         config.host_call_return = !config.enable_cycle_counting;
+        // Scalar FP and vector results go to a free register instead of overwriting an operand,
+        // known clear upper lanes are not cleared again, and FCMP, CBZ and TBZ fuse with the branch
+        // across register writes in between.
+        config.fp_codegen = true;
+        // A conditional branch links straight to its target with one jcc, and RET reads the PC from
+        // the register it was just written from.
+        config.branch_codegen = true;
         // One code cache for all cores of the process: a block is compiled once, not per core
         // (72-74% of the six caches' code was duplicated in Ocarina of Time). 1 GiB of address
         // space, committed as used.

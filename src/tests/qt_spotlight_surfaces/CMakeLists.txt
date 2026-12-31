@@ -16,12 +16,17 @@ add_executable(qt_spotlight_surfaces_tests
     spotlight_surfaces.cpp
     ../../lichii/multiplayer/lobby_room_view.cpp
     ../../lichii/multiplayer/lobby_room_view.h
+    ../../lichii/render/screenshot.cpp
     ../../lichii/spotlight/dialog.cpp
     ../../lichii/spotlight/dialog.h
+    ../../lichii/spotlight/fullscreen_hint.cpp
+    ../../lichii/spotlight/fullscreen_hint.h
     ../../lichii/spotlight/menu.cpp
     ../../lichii/spotlight/menu.h
     ../../lichii/spotlight/style.cpp
     ../../lichii/spotlight/style.h
+    ../../lichii/spotlight/big_picture.cpp
+    ../../lichii/spotlight/big_picture.h
     ../../lichii/spotlight/theme.cpp
     ../../lichii/spotlight/theme.h
     ../../lichii/spotlight/widgets.cpp

@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -235,16 +239,6 @@ public:
         return Constant(S32[1], value);
     }
 
-    /// An array with an explicit ArrayStride, for a buffer, a push constant or explicitly laid out
-    /// workgroup memory. Sirit interns types, so an array declared with the same element type and
-    /// length constant is the same id, and the ArrayStride would reach every variable of that type,
-    /// including the Workgroup, TaskPayloadWorkgroupEXT, Private and Output arrays that must have
-    /// no layout (VUID-StandaloneSpirv-None-10684). Those declare their lengths as unsigned
-    /// constants; these take a signed one, which keeps the two kinds of array apart. A fixed-length
-    /// array with a layout must be declared here, or it can collide again. Asking for an array
-    /// already declared with another stride is a logic error.
-    [[nodiscard]] Id TypeLaidOutArray(Id element_type, u32 length, u32 stride);
-
     Id SConst(s32 element_1, s32 element_2) {
         return ConstantComposite(S32[2], SConst(element_1), SConst(element_2));
     }
@@ -311,7 +305,9 @@ public:
     Id image_u32{};
 
     std::array<UniformDefinitions, Info::MAX_CBUFS> cbufs{};
+    /// Read through StorageBuffer: with storage_buffer_array every entry is the array's variable
     std::array<StorageDefinitions, Info::MAX_SSBOS> ssbos{};
+    bool storage_buffer_array{};
     std::vector<TextureBufferDefinition> texture_buffers;
     std::vector<ImageBufferDefinition> image_buffers;
     std::vector<TextureDefinition> textures;
@@ -343,6 +339,8 @@ public:
     Id layer{};
     Id viewport_index{};
     Id viewport_mask{};
+    /// The shader writes no layer of its own to add the viewport to.
+    bool clear_viewport_relative_layer{};
     Id primitive_id{};
 
     Id fswzadd_lut_a{};
@@ -409,12 +407,16 @@ public:
         Id write_u32x4{};
         std::array<Id, static_cast<size_t>(GlobalAtomic::Count)> atomics{};
         Id compare_exchange_u32{};
+        Id write_u16{};
     };
     /// The first routes among every bound storage buffer, the others among
     /// IR::Program::global_memory_routes
     std::vector<GlobalMemoryFunctions> global_memory_functions;
     std::unordered_map<const IR::Inst*, u32> global_memory_route;
     [[nodiscard]] const GlobalMemoryFunctions& GlobalMemoryFunctionsOf(const IR::Inst& inst) const;
+    /// The storage buffer at `index`, as a pointer to its struct
+    Id StorageBuffer(u32 index, const StorageTypeDefinition& type_def,
+                     Id StorageDefinitions::*member);
 
     bool need_input_position_indirect{};
     Id input_position{};
@@ -426,6 +428,8 @@ public:
     Id output_position{};
     std::array<std::array<GenericElementInfo, 4>, 32> output_generics{};
 
+    Id input_tess_level_outer{};
+    Id input_tess_level_inner{};
     Id output_tess_level_outer{};
     Id output_tess_level_inner{};
     std::array<Id, 30> patches{};
@@ -531,9 +535,6 @@ public:
     bool uses_nonuniform_storage_texel_buffer{};
 
 private:
-    /// The ArrayStride of each array TypeLaidOutArray has declared, which it decorates once
-    ::Common::unordered_map<u32, u32> laid_out_arrays;
-
     /// Sirit deduplicates constants, but by hashing a freshly allocated copy of their words on
     /// every call; immediates are emitted over and over, so remember the ids of scalar constants.
     /// Keys are bit patterns, like Sirit's (0.0f and -0.0f, and NaN payloads, stay distinct).

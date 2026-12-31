@@ -222,14 +222,22 @@ void WriteSubmit(const Tegra::CommandList& list, s32 channel, Recorder& r) {
                               static_cast<u32>(prefetch.size()),
                               static_cast<u32>(list.submitted_offsets.size()),
                               words.size(),
-                              static_cast<u32>(list.deferred_entries.size())};
-    const std::array<std::span<const u8>, 6> parts{
+                              static_cast<u32>(list.deferred_entries.size()),
+                              static_cast<u32>(list.gate_values.size())};
+    std::vector<GateValueRecord> gates;
+    gates.reserve(list.gate_values.size());
+    for (const auto& gate : list.gate_values) {
+        gates.push_back({static_cast<u32>(gate.address), static_cast<u32>(gate.address >> 32),
+                         gate.value});
+    }
+    const std::array<std::span<const u8>, 7> parts{
         Bytes(header),
         ArrayBytes(std::span<const u64>{entries}),
         ArrayBytes(std::span<const u32>{prefetch}),
         ArrayBytes(std::span<const u32>{list.submitted_offsets}),
         ArrayBytes(words),
-        ArrayBytes(std::span<const u32>{list.deferred_entries})};
+        ArrayBytes(std::span<const u32>{list.deferred_entries}),
+        ArrayBytes(std::span<const GateValueRecord>{gates})};
     r.writer->Write(RecordType::Submit, parts);
 }
 
@@ -376,10 +384,14 @@ bool Snapshot(Recorder& r, Core::System& system) {
         r.writer->WritePod(RecordType::Channel,
                            ChannelRecord{channel->bind_id,
                                          static_cast<u32>(channel->memory_manager->GetID()),
-                                         channel->program_id});
+                                         channel->program_id,
+                                         channel->maxwell_process ? 1U : 0U});
         r.channels.insert(channel->bind_id);
         StateAccess::CaptureChannel(*r.writer, *channel);
-        any_channel = channel.get();
+        // The macro RAM is shared: any channel that has it will do. A Switch 1 applet's has none.
+        if (any_channel == nullptr || channel->UsesAmpere()) {
+            any_channel = channel.get();
+        }
     }
     StateAccess::CaptureGlobals(*r.writer, any_channel, system.Host1x().GetSyncpointManager());
     r.writer->Write(RecordType::SnapshotEnd, std::span<const u8>{});

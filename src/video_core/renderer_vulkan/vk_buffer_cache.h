@@ -39,6 +39,15 @@ struct HostVertexBinding;
 
 class BufferCacheRuntime;
 
+/// A buffer texel views are made of.
+struct TexelSource {
+    VkBuffer handle{};
+    VkDeviceAddress address{};
+    VkDeviceSize size{};
+    bool is_null{};
+    VideoCommon::TexelViewCache<vk::BufferView>* views{};
+};
+
 class Buffer : public VideoCommon::BufferBase {
 public:
     explicit Buffer(BufferCacheRuntime&, VideoCommon::NullBufferParams null_params);
@@ -54,7 +63,9 @@ public:
     /// recorded, since a tick can complete in between.
     using TexelView = VideoCommon::TexelViewCache<vk::BufferView>::BoundView;
 
-    [[nodiscard]] TexelView View(VkDeviceSize offset, VkDeviceSize size, VkFormat format);
+    [[nodiscard]] TexelSource Texels() noexcept {
+        return {*buffer, device_address, SizeBytes(), IsNull(), &views};
+    }
 
     [[nodiscard]] VkBuffer Handle() const noexcept {
         return *buffer;
@@ -283,9 +294,22 @@ public:
         return master_semaphore.CurrentTick();
     }
 
+    /// What Buffer::MarkUsage marks a range with now. The draws the back posts to GPURender each
+    /// have one of their own, while CurrentTick is where GPURender is.
+    [[nodiscard]] u64 UsageStamp() const noexcept {
+        return arena.Now();
+    }
+
     bool IsFree(u64 tick);
 
-    void Wait(u64 tick);
+    /// Stamps a buffer write recorded now, for WaitForWrite.
+    [[nodiscard]] u64 WriteStamp() const noexcept {
+        return arena.Now();
+    }
+
+    void WaitForWrite(u64 stamp) {
+        arena.WaitForWrite(stamp);
+    }
 
     /// Waits for a submitted tick without flushing: safe on threads other than the GPU thread.
     void WaitSubmittedTick(u64 tick);
@@ -363,8 +387,8 @@ public:
 
     void ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t size, u32 value);
 
-    void BindIndexBuffer(PrimitiveTopology topology, IndexFormat index_format, u32 num_indices,
-                         u32 base_vertex, VkBuffer buffer, u32 offset, u32 size);
+    void BindIndexBuffer(PrimitiveTopology topology, IndexFormat index_format, u32 first,
+                         u32 num_indices, VkBuffer buffer, u32 offset, u32 size, u32 restart);
 
     void BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count);
 
@@ -535,7 +559,7 @@ public:
                 device_addr, size, buffer, offset, read, reader,
                 [this](VkBuffer src, VkBuffer dst, std::span<const VkBufferCopy> copies) {
                     arena.OutsideRenderPass();
-                    arena.Copy(src, dst, copies, BufferArena::CopyMode::Plain, true);
+                    arena.Copy(src, dst, copies, BufferArena::CopyMode::ListSlots, true);
                 });
             if (patched) {
                 VideoCommon::GpuSplit::Get().NoteUnlentPatch();
@@ -625,7 +649,18 @@ public:
         multi_range_total += size;
     }
 
+    /// Adds `size` bytes of zeros as the next sources.
+    void PushMultiRangeHole(u32 size);
+
+    [[nodiscard]] VkDeviceSize MultiRangeBlockSize() const noexcept {
+        return multi_range_buffers.use_sparse ? multi_range_buffers.block_size : 1;
+    }
+
     bool BindMultiRangeStorageBuffer(u64 key, bool is_written);
+
+    /// Binds `size` bytes from `offset` in the joined sources as a texel buffer.
+    bool BindMultiRangeTextureBuffer(u64 key, u32 offset, u32 size,
+                                     VideoCore::Surface::PixelFormat format, bool is_image);
 
     void InvalidateMultiRange(u64 key) {
         multi_range_buffers.Invalidate(key);
@@ -648,7 +683,14 @@ public:
     }
 
     void BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
-                           VideoCore::Surface::PixelFormat format);
+                           VideoCore::Surface::PixelFormat format) {
+        BindTexelBuffer(buffer.Texels(), offset, size, format, false);
+    }
+
+    void BindImageBuffer(Buffer& buffer, u32 offset, u32 size,
+                         VideoCore::Surface::PixelFormat format) {
+        BindTexelBuffer(buffer.Texels(), offset, size, format, true);
+    }
 
     bool ShouldLimitDynamicStorageBuffers() const {
         return limit_dynamic_storage_buffers;
@@ -659,6 +701,15 @@ public:
     }
 
 private:
+    void BindTexelBuffer(const TexelSource& buffer, u32 offset, u32 size,
+                         VideoCore::Surface::PixelFormat format, bool is_image);
+
+    [[nodiscard]] Buffer::TexelView MakeTexelView(const TexelSource& buffer, VkDeviceSize offset,
+                                                  VkDeviceSize size, VkFormat format);
+
+    /// Joins the pushed sources, copying them if they can't be aliased.
+    [[nodiscard]] MultiRangeRef JoinMultiRange(u64 key);
+
     void BindBuffer(const Buffer& buffer, u32 offset, u32 size) {
         const VkBuffer handle = buffer.Handle();
         if (handle == VK_NULL_HANDLE) {
@@ -733,6 +784,9 @@ private:
     u32 vertex_repack_mask{};
     bool static_vertex_repack{};
     QuadIndexedPass quad_index_pass;
+    DescriptorPool& restart_descriptors;
+    ComputePassDescriptorQueue& restart_queue;
+    std::unique_ptr<RestartIndexPass> restart_pass;
 
     struct RetiredSparseSource {
         // Optional so a retirement slot can be allocated before the buffer moves
@@ -749,6 +803,7 @@ private:
         retired_texel_views;
 
     MultiRangeBufferCache multi_range_buffers;
+    vk::Buffer zero_pages; ///< What the holes of a joined range read
     boost::container::small_vector<MultiRangeSource, 16> multi_range_sources;
     VkDeviceSize multi_range_total{};
 
@@ -763,7 +818,9 @@ private:
 
     Buffer* usage_tracked_head{};
 
-    Nx2ListSlots nx2_list_slots{memory_allocator, scheduler, arena};
+    Nx2ListSlots nx2_list_slots{memory_allocator, scheduler, arena,
+                                Tegra::Nx2ListIndirect::DispatchWidthBytes(
+                                    device.GetMaxComputeWorkGroupCount()[0], device.IsMoltenVK())};
 };
 
 struct BufferCacheParams {
@@ -772,13 +829,12 @@ struct BufferCacheParams {
     using Async_Buffer = Vulkan::StagingBufferRef;
     using MemoryTracker = VideoCommon::MemoryTrackerBase<Tegra::MaxwellDeviceMemoryManager>;
 
-    static constexpr bool IS_OPENGL = false;
     static constexpr bool HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS = false;
     static constexpr bool HAS_FULL_INDEX_AND_PRIMITIVE_SUPPORT = false;
     static constexpr bool NEEDS_BIND_UNIFORM_INDEX = false;
     static constexpr bool NEEDS_BIND_STORAGE_INDEX = false;
     static constexpr bool USE_MEMORY_MAPS = true;
-    static constexpr bool SEPARATE_IMAGE_BUFFER_BINDINGS = false;
+    static constexpr bool SEPARATE_IMAGE_BUFFER_BINDINGS = true;
     static constexpr bool USE_MEMORY_MAPS_FOR_UPLOADS = true;
 };
 

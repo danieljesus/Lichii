@@ -10,6 +10,7 @@
 #endif
 
 #include "lichii/game/common.h"
+#include "lichii/spotlight/big_picture.h"
 
 class QAction;
 class GameListSearchField;
@@ -19,6 +20,7 @@ class QMenu;
 
 namespace Spotlight {
 
+class CircleButton;
 class PillButton;
 class SegmentedControl;
 
@@ -44,7 +46,7 @@ class WindowsWindowFrame {
 public:
     bool HandleMessage(QWidget& window, void* message, qintptr* result);
     /// Call from the window's event(): a new native window has its frame computed again, now
-    /// that HandleMessage sees its messages.
+    /// that HandleMessage sees its messages, and a window that leaves fullscreen takes input again.
     static void HandleEvent(QWidget& window, QEvent* event);
 
 private:
@@ -53,6 +55,8 @@ private:
 
     QPointer<WindowButton> hovered_maximize;
     bool geometry_sync_pending = false;
+    /// While WS_CAPTION is off the window for a title or icon change.
+    bool caption_hidden = false;
 };
 #else
 inline constexpr bool NativeMainWindowFrame = false;
@@ -76,6 +80,8 @@ inline bool QtFramelessMainWindow() {
 class FrameEdges final : public QWidget {
 public:
     explicit FrameEdges(QWidget* parent);
+    /// The game window. X11 shows these edges over it, so the part they cover is painted black.
+    void SetGameWindow(QWidget* game);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -92,6 +98,7 @@ private:
     static constexpr int Size = 6;
     static constexpr int CornerSize = 16;
 
+    QWidget* game_window = nullptr;
     Qt::Edges manual_resize_edges;
     QPoint resize_origin;
     QRect resize_start_geometry;
@@ -103,6 +110,7 @@ class WindowDragBar : public QWidget {
 public:
     explicit WindowDragBar(QWidget* parent);
     void AddWindowControls(QHBoxLayout* row);
+    void SetWindowControlsVisible(bool visible);
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;
@@ -111,6 +119,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
+    QWidget* window_controls = nullptr;
     QPoint drag_origin;
     QPoint manual_drag_offset;
     bool drag_pending = false;
@@ -125,6 +134,19 @@ public:
            QMenu* more, QWidget* parent = nullptr);
 
     QSize minimumSizeHint() const override;
+    void SetFormFactor(BigPictureFormFactor factor, qreal tv_scale = 1.0);
+    void SetPlatform(Lichii::LibraryPlatform platform);
+    void CyclePlatform(int delta);
+    /// There is something new in the settings.
+    void SetSettingsDot(bool on);
+    void SetPhoneViews(QWidget* views, QAction* search);
+    QRect BrandMarkRectIn(const QWidget* target) const;
+    QRect BrandWordmarkRectIn(const QWidget* target) const;
+    int BrandWordmarkPixelSize() const;
+    /// Whether controls wrapped to a row below the brand.
+    bool IsCompact() const {
+        return compact;
+    }
 
 signals:
     void PlatformChanged(Lichii::LibraryPlatform platform);
@@ -133,14 +155,26 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void UpdateResponsiveLayout(int width);
+
     QHBoxLayout* row;
     QHBoxLayout* compact_row;
+    QLabel* logo = nullptr;
+    QLabel* wordmark = nullptr;
     SegmentedControl* platforms;
     PillButton* multiplayer_button = nullptr;
+    CircleButton* add_button = nullptr;
+    PillButton* settings_button = nullptr;
+    PillButton* more_button = nullptr;
     GameListSearchField* search_field;
+    QWidget* phone_views = nullptr;
+    CircleButton* phone_search = nullptr;
+    BigPictureFormFactor form_factor = BigPictureFormFactor::Desktop;
+    qreal tv_scale = 1.0;
     int wide_minimum = 0;
     int compact_minimum = 0;
     bool compact = false;
+    bool compact_phone_layout = false;
 };
 
 class RunningTitleBar final : public WindowDragBar {

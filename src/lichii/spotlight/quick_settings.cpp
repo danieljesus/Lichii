@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include "common/settings.h"
@@ -18,9 +19,11 @@
 #include "lichii/spotlight/dialog.h"
 #include "lichii/spotlight/menu.h"
 #include "lichii/spotlight/quick_settings.h"
+#include "lichii/spotlight/settings_metrics.h"
 #include "lichii/spotlight/settings_page.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/widgets.h"
+#include "qt_common/config/shared_translation.h"
 
 namespace Spotlight {
 namespace {
@@ -31,6 +34,7 @@ public:
 
     Choice(Kind kind_, const QString& label) : kind{kind_} {
         setText(label);
+        setProperty("quickChoice", true);
         setCheckable(kind != Kind::Speed);
         setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
@@ -38,6 +42,14 @@ public:
     }
 
     QSize sizeHint() const override {
+        if (IsBigPictureActive()) {
+            const SettingsMetrics m(this);
+            const int width = QFontMetrics(Font(m.Px(20, 14, 13), 600)).horizontalAdvance(text());
+            if (kind == Kind::Speed) {
+                return {width + m.Px(68, 50, 44), m.Px(54, 36, 34)};
+            }
+            return {width + m.Px(38, 28, 26), m.Px(46, 28, 26)};
+        }
         const int text_width = QFontMetrics(Font(14, 600)).horizontalAdvance(text());
         if (kind == Kind::Speed) {
             return {qMax(96, text_width + 56), 35};
@@ -46,6 +58,9 @@ public:
     }
 
     QSize minimumSizeHint() const override {
+        if (IsBigPictureActive()) {
+            return {sizeHint().width() - SettingsMetrics(this).Px(18, 12, 14), sizeHint().height()};
+        }
         return {QFontMetrics(Font(14, 600)).horizontalAdvance(text()) +
                     (kind == Kind::Preset ? 12 : 30),
                 sizeHint().height()};
@@ -59,6 +74,32 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         const bool active = isEnabled() && isChecked();
         const bool hover = isEnabled() && (underMouse() || isDown());
+        if (IsBigPictureActive()) {
+            const SettingsMetrics m(this);
+            const bool speed = kind == Kind::Speed;
+            const auto color = !isEnabled() ? Color::TextFaint()
+                               : active     ? Color::InverseInk()
+                                            : Color::Text();
+            painter.setBrush(active  ? Color::Text()
+                             : hover ? Color::ControlHover()
+                             : speed ? Color::Control()
+                                     : QColor(Qt::transparent));
+            painter.setPen(HasKeyboardFocus(this) ? QPen(Color::Accent(), 2)
+                           : speed                ? QPen(Color::Stroke())
+                                                  : QPen(Qt::NoPen));
+            painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), height() / 2.,
+                                    height() / 2.);
+            painter.setPen(color);
+            painter.setFont(Font(m.Px(20, 14, 13), active ? 600 : 500));
+            const int arrow = m.Px(17, 12, 12);
+            painter.drawText(rect().adjusted(0, 0, speed ? -arrow * 3 / 2 : 0, 0), Qt::AlignCenter,
+                             text());
+            if (speed) {
+                painter.drawPixmap(width() - arrow * 2, (height() - arrow) / 2,
+                                   IconPixmap(u"caret-down", arrow, color, devicePixelRatioF()));
+            }
+            return;
+        }
         const auto fill = active                ? Color::Accent()
                           : isChecked()         ? Color::AccentSoft()
                           : hover               ? Color::ControlHover()
@@ -93,9 +134,11 @@ public:
     Presets(const QList<QPair<int, QString>>& options, const QString& label)
         : more{new Choice(Choice::Kind::More, label)}, more_label{label} {
         setProperty("spotlightTransparent", true);
+        setProperty("quickPresets", true);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         auto* row = new QHBoxLayout(this);
-        row->setContentsMargins(3, 3, 3, 3);
+        const int inset = IsBigPictureActive() ? 4 : 3;
+        row->setContentsMargins(inset, inset, inset, inset);
         row->setSpacing(2);
         choices.setExclusive(false);
         for (const auto& [value, name] : options) {
@@ -122,9 +165,13 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
+        const bool adjusting = property("controllerAdjusting").toBool();
+        painter.setPen(adjusting              ? QPen(Color::Accent(), 2)
+                       : IsBigPictureActive() ? QPen(Color::Stroke())
+                                              : QPen(Qt::NoPen));
         painter.setBrush(Color::Fill());
-        painter.drawRoundedRect(rect(), Radius::Pill(height()), Radius::Pill(height()));
+        const QRectF frame = adjusting ? QRectF(rect()).adjusted(1, 1, -1, -1) : QRectF(rect());
+        painter.drawRoundedRect(frame, Radius::Pill(height()), Radius::Pill(height()));
     }
 
 private:
@@ -186,14 +233,22 @@ void EditNumber(QWidget* parent, QSpinBox* source, QCheckBox* speed_limit = null
         dialog->accept();
     };
     if (speed_limit) {
-        auto* shortcuts = new QHBoxLayout;
+        QList<QWidget*> shortcuts;
         for (const int speed : {50, 100, 200, -1}) {
             auto* button = new PillButton(SpeedLabel(speed >= 0, speed));
-            shortcuts->addWidget(button);
+            shortcuts.append(button);
             QObject::connect(button, &QAbstractButton::clicked, source,
                              [apply, speed] { apply(speed); });
         }
-        layout->addLayout(shortcuts);
+        if (dialog->IsPhoneDialog()) {
+            layout->addWidget(SettingsPage::ActionBar(shortcuts));
+        } else {
+            auto* row = new QHBoxLayout;
+            for (auto* button : shortcuts) {
+                row->addWidget(button);
+            }
+            layout->addLayout(row);
+        }
     }
     const auto field =
         speed_limit ? SettingsPage::tr("Game speed (%)") : SettingsPage::tr("Custom FPS");
@@ -214,6 +269,11 @@ void EditNumber(QWidget* parent, QSpinBox* source, QCheckBox* speed_limit = null
         SettingsPage::tr("Enter a whole number from %1 to %2.").arg(minimum).arg(maximum), 13);
     error->setWordWrap(true);
     SetTextColor(error, Color::Accent());
+    if (IsBigPictureActive()) {
+        auto policy = error->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        error->setSizePolicy(policy);
+    }
     error->hide();
     layout->addWidget(error);
     layout->addWidget(SettingsPage::Text(
@@ -358,6 +418,33 @@ void AddSpeed(QVBoxLayout* rows, QWidget* system) {
                          {}, {}, Bind(source, check, speed, global));
 }
 
+void AddGraphicsPath(QVBoxLayout* rows, QWidget* graphics) {
+    auto& path = Settings::values.graphics_path;
+    auto* source = SettingsPage::Editor(graphics, path);
+    if (!source) {
+        return;
+    }
+    auto* combo = source->combobox;
+    QStringList options;
+    for (int i = 0; i < combo->count(); ++i) {
+        options.append(combo->itemText(i));
+    }
+    auto* buttons = new SegmentedControl(options, SegmentedControl::Kind::Accent, 38);
+    buttons->SetCurrentIndex(combo->currentIndex());
+    QObject::connect(combo, &QComboBox::currentIndexChanged, buttons, [buttons](int index) {
+        const QSignalBlocker blocker(buttons);
+        buttons->SetCurrentIndex(index);
+    });
+    QObject::connect(buttons, &SegmentedControl::CurrentChanged, combo,
+                     [combo](int index) { SettingsPage::SetComboIndex(combo, index); });
+    const int global = combo->findData(static_cast<u32>(path.GetValue(true)));
+    SettingsPage::AddRow(
+        rows, SettingsPage::tr("Graphics path"),
+        SettingsPage::tr("NVN is experimental. Changes apply at the next Switch 2 game launch."),
+        {}, {}, Bind(source, combo, buttons, combo->itemText(global)),
+        ConfigurationShared::GraphicsPathDescription());
+}
+
 void AddSwitch(QVBoxLayout* rows, QWidget* page, const Settings::SwitchableSetting<bool>& setting,
                const QString& title, const QString& hint) {
     auto* source = SettingsPage::Editor(page, setting);
@@ -390,11 +477,12 @@ void AddQuickSettings(SettingsPage* page, int category, QWidget* graphics, QWidg
     AddDisplayRows(page, category, graphics, resolution_locked, picture);
     AddSpeed(picture, system);
     AddSwitch(picture, graphics, Settings::values.frame_gen, SettingsPage::tr("Frame generation"),
-              SettingsPage::tr("Adds frames between rendered frames"));
+              SettingsPage::tr("Smoother motion, but controls may feel slower"));
 
     auto* advanced = SettingsPage::SectionLink(SettingsPage::tr("Advanced graphics"));
     QObject::connect(advanced, &QAbstractButton::clicked, page, std::move(open_advanced_graphics));
     auto* tweaks = page->AddSection(category, SettingsPage::tr("Graphics"), false, advanced);
+    AddGraphicsPath(tweaks, graphics);
     AddSwitch(tweaks, extensions, Settings::values.use_asynchronous_shaders,
               SettingsPage::tr("Async shader compilation"),
               SettingsPage::tr("Less stutter, but objects may briefly disappear."));

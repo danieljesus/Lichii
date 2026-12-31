@@ -86,6 +86,10 @@ struct Pointer {
     DeviceState Sample(f32 x, f32 y, bool primary, bool secondary, bool enabled);
     void SetRange(s32 width, s32 height);
     void SetPosition(s32 x, s32 y);
+    void MoveRelative(s32 dx, s32 dy);
+    void ResetHostPosition() {
+        host_position.reset();
+    }
 
     s32 width{1920};
     s32 height{1080};
@@ -109,7 +113,7 @@ public:
     void SetRange(u64 aruid, s32 width, s32 height);
     std::pair<s32, s32> GetRange(u64 aruid);
     Result SetPosition(u64 aruid, u64 handle, s32 x, s32 y);
-    std::optional<Core::HID::NpadButton> Update(u64 aruid, bool pair_active);
+    std::optional<Core::HID::NpadButton> Update(u64 aruid, Core::HID::NpadStyleIndex type);
 
 private:
     struct Session;

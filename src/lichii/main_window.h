@@ -32,13 +32,15 @@
 #include "core/file_sys/nup_writer.h"
 #include "frontend_common/content_manager.h"
 #include "input_common/drivers/tas_input.h"
-#include "lichii/compatibility_report.h"
-#include "lichii/hotkeys.h"
 #include "lichii/play_build_offer.h"
-#include "lichii/user_data_migration.h"
 #include "qt_common/config/qt_config.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
+#include "lichii/close_confirmation.h"
+#include "lichii/compatibility_report.h"
+#include "lichii/game/common.h"
+#include "lichii/hotkeys.h"
+#include "lichii/user_data_migration.h"
 
 #ifdef Q_OS_WIN
 #include "lichii/spotlight/top_bar.h"
@@ -64,7 +66,7 @@ class GImageInfo;
 class GRenderWindow;
 class LoadingScreen;
 class OverlayDialog;
-class BugReportDialog;
+class BugReporter;
 class ControllerDialog;
 class QLabel;
 class MultiplayerState;
@@ -159,6 +161,7 @@ class MainWindow;
 }
 
 namespace Spotlight {
+class BigPictureNav;
 class Launcher;
 class RunningTitleBar;
 } // namespace Spotlight
@@ -195,12 +198,21 @@ public:
 
     bool DropAction(QDropEvent* event);
     void AcceptDropEvent(QDropEvent* event);
+    /// Whether nothing (a boot, a dialog, closing) is in the way of OpenFile.
+    [[nodiscard]] bool CanOpenFile() const;
+    /// Boots a game, or loads an amiibo while one runs, from a dropped or opened file.
+    void OpenFile(const QString& filename);
 
     std::filesystem::path GetShortcutPath(QtCommon::Game::ShortcutTarget target);
 
     /// Frames per second frame generation added since the last status bar update.
     [[nodiscard]] double FrameGenFps() const {
         return frame_gen_fps;
+    }
+
+    /// Effective backend and multiplier, including fallbacks and idle periods.
+    [[nodiscard]] const QString& FrameGenStatusText() const {
+        return frame_gen_status_text;
     }
 
     /// What NVIDIA DLSS ran as since the last status bar update, empty when it didn't run
@@ -230,8 +242,6 @@ signals:
 
     void AmiiboSettingsFinished(bool is_success, const std::string& name);
 
-    void ControllerSelectorReconfigureFinished(bool is_success);
-
     void ErrorDisplayFinished();
 
     void ProfileSelectorFinishedSelection(std::optional<Common::UUID> uuid);
@@ -260,7 +270,8 @@ public slots:
                                   std::shared_ptr<Service::NFC::NfcDevice> nfp_device);
     void AmiiboSettingsRequestExit();
     void ControllerSelectorReconfigureControllers(
-        const Core::Frontend::ControllerParameters& parameters);
+        const Core::Frontend::ControllerParameters& parameters,
+        const std::function<void(bool)>& callback);
     void ControllerSelectorRequestExit();
     void SoftwareKeyboardInitialize(
         bool is_inline, Core::Frontend::KeyboardInitializeParameters initialize_parameters);
@@ -308,7 +319,8 @@ private:
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal,
-                  BootScanWait scan_wait = BootScanWait::VisibleRows);
+                  BootScanWait scan_wait = BootScanWait::VisibleRows,
+                  bool offer_flyhigh = true);
     void BootGameFromList(const QString& filename, StartGameType with_config);
     /// Ends the session and waits for it; next says on the stopping overlay what follows.
     void ShutdownGame(const QString& next = {});
@@ -345,7 +357,7 @@ private:
      * If the emulation is running,
      * asks the user if he really want to close the emulator
      *
-     * @return true if the user confirmed
+     * @return true if the window can close now. Otherwise it closes once the user confirms
      */
     bool ConfirmClose();
     bool ConfirmChangeGame();
@@ -439,7 +451,6 @@ private slots:
     void OnTasStartStop();
     void OnTasRecord();
     void OnTasReset();
-    void OnToggleGraphicsAPI();
     void OnToggleDockedMode();
     void OnToggleGpuAccuracy();
     void OnToggleAdaptingFilter();
@@ -455,8 +466,13 @@ private slots:
     void OnInstallFirmware();
     void OnInstallFirmwareFromZIP();
     void OnInstallDecryptionKeys();
+    void MaybeAskAboutAutomaticReports();
+    /// Waits for the dialogs of the start.
+    void MaybeReportCrashes();
     void MaybeShowStartupGetStarted();
     void MaybeShowStartupWhatsNew();
+    /// The news about fixes comes after the start and What's New, and not in a game.
+    bool MayShowReportNews() const;
     void OnWhatsNew();
     void OnAbout();
     void OnEdenDependencies();
@@ -476,6 +492,12 @@ private slots:
 #endif
     void OnGameListRefresh();
     void InitializeHotkeys();
+    void ToggleBigPictureMode();
+    void SetBigPictureMode(bool enabled, bool play_boot = true);
+    void OnBigPictureGuidePressed();
+    void RestoreDesktopFromBigPicture();
+    bool IsBigPictureGameplay() const;
+    void UpdateBigPictureGameplayGuard();
     void ToggleFullscreen();
     bool UsingExclusiveFullscreen();
     void ShowFullscreen();
@@ -557,9 +579,16 @@ private:
     void WriteArchiveFromSettings(u64 title_id, const std::string& game_path,
                                   const std::optional<QByteArray>& icon, bool edit);
     void OnGameListNxTool(const std::string& game_path, void (NxTools::*tool)(const std::string&));
+    void OnGameListManageNx(const std::string& game_path,
+                            void (NxTools::*tool)(const std::string&,
+                                                  const std::function<bool()>&));
     void OnGameListEditNxMetadata(const std::string& game_path);
     bool CanWriteNxMetadata();
     bool PrepareNxMetadataWrite();
+    // Releases the game list's NX scan readers for an in-place add/remove job; the job holds
+    // them released until it ends. Mirrors PrepareNxMetadataWrite, but does not refuse while
+    // another game is running (its archive was refused before this point).
+    bool PrepareNxToolWrite();
     void RemovePlayTimeData(u64 program_id);
     ContentManager::InstallResult InstallNCA(const QString& filename);
     void UpdateWindowTitle(std::string_view title_name = {}, std::string_view title_version = {},
@@ -590,12 +619,13 @@ private:
     void OpenURL(const QUrl& url);
     void LoadTranslation();
     void OpenPerGameConfiguration(u64 title_id, const std::string& file_name);
-    void OpenGlobalConfiguration(bool profiles, bool get_started = false);
+    void OpenGlobalConfiguration(bool profiles, bool get_started = false, bool bug_reports = false);
     bool OpenModStore(QWidget* parent, u64 initial_title_id, const std::string& file_name,
                       QSet<QString>& store_toggled);
     bool CheckFirmwarePresence();
     void SetFirmwareVersion();
     void SetFPSSuffix();
+    void UpdateSpeedStatus();
     /**
      * Open (or not) the right confirm dialog based on current setting and game exit lock
      * @returns true if the player confirmed or the settings do no require it
@@ -619,6 +649,8 @@ private:
     std::unique_ptr<Ui::MainWindow> ui;
 
     std::unique_ptr<DiscordRPC::DiscordInterface> discord_rpc;
+    u64 discord_program_id{};
+    s64 discord_session_start{};
     std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;
     std::shared_ptr<InputCommon::InputSubsystem> input_subsystem;
     std::chrono::steady_clock::time_point last_controller_autodetect{};
@@ -648,7 +680,22 @@ private:
     GRenderWindow* render_window = nullptr;
     GameList* game_list = nullptr;
     Spotlight::Launcher* launcher = nullptr;
+    Spotlight::BigPictureNav* big_picture_nav = nullptr;
     Spotlight::RunningTitleBar* running_title_bar = nullptr;
+    QAction* big_picture_action = nullptr;
+    bool big_picture_active = false;
+    QElapsedTimer guide_dismissed;
+    bool reopen_guide = false;
+    struct DesktopWindowSnapshot {
+        QByteArray geometry;
+        bool maximized = false;
+        bool fullscreen = false;
+        Lichii::LibraryPlatform platform = Lichii::LibraryPlatform::All;
+        QString search_text;
+        bool valid = false;
+    } desktop_before_big_picture;
+    bool restore_desktop_after_emulation = false;
+    u64 big_picture_boot_generation = 0;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     QTimer emu_terminate_timer;
@@ -669,8 +716,9 @@ private:
     // A forced pull that has to wait for the game to stop or for the running pull.
     bool nextendo_profile_force{};
     Spotlight::StoppingOverlay* shutdown_dialog{};
-    BugReportDialog* bug_report_dialog{};
+    BugReporter* bug_reporter{};
     PerformanceOverlay* perf_overlay = nullptr;
+    Spotlight::FullscreenHint* screenshot_notice = nullptr;
 #ifdef HAS_RESHADE
     ConfigurePostProcessing* post_processing_dialog = nullptr;
 #endif
@@ -689,6 +737,8 @@ private:
     QAction* firmware_action = nullptr;
     QAction* gpu_accuracy_action = nullptr;
     QAction* renderer_status_action = nullptr;
+    QAction* graphics_path_action = nullptr;
+    std::optional<bool> vtx_hle_active;
     QAction* refresh_action = nullptr;
     QAction* dock_status_action = nullptr;
     QAction* filter_status_action = nullptr;
@@ -702,6 +752,8 @@ private:
     QString frame_gen_status_text;
     QString session_status_text;
     bool ingame_fullscreen = false;
+    /// "Fullscreen when a game starts" as set during a game, until the game stops.
+    std::optional<bool> next_start_fullscreen;
     bool fullscreen_hint_shown = false;
     bool fullscreen_shader_active = false;
 
@@ -712,6 +764,7 @@ private:
     bool frame_gen_generating = false;
     double frame_gen_fps = 0.0;
     QElapsedTimer frame_gen_fps_timer;
+    u64 refused_guest_memory = 0;
     QAbstractSlider* volume_slider = nullptr;
     QTimer status_bar_update_timer;
 
@@ -732,6 +785,7 @@ private:
     // Failsafe for a library scan that never finishes while a launch waits for it.
     QTimer boot_wait_timer;
     bool close_pending = false;
+    CloseConfirmation close_question;
     // The "Close Lichii?" card while it is shown (ConfirmClose)
     QPointer<QDialog> close_confirmation;
     // The path to the game currently running
@@ -771,6 +825,7 @@ private:
     bool nup_running{};
     QPointer<ShaderWarmDialog> shader_warm_dialog;
     QPointer<WhatsNewDialog> whats_new_dialog;
+    bool startup_automatic_reports_pending{};
     bool startup_get_started_pending{};
     bool startup_whats_new_pending{};
     NxTools* nx_tools = nullptr;

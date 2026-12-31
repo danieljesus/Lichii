@@ -19,9 +19,7 @@ class JoyconPoller {
 public:
     JoyconPoller(ControllerType device_type_, JoyStickCalibration left_stick_calibration_,
                  JoyStickCalibration right_stick_calibration_,
-                 MotionCalibration motion_calibration_);
-
-    void SetCallbacks(const JoyconCallbacks& callbacks_);
+                 MotionCalibration motion_calibration_, const JoyconCallbacks& callbacks_);
 
     /// Handles data from passive packages
     void ReadPassiveMode(std::span<u8> buffer);
@@ -63,9 +61,6 @@ private:
     f32 GetGyroValue(s16 raw_value, const MotionSensorCalibration& cal,
                      GyroSensitivity sensitivity) const;
 
-    /// Returns a raw motion value from a buffer
-    s16 GetRawIMUValues(size_t sensor, size_t axis, const InputReportActive& input) const;
-
     /// Returns motion data from a buffer
     MotionData GetMotionInput(const InputReportActive& input,
                               const MotionStatus& motion_status) const;
@@ -77,7 +72,7 @@ private:
     JoyStickCalibration right_stick_calibration{};
     MotionCalibration motion_calibration{};
 
-    JoyconCallbacks callbacks{};
+    JoyconCallbacks callbacks;
 };
 
 } // namespace InputCommon::Joycon

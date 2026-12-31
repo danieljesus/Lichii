@@ -112,6 +112,13 @@
          </widget>
         </item>
         <item>
+         <widget class="QCheckBox" name="show_console_badges">
+          <property name="text">
+           <string>Show Console Badges</string>
+          </property>
+         </widget>
+        </item>
+        <item>
          <layout class="QHBoxLayout" name="folder_icon_size_qhbox_layout_2">
           <item>
            <widget class="QLabel" name="folder_icon_size_label">
@@ -180,6 +187,20 @@
          <widget class="QCheckBox" name="enable_screenshot_save_as">
           <property name="text">
            <string>Ask Where To Save Screenshots (Windows Only)</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="screenshot_flash">
+          <property name="text">
+           <string>Flash the screen</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="screenshot_sound">
+          <property name="text">
+           <string>Play a shutter sound</string>
           </property>
          </widget>
         </item>

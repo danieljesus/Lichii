@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -77,11 +78,15 @@ public:
         size_t failed;
         size_t taken_unfinished; ///< Taken by a lookup while still queued or building
         size_t unclaimed;        ///< Built, and no lookup has taken them yet
+        size_t left_out;         ///< Not built, as there was no room
         DriverBuildTimes driver_builds;
     };
 
-    explicit ScheduledPrebuild(VideoCommon::ShaderJobScheduler& jobs_)
-        : jobs{jobs_}, batch{jobs_.CreateBatch()} {}
+    /// `has_room_`: asked on the workers before each translation and build; a pipeline there is no
+    /// room for is left to the lookup that needs it.
+    explicit ScheduledPrebuild(VideoCommon::ShaderJobScheduler& jobs_,
+                               std::function<bool()> has_room_ = {})
+        : jobs{jobs_}, batch{jobs_.CreateBatch()}, has_room{std::move(has_room_)} {}
 
     ~ScheduledPrebuild() {
         Stop();
@@ -116,6 +121,9 @@ public:
                         if (context.StopRequested()) {
                             return {};
                         }
+                        if (LeaveOut()) {
+                            return {};
+                        }
                         pipeline = translate();
                     }
                     if (!pipeline) {
@@ -124,6 +132,10 @@ public:
                         return {};
                     }
                     return [this, entry, pipeline = std::move(pipeline)]() mutable {
+                        // Translations run far ahead of the builds, which take the memory.
+                        if (LeaveOut()) {
+                            return;
+                        }
                         const auto begin = std::chrono::steady_clock::now();
                         pipeline->Build();
                         const auto elapsed = std::chrono::steady_clock::now() - begin;
@@ -199,6 +211,37 @@ public:
         return pipeline;
     }
 
+    /// Nonblocking lookup used when the caller will build `key` live if not ready: returns the
+    /// built pipeline when ready, otherwise cancels any pending job and drops the entry without
+    /// waiting so a duplicate build is not retained unclaimed.
+    [[nodiscard]] std::unique_ptr<Pipeline> TakeIfReadyOrCancel(const Key& key) {
+        std::shared_ptr<Entry> entry;
+        {
+            std::scoped_lock lock{mutex};
+            const auto it = entries.find(key);
+            if (it == entries.end()) {
+                return nullptr;
+            }
+            if (it->second->job.Ready()) {
+                auto pipeline = std::move(it->second->pipeline);
+                entries.erase(it);
+                return pipeline;
+            }
+            entry = std::move(it->second);
+            entries.erase(it);
+        }
+        if (const auto cancelled = jobs.CancelQueued(entry->job)) {
+            if (*cancelled == VideoCommon::ShaderJobStatus::Queued) {
+                Translated();
+            }
+        } else {
+            jobs.Cancel(entry->job);
+        }
+        std::scoped_lock lock{mutex};
+        ++taken_unfinished;
+        return nullptr;
+    }
+
     /// Calls `done` once every build added so far was translated, on the thread that translated
     /// the last one, or now when none is left. Never once Stop() returned.
     void AfterTranslations(Common::UniqueFunction<void> done) {
@@ -224,6 +267,7 @@ public:
             .taken_unfinished = taken_unfinished,
             .unclaimed = static_cast<size_t>(std::ranges::count_if(
                 entries, [](const auto& entry) { return entry.second->pipeline != nullptr; })),
+            .left_out = left_out,
             .driver_builds = driver_builds,
         };
     }
@@ -249,6 +293,15 @@ public:
     }
 
 private:
+    bool LeaveOut() {
+        if (!has_room || has_room()) {
+            return false;
+        }
+        std::scoped_lock lock{mutex};
+        ++left_out;
+        return true;
+    }
+
     void Translated() {
         Common::UniqueFunction<void> done;
         {
@@ -264,11 +317,13 @@ private:
 
     VideoCommon::ShaderJobScheduler& jobs;
     VideoCommon::ShaderJobBatch batch;
+    std::function<bool()> has_room;
     size_t translating{}; ///< Builds added and not translated yet
     Common::UniqueFunction<void> after_translations;
     size_t built{};
     size_t failed{};
     size_t taken_unfinished{};
+    size_t left_out{};
     DriverBuildTimes driver_builds;
     bool stopped{};
     mutable std::mutex mutex;

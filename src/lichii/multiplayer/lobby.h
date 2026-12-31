@@ -19,6 +19,11 @@ namespace Ui {
 class Lobby;
 }
 
+namespace Multiplayer {
+class RoomForm;
+class RoomJoin;
+}
+
 class LobbyModel;
 class LobbyFilterProxyModel;
 
@@ -36,7 +41,7 @@ class Lobby : public Spotlight::Dialog {
 public:
     explicit Lobby(QWidget* parent, QStandardItemModel* list,
                    std::shared_ptr<Core::AnnounceMultiplayerSession> session,
-                   Core::System& system_);
+                   Core::System& system_, Multiplayer::RoomJoin& room_join_);
     ~Lobby() override;
 
     /**
@@ -45,6 +50,7 @@ public:
      */
     void UpdateGameList(QStandardItemModel* list);
     void RetranslateUi();
+    void PrepareForShow();
 
 public slots:
     /**
@@ -93,7 +99,12 @@ private:
      */
     QString PasswordPrompt();
 
+    void UpdateRefreshIcon();
+
     std::unique_ptr<Ui::Lobby> ui;
+    std::unique_ptr<Multiplayer::RoomForm> room_form;
+    QAction* search_icon{};
+    QAction* search_inset{};
 
     QStandardItemModel* model{};
     QStandardItemModel* game_list{};
@@ -101,7 +112,7 @@ private:
 
     QFutureWatcher<AnnounceMultiplayerRoom::RoomList> room_list_watcher;
     std::weak_ptr<Core::AnnounceMultiplayerSession> announce_multiplayer_session;
-    QFutureWatcher<void>* watcher;
+    Multiplayer::RoomJoin& room_join;
     Validation validation;
     Core::System& system;
 };

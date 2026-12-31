@@ -5,7 +5,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <chrono>
-#include <future>
 #include <vector>
 #include "announce_multiplayer_session.h"
 #include "common/announce_multiplayer_room.h"
@@ -28,6 +27,10 @@ AnnounceMultiplayerSession::AnnounceMultiplayerSession() {
     backend = std::make_unique<AnnounceMultiplayerRoom::NullBackend>();
 #endif
 }
+
+AnnounceMultiplayerSession::AnnounceMultiplayerSession(
+    std::unique_ptr<AnnounceMultiplayerRoom::Backend> backend_, std::chrono::milliseconds interval)
+    : backend{std::move(backend_)}, announce_interval{interval} {}
 
 WebService::WebResult AnnounceMultiplayerSession::Register() {
     auto room = Network::GetRoom().lock();
@@ -53,7 +56,9 @@ void AnnounceMultiplayerSession::Start() {
     if (announce_multiplayer_thread.has_value()) {
         Stop();
     }
-    announce_multiplayer_thread.emplace([&](std::stop_token stoken) {
+    // Still set when the last thread ended before Stop() asked it to
+    shutdown_event.Reset();
+    announce_multiplayer_thread.emplace([&] {
         // Invokes all current bound error callbacks.
         const auto ErrorCallback = [this](WebService::WebResult result) {
             std::lock_guard lock(callback_mutex);
@@ -61,20 +66,10 @@ void AnnounceMultiplayerSession::Start() {
                 (*callback)(result);
         };
 
-        if (!registered) {
-            WebService::WebResult result = Register();
-            if (result.result_code != WebService::WebResult::Code::Success) {
-                ErrorCallback(result);
-                return;
-            }
-        }
-
-        // Time between room is announced to web_service
-        std::chrono::seconds const announce_timeslice(15);
-        auto update_time = std::chrono::steady_clock::now();
-        std::future<WebService::WebResult> future;
-        while (!shutdown_event.WaitUntil(update_time)) {
-            update_time = std::chrono::steady_clock::now() + announce_timeslice;
+        WebService::RetryDelays register_delays{announce_interval};
+        auto next_time = std::chrono::steady_clock::now();
+        while (!shutdown_event.WaitUntil(next_time)) {
+            next_time = std::chrono::steady_clock::now() + announce_interval;
             auto room = Network::GetRoom().lock();
             if (!room) {
                 break;
@@ -82,18 +77,37 @@ void AnnounceMultiplayerSession::Start() {
             if (room->GetState() != Network::Room::State::Open) {
                 break;
             }
+            if (!registered) {
+                const WebService::WebResult result = Register();
+                if (result.result_code == WebService::WebResult::Code::Success) {
+                    register_delays.Reset();
+                    continue;
+                }
+                ErrorCallback(result);
+                if (WebService::IsFinalError(result)) {
+                    LOG_ERROR(WebService,
+                              "The room can't be put in the public list ({}): it stays open but "
+                              "unlisted",
+                              result.result_string);
+                    break;
+                }
+                const auto delay = register_delays.Next();
+                LOG_WARNING(WebService,
+                            "The room is not in the public list yet ({}): next try in {} s",
+                            result.result_string,
+                            std::chrono::duration_cast<std::chrono::seconds>(delay).count());
+                next_time = std::chrono::steady_clock::now() + delay;
+                continue;
+            }
             UpdateBackendData(room);
             WebService::WebResult result = backend->Update();
             if (result.result_code != WebService::WebResult::Code::Success) {
                 ErrorCallback(result);
             }
             if (result.result_string == "404") {
-                registered = false;
                 // Needs to register the room again
-                WebService::WebResult register_result = Register();
-                if (register_result.result_code != WebService::WebResult::Code::Success) {
-                    ErrorCallback(register_result);
-                }
+                registered = false;
+                next_time = std::chrono::steady_clock::now();
             }
         }
     });

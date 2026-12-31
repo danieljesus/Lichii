@@ -58,6 +58,9 @@ public:
 
     /// Clears this block of code and resets code pointer to beginning.
     void ClearCache();
+    /// Bytes emitted since the last clear, excluding the prelude and the gap between regions.
+    size_t CodeBytesUsed() const;
+
     /// Calculates how much space is remaining to use.
     size_t SpaceRemaining() const;
     /// Ensure at least codesize bytes of code cache memory are committed at the current code_ptr.
@@ -186,13 +189,39 @@ public:
     // the access adds disp in its addressing mode.
     std::vector<std::pair<const void*, s32>> folded_address_adds;
 
+    /// A64 fp_memory_in_xmm.
+    bool fp_memory_in_xmm = false;
+
     /// A64 elide_redundant_zext.
     bool elide_redundant_zext = false;
+
+    /// A64 integer_codegen.
+    bool integer_codegen = false;
+
+    /// A64 fp_codegen.
+    bool fp_codegen = false;
+
+    /// A64 branch_codegen.
+    bool branch_codegen = false;
+
+    // Scaled shift folding (A64 integer_codegen), per block: LogicalShiftLeft{32,64}(x, 1..3)
+    // whose only use is an Add{32,64} without flags/carry.
+    std::vector<std::pair<const void*, u8>> folded_scaled_shifts;
+    u8 FoldedShiftScale(const void* inst) const noexcept {
+        for (const auto& [shl, scale] : folded_scaled_shifts) {
+            if (shl == inst) {
+                return scale;
+            }
+        }
+        return 0;
+    }
 
     /// Far code (A64 far_code): the last far_size bytes of the code space hold cold code. Call
     /// before PreludeComplete. Does nothing where the code space needs W^X switching.
     void EnableFarCode(size_t far_size);
-    bool HasFarCode() const { return far_code_begin != nullptr; }
+    /// Keep existing far code linked, but emit subsequent slow paths inline until the next clear.
+    bool TryInlineFarCode(size_t reserve);
+    bool HasFarCode() const { return far_code_begin != nullptr && !far_code_full; }
     void SwitchToFarCode();
     void SwitchToNearCode();
     std::optional<s32> FoldedAddressDisp(const void* inst) const {
@@ -219,6 +248,7 @@ private:
     const u8* far_code_ptr = nullptr;
     const u8* near_code_ptr = nullptr;
     bool in_far_code = false;
+    bool far_code_full = false;
 #ifdef _WIN32
     size_t far_committed_end = 0;
 #endif

@@ -517,7 +517,7 @@ private:
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
         if (Settings::values.pin_gpu_threads.GetValue()) {
-            Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+            Common::PinCurrentThread(Common::PinnedRole::GpuWorker);
         }
 
         // Every fence the host GPU has already passed is released together: Switch 2 titles
@@ -638,12 +638,10 @@ private:
                query_cache.ShouldWaitAsyncFlushes();
     }
 
-    /// With uncommitted_guard held, after an operation was queued: the first one the back queues
-    /// holds its entry until the list ran. The ones after it are of the same or later entries.
+    /// With uncommitted_guard held, after an operation was queued: the list holds the earliest
+    /// entry of its operations until it ran.
     void HoldUncommitted() {
-        if (!uncommitted_hold) {
-            uncommitted_hold = VideoCommon::GpuSplit::Get().TrackFencedWrite();
-        }
+        VideoCommon::GpuSplit::Get().TrackFencedWrite(uncommitted_hold);
     }
 
     static constexpr u8 TextureFlushes = 1;

@@ -65,6 +65,7 @@ public:
 
         m_set_sys = system.ServiceManager().GetService<Service::Set::ISystemSettingsServer>(
             "set:sys", true);
+        m_set_sys->GetMiiAuthorId(&metadata.author_id);
         manager->Initialize(metadata);
     }
 
@@ -138,7 +139,8 @@ private:
 
     Result BuildDefault(Out<CharInfo> out_char_info, s32 index) {
         LOG_DEBUG(Service_Mii, "called with index={}", index);
-        R_UNLESS(index < static_cast<s32>(RawData::DefaultMii.size()), ResultInvalidArgument);
+        R_UNLESS(index >= 0 && index < static_cast<s32>(RawData::DefaultMii.size()),
+                 ResultInvalidArgument);
 
         manager->BuildDefault(*out_char_info, index);
 

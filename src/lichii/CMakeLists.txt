@@ -20,16 +20,25 @@ if(LICHII_TESTS)
     # The bundled Qt has no Test module
     find_package(Qt6 QUIET OPTIONAL_COMPONENTS Test)
     if(TARGET Qt6::Test)
+        add_subdirectory(../tests/qt_big_picture_boot ${CMAKE_BINARY_DIR}/qt_big_picture_boot_tests)
+        add_subdirectory(../tests/qt_big_picture_nav ${CMAKE_BINARY_DIR}/qt_big_picture_nav_tests)
+        add_subdirectory(../tests/qt_close_confirmation ${CMAKE_BINARY_DIR}/qt_close_confirmation_tests)
         add_subdirectory(../tests/qt_compatibility ${CMAKE_BINARY_DIR}/qt_compatibility_tests)
+        add_subdirectory(../tests/qt_file_open ${CMAKE_BINARY_DIR}/qt_file_open_tests)
+        add_subdirectory(../tests/qt_game_list ${CMAKE_BINARY_DIR}/qt_game_list_tests)
         add_subdirectory(../tests/qt_iidb ${CMAKE_BINARY_DIR}/qt_iidb_tests)
+        add_subdirectory(../tests/qt_mod ${CMAKE_BINARY_DIR}/qt_mod_tests)
         add_subdirectory(../tests/qt_mod_store ${CMAKE_BINARY_DIR}/qt_mod_store_tests)
+        add_subdirectory(../tests/qt_lobby_span ${CMAKE_BINARY_DIR}/qt_lobby_span_tests)
         add_subdirectory(../tests/qt_nup ${CMAKE_BINARY_DIR}/qt_nup_tests)
         add_subdirectory(../tests/qt_sgdb ${CMAKE_BINARY_DIR}/qt_sgdb_tests)
         add_subdirectory(../tests/qt_settings ${CMAKE_BINARY_DIR}/qt_settings_tests)
         add_subdirectory(../tests/qt_settings_transfer ${CMAKE_BINARY_DIR}/qt_settings_transfer_tests)
+        add_subdirectory(../tests/qt_software_keyboard ${CMAKE_BINARY_DIR}/qt_software_keyboard_tests)
         add_subdirectory(../tests/qt_spotlight_surfaces ${CMAKE_BINARY_DIR}/qt_spotlight_surfaces_tests)
         add_subdirectory(../tests/qt_whats_new ${CMAKE_BINARY_DIR}/qt_whats_new_tests)
         add_subdirectory(../tests/qt_window_frame ${CMAKE_BINARY_DIR}/qt_window_frame_tests)
+        add_subdirectory(../tests/qt_zip ${CMAKE_BINARY_DIR}/qt_zip_tests)
     else()
         message(STATUS "Qt6Test not found: skipping the Qt frontend tests")
     endif()
@@ -144,6 +153,7 @@ add_executable(lichii
     configuration/configure_per_game.cpp
     configuration/configure_per_game.h
     configuration/configure_per_game.ui
+    configuration/per_game_artwork_policy.h
     configuration/configure_per_game_addons.cpp
     configuration/configure_per_game_addons_items.cpp
     configuration/configure_per_game_addons.h
@@ -195,6 +205,7 @@ add_executable(lichii
     configuration/shared_widget.cpp
     configuration/shared_widget.h
     configuration/vibration_strengths.h
+    configuration/vulkan_device_selection.h
     debugger/console.cpp
     debugger/console.h
     debugger/controller.cpp
@@ -208,9 +219,13 @@ add_executable(lichii
     game/game_tree.h game/game_tree.cpp
     game/game_card.h game/game_card.cpp
     game/folder_badge.h game/folder_badge.cpp
+    game/console_badge.h game/console_badge.cpp
     game/search_field.h game/search_field.cpp
 
     hotkeys.cpp
+    close_confirmation.h
+    file_open_queue.h
+    graphics_start_message.h
     hotkeys.h
     install_dialog.cpp
     install_dialog.h
@@ -245,6 +260,7 @@ add_executable(lichii
     multiplayer/moderation_dialog.cpp
     multiplayer/moderation_dialog.h
     multiplayer/moderation_dialog.ui
+    multiplayer/room_join.h
     multiplayer/state.cpp
     multiplayer/state.h
     multiplayer/validation.h
@@ -254,6 +270,8 @@ add_executable(lichii
     set_play_time_dialog.h
     util/clickable_label.cpp
     util/clickable_label.h
+    util/controller_auto_assign.cpp
+    util/controller_auto_assign.h
     util/controller_navigation.cpp
     util/controller_navigation.h
     util/limitable_input_dialog.cpp
@@ -279,20 +297,33 @@ add_executable(lichii
 
     lichii.qrc
     whats_new.qrc
+    bug_report_privacy.qrc
     lichii.rc
     migration_dialog.h migration_dialog.cpp
     nup_dialogs.h nup_dialogs.cpp
     shader_warm_dialog.h shader_warm_dialog.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
+    save_recovery_dialog.h save_recovery_dialog.cpp
     settings_transfer_dialog.h settings_transfer_dialog.cpp
     whats_new_dialog.h whats_new_dialog.cpp
+    automatic_reports_dialog.h automatic_reports_dialog.cpp
     bug_report_dialog.h bug_report_dialog.cpp
+    bug_report_privacy_dialog.h bug_report_privacy_dialog.cpp
+    bug_reporter.h bug_reporter.cpp
+    sent_reports.h sent_reports.cpp
     migration_worker.h migration_worker.cpp
     libqt_common.h libqt_common.cpp
 
     deps_dialog.cpp deps_dialog.h
 
     spotlight/theme.cpp spotlight/theme.h
+    spotlight/banner_switch.h
+    spotlight/big_picture.cpp spotlight/big_picture.h
+    spotlight/big_picture_boot.cpp spotlight/big_picture_boot.h
+    spotlight/big_picture_nav.cpp spotlight/big_picture_nav.h
+    spotlight/controller_keyboard.cpp spotlight/controller_keyboard.h
+    spotlight/reduced_motion.cpp spotlight/reduced_motion.h
+    spotlight/file_picker.cpp
     spotlight/hero.cpp spotlight/hero.h
     spotlight/dither.cpp spotlight/dither.h
     spotlight/hero_art.cpp spotlight/hero_art.h
@@ -327,6 +358,8 @@ add_executable(lichii
     configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp
 
     render/performance_overlay.h render/performance_overlay.cpp
+    render/screenshot.h render/screenshot.cpp
+    render/screenshot_feedback.cpp
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     game/common.h
     game/carousel.h game/carousel.cpp
@@ -400,17 +433,14 @@ if (ENABLE_QT_TRANSLATION)
                     -source-language en_US
                     -target-language en_US
                     ${SRCS}
-                    ${UIS}
                     -ts ${LICHII_QT_LANGUAGES}/en.ts
                 DEPENDS
                     ${SRCS}
-                    ${UIS}
                 WORKING_DIRECTORY
                     ${CMAKE_CURRENT_SOURCE_DIR})
         else()
             qt_create_translation(QM_FILES
                 ${SRCS}
-                ${UIS}
                 ${LICHII_QT_LANGUAGES}/en.ts
             OPTIONS
                 -source-language en_US
@@ -426,15 +456,13 @@ if (ENABLE_QT_TRANSLATION)
                     -source-language en_US
                     -target-language en_US
                     ${SRCS}
-                    ${UIS}
                     -ts ${GENERATED_PLURALS_FILE}
                 DEPENDS
                     ${SRCS}
-                    ${UIS}
                 WORKING_DIRECTORY
                     ${CMAKE_CURRENT_SOURCE_DIR})
         else()
-            qt_create_translation(QM_FILES ${SRCS} ${UIS} ${GENERATED_PLURALS_FILE} OPTIONS -pluralonly -source-language en_US -target-language en_US)
+            qt_create_translation(QM_FILES ${SRCS} ${GENERATED_PLURALS_FILE} OPTIONS -pluralonly -source-language en_US -target-language en_US)
         endif()
 
         add_custom_target(translation ALL DEPENDS ${LICHII_QT_LANGUAGES}/en.ts ${GENERATED_PLURALS_FILE})
@@ -581,12 +609,15 @@ if (WIN32)
     target_link_libraries(lichii PRIVATE advapi32 shell32)
 endif()
 target_link_libraries(lichii PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
-if (ENABLE_OPENGL)
-    target_link_libraries(lichii PRIVATE glad)
-endif()
-
 if (UNIX AND NOT APPLE)
     target_link_libraries(lichii PRIVATE Qt6::DBus)
+endif()
+
+if (APPLE)
+    get_property(_noto_sans_files GLOBAL PROPERTY LICHII_NOTO_SANS_FILES)
+    set_source_files_properties(${_noto_sans_files} PROPERTIES
+        MACOSX_PACKAGE_LOCATION Resources/fonts)
+    target_sources(lichii PRIVATE ${_noto_sans_files})
 endif()
 
 get_target_property(FLYHIGH_DIR video_core FLYHIGH_RUNTIME_DIR)
@@ -607,6 +638,15 @@ if (FLYHIGH_DIR)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${FLYHIGH_DIR}/LICENSE" "${FLYHIGH_DIR}/NOTICE" "${FLYHIGH_LICENSE_DIR}"
         VERBATIM)
+endif()
+
+if (ENABLE_LSFG4)
+    target_sources(lichii PRIVATE
+        configuration/lsfg4_panel.cpp
+        configuration/lsfg4_panel.h
+        configuration/lsfg4_steam.cpp
+        configuration/lsfg4_steam.h
+    )
 endif()
 
 if (ENABLE_WEB_SERVICE)

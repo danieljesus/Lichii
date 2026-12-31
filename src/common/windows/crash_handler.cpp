@@ -14,7 +14,10 @@
 #include <windows.h>
 
 #include <dbghelp.h>
+#include <psapi.h>
 
+#include "common/crash_record.h"
+#include "common/fs/host_path.h"
 #include "common/logging.h"
 #include "common/windows/crash_handler.h"
 
@@ -42,7 +45,7 @@ using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
 MiniDumpWriteDumpFn write_dump{};
 GetThreadDescriptionFn get_thread_description{};
 LPTOP_LEVEL_EXCEPTION_FILTER previous_filter{};
-wchar_t dump_path[MAX_PATH]{};
+wchar_t dump_path[32768]{};
 std::atomic<DWORD> reporting_thread{};
 
 struct CodeAddress {
@@ -53,15 +56,12 @@ struct CodeAddress {
 CodeAddress Locate(const void* address) {
     CodeAddress result{"?", reinterpret_cast<uintptr_t>(address)};
     HMODULE module{};
-    char path[MAX_PATH];
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                                 GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             static_cast<LPCSTR>(address), &module) ||
-        GetModuleFileNameA(module, path, sizeof(path)) == 0) {
+        GetModuleBaseNameA(GetCurrentProcess(), module, result.module, sizeof(result.module) - 1) == 0) {
         return result;
     }
-    const char* slash = std::strrchr(path, '\\');
-    std::snprintf(result.module, sizeof(result.module), "%s", slash ? slash + 1 : path);
     result.offset -= reinterpret_cast<uintptr_t>(module);
     return result;
 }
@@ -109,6 +109,14 @@ void Report(EXCEPTION_POINTERS* pointers, const char* fail_fast) {
         LOG_CRASH("Host crash: {} on thread {} \"{}\"; stack:{}", fail_fast, GetCurrentThreadId(),
                   thread_name, stack);
     }
+
+    char code[16];
+    std::snprintf(code, sizeof(code), "0x%08lx", pointers->ExceptionRecord->ExceptionCode);
+    const USHORT from = first < count ? first : 0;
+    CrashRecord::Write({.kind = CrashRecord::Kind::Crash,
+                        .code = fail_fast ? fail_fast : code,
+                        .thread = thread_name,
+                        .frames = {frames + from, static_cast<std::size_t>(count - from)}});
 
     if (!write_dump) {
         return;
@@ -186,8 +194,8 @@ void OnInvalidParameter(const wchar_t* expression, const wchar_t* function, cons
 } // Anonymous namespace
 
 void InstallCrashHandler(const std::filesystem::path& dump_directory) {
-    const std::wstring path = (dump_directory / "eden_crash.dmp").wstring();
-    if (path.size() < MAX_PATH) {
+    const auto path = FS::NativePath(dump_directory / "eden_crash.dmp").native();
+    if (path.size() < std::size(dump_path)) {
         std::wmemcpy(dump_path, path.c_str(), path.size() + 1);
         if (const HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll")) {
             write_dump = reinterpret_cast<MiniDumpWriteDumpFn>(

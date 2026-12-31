@@ -60,7 +60,9 @@ nvhost_nvdec_common::nvhost_nvdec_common(Core::System& system_, NvCore::Containe
     : nvdevice{system_}, host1x{system_.Host1x()}, core{core_},
       syncpoint_manager{core.GetSyncpointManager()}, nvmap{core.GetNvMapFile()},
       channel_type{channel_type_} {
-    auto& syncpts_accumulated = core.Host1xDeviceFile().syncpts_accumulated;
+    auto& device_file = core.Host1xDeviceFile();
+    std::scoped_lock lock{device_file.syncpts_mutex};
+    auto& syncpts_accumulated = device_file.syncpts_accumulated;
     if (syncpts_accumulated.empty()) {
         channel_syncpoint = syncpoint_manager.AllocateSyncpoint(false);
     } else {
@@ -70,7 +72,9 @@ nvhost_nvdec_common::nvhost_nvdec_common(Core::System& system_, NvCore::Containe
 }
 
 nvhost_nvdec_common::~nvhost_nvdec_common() {
-    core.Host1xDeviceFile().syncpts_accumulated.push_back(channel_syncpoint);
+    auto& device_file = core.Host1xDeviceFile();
+    std::scoped_lock lock{device_file.syncpts_mutex};
+    device_file.syncpts_accumulated.push_back(channel_syncpoint);
 }
 
 NvResult nvhost_nvdec_common::SetNVMAPfd(IoctlSetNvmapFD& params) {
@@ -82,10 +86,11 @@ NvResult nvhost_nvdec_common::SetNVMAPfd(IoctlSetNvmapFD& params) {
 
 NvResult nvhost_nvdec_common::Submit(IoctlSubmit& params, std::span<u8> data, DeviceFD fd) {
     LOG_DEBUG(Service_NVDRV, "called NVDEC Submit, cmd_buffer_count={}", params.cmd_buffer_count);
-    // A channel whose fd is past Host1x's devices has no device to run its lists: fail the
-    // submit before it raises the syncpoints' maximum, so the guest gets an error instead of
+    std::scoped_lock lock{submit_mutex};
+    // A channel without a device, as one that is being closed, has nothing to run its lists: fail
+    // the submit before it raises the syncpoints' maximum, so the guest gets an error instead of
     // waiting on a threshold nothing will reach.
-    if (!host1x.ValidFd(fd)) {
+    if (!host1x.HasDevice(fd)) {
         LOG_ERROR(Service_NVDRV, "No host1x device for fd {}: submit refused", fd);
         return NvResult::BadParameter;
     }
@@ -166,7 +171,16 @@ NvResult nvhost_nvdec_common::MapBuffer(IoctlMapBuffer& params, std::span<MapBuf
                                         DeviceFD fd) {
     const size_t num_entries = (std::min)(params.num_entries, static_cast<u32>(entries.size()));
     for (size_t i = 0; i < num_entries; i++) {
-        DAddr pin_address = nvmap.PinHandle(entries[i].map_handle, true);
+        const DAddr pin_address = nvmap.PinHandle(entries[i].map_handle, true);
+        if (pin_address == 0) {
+            LOG_ERROR(Service_NVDRV, "Handle {} can't be mapped", entries[i].map_handle);
+            // The guest unmaps nothing of a request that failed.
+            while (i-- > 0) {
+                nvmap.UnpinHandle(entries[i].map_handle);
+                entries[i].map_address = 0;
+            }
+            return NvResult::BadValue;
+        }
         entries[i].map_address = static_cast<u32>(pin_address);
     }
 

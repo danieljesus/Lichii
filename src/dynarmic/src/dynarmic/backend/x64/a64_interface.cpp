@@ -129,7 +129,10 @@ struct SharedCodeCache final {
             ASSERT(jit_conf.inline_cntpct_mode == conf->inline_cntpct_mode &&
                    jit_conf.inline_cntpct_factor == conf->inline_cntpct_factor &&
                    bool(jit_conf.inline_cntpct_last) == bool(conf->inline_cntpct_last) &&
-                   jit_conf.inline_cntpct_spin_ticks == conf->inline_cntpct_spin_ticks);
+                   jit_conf.inline_cntpct_spin_ticks == conf->inline_cntpct_spin_ticks &&
+                   jit_conf.integer_codegen == conf->integer_codegen &&
+                   jit_conf.fp_codegen == conf->fp_codegen &&
+                   jit_conf.branch_codegen == conf->branch_codegen);
         }
         jit_states.push_back(&jit_state);
         running_flags.push_back(&running);
@@ -473,6 +476,9 @@ public:
             ++stats.compiled;
             stats.guest_instructions += ir_block.CycleCount();
             stats.native_bytes += block.size;
+        }
+        if (conf.counters && stats.compiled != 0) {
+            conf.counters->code_bytes = code.CodeBytesUsed();
         }
         return stats;
     }
@@ -827,7 +833,12 @@ private:
                 continue;
 
             constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
-            const bool space_low = cache->block_of_code->SpaceRemaining() < MINIMUM_REMAINING_CODESIZE;
+            auto& code = *cache->block_of_code;
+            // A full far region alone need not evict every core's blocks. Under the emit
+            // lock, fall back to inline stubs if the near region can still fit a whole block.
+            const bool space_low = code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE &&
+                                   !(conf.shared_code_cache && conf.compact_block_exits &&
+                                     code.TryInlineFarCode(MINIMUM_REMAINING_CODESIZE));
             if (cache->pending_clear.load() || space_low) {
                 if (cache->jit_states.size() > 1) {
                     // Other Jits may run the code: halt all, and clear once none runs.
@@ -844,7 +855,7 @@ private:
                 jit_state.ResetRSB();
                 ClearFastDispatchTable();
             }
-            cache->block_of_code->EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
+            code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
 
             const auto bdesc = cache->emitter->Emit(ir_block);
             cache->PublishLookupLocked(descriptor.Value(), bdesc.entrypoint);
@@ -857,9 +868,7 @@ private:
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
                         std::chrono::steady_clock::now() - compile_start)
                         .count());
-                conf.counters->code_bytes = static_cast<std::uint64_t>(
-                    cache->block_of_code->getCurr<const u8*>() -
-                    reinterpret_cast<const u8*>(cache->block_of_code->GetCodeBegin()));
+                conf.counters->code_bytes = cache->block_of_code->CodeBytesUsed();
             }
             return bdesc.entrypoint;
         }

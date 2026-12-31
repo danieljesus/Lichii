@@ -68,6 +68,7 @@ struct Patch {
 // Frontends only need to list what is unchecked.
 [[nodiscard]] std::vector<std::string> StoredDisabledAddons(u64 title_id,
                                                             std::vector<std::string> unchecked);
+
 // An enabled cheat that writes code or state of an applied built-in patch. Ranges are main module
 // offsets, end exclusive.
 struct BuiltinCheatOverlap {

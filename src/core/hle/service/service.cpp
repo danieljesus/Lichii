@@ -25,6 +25,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/am/am_types.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/ipc_latency.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/nx2_stub_interface.h"
@@ -37,7 +38,10 @@ namespace Service {
 /// on what's passed in) the port name, and all the cmd_buf arguments.
 [[maybe_unused]] static std::string MakeFunctionString(std::string_view name, std::string_view port_name, const u32* cmd_buf) {
     // Number of params == bits 0-5 + bits 6-11
-    int num_params = (cmd_buf[0] & 0x3F) + ((cmd_buf[0] >> 6) & 0x3F);
+    // The header can ask for more than the buffer has.
+    const int num_params =
+        std::min(static_cast<int>((cmd_buf[0] & 0x3F) + ((cmd_buf[0] >> 6) & 0x3F)),
+                 static_cast<int>(IPC::COMMAND_BUFFER_LENGTH) - 1);
     std::string function_string = fmt::format("fn '{}': port={}", name, port_name);
     for (int i = 1; i <= num_params; ++i)
         function_string += fmt::format(", cmd_buf[{}]={:#x}", i, cmd_buf[i]);
@@ -124,6 +128,16 @@ void ServiceFrameworkBase::StubReplyEvent(HLERequestContext& ctx) {
     rb.Push(ResultSuccess);
     PushStubZeroes(rb);
     rb.PushCopyObjects(ctx, stub_event->GetReadableEvent());
+}
+
+void ServiceFrameworkBase::ReportMistypedObject(const HLERequestContext& ctx) const {
+    static std::mutex mutex;
+    static std::set<std::pair<std::string, u32>> logged;
+    std::scoped_lock lk{mutex};
+    if (logged.emplace(service_name, ctx.GetCommand()).second) {
+        LOG_WARNING(Service, "{}::{} not run: argument object of another type", service_name,
+                    ctx.GetCommand());
+    }
 }
 
 void ServiceFrameworkBase::StubReplyInterface(HLERequestContext& ctx) {
@@ -274,7 +288,28 @@ void CountRequest(const std::string& service, u32 command, u32 type, u32 result)
 
 Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
                                                HLERequestContext& ctx) {
+    static const auto threshold = IpcLatency::Threshold(std::getenv("EDEN_NX2_IPC_LATENCY_US"));
+    static IpcLatency::TraceBudget budget;
+    const bool trace = threshold.count() != 0 && budget.HasSpace() &&
+                       Common::Log::IsLevelEnabled(Common::Log::Class::Service, Common::Log::Level::Info);
+    std::optional<IpcLatency::Sample> slow;
+    // Log after releasing the service lock. Exclude the separate IPC summary from the sample.
+    SCOPE_EXIT {
+        if (!slow) {
+            return;
+        }
+        if (const auto remaining = budget.TryReserve()) {
+            LOG_INFO(Service, "ipc latency {}::{} type={} lock_us={} dispatch_us={} total_us={}{}",
+                     service_name, ctx.GetCommand(), static_cast<u32>(ctx.GetCommandType()),
+                     slow->lock.count(), slow->dispatch.count(),
+                     (slow->lock + slow->dispatch).count(),
+                     *remaining == 0 ? " (IPC latency trace limit reached)" : "");
+        }
+    };
+    using Clock = IpcLatency::Clock;
+    const auto start = trace ? Clock::now() : Clock::time_point{};
     const auto guard = LockService();
+    const auto locked = trace ? Clock::now() : Clock::time_point{};
     SCOPE_EXIT {
         const auto* cmd_buf = ctx.CommandBuffer();
         u32 result_word = 0;
@@ -322,10 +357,18 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
         break;
     }
 
+    if (ctx.IsOverrun()) {
+        LOG_ERROR(IPC, "Command {} of {} is too short for its arguments", ctx.GetCommand(),
+                  service_name);
+    }
+
     // If emulation was shutdown, we are closing service threads, do not write the response back to
     // memory that may be shutting down as well.
     if (system.IsPoweredOn()) {
         ctx.WriteToOutgoingCommandBuffer();
+    }
+    if (trace) {
+        slow = IpcLatency::Measure(threshold, start, locked, Clock::now());
     }
 
     return result;

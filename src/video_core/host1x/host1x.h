@@ -5,11 +5,11 @@
 
 #pragma once
 
+#include <memory>
 #include <mutex>
-
-#include "common/container/unordered_map.h"
 #include <unordered_map>
 #include <variant>
+#include "common/container/unordered_map.h"
 
 #include "common/common_types.h"
 
@@ -172,27 +172,24 @@ public:
     void StartDevice(s32 fd, ChannelType type, u32 syncpt);
     void StopDevice(s32 fd, ChannelType type);
 
-    /// Whether fd indexes the devices. One past them has no device (StartDevice refuses it).
-    [[nodiscard]] bool ValidFd(s32 fd) const {
-        return fd >= 0 && static_cast<size_t>(fd) < devices.size();
+    using Device = std::variant<std::monostate, Tegra::Host1x::Nvdec, Tegra::Host1x::Vic>;
+
+    /// Whether a device was started for fd and not stopped.
+    [[nodiscard]] bool HasDevice(s32 fd) const {
+        std::scoped_lock l{devices_mutex};
+        return devices.contains(fd);
     }
 
-    /// Destroys every device, which stops and joins its thread: a list in progress ends at its
-    /// next word and queued ones are dropped. For shutdown, while what the lists use (the
-    /// services' sessions, syncpoint actions and memory mappings, and the GPU's rasterizer that
-    /// Host1x's memory managers are bound to) still exists. From then on StartDevice starts
-    /// nothing, and PushEntries, StopDevice and StopDevices do nothing. The services' threads can
-    /// still run when it is called, so the devices are changed under a lock.
-    void StopDevices();
-
     void PushEntries(s32 fd, ChCommandHeaderList&& entries) {
-        if (!ValidFd(fd)) {
+        // Only queues the list. Under the lock, so that StopDevice is the one to destroy a device.
+        std::scoped_lock l{devices_mutex};
+        auto const it = devices.find(fd);
+        if (it == devices.end()) {
             return;
         }
-        std::scoped_lock lock{devices_mutex};
-        if (auto const nvdec = std::get_if<Tegra::Host1x::Nvdec>(&devices[fd])) {
+        if (auto const nvdec = std::get_if<Tegra::Host1x::Nvdec>(it->second.get())) {
             nvdec->PushEntries(std::move(entries));
-        } else if (auto const vic = std::get_if<Tegra::Host1x::Vic>(&devices[fd])) {
+        } else if (auto const vic = std::get_if<Tegra::Host1x::Vic>(it->second.get())) {
             vic->PushEntries(std::move(entries));
         }
     }
@@ -203,15 +200,9 @@ public:
     Tegra::MemoryManager gmmu_manager;
     Common::FlatAllocator<u32, 0, 32> allocator;
     FrameQueue frame_queue;
-    std::array<std::variant<
-        std::monostate,
-        Tegra::Host1x::Nvdec,
-        Tegra::Host1x::Vic
-    >, 1024> devices;
-    /// Guards `devices` and `devices_stopped`: nvdrv's service threads start, feed and stop the
-    /// devices, and the shutdown stops them all.
-    std::mutex devices_mutex;
-    bool devices_stopped{};
+    /// The devices by fd. nvdrv never gives a closed fd out again, so they have no upper limit.
+    mutable std::mutex devices_mutex;
+    std::unordered_map<s32, std::unique_ptr<Device>> devices;
 #ifdef LICHII_LEGACY
     std::once_flag nvdec_first_init;
     std::once_flag vic_first_init;

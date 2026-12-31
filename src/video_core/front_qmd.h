@@ -101,6 +101,16 @@ public:
         checks.clear();
     }
 
+    /// Resets every per-session table when a new emulation session starts.
+    void Reset() {
+        Lose();
+        scheduler.Clear();
+        releases.clear();
+        attempt_reads.clear();
+        checked_reads.clear();
+        uploads_count = 0;
+    }
+
     [[nodiscard]] bool Synced() const {
         return synced;
     }
@@ -719,8 +729,7 @@ private:
     [[nodiscard]] Base WordAt(const GpuSplit& split, const Memory& memory, GPUVAddr address,
                               u64 device, bool fenced) const {
         // The back reads the syncpoint shim from the syncpoints.
-        if (memory.InSyncpointShim(address, sizeof(u32)) ||
-            Tegra::Nx2MirrorShadow::Get().Diverts(device)) {
+        if (memory.InSyncpointShim(address, sizeof(u32))) {
             return {0, QmdBase::Diverted};
         }
         const u64 target = memory.OtherWritesTarget(split, address);
@@ -738,7 +747,10 @@ private:
             return {0, QmdBase::Unknown};
         }
         const bool exact = !queued && split.UnnotedReleasesLanded();
-        return {memory.ReadWord(address), exact ? QmdBase::ExactMemory : QmdBase::LowerBound};
+        const u32 word = memory.ReadWord(address);
+        // The release on its way may lower the word.
+        const u32 bound = queued && queued->known ? (std::min)(word, queued->payload) : word;
+        return {bound, exact ? QmdBase::ExactMemory : QmdBase::LowerBound};
     }
 
     Tegra::NativeQmdScheduler scheduler{Tegra::NativeQmdScheduler::OwnTable{}};

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <barrier>
+#include <chrono>
 #include <exception>
 #include <thread>
 
@@ -121,4 +122,44 @@ TEST_CASE("StreamRing: ExtendTick protects regions across mid-configure flushes"
     gpu_done = 2;
     const auto wrapped = ring.Allocate(RegionSize - 256, 3, is_free);
     REQUIRE(wrapped == 0U);
+}
+
+// #3369: a request that can't be met returns nothing, so a caller that can skip or retry its work
+// does not throw from the GPU thread and abort the process. This one is refused by its size, before
+// any allocation; vk_upload_staging_memory.cpp has the ones the device refuses.
+TEST_CASE("Vulkan staging: a request of 4 GiB or more returns nothing", "[vulkan_staging_oom]") {
+    VideoCore::Tests::VulkanTestDevice test;
+    Vulkan::MemoryAllocator allocator(*test.device);
+    Vulkan::StateTracker state_tracker;
+    Vulkan::Scheduler scheduler(*test.device, state_tracker);
+    Vulkan::StagingBufferPool pool(*test.device, allocator, scheduler);
+
+    CHECK_FALSE(pool.TryRequest(size_t{1} << 32, Vulkan::MemoryUsage::DeviceLocal, true));
+    // 1 TiB: no device backs it, and the pool rounds a request up to a power of two under a 32-bit
+    // level, which used to wrap a request this large to a small buffer.
+    constexpr size_t impossible = size_t{1} << 40;
+    CHECK_FALSE(pool.TryRequest(impossible, Vulkan::MemoryUsage::DeviceLocal, true));
+    CHECK_FALSE(pool.TryRequest(impossible, Vulkan::MemoryUsage::Download, true));
+    CHECK_FALSE(pool.TryRequest(impossible, Vulkan::MemoryUsage::Download));
+    REQUIRE_THROWS_AS(pool.Request(impossible, Vulkan::MemoryUsage::DeviceLocal, true),
+                      Vulkan::vk::Exception);
+
+    auto fits = pool.TryRequest(1 << 20, Vulkan::MemoryUsage::Download, true);
+    REQUIRE(fits);
+    CHECK(fits->buffer != VK_NULL_HANDLE);
+    CHECK(fits->mapped_span.size() == (1u << 20));
+    pool.FreeDeferred(*fits);
+}
+
+TEST_CASE("Vulkan staging: failures are logged once in ten seconds for each size",
+          "[vulkan_staging_oom]") {
+    Vulkan::StagingFailureLog log;
+    const Vulkan::StagingFailureLog::Clock::time_point start{std::chrono::hours{1}};
+    CHECK(log.ShouldLog(24 << 20, start));
+    CHECK_FALSE(log.ShouldLog(24 << 20, start + std::chrono::seconds{9}));
+    // Another size may be the one that ends the process.
+    CHECK(log.ShouldLog(48 << 20, start + std::chrono::seconds{9}));
+    CHECK(log.ShouldLog(24 << 20, start + std::chrono::seconds{10}));
+    CHECK(log.ShouldLog(0, start));
+    CHECK(log.ShouldLog(~size_t{0}, start));
 }

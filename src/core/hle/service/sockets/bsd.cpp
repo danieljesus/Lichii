@@ -40,6 +40,7 @@
 #include "core/hle/service/sockets/nextendo_redirect.h"
 #include "core/hle/service/sockets/sockets_translate.h"
 #include "core/internal_network/local_redirect.h"
+#include "core/internal_network/loopback.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/socket_proxy.h"
 #include "core/internal_network/sockets.h"
@@ -530,6 +531,8 @@ struct BSD_USA::SelectWait {
 /// Lock order: mutex, then file_descriptors_mutex, then an eventfd's or a room socket's own.
 class BSD_USA::SelectNotifier {
 public:
+    Network::LoopbackNetwork loopback;
+
     SelectNotifier(Core::System& system, Kernel::KEvent* deferral_event_)
         : kernel{system.Kernel()}, deferral_event{deferral_event_} {
         if (const Network::Errno host_errno = OpenSignalSocket(wake_socket);
@@ -587,8 +590,8 @@ public:
         return true;
     }
 
-    /// Forgets the deferred request of a context the server manager retires, as its client closed
-    /// the session.
+    /// Forgets the deferred request of a context that the server manager doesn't retry: its client
+    /// closed the session, or the request is refused.
     void Cancel(const HLERequestContext& ctx) {
         std::scoped_lock lock{mutex};
         const auto it = requests.find(&ctx);
@@ -674,9 +677,9 @@ private:
     static bool HasEmulatedReady(const SelectWait& wait) {
         return std::any_of(
             wait.entries.begin(), wait.entries.end(), [](const SelectWait::Entry& entry) {
-                return entry.emulated && True(entry.events) &&
-                       True(entry.socket->EmulatedPoll(entry.events).value_or(
-                           Network::PollEvents{}));
+                return entry.emulated &&
+                       True(entry.socket->EmulatedPoll(entry.events).value_or(Network::PollEvents{}) &
+                            entry.events);
             });
     }
 
@@ -832,7 +835,7 @@ std::shared_ptr<BSD_USA::SelectNotifier> BSD_USA::CreateSelectNotifier(
     Kernel::KEvent* deferral_event{};
     server_manager.ManageDeferral(&deferral_event);
     auto notifier = std::make_shared<SelectNotifier>(system, deferral_event);
-    // The services own the notifier; the server manager only tells it of the requests it retires.
+    // The services own the notifier; the server manager only tells it of the requests it drops.
     server_manager.SetDeferralCancelHandler(
         [weak_notifier = std::weak_ptr{notifier}](const HLERequestContext& ctx) {
             if (const auto locked_notifier = weak_notifier.lock()) {
@@ -1828,8 +1831,19 @@ std::pair<s32, Errno> BSD_USA::SocketImpl(Domain domain, Type type, Protocol pro
     // A loopback-only socket is a host one even in a room: room TCP is only stubbed.
     std::shared_ptr<Network::SocketBase> socket;
     auto room_member = Network::GetRoomMember().lock();
-    if (!LoopbackOnly(IsConnectionBased(type)) && room_member && room_member->IsConnected() &&
-        !Network::IsDirectLanActive()) {
+    if (Network::LocalRedirect::Isolated()) {
+        if ((domain != Domain::INET && domain != Domain::INET6) ||
+            !((type == Type::STREAM && (protocol == Protocol::IP || protocol == Protocol::TCP)) ||
+              (type == Type::DGRAM && (protocol == Protocol::IP || protocol == Protocol::UDP)))) {
+            return {-1, Errno::NETUNREACH};
+        }
+        socket = select_notifier->loopback.Open([notifier = std::weak_ptr{select_notifier}] {
+            if (const auto select = notifier.lock()) {
+                select->NotifyChange();
+            }
+        });
+    } else if (!LoopbackOnly(IsConnectionBased(type)) && room_member && room_member->IsConnected() &&
+               !Network::IsDirectLanActive()) {
         // A room carries IPv4 alone.
         if (domain != Domain::INET) {
             LOG_INFO(Service, "Refusing non-IPv4 socket domain={} in a room",
@@ -1957,7 +1971,7 @@ std::optional<std::pair<s32, Errno>> BSD_USA::PollImpl(HLERequestContext& ctx,
                 }
                 pollfd.revents = Translate(revents);
             } else if (const auto emulated = descriptor->socket->EmulatedPoll(events)) {
-                entry.events = events;
+                entry.events = events | Translate(always_reported);
                 entry.emulated = true;
                 pollfd.revents = Translate(*emulated);
             } else if (!descriptor->socket->IsOpened()) {
@@ -2189,9 +2203,13 @@ std::pair<s32, Errno> BSD_USA::AcceptImpl(s32 fd, std::vector<u8>& write_buffer)
     // Accept may block, so the fd is picked afterwards, in the same critical section as the write
     s32 new_fd;
     {
-        std::scoped_lock lock{file_descriptors_mutex};
+        std::unique_lock lock{file_descriptors_mutex};
         new_fd = FindFreeFileDescriptorHandle();
         if (new_fd < 0) {
+            lock.unlock();
+            if (result.socket) {
+                result.socket->Close();
+            }
             LOG_ERROR(Service, "No more file descriptors available");
             return {-1, Errno::MFILE};
         }
@@ -2223,7 +2241,7 @@ Errno BSD_USA::BindImpl(s32 fd, std::span<const u8> addr) {
         return Errno::INVAL;
     }
     auto host_addr = Translate(addr_in);
-    if (LoopbackOnly(descriptor->is_connection_based) &&
+    if (!Network::LocalRedirect::Isolated() && LoopbackOnly(descriptor->is_connection_based) &&
         !Network::LocalRedirect::IsLoopback(host_addr)) {
         // The wildcard names every interface the console has, which is loopback alone.
         const bool inet6 = host_addr.family == Network::Domain::INET6;
@@ -2310,7 +2328,7 @@ Errno BSD_USA::ListenImpl(s32 fd, s32 backlog) {
     if (!descriptor) {
         return Errno::BADF;
     }
-    if (LoopbackOnly(descriptor->is_connection_based)) {
+    if (!Network::LocalRedirect::Isolated() && LoopbackOnly(descriptor->is_connection_based)) {
         // The host would bind an unbound listener to the wildcard address.
         const auto [name, name_errno] = descriptor->socket->GetSockName();
         if (name_errno != Network::Errno::SUCCESS || name.portno == 0) {
@@ -3480,6 +3498,24 @@ BSD_USA::~BSD_USA() {
         room_member->Unbind(proxy_packet_received);
     }
     proxy_packet_received.reset();
+
+    // The table outlives the services. A socket the game left open would keep its port taken until
+    // Lichii exits, and the next game could not bind it.
+    for (s32 fd = 0; fd < static_cast<s32>(MAX_FD); ++fd) {
+        std::optional<FileDescriptor> descriptor;
+        {
+            std::scoped_lock table_lock{file_descriptors_mutex};
+            descriptor = file_descriptors[fd];
+        }
+        if (!descriptor) {
+            continue;
+        }
+        if (descriptor->socket && descriptor->is_connection_based && !descriptor->socket_closed) {
+            // SO_LINGER would hold up the stop until the peer took all the data.
+            descriptor->socket->SetLinger(false, 0);
+        }
+        CloseImpl(fd);
+    }
 }
 
 std::unique_lock<std::mutex> BSD_USA::LockService() noexcept {

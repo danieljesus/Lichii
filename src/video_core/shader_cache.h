@@ -7,7 +7,10 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <exception>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -76,7 +79,7 @@ class ShaderCache : public VideoCommon::ChannelSetupCaches<VideoCommon::ChannelI
     struct Entry {
         VAddr addr_start;
         VAddr addr_end;
-        ShaderInfo* data;
+        std::shared_ptr<const ShaderInfo> data;
 
         bool is_memory_marked = true;
 
@@ -138,11 +141,11 @@ protected:
 
     /// @brief Returns information about the current compute shader
     /// @return Pointer to a valid shader, nullptr on error
-    const ShaderInfo* ComputeShader();
+    std::shared_ptr<const ShaderInfo> ComputeShader();
 
     /// EDEN_NX2_RENDER_UNLEND_DISPATCH, on the back: the current compute shader when it is known
     /// already (nothing translated); nullptr otherwise.
-    [[nodiscard]] const ShaderInfo* KnownComputeShader() const;
+    [[nodiscard]] std::shared_ptr<const ShaderInfo> KnownComputeShader() const;
     /// ComputeShader's checks for a shader KnownComputeShader found: false, having done nothing,
     /// when a game hook acts on it (the lent dispatch runs it); else the trap guards, which throw
     /// as ComputeShader's do, and the network bypass's bookkeeping.
@@ -152,7 +155,8 @@ protected:
     void GetGraphicsEnvironments(GraphicsEnvironments& result,
                                  const std::array<u64, NUM_PROGRAMS>& unique_hashes);
 
-    std::array<const ShaderInfo*, NUM_PROGRAMS> shader_infos{};
+    /// Owned: a guest CPU write removes programs from the cache while a draw reads these.
+    std::array<std::shared_ptr<const ShaderInfo>, NUM_PROGRAMS> shader_infos{};
     bool last_shaders_valid = false;
 
     /// True when no shader register, mapping, or removal changed since the last valid RefreshStages.
@@ -165,20 +169,56 @@ protected:
     /// The v2 cache that records the native programs lowered here, while one is open
     ShaderCacheV2::Cache* shader_cache_v2{};
 
+    struct AsyncRange {
+        VAddr addr{};
+        size_t size{};
+    };
+
+    /// Tracks guest device ranges accessed by an offloaded async translation CPU stage so
+    /// overlapping invalidations and unmaps wait for it (or cancel it if still queued) without
+    /// waiting on non-overlapping builds or Vulkan driver compiles.
+    struct AsyncTranslationActivity {
+        AsyncTranslationActivity(std::vector<AsyncRange> tracked_ranges_, bool unbounded_reads_)
+            : tracked_ranges{std::move(tracked_ranges_)}, unbounded_reads{unbounded_reads_} {}
+
+        std::vector<AsyncRange> tracked_ranges;
+        bool unbounded_reads{false};
+
+        mutable std::mutex mutex;
+        std::condition_variable cv;
+        std::function<void()> cancel_callback;
+        bool stop_requested{false};
+        bool invalidated{false};
+        bool cpu_done{false};
+
+        [[nodiscard]] bool Overlaps(VAddr addr, size_t size) const noexcept;
+        void SetCancelCallback(std::function<void()> callback);
+        void ClearCancelCallback() noexcept;
+        void MarkCpuDone() noexcept;
+        [[nodiscard]] bool IsCpuDone() const noexcept;
+        [[nodiscard]] bool IsInvalidated() const noexcept;
+    };
+
+    std::shared_ptr<AsyncTranslationActivity> RegisterAsyncTranslation(
+        std::vector<AsyncRange> tracked_ranges, bool unbounded_reads);
+    void WaitForInvalidatedAsyncTranslations(std::span<const std::pair<DAddr, size_t>> ranges);
+    void ClearAsyncTranslationCallbacks();
+
 private:
+    static void CoalesceRanges(std::vector<AsyncRange>& ranges);
     friend struct ShaderCacheTestAccess;
 
     /// @brief Tries to obtain a cached shader starting in a given address
     /// @note Doesn't check for ranges, the given address has to be the start of the shader
     /// @param addr Start address of the shader, this doesn't cache for region
     /// @return Pointer to a valid shader, nullptr when nothing is found
-    ShaderInfo* TryGet(VAddr addr) const;
+    std::shared_ptr<const ShaderInfo> TryGet(VAddr addr) const;
 
     /// @brief Register in the cache a given entry
     /// @param data Shader to store in the cache
     /// @param addr Start address of the shader that will be registered
     /// @param size Size in bytes of the shader
-    void Register(std::unique_ptr<ShaderInfo> data, VAddr addr, size_t size);
+    void Register(std::shared_ptr<const ShaderInfo> data, VAddr addr, size_t size);
 
     /// @brief Invalidate pages in a given region
     /// @pre invalidation_mutex is locked
@@ -206,10 +246,10 @@ private:
 
     /// @brief Creates a new entry in the lookup cache and returns its pointer
     /// @pre lookup_mutex is locked
-    Entry* NewEntry(VAddr addr, VAddr addr_end, ShaderInfo* data);
+    Entry* NewEntry(VAddr addr, VAddr addr_end, std::shared_ptr<const ShaderInfo> data);
 
     /// @brief Create a new shader entry and register it
-    const ShaderInfo* MakeShaderInfo(GenericEnvironment& env, VAddr cpu_addr);
+    std::shared_ptr<const ShaderInfo> MakeShaderInfo(GenericEnvironment& env, VAddr cpu_addr);
 
     std::exception_ptr LookupRejection(VAddr addr, GPUVAddr gpu_addr, u64 map_serial);
     void RememberRejection(VAddr addr, GPUVAddr gpu_addr, u64 map_serial);
@@ -224,7 +264,6 @@ private:
 
     ::Common::unordered_map<u64, std::unique_ptr<Entry>> lookup_cache;
     ::Common::unordered_map<u64, std::vector<Entry*>> invalidation_cache;
-    std::vector<std::unique_ptr<ShaderInfo>> storage;
     std::vector<Entry*> marked_for_removal;
 
     struct Rejection {
@@ -255,10 +294,13 @@ private:
 
     struct StageAddrEntry {
         GPUVAddr gpu_addr{};
-        const ShaderInfo* info{};
+        std::shared_ptr<const ShaderInfo> info;
     };
     static constexpr size_t StageAddrCacheSize = 1024;
     std::array<StageAddrEntry, StageAddrCacheSize> stage_addr_cache{};
+
+    std::mutex async_translations_mutex;
+    std::vector<std::shared_ptr<AsyncTranslationActivity>> async_translations;
 };
 
 } // namespace VideoCommon

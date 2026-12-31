@@ -28,7 +28,11 @@ class Scheduler;
 class BufferArena {
 public:
     enum class Barrier : u8 { PreCopy, PostCopy, HostRead };
-    enum class CopyMode : u8 { Plain, Batched, UploadBuffer };
+    /// ListSlots: Nx2ListSlots::RecordCopies' copy with its barriers, by the scheduler's
+    /// ComputeBufferCopy when it has one. ValueSync: a query value copy by the scheduler's
+    /// ComputeBufferCopy (it must have one), between PreCopyBarrier's and PostCopyBarrier's
+    /// barriers with the compute stage.
+    enum class CopyMode : u8 { Plain, Batched, UploadBuffer, ListSlots, ValueSync };
 
     explicit BufferArena(const Device& device, Scheduler& scheduler);
     ~BufferArena();
@@ -47,6 +51,7 @@ public:
     void IndexTable(VkBuffer src, VkDeviceSize src_offset, VkBuffer dst, VkDeviceSize size);
     /// tracked: skipped while the same buffer is still bound in the command buffer.
     void BindIndex(VkBuffer buffer, VkDeviceSize offset, VkIndexType type, bool tracked);
+    void BindRestartIndex(VkBuffer buffer, VkDeviceSize offset, VkIndexType type, u32 marker);
     void BindVertex(u32 index, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size,
                     VkDeviceSize stride, bool extended);
     void BindVertices(u32 first, std::span<const VkBuffer> buffers, std::span<const u64> offsets,
@@ -104,6 +109,12 @@ public:
         return enabled ? &clock : nullptr;
     }
 
+    /// The host GPU completes the buffer write stamped `stamp` before what is recorded next. The
+    /// back can't submit the write while it collects for GPURender: the packet waits for it.
+    void WaitForWrite(u64 stamp);
+    /// GPURender, before it records a packet: the wait its commands ask for (TakeWriteWait).
+    void PlayWriteWait(u64 stamp);
+
     /// Plays the queued commands. Scheduler entry points call PlayPending.
     void Play();
 
@@ -128,11 +139,19 @@ public:
         collect_stamp = 0;
         return stamp;
     }
-    /// GPURender: plays what the back collected for a draw, stamped `stamp`.
+    /// GPURender: plays what the back collected, stamped `stamp`.
+    void PlayCollected(const VideoCommon::CommandArena& commands, u64 stamp);
+    /// GPURender: the work stamped `stamp` is recorded. For a draw, call it once the draw itself is
+    /// and not where its buffer commands are played: a submission in between moves the draw to a
+    /// later tick, and the back would take what it reads for free too early.
+    void MapCollected(u64 stamp);
+    /// GPURender: plays what the back collected for a draw, whose stamp is mapped later.
     /// When `ensure_vertex_mask` is non-zero, any enabled vertex buffer binding not yet bound in
     /// the current Vulkan command buffer epoch is rebound from GPURender's shadow cache.
-    void PlayCollected(const VideoCommon::CommandArena& commands, u64 stamp,
-                       u32 ensure_vertex_mask = 0);
+    void PlayDrawCommands(const VideoCommon::CommandArena& commands, u32 ensure_vertex_mask);
+    /// GPURender: a submission followed PlayDrawCommands: binds the draw's index and vertex buffers
+    /// in the new command buffer.
+    void BindDrawBuffersAgain(const VideoCommon::CommandArena& commands, u32 ensure_vertex_mask);
     void RebindVerticesIfNewCommandBuffer(u32 enabled_mask);
     /// Once a frame: frees the stamp of commands that ran without the arena.
     void TickFrame();
@@ -191,6 +210,7 @@ private:
         Fill,
         IndexTable,
         BindIndex,
+        BindRestartIndex,
         BindVertex,
         BindVertices,
         BindTransformFeedback,
@@ -232,6 +252,12 @@ private:
         VkIndexType type;
         bool tracked;
     };
+    struct BindRestartIndexBody {
+        VkBuffer buffer;
+        VkDeviceSize offset;
+        VkIndexType type;
+        u32 marker;
+    };
     struct BindVertexBody {
         VkBuffer buffer;
         VkDeviceSize offset;
@@ -264,6 +290,7 @@ private:
     void Exec(const FillBody& body, std::span<const u8>);
     void Exec(const IndexTableBody& body, std::span<const u8>);
     void Exec(const BindIndexBody& body, std::span<const u8>);
+    void Exec(const BindRestartIndexBody& body, std::span<const u8>);
     void Exec(const BindVertexBody& body, std::span<const u8>);
     void Exec(const BindVerticesBody& body, std::span<const VertexBinding> bindings);
     void Exec(const BindFeedbackBody& body, std::span<const VertexBinding> bindings);

@@ -80,6 +80,8 @@ struct TransformFeedbackVarying {
     u32 stride{};
     u32 offset{};
     u32 components{};
+
+    bool operator==(const TransformFeedbackVarying&) const = default;
 };
 
 struct RuntimeInfo {
@@ -102,6 +104,9 @@ struct RuntimeInfo {
     bool scaled_noperspective_inputs{};
     std::map<IR::Attribute, IR::Attribute> previous_stage_legacy_stores_mapping;
 
+    /// The viewport a primitive goes to is added to its layer (needs Profile::support_viewport_mask).
+    bool viewport_relative_layer{};
+
     bool convert_depth_mode{};
     bool force_early_z{};
     /// Fragment stage: the guest depth buffer is 24-bit UNORM but the host stores it as a float,
@@ -120,8 +125,6 @@ struct RuntimeInfo {
 
     /// Static Y negate value
     bool y_negate{};
-    /// Use storage buffers instead of global pointers on GLASM
-    bool glasm_use_storage_buffers{};
 
     /// Transform feedback state for each varying
     std::array<TransformFeedbackVarying, 256> xfb_varyings{};
@@ -148,6 +151,8 @@ struct RuntimeInfo {
     u32 mesh_task_offsets_binding{~0U};
     u32 mesh_task_args_binding{~0U};
     u32 mesh_task_payload_stride{}; ///< payload buffer words per task workgroup
+
+    bool operator==(const RuntimeInfo&) const = default;
 };
 
 } // namespace Shader

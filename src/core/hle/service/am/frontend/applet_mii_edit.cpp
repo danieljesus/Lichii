@@ -3,6 +3,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include "common/assert.h"
 #include "common/logging.h"
 #include "core/core.h"
@@ -23,17 +24,27 @@ MiiEdit::MiiEdit(Core::System& system_, std::shared_ptr<Applet> applet_,
 MiiEdit::~MiiEdit() = default;
 
 void MiiEdit::Initialize() {
-    // Note: MiiEdit is not initialized with common arguments.
-    //       Instead, it is initialized by an AppletInput storage with size 0x100 bytes.
-    //       Do NOT call Applet::Initialize() here.
-
-    const std::shared_ptr<IStorage> storage = PopInData();
+    // Switch 1 titles push only the 0x100-byte MiiEditAppletInput storage, while Switch 2 titles
+    // (e.g. MK8D Switch 2) push CommonArguments (0x20 bytes) before MiiEditAppletInput.
+    std::shared_ptr<IStorage> storage = PopInData();
     ASSERT(storage != nullptr);
 
-    const auto applet_input_data = storage->GetData();
+    auto applet_input_data = storage->GetData();
+    if (applet_input_data.size() == sizeof(CommonArguments)) {
+        CommonArguments candidate{};
+        std::memcpy(&candidate, applet_input_data.data(), sizeof(CommonArguments));
+        if (candidate.arguments_version <= CommonArgumentVersion::Version3 &&
+            static_cast<u32>(candidate.size) == sizeof(CommonArguments)) {
+            common_args = candidate;
+            storage = PopInData();
+            ASSERT(storage != nullptr);
+            applet_input_data = storage->GetData();
+        }
+    }
+
     ASSERT(applet_input_data.size() >= sizeof(MiiEditAppletInputCommon));
 
-    std::memcpy(&applet_input_common, applet_input_data.data(), sizeof(MiiEditAppletInputCommon));
+    ReadArgument(applet_input_common, applet_input_data);
 
     LOG_INFO(Service_AM,
              "Initializing MiiEdit Applet with MiiEditAppletVersion={} and MiiEditAppletMode={}",
@@ -43,22 +54,17 @@ void MiiEdit::Initialize() {
     case MiiEditAppletVersion::Version3:
         ASSERT(applet_input_data.size() ==
                sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV3));
-        std::memcpy(&applet_input_v3, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
-                    sizeof(MiiEditAppletInputV3));
+        ReadArgument(applet_input_v3, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     case MiiEditAppletVersion::Version4:
         ASSERT(applet_input_data.size() ==
                sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
-                    sizeof(MiiEditAppletInputV4));
+        ReadArgument(applet_input_v4, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     default:
         UNIMPLEMENTED_MSG("Unknown MiiEditAppletVersion={} with size={}",
                           applet_input_common.version, applet_input_data.size());
-        ASSERT(applet_input_data.size() >=
-               sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
-                    sizeof(MiiEditAppletInputV4));
+        ReadArgument(applet_input_v4, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     }
 
@@ -67,6 +73,7 @@ void MiiEdit::Initialize() {
         manager = std::make_shared<Mii::MiiManager>();
     }
     manager->Initialize(metadata);
+    initialized = true;
 }
 
 Result MiiEdit::GetStatus() const {

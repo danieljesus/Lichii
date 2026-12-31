@@ -9,13 +9,16 @@
 #include <QJsonParseError>
 #include <QLabel>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTest>
 #include <QToolButton>
 
+#include "lichii/spotlight/theme.h"
 #include "lichii/whats_new_dialog.h"
+#include "tests/qt_text_contrast.h"
 
 class WhatsNewTest final : public QObject {
     Q_OBJECT
@@ -23,6 +26,8 @@ class WhatsNewTest final : public QObject {
 private slots:
     void startup();
     void navigateAndDismiss();
+    void navigationReadable_data();
+    void navigationReadable();
     void onlyShowSelectedNotes();
     void currentLabelDoesNotRenameArchivedNotes();
     void shippedNotesAreWellFormed();
@@ -135,6 +140,32 @@ void WhatsNewTest::navigateAndDismiss() {
     QSignalSpy dismissed(&dialog, &QDialog::accepted);
     got_it->click();
     QCOMPARE(dismissed.count(), 1);
+}
+
+void WhatsNewTest::navigationReadable_data() {
+    QTest::addColumn<bool>("light");
+    QTest::newRow("dark") << false;
+    QTest::newRow("light") << true;
+}
+
+void WhatsNewTest::navigationReadable() {
+    QFETCH(bool, light);
+    const bool old_light = Spotlight::IsLight();
+    const auto restore = qScopeGuard([old_light] { Spotlight::SetLight(old_light); });
+    Spotlight::SetLight(light);
+
+    WhatsNewDialog dialog(4000000000u, QDate(2026, 11, 20), true, nullptr);
+    dialog.show();
+    dialog.findChild<QToolButton*>(QStringLiteral("WhatsNewPrevious"))->click();
+    for (const char* name : {"WhatsNewPrevious", "WhatsNewArchive", "WhatsNewNext"}) {
+        auto* const button = dialog.findChild<QToolButton*>(QLatin1String(name));
+        QVERIFY(button && button->isEnabled());
+        // Only the text: the icon has its own colour.
+        button->setIcon({});
+        const double contrast = TextContrast(dialog, *button);
+        QVERIFY2(contrast >= 4.5,
+                 qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(name)).arg(contrast)));
+    }
 }
 
 void WhatsNewTest::onlyShowSelectedNotes() {

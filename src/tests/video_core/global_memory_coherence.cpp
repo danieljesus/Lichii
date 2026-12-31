@@ -11,15 +11,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
-#ifdef HAS_OPENGL
-#include "shader_recompiler/backend/glasm/emit_glasm.h"
-#include "shader_recompiler/backend/glsl/emit_glsl.h"
-#endif
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
+#include "video_core/renderer_vulkan/legends_za_padding.h"
 
 namespace {
 using namespace Shader;
@@ -269,61 +266,6 @@ TEST_CASE("Coherent storage aliases and barrier semantics are emitted in SPIR-V"
     }
 }
 
-#ifdef HAS_OPENGL
-TEST_CASE("GLSL and GLASM emit coherent storage and barrier operations",
-          "[video_core][coherence]") {
-    for (const bool coherent : {false, true}) {
-        for (const bool pointer : {false, true}) {
-            for (const bool fallback : {false, true}) {
-              for (const bool glsl_backend : {false, true}) {
-                Program fixture;
-                auto& info = fixture.program.info;
-                info.requires_coherent_global_memory = coherent;
-                info.used_storage_buffer_types = IR::Type::U32;
-                info.storage_buffers_descriptors = {{0, 0, 1, true}};
-                info.nvn_buffer_used.set(0);
-                info.uses_global_memory = fallback;
-                info.constant_buffer_descriptors = {{0, 1}};
-                fixture.profile.support_int64 = true;
-                IR::IREmitter ir{fixture.block};
-                const auto offset = ir.LocalInvocationIdX();
-                info.uses_local_invocation_id = true;
-                if (fallback) {
-                    const auto addr = ir.PackUint2x32(ir.CompositeConstruct(offset, ir.Imm32(0)));
-                    const auto value = ir.LoadGlobal32(addr, coherent);
-                    ir.WriteGlobal32(addr, value);
-                } else {
-                    fixture.block.AppendNewInst(IR::Opcode::LoadStorage32, {ir.Imm32(0), offset});
-                    fixture.block.AppendNewInst(IR::Opcode::WriteStorage32,
-                                                {ir.Imm32(0), offset, ir.Imm32(42)});
-                }
-                ir.Barrier();
-                if (glsl_backend) {
-                    const auto glsl = Backend::GLSL::EmitGLSL(fixture.profile, fixture.program);
-                    CHECK((glsl.find("coherent ") != std::string::npos) == coherent);
-                    CHECK((glsl.find("groupMemoryBarrier();") != std::string::npos) == coherent);
-                    CHECK(glsl.find("barrier();") != std::string::npos);
-                    if (fallback) {
-                        CHECK(glsl.find("uint LoadGlobal32(uint64_t addr)") != std::string::npos);
-                        CHECK(glsl.find("void WriteGlobal32(uint64_t addr,uint data)") != std::string::npos);
-                    }
-                } else {
-                    RuntimeInfo runtime{};
-                    runtime.glasm_use_storage_buffers = !pointer;
-                    const auto code = Backend::GLASM::EmitGLASM(fixture.profile, runtime, fixture.program);
-                    const std::string load = pointer ? "LOAD" : "LDB";
-                    const std::string store = pointer ? "STORE" : "STB";
-                    CHECK(code.find(load + (coherent ? ".COH.U32" : ".U32")) != std::string::npos);
-                    CHECK(code.find(store + (coherent ? ".COH.U32" : ".U32")) != std::string::npos);
-                    CHECK((code.find("MEMBAR.CTA;\nBAR;") != std::string::npos) == coherent);
-                }
-              }
-            }
-        }
-    }
-}
-#endif
-
 TEST_CASE("Joining vertex storage preserves coherent memory requirement", "[video_core][coherence]") {
     for (const bool a : {false, true}) {
         for (const bool b : {false, true}) {
@@ -336,13 +278,9 @@ TEST_CASE("Joining vertex storage preserves coherent memory requirement", "[vide
     }
 }
 
-TEST_CASE("Global fallback backends address sparse guest slots through compact bindings",
+TEST_CASE("Global fallback backend addresses sparse guest slots through compact bindings",
           "[shader][storage_buffer][nvn]") {
-#ifdef HAS_OPENGL
-    constexpr std::array<u32, 3> backends{0U, 1U, 2U};
-#else
     constexpr std::array<u32, 1> backends{0U};
-#endif
     for (const u32 backend : backends) {
         CAPTURE(backend);
         Program fixture;
@@ -402,25 +340,7 @@ TEST_CASE("Global fallback backends address sparse guest slots through compact b
             }
             CHECK(accessed_bindings == expected_bindings);
         }
-#ifdef HAS_OPENGL
-        else if (backend == 1) {
-            const auto code = Backend::GLSL::EmitGLSL(fixture.profile, fixture.program);
-            CHECK(code.find("uint64_t ssbo_addr1=") != std::string::npos);
-            CHECK(code.find("uint64_t ssbo_addr2=") != std::string::npos);
-            CHECK(code.find("uint64_t ssbo_addr0=") == std::string::npos);
-            CHECK(code.find("uint64_t ssbo_addr3=") == std::string::npos);
-        } else {
-            RuntimeInfo runtime{};
-            runtime.glasm_use_storage_buffers = true;
-            const auto code = Backend::GLASM::EmitGLASM(fixture.profile, runtime, fixture.program);
-            CHECK(code.find("LDC.U64 DC.x,c0[832];") != std::string::npos);
-            CHECK(code.find("LDC.U64 DC.x,c0[1024];") != std::string::npos);
-            CHECK(code.find("LDC.U64 DC.x,c1[832];") == std::string::npos);
-            CHECK(code.find("LDC.U64 DC.x,c0[816];") == std::string::npos);
-            CHECK(code.find("ssbo1[RC.x]") != std::string::npos);
-            CHECK(code.find("ssbo2[RC.x]") != std::string::npos);
-        }
-#endif
+
     }
 }
 
@@ -599,6 +519,167 @@ TEST_CASE("Global atomic add rejects unsupported 64-bit addressing",
         const std::string message{exception.what()};
         CHECK(message.find("GlobalAtomicIAdd32") != std::string::npos);
         CHECK(message.find("64-bit integers") != std::string::npos);
+    }
+}
+
+TEST_CASE("Legends Z-A masks only the matching six encoder input loads", "[za_padding]") {
+    namespace ZA = VideoCommon::LegendsZA;
+    for (const u32 count : {5U, 6U, 7U}) {
+        Program fixture;
+        auto& program = fixture.program;
+        program.workgroup_size = {256, 1, 1};
+        auto& buffers = program.info.storage_buffers_descriptors;
+        buffers.resize(8);
+        buffers[0] = {0, 0x160, 1, false};
+        IR::IREmitter ir{fixture.block};
+        for (u32 i = 0; i < count; ++i) {
+            fixture.block.AppendNewInst(IR::Opcode::LoadStorage128,
+                                        {ir.Imm32(0), ir.Imm32(i * 16)});
+        }
+        fixture.block.AppendNewInst(IR::Opcode::LoadStorage128, {ir.Imm32(1), ir.Imm32(0)});
+        CHECK_FALSE(Vulkan::MaskLegendsZAPadding(program, 0, ZA::EncoderHash));
+        CHECK_FALSE(Vulkan::MaskLegendsZAPadding(program, ZA::ProgramId, 0));
+        buffers[0].is_written = true;
+        CHECK_FALSE(Vulkan::MaskLegendsZAPadding(program, ZA::ProgramId, ZA::EncoderHash));
+        buffers[0].is_written = false;
+        CHECK(Vulkan::MaskLegendsZAPadding(program, ZA::ProgramId, ZA::EncoderHash) == (count == 6));
+        const auto selects = std::ranges::count_if(fixture.block, [](const IR::Inst& inst) {
+            return inst.GetOpcode() == IR::Opcode::SelectU32;
+        });
+        CHECK(selects == (count == 6 ? 24 : 0));
+    }
+}
+
+TEST_CASE("A routed global U16 store writes a halfword on capable devices",
+          "[shader][spirv][za_global_store]") {
+    enum class Missing { None, Storage16, Int16, Aliasing, Buffer };
+    for (const auto missing : {Missing::None, Missing::Storage16, Missing::Int16,
+                               Missing::Aliasing, Missing::Buffer}) {
+        TestEnvironment env{true};
+        Program fixture;
+        fixture.profile.support_int64 = true;
+        fixture.profile.support_int16 = missing != Missing::Int16;
+        fixture.profile.support_storage_buffer_16bit = missing != Missing::Storage16;
+        fixture.profile.support_descriptor_aliasing = missing != Missing::Aliasing;
+        fixture.profile.select_global_memory_buffer = true;
+        IR::IREmitter ir{fixture.block};
+        ir.WriteGlobalU16(ir.Imm64(u64{0x1200001002}), ir.Imm32(0x12345678));
+        Optimization::CollectShaderInfoPass(env, fixture.program);
+        auto& info = fixture.program.info;
+        info.native_global_bounds = true;
+        if (missing != Missing::Buffer) {
+            info.storage_buffers_descriptors = {{0, 0x168, 1, true}};
+        }
+        info.constant_buffer_descriptors = {{0, 1}};
+        CHECK(True(info.used_storage_buffer_types & IR::Type::U16));
+        if (missing != Missing::None) {
+            CHECK_THROWS_AS(Backend::SPIRV::EmitSPIRV(fixture.profile, fixture.program),
+                            Shader::NotImplementedException);
+            continue;
+        }
+        const auto code = Backend::SPIRV::EmitSPIRV(fixture.profile, fixture.program);
+        const auto types = Instructions(code, 21);
+        const auto u16 = std::ranges::find_if(types, [](const auto& op) {
+            return op.size() == 3 && op[1] == 16 && op[2] == 0;
+        });
+        REQUIRE(u16 != types.end());
+        const auto converts = Instructions(code, 113);
+        CHECK(std::ranges::any_of(converts, [&](const auto& op) { return op[0] == (*u16)[0]; }));
+        const auto pointers = Instructions(code, 32);
+        const auto pointer = std::ranges::find_if(pointers, [&](const auto& op) {
+            return op.size() == 3 && op[1] == 12 && op[2] == (*u16)[0];
+        });
+        REQUIRE(pointer != pointers.end());
+        const auto addresses = Instructions(code, 65);
+        const auto stores = Instructions(code, 62);
+        CHECK(std::ranges::any_of(addresses, [&](const auto& addr) {
+            return addr[0] == (*pointer)[0] && std::ranges::any_of(stores, [&](const auto& store) {
+                       return store[0] == addr[1];
+                   });
+        }));
+    }
+}
+
+TEST_CASE("Untracked global U16 stores mark routable storage descriptors as written",
+          "[shader][spirv][za_global_store]") {
+    SECTION("Native runtime routing marks all bound descriptors written") {
+        TestEnvironment env{true};
+        Program fixture;
+        fixture.profile.support_int64 = true;
+        fixture.profile.support_int16 = true;
+        fixture.profile.support_storage_buffer_16bit = true;
+        fixture.profile.support_descriptor_aliasing = true;
+        fixture.profile.select_global_memory_buffer = true;
+
+        IR::IREmitter ir{fixture.block};
+        const auto word = [&](u32 bank, u32 offset) {
+            return ir.GetCbuf(ir.Imm32(bank), ir.Imm32(offset));
+        };
+        const auto select_first =
+            ir.IEqual(ir.BitwiseAnd(ir.LocalInvocationIdX(), ir.Imm32(1)), ir.Imm32(0));
+        const auto low = ir.Select(select_first, word(0, 0x168), word(0, 0x178));
+        const auto high = ir.Select(select_first, word(0, 0x16c), word(0, 0x17c));
+        const IR::U64 loaded_addr{ir.PackUint2x32(ir.CompositeConstruct(low, high))};
+        const IR::U32 loaded{ir.LoadGlobal32(loaded_addr)};
+        ir.WriteGlobalU16(ir.Imm64(u64{0x1200001002}), loaded);
+
+        HostTranslateInfo host{};
+        host.min_ssbo_alignment = 16;
+        host.support_int64 = true;
+        Optimization::GlobalMemoryToStorageBufferPass(env, fixture.program, host);
+        Optimization::CollectShaderInfoPass(env, fixture.program);
+
+        const auto& info = fixture.program.info;
+        REQUIRE(info.native_global_bounds);
+        REQUIRE(info.storage_buffers_descriptors.size() == 2);
+        for (const auto& descriptor : info.storage_buffers_descriptors) {
+            CHECK(descriptor.is_written);
+            CHECK_FALSE(descriptor.write_extent.bounded);
+        }
+        const auto code = Backend::SPIRV::EmitSPIRV(fixture.profile, fixture.program);
+        CHECK_FALSE(code.empty());
+    }
+
+    SECTION("NVN fallback marks only routable NVN descriptors written") {
+        TestEnvironment env{false};
+        Program fixture;
+        fixture.profile.support_int64 = true;
+        fixture.profile.support_int16 = true;
+        fixture.profile.support_storage_buffer_16bit = true;
+        fixture.profile.support_descriptor_aliasing = true;
+
+        IR::IREmitter ir{fixture.block};
+        const auto word = [&](u32 bank, u32 offset) {
+            return ir.GetCbuf(ir.Imm32(bank), ir.Imm32(offset));
+        };
+        const IR::U64 nvn_addr{
+            ir.PackUint2x32(ir.CompositeConstruct(word(0, 0x340), word(0, 0x344)))};
+        const IR::U64 other_addr{
+            ir.PackUint2x32(ir.CompositeConstruct(word(1, 0x340), word(1, 0x344)))};
+        const IR::U32 value{ir.IAdd(ir.LoadGlobal32(nvn_addr), ir.LoadGlobal32(other_addr))};
+        ir.WriteGlobalU16(ir.Imm64(u64{0x1200001002}), value);
+
+        HostTranslateInfo host{};
+        host.min_ssbo_alignment = 16;
+        host.support_int64 = true;
+        Optimization::GlobalMemoryToStorageBufferPass(env, fixture.program, host);
+        Optimization::CollectShaderInfoPass(env, fixture.program);
+
+        const auto& info = fixture.program.info;
+        REQUIRE_FALSE(info.native_global_bounds);
+        REQUIRE(info.storage_buffers_descriptors.size() == 2);
+        const auto nvn_desc = std::ranges::find_if(
+            info.storage_buffers_descriptors,
+            [](const auto& desc) { return desc.cbuf_index == 0 && desc.cbuf_offset == 0x340; });
+        const auto other_desc = std::ranges::find_if(
+            info.storage_buffers_descriptors,
+            [](const auto& desc) { return desc.cbuf_index == 1 && desc.cbuf_offset == 0x340; });
+        REQUIRE(nvn_desc != info.storage_buffers_descriptors.end());
+        REQUIRE(other_desc != info.storage_buffers_descriptors.end());
+        CHECK(nvn_desc->is_written);
+        CHECK_FALSE(other_desc->is_written);
+        const auto code = Backend::SPIRV::EmitSPIRV(fixture.profile, fixture.program);
+        CHECK_FALSE(code.empty());
     }
 }
 

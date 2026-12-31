@@ -51,7 +51,7 @@ Desktop reporting requires a build containing [PR #303](https://github.com/zorto
 
 Confirm the matching website catalog entry and review the editable machine, game, setup, and enabled add-on details prefilled where available. Check the public preview and give explicit consent before submitting. Nothing uploads automatically, and the native v1 reporter does not read or upload logs or files.
 
-When [reporting an issue](https://github.com/zortos293/Eglantine/issues), include:
+When [reporting an issue](https://github.com/zortos293/Lichii/issues), include:
 
 - The exact build, game version, CPU, GPU and driver version.
 - Relevant settings and steps to reproduce the problem.
@@ -68,6 +68,41 @@ Keep changes focused and distinguish code-level checks from actual gameplay test
 ## Artwork
 Art created by YOB (yobslab)
 The supplied Lichii logo, icon and library artwork are in [dist/branding](dist/branding). Windows, Linux and macOS icon resources are generated from that artwork by [Generate-LichiiIcons.ps1](tools/Generate-LichiiIcons.ps1).
+
+## Sponsors
+
+<table>
+<tbody>
+<tr>
+<td align="center" width="96"><a href="https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_122ef0357840dd2d60ee9cf609547bd3"><img src="https://exa.imgix.net/site/brand/exa-mark-email.png" alt="Exa logo" height="64"></a></td>
+<td>
+
+Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_122ef0357840dd2d60ee9cf609547bd3>)
+
+</td>
+</tr>
+</tbody>
+<tbody>
+<tr>
+<td align="center" width="96"><a href="https://capy.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/capy-dark.svg"><img src=".github/sponsors/capy-light.svg" alt="Capy.ai logo" width="64" height="64"></picture></a></td>
+<td>
+
+Sponsored by **Capy.ai**, agent swarms for engineering teams. [Try&nbsp;Capy.ai&nbsp;→](https://capy.ai/?ref=01M396BN40QAHYGX2VBRTY5RXN)
+
+</td>
+</tr>
+</tbody>
+<tbody>
+<tr>
+<td align="center" width="96"><a href="https://instabox.sh/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/instabox-dark.svg"><img src=".github/sponsors/instabox-light.svg" alt="InstaBox logo" width="64" height="64"></picture></a></td>
+<td>
+
+Sponsored by **InstaBox**, cloud computers and GPU sandboxes for AI agents. [Try&nbsp;InstaBox&nbsp;→](https://go.instabox.sh/zortos)
+
+</td>
+</tr>
+</tbody>
+</table>
 
 ## Support Lichii
 
@@ -108,3 +143,8 @@ Send each coin on its matching network. Coins sent on the wrong network can't be
 Lichii inherits the work of the Eglantine, Eden, yuzu and Sudachi projects and their contributors, including Eglantine's original developer Camille LaVey. Upstream attribution and third-party license obligations continue to apply.
 
 See [LICENSE.txt](LICENSE.txt) and the source files for applicable license terms.
+
+Windows and Linux builds with LSFG 4.0 use [LSFG4-VK by AreChen](externals/lsfg4-vk/README.md)
+under GPLv3 only. Its [third-party notices](externals/lsfg4-vk/NOTICE.md) cover the
+DXVK translator (zlib), [Khronos SPIR-V headers](externals/lsfg4-vk/third_party/dxbc/Khronos.txt)
+and PicoSHA2 (MIT). Lossless Scaling is sold separately.

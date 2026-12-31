@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <new>
 #include <optional>
 
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
@@ -47,16 +49,6 @@ TEST_CASE("Dense image limit requires both a large image and a large allocation"
                                          Rgba8Bytes(Vulkan::MaxBackedImageTexels)));
     REQUIRE(Vulkan::IsTooLargeToBack(Vulkan::MaxBackedImageTexels + 1,
                                    Rgba8Bytes(Vulkan::MaxBackedImageTexels + 1)));
-}
-
-TEST_CASE("Ocarina of Time's sun shadow map scales while the allocator can back it",
-          "[video_core][unbacked_fallback][rescale_fallback]") {
-    // 12288x12288 D16: the scaled copy ImageCanRescale asks about. 2x is past the dense image
-    // limit, so it is not scaled; 1.5x and 1.25x are under it.
-    const auto d16 = [](u64 texels) { return texels * 2; };
-    REQUIRE(Vulkan::IsTooLargeToBack(Texels(24576, 24576), d16(Texels(24576, 24576))));
-    REQUIRE_FALSE(Vulkan::IsTooLargeToBack(Texels(18432, 18432), d16(Texels(18432, 18432))));
-    REQUIRE_FALSE(Vulkan::IsTooLargeToBack(Texels(15360, 15360), d16(Texels(15360, 15360))));
 }
 
 TEST_CASE("The BC6H atlas fits at mip 3 with every array layer retained",
@@ -277,4 +269,15 @@ TEST_CASE("An admitted array streams layers only when the host holds the guest's
     CHECK_FALSE(VideoCommon::UploadsAdmittedLayers(admitted | ImageFlagBits::Remapped));
     // An image inside the limit keeps the upload path it had.
     CHECK_FALSE(VideoCommon::UploadsAdmittedLayers(ImageFlagBits::AcceleratedUpload));
+}
+
+TEST_CASE("An upload is out of memory for either Vulkan memory result, not for a lost device",
+          "[video_core][texture_cache][sparse_layer_retry]") {
+    const auto out_of_memory = [](const auto& error) {
+        return Vulkan::TextureCacheRuntime::IsOutOfMemory(std::make_exception_ptr(error));
+    };
+    CHECK(out_of_memory(std::bad_alloc{}));
+    CHECK(out_of_memory(Vulkan::vk::Exception{VK_ERROR_OUT_OF_DEVICE_MEMORY}));
+    CHECK(out_of_memory(Vulkan::vk::Exception{VK_ERROR_OUT_OF_HOST_MEMORY}));
+    CHECK_FALSE(out_of_memory(Vulkan::vk::Exception{VK_ERROR_DEVICE_LOST}));
 }

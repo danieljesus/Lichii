@@ -28,6 +28,7 @@
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/memory_manager.h"
+#include "video_core/video_core.h"
 
 namespace Service::Nvidia::Devices {
 namespace {
@@ -223,6 +224,7 @@ NvResult nvhost_gpu::AllocGPFIFOEx(IoctlAllocGpfifoEx& params, DeviceFD fd) {
     u64 program_id{};
     if (auto* const session = core.GetSession(sessions[fd]); session != nullptr) {
         program_id = session->process->GetProgramId();
+        channel_state->maxwell_process = !session->process->IsSwitch2();
     }
 
     // Store program id for later lazy initialization
@@ -256,6 +258,7 @@ NvResult nvhost_gpu::AllocGPFIFOEx2(IoctlAllocGpfifoEx& params, DeviceFD fd) {
     u64 program_id{};
     if (auto* const session = core.GetSession(sessions[fd]); session != nullptr) {
         program_id = session->process->GetProgramId();
+        channel_state->maxwell_process = !session->process->IsSwitch2();
     }
 
     // Store program id for later lazy initialization
@@ -462,6 +465,9 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
 
     const auto bind_id = channel_state->bind_id;
 
+    if (VideoCore::g_reports_bad_commands.load(std::memory_order_relaxed)) {
+        entries.submitted_at = std::chrono::steady_clock::now();
+    }
     if (g_nx2_driver) {
         for ([[maybe_unused]] const auto& entry : entries.command_lists) {
             LOG_TRACE(Service_NVDRV, "nx2 GPFIFO entry raw={:#018x} addr={:#x} size={:#x}", entry.raw,
@@ -487,9 +493,11 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
             return value == nullptr || value[0] != '0';
         }();
         if (snapshot && channel_state->memory_manager && channel_state->payload) {
+            entries.copied_at = entries.submitted_at;
             // Before the copy: a suspension during it must count as one after it.
             entries.snapshot_suspensions =
                 channel_state->payload->dma_pusher.suspensions.load(std::memory_order_acquire);
+            channel_state->payload->dma_pusher.SampleGates(entries);
             size_t words = 0;
             for (const auto& entry : entries.command_lists) {
                 words += entry.size;
@@ -523,8 +531,14 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
             return NvResult::BadParameter;
         }
 
-        if (!syncpoint_manager.IsFenceSignalled(params.fence)) {
-            gpu.PushGPUEntries(bind_id, Tegra::CommandList{BuildWaitCommandList(params.fence)});
+        if (syncpoint_manager.IsSyncpointAllocated(params.fence.id)) {
+            if (!syncpoint_manager.IsFenceSignalled(params.fence)) {
+                gpu.PushGPUEntries(bind_id, Tegra::CommandList{BuildWaitCommandList(params.fence)});
+            }
+        } else if (params.fence.value != 0) {
+            LOG_WARNING(Service_NVDRV,
+                        "SubmitGPFIFO waiting on unallocated syncpoint id={} value={}",
+                        params.fence.id, params.fence.value);
         }
     }
 

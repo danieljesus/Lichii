@@ -9,6 +9,7 @@
 #include <QFile>
 
 #include "common/assert.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/string_util.h"
@@ -28,6 +29,7 @@
 #include "lichii/configuration/input_profiles.h"
 #include "lichii/main_window.h"
 #include "lichii/util/controller_navigation.h"
+#include "lichii/spotlight/big_picture.h"
 #include "lichii/spotlight/theme.h"
 
 namespace {
@@ -45,16 +47,17 @@ void UpdateController(Core::HID::EmulatedController* controller,
 
 // Returns true if the given controller type is compatible with the given parameters.
 bool IsControllerCompatible(Core::HID::NpadStyleIndex controller_type,
-                            Core::Frontend::ControllerParameters parameters) {
+                            const Core::Frontend::ControllerParameters& parameters,
+                            Core::HID::NpadStyleTag active) {
     switch (controller_type) {
     case Core::HID::NpadStyleIndex::Fullkey:
         return parameters.allow_pro_controller;
     case Core::HID::NpadStyleIndex::JoyconDual:
         return parameters.AllowsJoyDual();
     case Core::HID::NpadStyleIndex::JoyconLeft:
-        return parameters.allow_left_joycon;
+        return parameters.AllowsJoyLeft(active);
     case Core::HID::NpadStyleIndex::JoyconRight:
-        return parameters.allow_right_joycon;
+        return parameters.AllowsJoyRight(active);
     case Core::HID::NpadStyleIndex::Handheld:
         return parameters.enable_single_mode && parameters.allow_handheld;
     case Core::HID::NpadStyleIndex::GameCube:
@@ -153,7 +156,15 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
 
     LoadConfiguration();
 
-    controller_navigation = new ControllerNavigation(system.HIDCore(), this);
+    if (!Spotlight::IsBigPictureActive()) {
+        setProperty("ownsControllerNavigation", true);
+        controller_navigation = new ControllerNavigation(system.HIDCore(), this);
+        connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
+                [this](Qt::Key key) {
+                    QCoreApplication::postEvent(
+                        this, new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier));
+                });
+    }
 
     for (std::size_t i = 0; i < NUM_PLAYERS; ++i) {
         SetExplainText(i);
@@ -223,12 +234,6 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
     connect(ui->buttonBox, &QDialogButtonBox::accepted, this,
             &QtControllerSelectorDialog::ApplyConfiguration);
 
-    connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent,
-            [this](Qt::Key key) {
-                QKeyEvent* event = new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier);
-                QCoreApplication::postEvent(this, event);
-            });
-
     // Enhancement: Check if the parameters have already been met before disconnecting controllers.
     // If all the parameters are met AND only allows a single player,
     // stop the constructor here as we do not need to continue.
@@ -245,7 +250,9 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
 }
 
 QtControllerSelectorDialog::~QtControllerSelectorDialog() {
-    controller_navigation->UnloadController();
+    if (controller_navigation) {
+        controller_navigation->UnloadController();
+    }
     system.HIDCore().DisableAllControllerConfiguration();
 }
 
@@ -381,7 +388,7 @@ bool QtControllerSelectorDialog::CheckIfParametersMet() {
 
             const auto compatible = IsControllerCompatible(
                 GetControllerTypeFromIndex(emulated_controllers[index]->currentIndex(), index),
-                parameters);
+                parameters, system.HIDCore().GetSupportedStyleTag());
 
             // If any controller is found to be incompatible, return false early.
             if (!compatible) {
@@ -407,6 +414,12 @@ void QtControllerSelectorDialog::SetSupportedControllers() {
     }
     ui->controllerSupported3->setVisible(parameters.allow_left_joycon);
     ui->controllerSupported4->setVisible(parameters.allow_right_joycon);
+    if (parameters.require_left_joycon_2) {
+        ui->controllerSupported3->setText(tr("Left Joy-Con 2 (emulated)"));
+    }
+    if (parameters.require_right_joycon_2) {
+        ui->controllerSupported4->setText(tr("Right Joy-Con 2 (emulated)"));
+    }
     ui->controllerSupported5->setVisible(parameters.allow_pro_controller);
     ui->controllerSupported6->setVisible(parameters.allow_gamecube_controller);
 
@@ -425,6 +438,10 @@ void QtControllerSelectorDialog::SetSupportedControllers() {
 
 void QtControllerSelectorDialog::SetEmulatedControllers(std::size_t player_index) {
     const auto npad_style_set = system.HIDCore().GetSupportedStyleTag();
+    if (player_index == 0) {
+        LOG_INFO(Service_HID, "Controller Applet selector: active_styles={:#010x}",
+                 static_cast<u32>(npad_style_set.raw));
+    }
     auto& pairs = index_controller_type_pairs[player_index];
 
     pairs.clear();
@@ -446,12 +463,14 @@ void QtControllerSelectorDialog::SetEmulatedControllers(std::size_t player_index
                                                   : tr("Dual Joycons"));
     }
 
-    if (npad_style_set.joycon_left == 1) {
-        add_item(Core::HID::NpadStyleIndex::JoyconLeft, tr("Left Joycon"));
+    if (npad_style_set.SupportsJoyLeft()) {
+        add_item(Core::HID::NpadStyleIndex::JoyconLeft,
+                 npad_style_set.RequestsJoyLeft2() ? tr("Left Joy-Con 2") : tr("Left Joycon"));
     }
 
-    if (npad_style_set.joycon_right == 1) {
-        add_item(Core::HID::NpadStyleIndex::JoyconRight, tr("Right Joycon"));
+    if (npad_style_set.SupportsJoyRight()) {
+        add_item(Core::HID::NpadStyleIndex::JoyconRight,
+                 npad_style_set.RequestsJoyRight2() ? tr("Right Joy-Con 2") : tr("Right Joycon"));
     }
 
     if (player_index == 0 && npad_style_set.handheld == 1) {
@@ -708,25 +727,15 @@ QtControllerSelector::QtControllerSelector(MainWindow& parent) {
             &MainWindow::ControllerSelectorReconfigureControllers, Qt::QueuedConnection);
     connect(this, &QtControllerSelector::MainWindowRequestExit, &parent,
             &MainWindow::ControllerSelectorRequestExit, Qt::QueuedConnection);
-    connect(&parent, &MainWindow::ControllerSelectorReconfigureFinished, this,
-            &QtControllerSelector::MainWindowReconfigureFinished, Qt::QueuedConnection);
 }
 
 QtControllerSelector::~QtControllerSelector() = default;
 
 void QtControllerSelector::Close() const {
-    callback = {};
     emit MainWindowRequestExit();
 }
 
 void QtControllerSelector::ReconfigureControllers(
-    ReconfigureCallback callback_, const Core::Frontend::ControllerParameters& parameters) const {
-    callback = std::move(callback_);
-    emit MainWindowReconfigureControllers(parameters);
-}
-
-void QtControllerSelector::MainWindowReconfigureFinished(bool is_success) {
-    if (callback) {
-        callback(is_success);
-    }
+    ReconfigureCallback callback, const Core::Frontend::ControllerParameters& parameters) const {
+    emit MainWindowReconfigureControllers(parameters, callback);
 }

@@ -1,9 +1,9 @@
 # User Handbook - Command Line
 
-There are two main applications, an SDL-based app (`eden-cli`) and a Qt based app (`eden`); both accept the same command line arguments.
+There are two main applications, an SDL-based app (`eden-cli`) and the Qt frontend (`lichii`); both accept the same command line arguments.
 
-- `./eden <path>`: Running with a single argument and nothing else, will make the emulator look for the given file and load it, this behavior is similar to `eden-cli`; allows dragging and dropping games into the application.
-- `--debug/-d <port>`: Run the GDB stub on the given port (1 to 65535) for this launch, without changing the saved settings.
+- `./lichii <path>`: Running with a single argument loads the given game file directly, matching `eden-cli` and allowing drag-and-drop launching.
+- `--debug/-d <port>`: Run the GDB stub on the given port (1 to 65535) for this launch, without changing the saved settings. Only this PC can connect, unless **Allow connections from the network** is on in the settings.
 - `--config/-c`: Specify alternate configuration file.
 - `--fullscreen/-f`: Use fullscreen.
 - `--help/-h`: Display help.
@@ -22,10 +22,10 @@ Only the Qt frontend supports the following arguments:
 - `-qlaunch`: Launch QLaunch.
 - `-hlaunch`: Launch homebrew launcher `nx-hbloader`.
     - Requires a copy of Atmosphere to be extracted onto `sdmc`.
-    - This is a shorthand for `<eden folder>/sdmc/atmosphere/hbl.nsp`.
+    - This is a shorthand for `<lichii data folder>/sdmc/atmosphere/hbl.nsp`.
 - `-setup`: Launch setup applet.
 
-`eden` (provided with `--room`), and `eden-room` supports the following options as well:
+`lichii` (when invoked with `--room`) and `eden-room` support the following options as well:
 
 - `-n/--room-name`: The name of the room.
 - `-d/--room-description`: The room description.
@@ -37,7 +37,7 @@ Only the Qt frontend supports the following arguments:
 - `-i/--preferred-game-id`: The preferred game-id for this room.
 - `-u/--username`: The username used for announce.
 - `-t/--token`: The token used for announce.
-- `-a/--web-api-url`: Lichii Web API url.
+- `-a/--web-api-url`: Lichii Web API url. Without a scheme it uses https; write `http://` for your own server without TLS.
 - `-b/--ban-list-file`: The file for storing the room ban list.
 - `-l/--log-file`: The file for storing the room log.
 - `-h/--help`: Display this help and exit.

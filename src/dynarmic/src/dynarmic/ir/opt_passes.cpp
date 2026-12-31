@@ -495,7 +495,7 @@ static void ReplaceUsesWith(IR::Inst& inst, bool is_32_bit, u64 value) {
     }
 }
 
-static void A64GetSetElimination(IR::Block& block) {
+static void A64GetSetElimination(IR::Block& block, bool forward_set_w_to_get_x) {
     using Iterator = IR::Block::iterator;
 
     enum class TrackingType {
@@ -533,8 +533,13 @@ static void A64GetSetElimination(IR::Block& block) {
         info.set_instruction_present = true;
         info.last_set_instruction = set_inst;
     };
-    const auto do_get = [&block](RegisterInfo& info, bool is_valid, Iterator get_inst, TrackingType tracking_type) {
+    const auto do_get = [&block, forward_set_w_to_get_x](RegisterInfo& info, bool is_valid, Iterator get_inst, TrackingType tracking_type) {
         if (is_valid && !info.register_value.IsEmpty() && info.tracking_type == tracking_type) {
+            get_inst->ReplaceUsesWith(info.register_value);
+        } else if (is_valid && info.set_instruction_present && info.tracking_type == TrackingType::D &&
+                   tracking_type == TrackingType::Q && !info.register_value.IsImmediate() &&
+                   info.register_value.GetInstRecursive()->GetOpcode() == IR::Opcode::VectorZeroUpper) {
+            // The D write already provides all 128 bits, including the cleared upper half.
             get_inst->ReplaceUsesWith(info.register_value);
         } else if (is_valid && !info.register_value.IsEmpty()
             && tracking_type == TrackingType::W
@@ -547,6 +552,30 @@ static void A64GetSetElimination(IR::Block& block) {
                 A64::IREmitter ir{block};
                 ir.SetInsertionPointBefore(&*get_inst);
                 get_inst->ReplaceUsesWith(ir.LeastSignificantWord(IR::U64{info.register_value}));
+            }
+        } else if (forward_set_w_to_get_x && is_valid && info.set_instruction_present
+            && !info.register_value.IsEmpty()
+            && tracking_type == TrackingType::X
+            && info.tracking_type == TrackingType::W) {
+            // Writing W zero-extends the full 64-bit X register.
+            if (info.register_value.IsImmediate()) {
+                ReplaceUsesWith(*get_inst, false, u64(info.register_value.GetU32()));
+            } else {
+                A64::IREmitter ir{block};
+                ir.SetInsertionPointBefore(&*get_inst);
+                get_inst->ReplaceUsesWith(ir.ZeroExtendWordToLong(IR::U32{info.register_value}));
+            }
+        } else if (is_valid && !info.register_value.IsEmpty()
+            && tracking_type == TrackingType::D
+            && info.tracking_type == TrackingType::Q) {
+            // GetD is the low half of the register, zero-extended. LDR and LDP of a D register
+            // have already cleared the upper half.
+            if (info.register_value.GetInstRecursive()->GetOpcode() == IR::Opcode::ZeroExtendLongToQuad) {
+                get_inst->ReplaceUsesWith(info.register_value);
+            } else {
+                A64::IREmitter ir{block};
+                ir.SetInsertionPointBefore(&*get_inst);
+                get_inst->ReplaceUsesWith(ir.VectorZeroUpper(IR::U128{info.register_value}));
             }
         } else {
             info.register_value = IR::Value(&*get_inst);
@@ -738,7 +767,7 @@ static bool FoldAdd(IR::Inst& inst, bool is_32_bit) {
         const IR::Inst* lhs_inst = lhs.GetInstRecursive();
         if (lhs_inst->GetOpcode() == inst.GetOpcode() && lhs_inst->GetArg(1).IsImmediate() && lhs_inst->GetArg(2).IsImmediate()) {
             const u64 combined = rhs.GetImmediateAsU64() + lhs_inst->GetArg(1).GetImmediateAsU64() + lhs_inst->GetArg(2).GetU1();
-            if (combined == 0) {
+            if (combined == 0 && carry.IsZero()) {
                 inst.ReplaceUsesWith(lhs_inst->GetArg(0));
                 return true;
             }
@@ -886,13 +915,17 @@ static void FoldLeastSignificantHalf(IR::Inst& inst) {
     inst.ReplaceUsesWith(IR::Value{static_cast<u16>(operand.GetImmediateAsU64())});
 }
 
-static void FoldLeastSignificantWord(IR::Inst& inst) {
-    if (!inst.AreAllArgsImmediates()) {
-        return;
-    }
-
+static bool FoldLeastSignificantWord(IR::Inst& inst, bool integer_codegen) {
     const auto operand = inst.GetArg(0);
-    inst.ReplaceUsesWith(IR::Value{static_cast<u32>(operand.GetImmediateAsU64())});
+    if (operand.IsImmediate()) {
+        inst.ReplaceUsesWith(IR::Value{static_cast<u32>(operand.GetImmediateAsU64())});
+        return true;
+    }
+    if (integer_codegen && operand.GetInstRecursive()->GetOpcode() == Op::ZeroExtendWordToLong) {
+        inst.ReplaceUsesWith(operand.GetInstRecursive()->GetArg(0));
+        return true;
+    }
+    return false;
 }
 
 static void FoldMostSignificantBit(IR::Inst& inst) {
@@ -1050,7 +1083,7 @@ static void FoldZeroExtendXToLong(IR::Inst& inst) {
     inst.ReplaceUsesWith(IR::Value{value});
 }
 
-static bool ConstantPropagation(IR::Block& block) {
+static bool ConstantPropagation(IR::Block& block, bool integer_codegen = false) {
     bool modified = false;
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
@@ -1061,7 +1094,9 @@ static bool ConstantPropagation(IR::Block& block) {
             continue;
         switch (opcode) {
         case Op::LeastSignificantWord:
-            FoldLeastSignificantWord(inst);
+            if (FoldLeastSignificantWord(inst, integer_codegen)) {
+                modified = true;
+            }
             break;
         case Op::MostSignificantWord:
             FoldMostSignificantWord(inst);
@@ -1246,6 +1281,17 @@ static void DeadCodeElimination(IR::Block& block) {
     for (auto it = block.instructions.rbegin(); it != block.instructions.rend(); ++it)
         if (!it->HasUses() && !MayHaveSideEffects(it->GetOpcode()))
             it->Invalidate();
+}
+
+/// Points each Identity at the value that its chain ends at. FlagsPass goes from the last instruction
+/// to the first: a read of the carry or of the GE flags is replaced with the read before it, which
+/// only becomes an Identity after that. The passes that follow would walk that chain for each link.
+/// The users of an Identity are left as they are: a pseudo-operation among them would move to the
+/// instruction that makes the value, and constant propagation doesn't fold one that has any.
+static void FlattenIdentities(IR::Block& block) {
+    for (auto& inst : block.instructions)
+        if (inst.GetOpcode() == IR::Opcode::Identity && inst.GetArg(0).IsIdentity())
+            inst.SetArg(0, inst.GetArg(0).ResolveIdentity());
 }
 
 static void IdentityRemovalPass(IR::Block& block) {
@@ -1497,6 +1543,7 @@ void Optimize(IR::Block& block, const A32::UserConfig& conf, const Optimization:
     Optimization::NamingPass(block);
     if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
         Optimization::A32GetSetElimination(block, {.convert_nzc_to_nz = true});
+        Optimization::FlattenIdentities(block);
         Optimization::DeadCodeElimination(block);
     }
     if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
@@ -1516,12 +1563,12 @@ void Optimize(IR::Block& block, const A64::UserConfig& conf, const Optimization:
     Optimization::NamingPass(block);
     bool ran_dce = false;
     if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
-        Optimization::A64GetSetElimination(block);
+        Optimization::A64GetSetElimination(block, conf.integer_codegen);
         Optimization::DeadCodeElimination(block);
         ran_dce = true;
     }
     if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
-        const bool folded = Optimization::ConstantPropagation(block);
+        const bool folded = Optimization::ConstantPropagation(block, conf.integer_codegen);
         if (folded || !ran_dce) {
             Optimization::DeadCodeElimination(block);
         }

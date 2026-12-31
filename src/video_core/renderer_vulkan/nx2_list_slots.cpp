@@ -6,6 +6,7 @@
 
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nx2_list_slots.h"
+#include "video_core/renderer_vulkan/vk_compute_buffer_copy.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
@@ -36,7 +37,7 @@ void Nx2ListSlots::Snapshot(VkBuffer src, u64 src_offset, u32 count, u32 slot) {
     if (count == Tegra::Nx2ListIndirect::SlotWords) {
         // The grid as DispatchNativeCompute takes it: height and depth are 16 bits. The upper
         // halves of their words in the slot stay 0 from the fill (Prepare).
-        copies.push_back(VkBufferCopy{src_offset, base + DispatchOffset, 4});
+        copies.push_back(VkBufferCopy{src_offset, base + DispatchOffset, width_bytes});
         copies.push_back(VkBufferCopy{src_offset + 4, base + DispatchOffset + 4, 2});
         copies.push_back(VkBufferCopy{src_offset + 8, base + DispatchOffset + 8, 2});
     }
@@ -72,7 +73,8 @@ bool Nx2ListSlots::NoteOwed(DAddr device_addr, u32 value, u32 guest_word) {
                 .pNext = nullptr,
                 .flags = 0,
                 .size = VkDeviceSize{SlotCount} * SlotWordBytes,
-                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                         ComputeBufferCopy::BufferUsage(scheduler.BufferCopy()),
                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                 .queueFamilyIndexCount = 0,
                 .pQueueFamilyIndices = nullptr,
@@ -162,6 +164,11 @@ void Nx2ListSlots::NoteInlineQmdGrid(DAddr device_addr, u32 x, u32 y, u32 z) {
 }
 
 void Nx2ListSlots::Read(std::span<const u32> slots, std::span<u32> words) {
+    if (VideoCommon::GpuSplit::LendsToRender()) {
+        // GPURender owns the scheduler, and its flush hook may use it while the back waits here.
+        VideoCommon::GpuSplit::Get().LendRender([&] { Read(slots, words); });
+        return;
+    }
     std::ranges::fill(words, 0U);
     if (!buffer) {
         return;
@@ -173,7 +180,8 @@ void Nx2ListSlots::Read(std::span<const u32> slots, std::span<u32> words) {
                 .pNext = nullptr,
                 .flags = 0,
                 .size = VkDeviceSize{ReadbackSlots} * SlotWordBytes,
-                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                         ComputeBufferCopy::BufferUsage(scheduler.BufferCopy()),
                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                 .queueFamilyIndexCount = 0,
                 .pQueueFamilyIndices = nullptr,
@@ -223,7 +231,8 @@ void Nx2ListSlots::Prepare() {
             .flags = 0,
             .size = VkDeviceSize{SlotCount} * SlotBytes,
             .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                     ComputeBufferCopy::BufferUsage(scheduler.BufferCopy()),
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
             .queueFamilyIndexCount = 0,
             .pQueueFamilyIndices = nullptr,
@@ -248,7 +257,7 @@ void Nx2ListSlots::RecordCopies(VkBuffer src, VkBuffer dst, std::span<const VkBu
     if (BufferArena::Collecting()) {
         // The same barriers around the copy (BufferArena::Exec).
         arena.OutsideRenderPass();
-        arena.Copy(src, dst, regions, BufferArena::CopyMode::Plain, true);
+        arena.Copy(src, dst, regions, BufferArena::CopyMode::ListSlots, true);
         return;
     }
     static constexpr VkMemoryBarrier READ_BARRIER{
@@ -264,13 +273,17 @@ void Nx2ListSlots::RecordCopies(VkBuffer src, VkBuffer dst, std::span<const VkBu
         .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
     };
     scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([src, dst, list = std::vector<VkBufferCopy>(regions.begin(), regions.end())](
-                         vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
-                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
-        cmdbuf.CopyBuffer(src, dst, list);
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, 0, WRITE_BARRIER);
+    scheduler.Record([src, dst, list = std::vector<VkBufferCopy>(regions.begin(), regions.end()),
+                      copier = scheduler.BufferCopy()](vk::CommandBuffer cmdbuf) {
+        ComputeBufferCopy::Barrier(cmdbuf, copier, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                   VK_PIPELINE_STAGE_TRANSFER_BIT, READ_BARRIER);
+        if (copier != nullptr) {
+            copier->Copy(cmdbuf, src, dst, list);
+        } else {
+            cmdbuf.CopyBuffer(src, dst, list);
+        }
+        ComputeBufferCopy::Barrier(cmdbuf, copier, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, WRITE_BARRIER);
     });
 }
 
@@ -279,7 +292,7 @@ void Nx2ListSlots::RecordHostBarrier() {
         arena.CopyBarrier(BufferArena::Barrier::HostRead);
         return;
     }
-    scheduler.Record([](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([copier = scheduler.BufferCopy()](vk::CommandBuffer cmdbuf) {
         // A fence makes device writes available, not visible to the host.
         static constexpr VkMemoryBarrier HOST_BARRIER{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -287,12 +300,16 @@ void Nx2ListSlots::RecordHostBarrier() {
             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
             .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
         };
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
-                               HOST_BARRIER);
+        ComputeBufferCopy::Barrier(cmdbuf, copier, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   VK_PIPELINE_STAGE_HOST_BIT, HOST_BARRIER);
     });
 }
 
 void Nx2ListSlots::CheckSnapshot(u32 slot, std::span<const u32> words) {
+    if (VideoCommon::GpuSplit::LendsToRender()) {
+        VideoCommon::GpuSplit::Get().LendRender([&] { CheckSnapshot(slot, words); });
+        return;
+    }
     if (slot >= SlotCount || words.empty() || words.size() > Tegra::Nx2ListIndirect::SlotWords ||
         !buffer) {
         return;
@@ -313,11 +330,12 @@ void Nx2ListSlots::CheckDispatch(u32 slot) {
     }
     const auto& words = check_words[slot];
     // The grid DispatchNativeCompute dispatches from the words (the width as the slot has it).
-    const std::array<u32, 3> grid{words[0], words[1] & 0xffff, words[2] & 0xffff};
+    const u32 width = width_bytes == 2 ? words[0] & 0xffff : words[0];
+    const std::array<u32, 3> grid{width, words[1] & 0xffff, words[2] & 0xffff};
     if (!(grid[0] && grid[1] && grid[2])) {
         Stats::Count(Stats::Get().empty_grids);
     }
-    if (grid[0] >> 31) {
+    if (words[0] >> (width_bytes == 2 ? 16 : 31)) {
         Stats::Count(Stats::Get().wide_grids);
     }
     CheckRecord(Stats::Check::Dispatch, slot, *buffer,
@@ -350,7 +368,8 @@ void Nx2ListSlots::CheckRecord(Stats::Check check, u32 slot, VkBuffer src, VkDev
                 .pNext = nullptr,
                 .flags = 0,
                 .size = VkDeviceSize{CheckEntries} * CheckEntryBytes,
-                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                         ComputeBufferCopy::BufferUsage(scheduler.BufferCopy()),
                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                 .queueFamilyIndexCount = 0,
                 .pQueueFamilyIndices = nullptr,

@@ -7,7 +7,6 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QListWidgetItem>
@@ -26,6 +25,7 @@
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
 #include "lichii/configuration/configure_network.h"
+#include "qt_common/abstract/file_picker.h"
 #include "ui_configure_network.h"
 
 namespace {
@@ -78,7 +78,7 @@ ConfigureNetwork::ConfigureNetwork(const Core::System& system_, QWidget* parent)
         network_interface_missing.clear();
     });
     connect(ui->redirect_ca_browse, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(
+        const QString path = QtCommon::FilePicker::ChooseOpenFile(
             this, tr("Select the CA certificate"), QFileInfo(ui->redirect_ca->text()).dir().path(),
             tr("DER certificates (*.der *.cer *.crt);;All files (*)"));
         if (!path.isEmpty()) {
@@ -99,6 +99,7 @@ void ConfigureNetwork::ApplyConfiguration() {
     Settings::values.airplane_mode = ui->airplane_mode->isChecked();
     Settings::values.lan_play = ui->lan_play->isChecked();
     if (!system.IsPoweredOn()) {
+        Settings::values.block_game_network = ui->block_game_network->isChecked();
         Settings::values.nextendo_enabled = false;
     }
     Settings::values.online_service_redirect = ui->online_service_redirect->isChecked();
@@ -181,6 +182,8 @@ void ConfigureNetwork::SetConfiguration() {
     ShowNetworkInterfaces(network_interface);
     ui->network_interface->setEnabled(runtime_lock);
     ui->airplane_mode->setChecked(airplane_mode);
+    ui->block_game_network->setChecked(Settings::values.block_game_network.GetValue());
+    ui->block_game_network->setEnabled(runtime_lock);
     ui->lan_play->setChecked(Settings::values.lan_play.GetValue());
     ui->online_service_redirect->setChecked(Settings::values.online_service_redirect.GetValue());
     ui->redirect_hosts->setText(

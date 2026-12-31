@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <memory>
+#include <span>
 #include <string>
-#include "common/container/unordered_map.h"
+#include <unordered_set>
 #include <utility>
 #include <vector>
+#include "common/container/unordered_map.h"
 
 #include <fmt/ranges.h>
 
@@ -25,6 +27,12 @@
 
 namespace Shader::Maxwell {
 namespace {
+
+/// The blocks the last tree built on this thread holds, with every call inlined, as counted
+/// before inlining and as inlined.
+thread_local u64 g_checked_blocks{};
+thread_local u64 g_structured_blocks{};
+
 struct Statement;
 
 // Use normal_link because we are not guaranteed to destroy the tree in order
@@ -326,8 +334,10 @@ bool NeedsLift(Node goto_stmt, Node label_stmt) noexcept {
 
 class GotoPass {
 public:
-    explicit GotoPass(Flow::CFG& cfg, ObjectPool<Statement>& stmt_pool, bool converge_exits_)
-        : pool{stmt_pool}, converge_exits{converge_exits_} {
+    explicit GotoPass(Flow::CFG& cfg, ObjectPool<Statement>& stmt_pool, bool converge_exits_,
+                      u64 max_goto_statements_)
+        : pool{stmt_pool}, converge_exits{converge_exits_},
+          max_goto_statements{max_goto_statements_} {
         std::vector gotos{BuildTree(cfg)};
         const auto end{gotos.rend()};
         for (auto goto_stmt = gotos.rbegin(); goto_stmt != end; ++goto_stmt) {
@@ -391,6 +401,9 @@ private:
     }
 
     std::vector<Node> BuildTree(Flow::CFG& cfg) {
+        g_checked_blocks = 0;
+        g_structured_blocks = 0;
+        CheckCalls(cfg);
         u32 label_id{0};
         std::vector<Node> gotos;
         Flow::Function& first_function{cfg.Functions().front()};
@@ -411,25 +424,8 @@ private:
     void BuildTree(Flow::CFG& cfg, Flow::Function& function, u32& label_id,
                    std::vector<Node>& gotos, Node function_insert_point,
                    std::optional<Node> return_label) {
-        // A call is built by inlining the function it calls. A function that calls itself,
-        // directly or through others, would be inlined without end; it can't be represented
-        // this way and is refused. Calls nested deeper than any program needs are refused too,
-        // before the inlining runs out of stack.
-        if (std::ranges::find(active_calls, &function) != active_calls.end()) {
-            throw NotImplementedException("Recursive call to the function at {:#x}",
-                                          function.entrypoint.Offset());
-        }
-        // The entry function is the first of active_calls: the calls nested in it follow.
-        if (active_calls.size() > MaxCallDepth) {
-            throw NotImplementedException("A call nested deeper than {}", MaxCallDepth);
-        }
-        active_calls.push_back(&function);
-        struct PopCall {
-            std::vector<const Flow::Function*>& calls;
-            ~PopCall() {
-                calls.pop_back();
-            }
-        } const pop_call{active_calls};
+        // A call is built by inlining the function it calls: CheckCalls has bounded them.
+        g_structured_blocks += function.blocks.size();
         Statement* const false_stmt{pool.Create(Identity{}, IR::Condition{false}, &root_stmt)};
         Tree& root{root_stmt.children};
         ::Common::unordered_map<Flow::Block*, Node> local_labels;
@@ -440,6 +436,14 @@ private:
             const Node label_it{root.insert(function_insert_point, *label)};
             local_labels.emplace(&block, label_it);
             ++label_id;
+        }
+        if (function.entry_block != &*function.blocks.begin()) {
+            // The blocks below the entry point would run first: jump over them.
+            Statement* const always_cond{pool.Create(Identity{}, IR::Condition{true}, &root_stmt)};
+            const Node entry_label{local_labels.at(function.entry_block)};
+            gotos.push_back(
+                root.insert(local_labels.at(&*function.blocks.begin()),
+                            *pool.Create(Goto{}, always_cond, entry_label, &root_stmt)));
         }
         for (Flow::Block& block : function.blocks) {
             const Node label{local_labels.at(&block)};
@@ -482,9 +486,11 @@ private:
                                              block.branch_offset, &root_stmt));
                 for (const Flow::IndirectBranch& indirect : block.indirect_branches) {
                     const Node indirect_label{local_labels.at(indirect.block)};
+                    // Counted too: each of a program's branches can have a table as long as the
+                    // program, so these don't grow with it as the rest of the tree does.
                     Statement* cond{
-                        pool.Create(IndirectBranchCond{}, indirect.address, &root_stmt)};
-                    Statement* goto_stmt{pool.Create(Goto{}, cond, indirect_label, &root_stmt)};
+                        MakeForGoto(IndirectBranchCond{}, indirect.address, &root_stmt)};
+                    Statement* goto_stmt{MakeForGoto(Goto{}, cond, indirect_label, &root_stmt)};
                     gotos.push_back(root.insert(ip, *goto_stmt));
                 }
                 root.insert(ip, *pool.Create(Unreachable{}, &root_stmt));
@@ -522,18 +528,98 @@ private:
         }
     }
 
+    /// What inlining every call of a function puts in the tree.
+    struct Inlined {
+        u64 blocks{};   ///< Its blocks and those of the calls in it, at most the budget plus one.
+        size_t depth{}; ///< How deep calls nest in it.
+        bool done{};
+    };
+
+    /// Checks the calls before any is inlined. A call is built by inlining the function it calls,
+    /// at each call, so the tree has a copy of a function for every path of calls that reaches it.
+    /// Refused, as programs inlining can't build:
+    /// - A function that calls itself, directly or through others: it would be inlined without
+    ///   end.
+    /// - Calls nested deeper than MaxCallDepth: the inlining recurses once per level.
+    /// - More blocks than MaxInlinedBlocks: functions calling the same functions from several
+    ///   places multiply the copies with each level, so a short program can make an exponential
+    ///   tree. A program inlined into no more blocks than it has, as one without calls, is never
+    ///   refused for its size.
+    void CheckCalls(Flow::CFG& cfg) {
+        const std::span<Flow::Function> functions{cfg.Functions()};
+        u64 program_blocks{};
+        for (const Flow::Function& function : functions) {
+            program_blocks += function.blocks.size();
+        }
+        const u64 budget{std::max(program_blocks, MaxInlinedBlocks)};
+        std::vector<Inlined> inlined(functions.size());
+        std::vector<size_t> active;
+        const u64 blocks{CheckCalls(functions, 0, budget, inlined, active)};
+        if (blocks > budget) {
+            throw NotImplementedException("Inlining the calls into more than {} blocks", budget);
+        }
+        g_checked_blocks = blocks;
+    }
+
+    /// Walks the calls of functions[id] as BuildTree inlines them, each function once. active
+    /// holds the functions being walked, the entry function first. Returns the blocks of the
+    /// function with its calls inlined, at most budget + 1.
+    u64 CheckCalls(std::span<Flow::Function> functions, size_t id, u64 budget,
+                   std::vector<Inlined>& inlined, std::vector<size_t>& active) {
+        const Flow::Function& function{functions[id]};
+        if (std::ranges::find(active, id) != active.end()) {
+            throw NotImplementedException("Recursive call to the function at {:#x}",
+                                          function.entrypoint.Offset());
+        }
+        // The entry function is at depth 0: the calls nested in it follow.
+        if (active.size() + inlined[id].depth > MaxCallDepth) {
+            throw NotImplementedException("A call nested deeper than {}", MaxCallDepth);
+        }
+        if (inlined[id].done) {
+            return inlined[id].blocks;
+        }
+        active.push_back(id);
+        u64 blocks{function.blocks.size()};
+        size_t depth{0};
+        for (const Flow::Block& block : function.blocks) {
+            if (block.end_class != Flow::EndClass::Call) {
+                continue;
+            }
+            const size_t call{block.function_call};
+            blocks =
+                std::min(blocks + CheckCalls(functions, call, budget, inlined, active), budget + 1);
+            depth = std::max(depth, inlined[call].depth + 1);
+        }
+        active.pop_back();
+        inlined[id] = Inlined{.blocks = blocks, .depth = depth, .done = true};
+        return blocks;
+    }
+
     void UpdateTreeUp(Statement* tree) {
         for (Statement& stmt : tree->children) {
             stmt.up = tree;
         }
     }
 
+    /// Makes a statement that counts towards the limit: one for a target of an indirect branch, or
+    /// one that a goto's removal needs. Refused past the limit, before the tree grows further: the
+    /// pool owns every statement, so the caller drops the whole tree.
+    template <typename... Args>
+    [[nodiscard]] Statement* MakeForGoto(Args&&... args) {
+        if (goto_statements == max_goto_statements) {
+            throw NotImplementedException("A program whose gotos take more than {} statements",
+                                          max_goto_statements);
+        }
+        ++goto_statements;
+        return pool.Create(std::forward<Args>(args)...);
+    }
+
     void EliminateAsConditional(Node goto_stmt, Node label_stmt) {
         Tree& body{goto_stmt->up->children};
         Tree if_body;
         if_body.splice(if_body.begin(), body, std::next(goto_stmt), label_stmt);
-        Statement* const cond{pool.Create(Not{}, goto_stmt->cond, &root_stmt)};
-        Statement* const if_stmt{pool.Create(If{}, cond, std::move(if_body), goto_stmt->up)};
+        Statement* const cond{MakeForGoto(Not{}, goto_stmt->cond, &root_stmt)};
+        Statement* const if_stmt{MakeForGoto(If{}, cond, std::move(if_body), goto_stmt->up)};
         UpdateTreeUp(if_stmt);
         body.insert(goto_stmt, *if_stmt);
         body.erase(goto_stmt);
@@ -544,7 +630,7 @@ private:
         Tree loop_body;
         loop_body.splice(loop_body.begin(), body, label_stmt, goto_stmt);
         Statement* const cond{goto_stmt->cond};
-        Statement* const loop{pool.Create(Loop{}, cond, std::move(loop_body), goto_stmt->up)};
+        Statement* const loop{MakeForGoto(Loop{}, cond, std::move(loop_body), goto_stmt->up)};
         UpdateTreeUp(loop);
         body.insert(goto_stmt, *loop);
         body.erase(goto_stmt);
@@ -569,15 +655,15 @@ private:
         const u32 label_id{label->id};
 
         Statement* const goto_cond{goto_stmt->cond};
-        Statement* const set_var{pool.Create(SetVariable{}, label_id, goto_cond, parent)};
+        Statement* const set_var{MakeForGoto(SetVariable{}, label_id, goto_cond, parent)};
         body.insert(goto_stmt, *set_var);
 
         Tree if_body;
         if_body.splice(if_body.begin(), body, std::next(goto_stmt), label_nested_stmt);
-        Statement* const variable{pool.Create(Variable{}, label_id, &root_stmt)};
-        Statement* const neg_var{pool.Create(Not{}, variable, &root_stmt)};
+        Statement* const variable{MakeForGoto(Variable{}, label_id, &root_stmt)};
+        Statement* const neg_var{MakeForGoto(Not{}, variable, &root_stmt)};
         if (!if_body.empty()) {
-            Statement* const if_stmt{pool.Create(If{}, neg_var, std::move(if_body), parent)};
+            Statement* const if_stmt{MakeForGoto(If{}, neg_var, std::move(if_body), parent)};
             UpdateTreeUp(if_stmt);
             body.insert(goto_stmt, *if_stmt);
         }
@@ -587,7 +673,7 @@ private:
         case StatementType::If:
             // Update nested if condition
             label_nested_stmt->cond =
-                pool.Create(Or{}, variable, label_nested_stmt->cond, &root_stmt);
+                MakeForGoto(Or{}, variable, label_nested_stmt->cond, &root_stmt);
             break;
         case StatementType::Loop:
             break;
@@ -595,7 +681,7 @@ private:
             throw LogicError("Invalid inward movement");
         }
         Tree& nested_tree{label_nested_stmt->children};
-        Statement* const new_goto{pool.Create(Goto{}, variable, label, &*label_nested_stmt)};
+        Statement* const new_goto{MakeForGoto(Goto{}, variable, label, &*label_nested_stmt)};
         return nested_tree.insert(nested_tree.begin(), *new_goto);
     }
 
@@ -609,16 +695,16 @@ private:
         Tree loop_body;
         loop_body.splice(loop_body.begin(), body, label_nested_stmt, goto_stmt);
         SanitizeNoBreaks(loop_body);
-        Statement* const variable{pool.Create(Variable{}, label_id, &root_stmt)};
-        Statement* const loop_stmt{pool.Create(Loop{}, variable, std::move(loop_body), parent)};
+        Statement* const variable{MakeForGoto(Variable{}, label_id, &root_stmt)};
+        Statement* const loop_stmt{MakeForGoto(Loop{}, variable, std::move(loop_body), parent)};
         UpdateTreeUp(loop_stmt);
         body.insert(goto_stmt, *loop_stmt);
 
-        Statement* const new_goto{pool.Create(Goto{}, variable, label, loop_stmt)};
+        Statement* const new_goto{MakeForGoto(Goto{}, variable, label, loop_stmt)};
         loop_stmt->children.push_front(*new_goto);
         const Node new_goto_node{loop_stmt->children.begin()};
 
-        Statement* const set_var{pool.Create(SetVariable{}, label_id, goto_stmt->cond, loop_stmt)};
+        Statement* const set_var{MakeForGoto(SetVariable{}, label_id, goto_stmt->cond, loop_stmt)};
         loop_stmt->children.push_back(*set_var);
 
         body.erase(goto_stmt);
@@ -630,22 +716,22 @@ private:
         Tree& body{parent->children};
         const u32 label_id{goto_stmt->label->id};
         Statement* const goto_cond{goto_stmt->cond};
-        Statement* const set_goto_var{pool.Create(SetVariable{}, label_id, goto_cond, &*parent)};
+        Statement* const set_goto_var{MakeForGoto(SetVariable{}, label_id, goto_cond, &*parent)};
         body.insert(goto_stmt, *set_goto_var);
 
         Tree if_body;
         if_body.splice(if_body.begin(), body, std::next(goto_stmt), body.end());
         if_body.pop_front();
-        Statement* const cond{pool.Create(Variable{}, label_id, &root_stmt)};
-        Statement* const neg_cond{pool.Create(Not{}, cond, &root_stmt)};
-        Statement* const if_stmt{pool.Create(If{}, neg_cond, std::move(if_body), &*parent)};
+        Statement* const cond{MakeForGoto(Variable{}, label_id, &root_stmt)};
+        Statement* const neg_cond{MakeForGoto(Not{}, cond, &root_stmt)};
+        Statement* const if_stmt{MakeForGoto(If{}, neg_cond, std::move(if_body), &*parent)};
         UpdateTreeUp(if_stmt);
         body.insert(goto_stmt, *if_stmt);
 
         body.erase(goto_stmt);
 
-        Statement* const new_cond{pool.Create(Variable{}, label_id, &root_stmt)};
-        Statement* const new_goto{pool.Create(Goto{}, new_cond, goto_stmt->label, parent->up)};
+        Statement* const new_cond{MakeForGoto(Variable{}, label_id, &root_stmt)};
+        Statement* const new_goto{MakeForGoto(Goto{}, new_cond, goto_stmt->label, parent->up)};
         Tree& parent_tree{parent->up->children};
         return parent_tree.insert(std::next(parent), *new_goto);
     }
@@ -655,16 +741,16 @@ private:
         Tree& body{parent->children};
         const u32 label_id{goto_stmt->label->id};
         Statement* const goto_cond{goto_stmt->cond};
-        Statement* const set_goto_var{pool.Create(SetVariable{}, label_id, goto_cond, parent)};
-        Statement* const cond{pool.Create(Variable{}, label_id, &root_stmt)};
-        Statement* const break_stmt{pool.Create(Break{}, cond, parent)};
+        Statement* const set_goto_var{MakeForGoto(SetVariable{}, label_id, goto_cond, parent)};
+        Statement* const cond{MakeForGoto(Variable{}, label_id, &root_stmt)};
+        Statement* const break_stmt{MakeForGoto(Break{}, cond, parent)};
         body.insert(goto_stmt, *set_goto_var);
         body.insert(goto_stmt, *break_stmt);
         body.erase(goto_stmt);
 
         const Node loop{Tree::s_iterator_to(*goto_stmt->up)};
-        Statement* const new_goto_cond{pool.Create(Variable{}, label_id, &root_stmt)};
-        Statement* const new_goto{pool.Create(Goto{}, new_goto_cond, goto_stmt->label, loop->up)};
+        Statement* const new_goto_cond{MakeForGoto(Variable{}, label_id, &root_stmt)};
+        Statement* const new_goto{MakeForGoto(Goto{}, new_goto_cond, goto_stmt->label, loop->up)};
         Tree& parent_tree{loop->up->children};
         return parent_tree.insert(std::next(loop), *new_goto);
     }
@@ -673,9 +759,15 @@ private:
     Statement root_stmt{FunctionTag{}};
     bool converge_exits{};
     std::optional<Node> exit_label;
-    /// The functions being inlined, outermost first.
-    std::vector<const Flow::Function*> active_calls;
+    u64 max_goto_statements;
+    u64 goto_statements{};
     static constexpr size_t MaxCallDepth{64};
+    /// The most blocks inlining may give the tree, unless the program has more blocks of its own.
+    /// Measured on a release build, an inlined block costs about 13 to 14 KB to translate, on
+    /// three shapes of calls, so this caps one translation's inlining at about 1.8 GB, which a
+    /// machine with 8 to 16 GB and several translation threads can still afford. It is a size
+    /// chosen for memory, not taken from real programs.
+    static constexpr u64 MaxInlinedBlocks{u64{1} << 17};
 };
 
 [[nodiscard]] Statement* TryFindForwardBlock(Statement& stmt) {
@@ -720,8 +812,13 @@ public:
         IR::Block& first_block{*syntax_list.front().data.block};
         IR::IREmitter ir(first_block, first_block.begin());
         ir.Prologue();
-        if (uses_demote_to_helper && host_info.needs_demote_reorder) {
-            DemoteCombinationPass();
+        const bool joins_demotes{uses_demote_to_helper && host_info.needs_demote_reorder};
+        // The unreached returns count too, so before their blocks are emptied
+        const std::size_t num_epilogues{joins_demotes ? CountEpilogues() : 0};
+        // Before the demotes are joined, which uses the conditions of all of them at the end
+        EmptyUnreachedBlocks();
+        if (joins_demotes) {
+            DemoteCombinationPass(num_epilogues);
         }
     }
 
@@ -926,27 +1023,84 @@ private:
         return block_pool.Create(inst_pool);
     }
 
-    void DemoteCombinationPass() {
+    /// Code after a call that never returns isn't reached. Most passes and the info for the
+    /// backend leave it out, but the backend goes through the whole syntax list. So take its
+    /// instructions, which could need something that isn't declared then. The branches stay, with
+    /// a condition that is false. No reached block uses the values: until the SSA pass, those only
+    /// cross blocks through registers, predicates and other variables.
+    void EmptyUnreachedBlocks() {
+        std::unordered_set<const IR::Block*> reached{syntax_list.front().data.block};
+        std::vector<const IR::Block*> pending{syntax_list.front().data.block};
+        while (!pending.empty()) {
+            const IR::Block* const block{pending.back()};
+            pending.pop_back();
+            for (const IR::Block* const next : block->ImmSuccessors()) {
+                if (reached.insert(next).second) {
+                    pending.push_back(next);
+                }
+            }
+        }
+        IR::Block* previous{}; // The block right before a node, if a block is there
+        const auto never{[&](IR::U1& cond) {
+            if (!previous) {
+                throw LogicError("Condition without a block before it");
+            }
+            if (!reached.contains(previous)) {
+                IR::IREmitter ir{*previous};
+                cond = ir.ConditionRef(ir.Imm1(false));
+            }
+        }};
+        for (IR::AbstractSyntaxNode& node : syntax_list) {
+            switch (node.type) {
+            case IR::AbstractSyntaxNode::Type::Block:
+                previous = node.data.block;
+                if (!reached.contains(previous)) {
+                    previous->Instructions().clear();
+                }
+                continue;
+            case IR::AbstractSyntaxNode::Type::If:
+                never(node.data.if_node.cond);
+                break;
+            case IR::AbstractSyntaxNode::Type::Break:
+                never(node.data.break_node.cond);
+                break;
+            case IR::AbstractSyntaxNode::Type::Repeat:
+                never(node.data.repeat.cond);
+                break;
+            default:
+                break;
+            }
+            previous = nullptr;
+        }
+    }
+
+    /// Returns count at any depth: a nested early return (an EXIT under two conditions, as native
+    /// fragment programs end their discarded invocations) would otherwise leave before the demote
+    /// moved to the end, and write its colours.
+    std::size_t CountEpilogues() const {
+        std::size_t count{};
+        for (const IR::AbstractSyntaxNode& node : syntax_list) {
+            if (node.type == IR::AbstractSyntaxNode::Type::Block) {
+                count += std::ranges::count(node.data.block->Instructions(), IR::Opcode::Epilogue,
+                                            &IR::Inst::GetOpcode);
+            }
+        }
+        return count;
+    }
+
+    /// Takes the number of returns, with those that aren't reached
+    void DemoteCombinationPass(std::size_t num_epilogues) {
         using Type = IR::AbstractSyntaxNode::Type;
         std::vector<IR::Block*> demote_blocks;
         std::vector<IR::U1> demote_conds;
-        u32 num_epilogues{};
+        bool ends_after_demotes{}; // Whether a return comes after every demote to move
         u32 branch_depth{};
-        // A demote in a loop stays: its condition is one iteration's value, and a break before
-        // it can leave the loop on a path that never computed it
-        u32 loop_depth{};
         for (const IR::AbstractSyntaxNode& node : syntax_list) {
             if (node.type == Type::If) {
                 ++branch_depth;
             }
             if (node.type == Type::EndIf) {
                 --branch_depth;
-            }
-            if (node.type == Type::Loop) {
-                ++loop_depth;
-            }
-            if (node.type == Type::Repeat) {
-                --loop_depth;
             }
             if (node.type != Type::Block) {
                 continue;
@@ -955,16 +1109,14 @@ private:
                 const IR::Opcode op{inst.GetOpcode()};
                 if (op == IR::Opcode::DemoteToHelperInvocation) {
                     // Skip reordering nested demote branches.
-                    if (branch_depth <= 1 && loop_depth == 0) {
+                    if (branch_depth <= 1) {
                         demote_blocks.push_back(node.data.block);
+                        ends_after_demotes = false;
                     }
                     break;
                 }
-                // Returns count at any depth: a nested early return (an EXIT under two
-                // conditions, as native fragment programs end their discarded invocations) would
-                // otherwise leave before the demote moved to the end, and write its colours.
                 if (op == IR::Opcode::Epilogue) {
-                    ++num_epilogues;
+                    ends_after_demotes = true;
                 }
             }
         }
@@ -975,97 +1127,21 @@ private:
             LOG_DEBUG(Shader, "Combining demotes with more than one return is not implemented.");
             return;
         }
-        // Every demote must be the body of a selection before any is moved: stopping halfway
-        // would lose the demotes already taken out
-        const auto is_if_body{[&](const IR::Block* demote_block) {
-            return std::ranges::any_of(syntax_list, [&](const IR::AbstractSyntaxNode& asn) {
-                return asn.type == Type::If && asn.data.if_node.body == demote_block;
-            });
-        }};
-        if (!std::ranges::all_of(demote_blocks, is_if_body)) {
-            return;
-        }
-        auto& asl{syntax_list};
-        // A demote moves only when its selection holds nothing else: the demote alone in the
-        // body block, then the empty block the kill opens, then the end of the selection. Code
-        // beside it keeps the demote in place, as a nested demote stays: moving the body would
-        // run the code after the demote on every invocation, and the code before it would move
-        // after the code that uses its values. The goto variables a label sets where the body
-        // starts are not read again outside loops, so they go with the demote.
-        const auto alone_in_selection{[&](const IR::Block* demote_block) {
-            const auto& insts{demote_block->Instructions()};
-            const auto demote_it{std::ranges::find_if_not(insts, [](const IR::Inst& inst) {
-                return inst.GetOpcode() == IR::Opcode::SetGotoVariable;
-            })};
-            if (demote_it == insts.end() ||
-                demote_it->GetOpcode() != IR::Opcode::DemoteToHelperInvocation ||
-                std::next(demote_it) != insts.end()) {
-                return false;
-            }
-            const auto if_it{std::ranges::find_if(asl, [&](const IR::AbstractSyntaxNode& asn) {
-                return asn.type == Type::If && asn.data.if_node.body == demote_block;
-            })};
-            const auto body_it{std::next(if_it)};
-            if (body_it == asl.end() || body_it->type != Type::Block ||
-                body_it->data.block != demote_block) {
-                return false;
-            }
-            const auto rest_it{std::next(body_it)};
-            if (rest_it == asl.end() || rest_it->type != Type::Block ||
-                !rest_it->data.block->Instructions().empty()) {
-                return false;
-            }
-            const auto end_if_it{std::next(rest_it)};
-            return end_if_it != asl.end() && end_if_it->type == Type::EndIf &&
-                   end_if_it->data.end_if.merge == if_it->data.if_node.merge;
-        }};
-        std::erase_if(demote_blocks, [&](const IR::Block* demote_block) {
-            return !alone_in_selection(demote_block);
-        });
-        if (demote_blocks.empty()) {
-            return;
-        }
-        const auto epilogue_func{[](const IR::AbstractSyntaxNode& asn) {
-            if (asn.type != Type::Block) {
-                return false;
-            }
-            for (const auto& inst : asn.data.block->Instructions()) {
-                if (inst.GetOpcode() == IR::Opcode::Epilogue) {
-                    return true;
-                }
-            }
-            return false;
-        }};
-        // The combined demote goes before the last block with the epilogue, so that block must
-        // follow every demote's selection: a program whose only EXIT comes before a demote would
-        // use the demote's condition before computing it
-        const auto epilogue_it{std::find_if(asl.rbegin(), asl.rend(), epilogue_func)};
-        if (epilogue_it == asl.rend()) {
-            return;
-        }
-        const auto epilogue_index{std::distance(asl.begin(), epilogue_it.base()) - 1};
-        const auto ends_before_epilogue{[&](const IR::Block* demote_block) {
-            const auto if_it{std::ranges::find_if(asl, [&](const IR::AbstractSyntaxNode& asn) {
-                return asn.type == Type::If && asn.data.if_node.body == demote_block;
-            })};
-            const IR::Block* const merge{if_it->data.if_node.merge};
-            const auto end_if_it{
-                std::find_if(if_it, asl.end(), [&](const IR::AbstractSyntaxNode& asn) {
-                    return asn.type == Type::EndIf && asn.data.end_if.merge == merge;
-                })};
-            return std::distance(asl.begin(), end_if_it) < epilogue_index;
-        }};
-        if (!std::ranges::all_of(demote_blocks, ends_before_epilogue)) {
+        if (!ends_after_demotes) {
+            // No reached code returns, or only before one of the demotes: moved there, they would
+            // use a condition that isn't known yet.
             return;
         }
         s64 last_iterator_offset{};
+        auto& asl{syntax_list};
         for (const IR::Block* demote_block : demote_blocks) {
             const auto start_it{asl.begin() + last_iterator_offset};
             auto asl_it{std::find_if(start_it, asl.end(), [&](const IR::AbstractSyntaxNode& asn) {
                 return asn.type == Type::If && asn.data.if_node.body == demote_block;
             })};
             if (asl_it == asl.end()) {
-                // Not reached: the check above found a selection for every demote.
+                // Demote without a conditional branch.
+                // No need to proceed since all fragment instances will be demoted regardless.
                 return;
             }
             const IR::Block* const end_if = asl_it->data.if_node.merge;
@@ -1083,6 +1159,17 @@ private:
             });
             asl_it = asl.erase(asl_it);
         }
+        const auto epilogue_func{[](const IR::AbstractSyntaxNode& asn) {
+            if (asn.type != Type::Block) {
+                return false;
+            }
+            for (const auto& inst : asn.data.block->Instructions()) {
+                if (inst.GetOpcode() == IR::Opcode::Epilogue) {
+                    return true;
+                }
+            }
+            return false;
+        }};
         const auto reverse_it{std::find_if(asl.rbegin(), asl.rend(), epilogue_func)};
         const auto return_block_it{(reverse_it + 1).base()};
 
@@ -1124,15 +1211,27 @@ private:
 
 IR::AbstractSyntaxList BuildASL(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
                                 Environment& env, Flow::CFG& cfg,
-                                const HostTranslateInfo& host_info) {
-    ObjectPool<Statement> stmt_pool{64};
-    const Stage stage{env.ShaderStage()};
-    GotoPass goto_pass{cfg, stmt_pool, stage == Stage::Task || stage == Stage::Mesh};
-    Statement& root{goto_pass.RootStatement()};
-    IR::AbstractSyntaxList syntax_list;
-    TranslatePass{inst_pool, block_pool, stmt_pool, env, root, syntax_list, host_info};
-    stmt_pool.ReleaseContents();
-    return syntax_list;
+                                const HostTranslateInfo& host_info, u64 max_goto_statements) {
+    try {
+        ObjectPool<Statement> stmt_pool{64};
+        const Stage stage{env.ShaderStage()};
+        GotoPass goto_pass{cfg, stmt_pool, stage == Stage::Task || stage == Stage::Mesh,
+                           max_goto_statements};
+        Statement& root{goto_pass.RootStatement()};
+        IR::AbstractSyntaxList syntax_list;
+        TranslatePass{inst_pool, block_pool, stmt_pool, env, root, syntax_list, host_info};
+        stmt_pool.ReleaseContents();
+        return syntax_list;
+    } catch (...) {
+        // A refused program has no tree, wherever building it stopped.
+        g_checked_blocks = 0;
+        g_structured_blocks = 0;
+        throw;
+    }
+}
+
+StructuredBlocks LastStructuredBlocks() {
+    return StructuredBlocks{.checked = g_checked_blocks, .built = g_structured_blocks};
 }
 
 } // namespace Shader::Maxwell

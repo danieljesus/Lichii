@@ -1,15 +1,19 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <climits>
-#include <limits>
 #include <numeric>
 #include <span>
+#include <vector>
 
 #include <boost/container/static_vector.hpp>
 
@@ -350,6 +354,11 @@ Id DefineOutput(EmitContext& ctx, Id type, std::optional<u32> invocations,
                 std::optional<Id> initializer = std::nullopt) {
     if (invocations && ctx.stage == Stage::TessellationControl) {
         type = ctx.TypeArray(type, ctx.Const(*invocations));
+        if (initializer) {
+            // One copy of the initializer for each output vertex
+            const std::vector<Id> copies(*invocations, *initializer);
+            initializer = ctx.ConstantComposite(type, copies);
+        }
     }
     return DefineVariable(ctx, type, builtin, spv::StorageClass::Output, initializer);
 }
@@ -473,7 +482,8 @@ void Name(EmitContext& ctx, Id object, std::string_view format_str, Args&&... ar
 
 void DefineConstBuffers(EmitContext& ctx, const Info& info, Id UniformDefinitions::*member_type,
                         u32 binding, Id type, char type_char, u32 element_size) {
-    const Id array_type{ctx.TypeLaidOutArray(type, 65536U / element_size, element_size)};
+    const Id array_type{ctx.TypeArray(type, ctx.Const(65536U / element_size))};
+    ctx.Decorate(array_type, spv::Decoration::ArrayStride, element_size);
 
     const Id struct_type{ctx.TypeStruct(array_type)};
     Name(ctx, struct_type, "{}_cbuf_block_{}{}", ctx.stage, type_char, element_size * CHAR_BIT);
@@ -517,6 +527,23 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
     type_def.array = struct_pointer;
     type_def.element = ctx.TypePointer(spv::StorageClass::StorageBuffer, type);
 
+    if (info.storage_buffer_array) {
+        const u32 count{NumDescriptors(info.storage_buffers_descriptors)};
+        const Id buffers_type{ctx.TypeArray(struct_type, ctx.Const(count))};
+        const Id id{ctx.AddGlobalVariable(
+            ctx.TypePointer(spv::StorageClass::StorageBuffer, buffers_type),
+            spv::StorageClass::StorageBuffer)};
+        ctx.Decorate(id, spv::Decoration::Binding, binding);
+        ctx.Decorate(id, spv::Decoration::DescriptorSet, 0U);
+        ctx.Name(id, "ssbos");
+        if (ctx.profile.supported_spirv >= 0x00010400) {
+            ctx.interfaces.push_back(id);
+        }
+        for (u32 i = 0; i < count; ++i) {
+            ctx.ssbos[i].*member_type = id;
+        }
+        return;
+    }
     u32 index{};
     for (const StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
         const Id id{ctx.AddGlobalVariable(struct_pointer, spv::StorageClass::StorageBuffer)};
@@ -832,21 +859,6 @@ void EmitContext::DefineInterfaces(const IR::Program& program) {
     DefineOutputs(program);
 }
 
-Id EmitContext::TypeLaidOutArray(Id element_type, u32 length, u32 stride) {
-    if (length > static_cast<u32>(std::numeric_limits<s32>::max())) {
-        throw LogicError("Laid out array of {} elements", length);
-    }
-    const Id type{TypeArray(element_type, SConst(static_cast<s32>(length)))};
-    const auto [declared, inserted]{laid_out_arrays.try_emplace(type.value, stride)};
-    if (inserted) {
-        Decorate(type, spv::Decoration::ArrayStride, stride);
-    } else if (declared->second != stride) {
-        throw LogicError("Array of {} elements laid out with strides {} and {}", length,
-                         declared->second, stride);
-    }
-    return type;
-}
-
 void EmitContext::DefineLocalMemory(const IR::Program& program) {
     if (program.local_memory_size == 0) {
         return;
@@ -868,8 +880,11 @@ void EmitContext::DefineSharedMemory(const IR::Program& program) {
     // staged software HMMA array is only declared without explicit layout.
     const bool plain_workgroup_variables{stage == Stage::Mesh ||
                                          (stage == Stage::Task && runtime_info.mesh_as_compute)};
+    // SPV_KHR_workgroup_memory_explicit_layout requires SPIR-V 1.4, but the Vulkan extension needs
+    // only Vulkan 1.1: a device without VK_KHR_spirv_1_4 can advertise it.
     uses_explicit_workgroup_layout =
-        profile.support_explicit_workgroup_layout && !plain_workgroup_variables &&
+        profile.support_explicit_workgroup_layout && profile.supported_spirv >= 0x00010400 &&
+        !plain_workgroup_variables &&
         (!program.info.uses_int8 || profile.support_workgroup_layout_8bit_access) &&
         (!program.info.uses_int16 || profile.support_workgroup_layout_16bit_access);
     if (program.shared_memory_size == 0) {
@@ -877,7 +892,8 @@ void EmitContext::DefineSharedMemory(const IR::Program& program) {
     }
     const auto make{[&](Id element_type, u32 element_size) {
         const u32 num_elements{Common::DivCeil(program.shared_memory_size, element_size)};
-        const Id array_type{TypeLaidOutArray(element_type, num_elements, element_size)};
+        const Id array_type{TypeArray(element_type, Const(num_elements))};
+        Decorate(array_type, spv::Decoration::ArrayStride, element_size);
 
         const Id struct_type{TypeStruct(array_type)};
         MemberDecorate(struct_type, 0U, spv::Decoration::Offset, 0U);
@@ -1317,6 +1333,12 @@ void EmitContext::DefineWriteStorageCasLoopFunction(const Info& info) {
     write_storage_cas_loop_func = func;
 }
 
+Id EmitContext::StorageBuffer(u32 index, const StorageTypeDefinition& type_def,
+                              Id StorageDefinitions::*member) {
+    const Id ssbo{ssbos[index].*member};
+    return storage_buffer_array ? OpAccessChain(type_def.array, ssbo, Const(index)) : ssbo;
+}
+
 const EmitContext::GlobalMemoryFunctions& EmitContext::GlobalMemoryFunctionsOf(
     const IR::Inst& inst) const {
     const auto route{global_memory_route.find(&inst)};
@@ -1386,6 +1408,13 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             const auto& ssbo{info.storage_buffers_descriptors[index]};
             const Id words{EmitGetCbufU32x2(*this, IR::Value{ssbo.cbuf_index},
                                            IR::Value{ssbo.cbuf_offset})};
+            if (ssbo.is_bindless_cbuf) {
+                const Id decoded{OpShiftLeftLogical(
+                    U64,
+                    OpBitwiseAnd(U64, OpBitcast(U64, words), Constant(U64, 0x00001fffffffffffULL)),
+                    Const(4U))};
+                return OpBitwiseAnd(U64, decoded, Constant(U64, ssbo_align_mask));
+            }
             if (ssbo.indirect_offset == ~0U) {
                 return OpBitwiseAnd(U64, OpBitcast(U64, words), Constant(U64, ssbo_align_mask));
             }
@@ -1406,7 +1435,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
                                               Const(static_cast<u32>(profile.min_ssbo_alignment - 1))),
                                  Const(ssbo.indirect_offset))};
             const Id word_index{OpShiftRightLogical(U32[1], byte, Const(2U))};
-            const Id storage{ssbos[holder_index].U32};
+            const Id storage{StorageBuffer(static_cast<u32>(holder_index), storage_types.U32,
+                                           &StorageDefinitions::U32)};
             const auto load_word{[&](Id word) {
                 return OpLoad(U32[1], OpAccessChain(storage_types.U32.element, storage, zero, word));
             }};
@@ -1498,6 +1528,26 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             const Id offset{OpUConvert(U32[1], OpISub(U64, addr, route_base))};
             const Id ssbo_index{OpShiftRightLogical(U32[1], offset, Const(shift))};
             const Id merge_label{OpLabel()};
+            if (storage_buffer_array) {
+                // NVIDIA inlines the helpers, and the switch below builds a case per buffer at
+                // every access: 13.4 s for one of Ocarina's programs (39 buffers, 44 accesses),
+                // 1.5 s with the array indexed.
+                const u32 count{static_cast<u32>(info.storage_buffers_descriptors.size())};
+                const Id found{OpULessThan(U1, route, Const(count))};
+                const Id found_label{OpLabel()};
+                OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
+                OpBranchConditional(found, found_label, merge_label);
+                AddLabel(found_label);
+                const Id ssbo_id{OpAccessChain(type_def.array, ssbos[0].*ssbo_member, route)};
+                Decorate(ssbo_id, spv::Decoration::NonUniform);
+                non_uniform_ids.insert(ssbo_id.value);
+                const Id result{
+                    callback(element(type_def.element, ssbo_id, ssbo_index), ssbo_id, ssbo_index)};
+                OpBranch(merge_label);
+                AddLabel(merge_label);
+                return has_value ? OpPhi(result_type, fallback, header_label, result, found_label)
+                                 : Id{};
+            }
             std::vector<Sirit::Literal> literals;
             std::vector<Id> labels;
             literals.reserve(candidates.size());
@@ -1516,7 +1566,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             }
             for (size_t i = 0; i < candidates.size(); ++i) {
                 AddLabel(labels[i]);
-                const Id ssbo_id{ssbos[candidates[i]].*ssbo_member};
+                const Id ssbo_id{StorageBuffer(candidates[i], type_def, ssbo_member)};
                 const Id result{
                     callback(element(type_def.element, ssbo_id, ssbo_index), ssbo_id, ssbo_index)};
                 OpBranch(merge_label);
@@ -1537,7 +1587,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
             OpBranchConditional(routed, then_label, merge_label);
             AddLabel(then_label);
-            const Id ssbo_id{ssbos[candidates[i]].*ssbo_member};
+            const Id ssbo_id{StorageBuffer(candidates[i], type_def, ssbo_member)};
             const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, route_base))};
             const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
             const Id result{
@@ -1668,6 +1718,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
     // What each route's accesses use: loads and stores of 32, 64 and 128 bits, and atomics
     struct Uses {
         std::array<bool, 3> accesses{};
+        bool write_u16{};
         std::array<bool, static_cast<size_t>(Count)> atomics{};
         bool compare_exchange{};
     };
@@ -1677,6 +1728,13 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             const auto route{global_memory_route.find(&inst)};
             Uses& use{uses[route == global_memory_route.end() ? 0 : route->second + 1]};
             switch (inst.GetOpcode()) {
+            case IR::Opcode::WriteGlobalU16:
+                use.write_u16 = true;
+                break;
+            case IR::Opcode::LoadGlobalU8:
+            case IR::Opcode::LoadGlobalS8:
+            case IR::Opcode::LoadGlobalU16:
+            case IR::Opcode::LoadGlobalS16:
             case IR::Opcode::LoadGlobal32:
             case IR::Opcode::WriteGlobal32:
                 use.accesses[0] = true;
@@ -1763,7 +1821,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
         OpFunctionEnd();
         return func_id;
     }};
-    const bool routes_atomics{
+    const bool has_routable_buffer{
         std::ranges::any_of(info.storage_buffers_descriptors, [&](const auto& descriptor) {
             return info.native_global_bounds || UsesNvnStorageDescriptor(info, descriptor);
         })};
@@ -1796,6 +1854,10 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
                                                OpCompositeExtract(U32[1], base_words, 1U)));
             OpFunctionEnd();
         }
+        if (use.write_u16 && has_routable_buffer && profile.support_int16 &&
+            profile.support_storage_buffer_16bit && profile.support_descriptor_aliasing) {
+            functions->write_u16 = define_write(&StorageDefinitions::U16, storage_types.U16, U16, 1);
+        }
         if (all || use.accesses[0] || words) {
             std::tie(functions->load_u32, functions->write_u32) =
                 define(&StorageDefinitions::U32, storage_types.U32, U32[1], sizeof(u32));
@@ -1808,7 +1870,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             std::tie(functions->load_u32x4, functions->write_u32x4) =
                 define(&StorageDefinitions::U32x4, storage_types.U32x4, U32[4], sizeof(u32[4]));
         }
-        if (!routes_atomics) {
+        if (!has_routable_buffer) {
             continue;
         }
         for (size_t index = 0; index < use.atomics.size(); ++index) {
@@ -1845,11 +1907,13 @@ void EmitContext::DefineRescalingInputPushConstant(bool mesh_render_area) {
     boost::container::static_vector<Id, 5> members{};
     u32 member_index{0};
 
-    rescaling_textures_type = TypeLaidOutArray(U32[1], 4u, 4u);
+    rescaling_textures_type = TypeArray(U32[1], Const(4u));
+    Decorate(rescaling_textures_type, spv::Decoration::ArrayStride, 4u);
     members.push_back(rescaling_textures_type);
     rescaling_textures_member_index = member_index++;
 
-    rescaling_images_type = TypeLaidOutArray(U32[1], NUM_IMAGE_SCALING_WORDS, 4u);
+    rescaling_images_type = TypeArray(U32[1], Const(NUM_IMAGE_SCALING_WORDS));
+    Decorate(rescaling_images_type, spv::Decoration::ArrayStride, 4u);
     members.push_back(rescaling_images_type);
     rescaling_images_member_index = member_index++;
 
@@ -2058,6 +2122,7 @@ void EmitContext::DefineConstantBufferIndirectFunctions(const Info& info) {
 }
 
 void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
+    storage_buffer_array = info.storage_buffer_array;
     if (info.storage_buffers_descriptors.empty()) {
         return;
     }
@@ -2103,11 +2168,7 @@ void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
     for (const StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
         binding += desc.count;
     }
-    const bool needs_function{
-        info.uses_global_increment || info.uses_global_decrement || info.uses_atomic_f32_add ||
-        info.uses_atomic_f16x2_add || info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
-        info.uses_atomic_f32x2_add || info.uses_atomic_f32x2_min || info.uses_atomic_f32x2_max};
-    if (needs_function) {
+    if (UsesStorageCasLoops(info)) {
         AddCapability(spv::Capability::VariablePointersStorageBuffer);
     }
     if (info.uses_global_increment) {
@@ -2511,6 +2572,16 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         }
     }
     if (stage == Stage::TessellationEval) {
+        if (info.loads_tess_level_outer) {
+            const Id type{TypeArray(F32[1], Const(4U))};
+            input_tess_level_outer = DefineInput(*this, type, false, spv::BuiltIn::TessLevelOuter);
+            Decorate(input_tess_level_outer, spv::Decoration::Patch);
+        }
+        if (info.loads_tess_level_inner) {
+            const Id type{TypeArray(F32[1], Const(2U))};
+            input_tess_level_inner = DefineInput(*this, type, false, spv::BuiltIn::TessLevelInner);
+            Decorate(input_tess_level_inner, spv::Decoration::Patch);
+        }
         for (size_t index = 0; index < info.uses_patches.size(); ++index) {
             if (!info.uses_patches[index]) {
                 continue;
@@ -2747,12 +2818,16 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
                 DefineOutput(*this, type, invocations, spv::BuiltIn::ClipDistance, initializer);
         }
     }
-    if (info.stores[IR::Attribute::Layer] &&
+    if ((info.stores[IR::Attribute::Layer] || runtime_info.viewport_relative_layer) &&
         (profile.support_viewport_index_layer_non_geometry || stage == Stage::Geometry)) {
         if (stage == Stage::Fragment) {
             throw NotImplementedException("Storing Layer in fragment stage");
         }
         layer = DefineOutput(*this, U32[1], invocations, spv::BuiltIn::Layer);
+        if (runtime_info.viewport_relative_layer) {
+            Decorate(layer, spv::Decoration::ViewportRelativeNV);
+            clear_viewport_relative_layer = !info.stores[IR::Attribute::Layer];
+        }
     }
     if (info.stores[IR::Attribute::ViewportIndex] &&
         (profile.support_viewport_index_layer_non_geometry || stage == Stage::Geometry)) {
@@ -2772,13 +2847,13 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
     }
     switch (stage) {
     case Stage::TessellationControl:
-        if (info.stores_tess_level_outer) {
+        if (info.stores_tess_level_outer || info.loads_tess_level_outer) {
             const Id type{TypeArray(F32[1], Const(4U))};
             output_tess_level_outer =
                 DefineOutput(*this, type, std::nullopt, spv::BuiltIn::TessLevelOuter);
             Decorate(output_tess_level_outer, spv::Decoration::Patch);
         }
-        if (info.stores_tess_level_inner) {
+        if (info.stores_tess_level_inner || info.loads_tess_level_inner) {
             const Id type{TypeArray(F32[1], Const(2U))};
             output_tess_level_inner =
                 DefineOutput(*this, type, std::nullopt, spv::BuiltIn::TessLevelInner);

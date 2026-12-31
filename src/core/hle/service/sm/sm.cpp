@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 the ScarletNX contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
 #include <tuple>
 #include "common/assert.h"
 #include "common/scope_exit.h"
@@ -200,41 +204,32 @@ void SM::GetServiceTipc(HLERequestContext& ctx) {
     rb.PushMoveObjects(ctx, result == ResultSuccess ? client_session : nullptr);
 }
 
+// Adapted from ScarletNX src/nx/hle/services/sm.c at e1ceb819bd2b48d11322bafc7852584c6c0a5c84.
 static std::string PopServiceName(IPC::RequestParser& rp) {
-    auto name_buf = rp.PopRaw<std::array<char, 8>>();
-    std::string result;
-    for (const auto& c : name_buf) {
-        if (c >= ' ' && c <= '~') {
-            result.push_back(c);
-        }
+    const auto name = rp.PopRaw<std::array<char, 8>>();
+    const auto end = std::find(name.begin(), name.end(), '\0');
+    if (std::any_of(end, name.end(), [](char c) { return c != '\0'; })) {
+        return {};
     }
-    return result;
+    return {name.begin(), end};
 }
 
 namespace {
 
 // A session served by a Switch 2 stub interface named after the missing service (see
 // nx2_stub_interface.h), set up like a session handed out by a service.
-Kernel::KClientSession* CreateStubSession(Core::System& system, HLERequestContext& ctx,
-                                          const std::string& name) {
+Result CreateStubSession(Kernel::KClientSession** out_client, Core::System& system,
+                         HLERequestContext& ctx, const std::string& name) {
     auto& kernel = system.Kernel();
-    ASSERT(Kernel::GetCurrentProcess(kernel).GetResourceLimit()->Reserve(
-        kernel, Kernel::LimitableResource::SessionCountMax, 1));
-
-    auto* session = Kernel::KSession::Create(kernel);
-    session->Initialize(kernel, nullptr, 0);
-    Kernel::KSession::Register(kernel, session);
-
-    auto manager =
-        std::make_shared<SessionRequestManager>(kernel, ctx.GetManager()->GetServerManager());
+    auto& server_manager = ctx.GetManager()->GetServerManager();
+    auto manager = std::make_shared<SessionRequestManager>(kernel, server_manager);
     if (name == "stpl:u") {
         manager->SetSessionHandler(std::make_shared<INx2StreamPlayService>(system));
     } else {
         manager->SetSessionHandler(std::make_shared<INx2StubInterface>(
             system, INx2StubInterface::InternName(fmt::format("{}{}", Nx2StubPrefix, name))));
     }
-    ctx.GetManager()->GetServerManager().RegisterSession(&session->GetServerSession(), manager);
-    return &session->GetClientSession();
+    R_RETURN(CreateSession(out_client, kernel, server_manager, std::move(manager)));
 }
 
 } // namespace
@@ -274,8 +269,7 @@ Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLEReques
         if (caller != nullptr && caller->IsSwitch2()) {
             LOG_WARNING(Service_SM, "(STUBBED) Switch 2 service {} does not exist, returning a stub",
                         name);
-            *out_client_session = CreateStubSession(system, ctx, name);
-            return ResultSuccess;
+            return CreateStubSession(out_client_session, system, ctx, name);
         }
         LOG_INFO(Service_SM, "Waiting for service {} to become available", name);
         ctx.SetIsDeferred();

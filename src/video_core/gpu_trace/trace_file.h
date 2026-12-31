@@ -25,7 +25,8 @@ inline constexpr std::array<char, 8> Magic{'L', 'X', 'G', 'T', 'R', 'A', 'C', 'E
 /// 2: the pusher state holds its copy-engine and inline-to-memory registers (DmaPusher::
 /// dma_registers, inline_to_memory_registers) in place of the DMA semaphore's three words, and the
 /// QMD states no longer hold their descriptors.
-inline constexpr u32 FormatVersion = 2;
+/// 3: ChannelRecord holds its flags.
+inline constexpr u32 FormatVersion = 3;
 /// The oldest format Reader reads (StateAccess::Restore takes its state records as they were).
 inline constexpr u32 OldestFormatVersion = 1;
 inline constexpr u64 PageBits = 12;
@@ -125,7 +126,12 @@ struct ChannelRecord {
     s32 bind_id;
     u32 address_space;
     u64 program_id;
+    /// Format 3 on.
+    u32 maxwell_process = 0; ///< ChannelState::maxwell_process
+    u32 reserved = 0;
 };
+/// A ChannelRecord's size before format 3.
+inline constexpr size_t ChannelRecordSizeV2 = 16;
 
 struct StateRecord {
     u32 kind;
@@ -144,7 +150,8 @@ struct MemoryRecord {
 
 /// Followed by u64 GPFIFO entries[entry_count], u32 prefetch words[prefetch_count], u32
 /// submitted_offsets[offset_count], u32 submitted words[word_count] and u32
-/// deferred_entries[deferred_count] (entries whose words weren't copied at submit).
+/// deferred_entries[deferred_count] (entries whose words weren't copied at submit), then
+/// GateValueRecord[gate_count] (0 in older traces).
 struct SubmitRecord {
     s32 channel;
     u32 entry_count;
@@ -152,7 +159,14 @@ struct SubmitRecord {
     u32 offset_count;
     u64 word_count;
     u32 deferred_count;
-    u32 padding{};
+    u32 gate_count{};
+};
+
+/// CommandList::GateValue: what a semaphore word held just before the list was copied.
+struct GateValueRecord {
+    u32 address_low;
+    u32 address_high;
+    u32 value;
 };
 
 struct PresentLayer {

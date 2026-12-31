@@ -34,17 +34,16 @@ void HotkeyRegistry::LoadHotkeys() {
     // beginGroup()
     for (auto shortcut : UISettings::values.shortcuts) {
         Hotkey& hk = hotkey_groups[shortcut.group][shortcut.name];
-        if (!shortcut.shortcut.keyseq.empty()) {
-            hk.keyseq = QKeySequence::fromString(QString::fromStdString(shortcut.shortcut.keyseq),
-                                                 QKeySequence::NativeText);
-            hk.context = static_cast<Qt::ShortcutContext>(shortcut.shortcut.context);
-        }
-        if (!shortcut.shortcut.controller_keyseq.empty()) {
-            hk.controller_keyseq = shortcut.shortcut.controller_keyseq;
-        }
+        hk.keyseq = shortcut.shortcut.keyseq.empty()
+                        ? QKeySequence{}
+                        : QKeySequence::fromString(QString::fromStdString(shortcut.shortcut.keyseq),
+                                                   QKeySequence::NativeText);
+        hk.context = static_cast<Qt::ShortcutContext>(shortcut.shortcut.context);
+        hk.controller_keyseq = shortcut.shortcut.controller_keyseq;
         if (hk.shortcut) {
             hk.shortcut->disconnect();
             hk.shortcut->setKey(hk.keyseq);
+            hk.shortcut->setContext(hk.context);
         }
         if (hk.controller_shortcut) {
             hk.controller_shortcut->disconnect();
@@ -202,16 +201,19 @@ void ControllerShortcut::ControllerUpdateEvent(Core::HID::ControllerTriggerType 
         emulated_controller->GetNpadButtons().raw & button_sequence.npad.raw;
     const u64 player_capture_buttons =
         emulated_controller->GetCaptureButtons().raw & button_sequence.capture.raw;
-    const u64 player_home_buttons =
-        emulated_controller->GetHomeButtons().raw & button_sequence.home.raw;
+    const bool chord = button_sequence.npad.raw != Core::HID::NpadButton::None ||
+                       button_sequence.capture.raw != 0;
+    const auto home = chord ? emulated_controller->GetHomeButtonsForChord()
+                            : emulated_controller->GetHomeButtons();
+    const u64 player_home_buttons = home.raw & button_sequence.home.raw;
 
-    if (player_npad_buttons == button_sequence.npad.raw &&
-        player_capture_buttons == button_sequence.capture.raw &&
-        player_home_buttons == button_sequence.home.raw && !active) {
-        // Force user to press the home or capture button again
-        active = true;
+    const bool matches = player_npad_buttons == button_sequence.npad.raw &&
+                         player_capture_buttons == button_sequence.capture.raw &&
+                         player_home_buttons == button_sequence.home.raw;
+    // Fire once per press: a held button or combination must not fire again when others change.
+    const bool activated = matches && !active;
+    active = matches;
+    if (activated) {
         emit Activated();
-        return;
     }
-    active = false;
 }

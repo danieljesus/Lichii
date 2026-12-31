@@ -9,12 +9,16 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "common/common_funcs.h"
+#ifdef LICHII_ENABLE_VTX_HLE
+#include "common/logging.h"
+#endif
 #include "common/common_types.h"
 #include "common/settings_enums.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -25,6 +29,12 @@ namespace Core::Frontend {
 class EmuWindow;
 class GraphicsContext;
 } // namespace Core::Frontend
+
+#ifdef LICHII_ENABLE_VTX_HLE
+namespace VideoCommon::Nvn {
+class Sink;
+}
+#endif
 
 namespace VideoCore {
 
@@ -50,6 +60,7 @@ enum class FrameGenState : u8 {
     MissingLosslessDll,
     NvidiaFrameGen,
     MissingFlyHigh,
+    Lsfg4Fallback,
 };
 
 struct FrameGenStatus {
@@ -70,8 +81,42 @@ struct RendererSettings {
     std::atomic<bool> screenshot_requested{false};
     void* screenshot_bits{};
     std::function<void(bool)> screenshot_complete_callback;
+    std::function<void()> screenshot_failed_callback;
     Layout::FramebufferLayout screenshot_framebuffer_layout;
     Service::Nvnflinger::LayerStackId screenshot_layer_stack{Service::Nvnflinger::LayerStackId::Default};
+#ifdef LICHII_ENABLE_VTX_HLE
+    std::atomic<bool> screenshot_claimed{false};
+
+    [[nodiscard]] bool ClaimScreenshot() {
+        if (!screenshot_requested.load() || screenshot_claimed.exchange(true)) {
+            return false;
+        }
+        if (!screenshot_requested.load()) {
+            screenshot_claimed.store(false);
+            return false;
+        }
+        return true;
+    }
+
+    void ReleaseScreenshotClaim() {
+        screenshot_claimed.store(false);
+    }
+
+    void FinishScreenshot() {
+        screenshot_requested.store(false);
+        screenshot_claimed.store(false);
+    }
+
+    void FailScreenshot(std::string error) {
+        LOG_ERROR(Render, "VTX-HLE screenshot failed: {}", error);
+        if (screenshot_failed_callback) {
+            screenshot_failed_callback();
+        } else {
+            screenshot_complete_callback(false);
+        }
+        FinishScreenshot();
+    }
+#endif
 };
 
 class RendererBase {
@@ -88,6 +133,12 @@ public:
 
     /// Get the tiled applet layer capture buffer
     virtual std::vector<u8> GetAppletCaptureBuffer() = 0;
+
+#ifdef LICHII_ENABLE_VTX_HLE
+    [[nodiscard]] virtual VideoCommon::Nvn::Sink* NvnSink() {
+        return nullptr;
+    }
+#endif
 
     [[nodiscard]] virtual RasterizerInterface* ReadRasterizer() = 0;
 
@@ -109,6 +160,11 @@ public:
     /// Host GPU busy time of the last sampled frame, nullopt when it isn't measured
     [[nodiscard]] virtual std::optional<double> GetGpuBusyMs() const {
         return std::nullopt;
+    }
+
+    /// The GPU memory in use, a line per heap group. Can wait for the allocator's lock.
+    [[nodiscard]] virtual std::vector<std::string> DescribeMemory() const {
+        return {};
     }
 
     [[nodiscard]] const RendererDeviceInfo& GetDeviceInfo() const {
@@ -156,11 +212,12 @@ public:
     /// Returns true if a screenshot is being processed
     bool IsScreenshotPending() const;
 
-    /// Request a screenshot of the next frame.
-    void RequestScreenshot(void* data, std::function<void(bool)> callback,
+    /// Returns false if another request already owns the next frame.
+    bool RequestScreenshot(void* data, std::function<void(bool)> callback,
                            const Layout::FramebufferLayout& layout,
                            Service::Nvnflinger::LayerStackId layer_stack =
-                               Service::Nvnflinger::LayerStackId::Default);
+                               Service::Nvnflinger::LayerStackId::Default,
+                           std::function<void()> on_failure = {});
 
 protected:
     Core::Frontend::EmuWindow& render_window; ///< Reference to the render window handle.
@@ -172,6 +229,7 @@ protected:
     RendererDeviceInfo device_info;
 
 private:
+    std::mutex screenshot_request_mutex;
     /// Updates the framebuffer layout of the contained render window handle.
     void UpdateCurrentFramebufferLayout();
 };

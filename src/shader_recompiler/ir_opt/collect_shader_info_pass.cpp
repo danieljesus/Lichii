@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/alignment.h"
@@ -8,6 +12,7 @@
 #include "shader_recompiler/frontend/ir/modifiers.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/ir/value.h"
+#include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/shader_info.h"
 
@@ -66,10 +71,15 @@ u32 GetElementSize(IR::Type& used_type, Shader::IR::Opcode opcode) {
 }
 
 void GetPatch(Info& info, IR::Patch patch) {
-    if (!IR::IsGeneric(patch)) {
-        throw NotImplementedException("Reading non-generic patch {}", patch);
+    if (IR::IsGeneric(patch)) {
+        info.uses_patches.at(IR::GenericPatchIndex(patch)) = true;
+    } else if (patch <= IR::Patch::TessellationLodBottom) {
+        info.loads_tess_level_outer = true;
+    } else if (patch <= IR::Patch::TessellationLodInteriorV) {
+        info.loads_tess_level_inner = true;
+    } else {
+        throw NotImplementedException("Read patch {}", patch);
     }
-    info.uses_patches.at(IR::GenericPatchIndex(patch)) = true;
 }
 
 void SetPatch(Info& info, IR::Patch patch) {
@@ -653,6 +663,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::LoadStorageS16:
     case IR::Opcode::WriteStorageU16:
     case IR::Opcode::WriteStorageS16:
+    case IR::Opcode::WriteGlobalU16:
         info.used_storage_buffer_types |= IR::Type::U16;
         break;
     case IR::Opcode::LoadStorage32:
@@ -926,14 +937,44 @@ void GatherInfoFromHeader(Environment& env, Info& info, const VaryingState& dire
         return;
     }
     if (info.loads_indexed_attributes) {
-        // These system inputs have no fallback in the SPIR-V backend: an instruction that reads
-        // one directly needs it declared. The header lists what an indexed load can reach; it
-        // must not clear a direct read it leaves out, as a program without an indexed load keeps
-        // it. Generics are left to the header: the backends read an undeclared generic as a
-        // constant.
-        const auto set_system_input{[&info](IR::Attribute attribute, bool listed) {
-            info.loads.Set(attribute, listed || info.loads[attribute]);
+        // The header lists what an indexed load can reach, and the indexed loads read only
+        // position and generics. A system input it lists is only declared, so it is taken only in
+        // a stage that can have it: elsewhere Vulkan doesn't allow it. A direct read of a system
+        // input is kept whether the header lists it or not, as a program without an indexed load
+        // keeps it: the SPIR-V backend has no fallback for these, and an instruction that reads
+        // one needs it declared. Generics are left to the header: the backends read an undeclared
+        // generic as a constant.
+        const auto stage_has_input{[stage](IR::Attribute attribute) {
+            if (stage == Stage::Task || stage == Stage::Mesh) {
+                return true;
+            }
+            const bool vertex{stage == Stage::VertexA || stage == Stage::VertexB};
+            switch (attribute) {
+            case IR::Attribute::PrimitiveId:
+            case IR::Attribute::PositionX:
+            case IR::Attribute::PositionY:
+            case IR::Attribute::PositionZ:
+            case IR::Attribute::PositionW:
+                return !vertex;
+            case IR::Attribute::Layer:
+            case IR::Attribute::PointSpriteS:
+            case IR::Attribute::PointSpriteT:
+                return false; // fragment inputs, and fragment programs returned above
+            case IR::Attribute::TessellationEvaluationPointU:
+            case IR::Attribute::TessellationEvaluationPointV:
+                return stage == Stage::TessellationEval;
+            case IR::Attribute::InstanceId:
+            case IR::Attribute::VertexId:
+                return vertex;
+            default:
+                return true;
+            }
         }};
+        const auto set_system_input{
+            [&info, &stage_has_input](IR::Attribute attribute, bool listed) {
+                info.loads.Set(attribute,
+                               (listed && stage_has_input(attribute)) || info.loads[attribute]);
+            }};
         for (size_t index = 0; index < IR::NUM_GENERICS; ++index) {
             const IR::Attribute attribute{IR::Attribute::Generic0X + index * 4};
             const auto mask = header.vtg.InputGeneric(index);
@@ -1060,6 +1101,113 @@ void RejectPatchAccessOutsideTessellation(Stage stage, const IR::Inst& inst) {
     }
 }
 
+bool IsGlobalMemoryWrite(IR::Opcode opcode) {
+    switch (opcode) {
+    case IR::Opcode::WriteGlobalS8:
+    case IR::Opcode::WriteGlobalU8:
+    case IR::Opcode::WriteGlobalS16:
+    case IR::Opcode::WriteGlobalU16:
+    case IR::Opcode::WriteGlobal32:
+    case IR::Opcode::WriteGlobal64:
+    case IR::Opcode::WriteGlobal128:
+    case IR::Opcode::GlobalAtomicIAdd32:
+    case IR::Opcode::GlobalAtomicSMin32:
+    case IR::Opcode::GlobalAtomicUMin32:
+    case IR::Opcode::GlobalAtomicSMax32:
+    case IR::Opcode::GlobalAtomicUMax32:
+    case IR::Opcode::GlobalAtomicInc32:
+    case IR::Opcode::GlobalAtomicDec32:
+    case IR::Opcode::GlobalAtomicAnd32:
+    case IR::Opcode::GlobalAtomicOr32:
+    case IR::Opcode::GlobalAtomicXor32:
+    case IR::Opcode::GlobalAtomicExchange32:
+    case IR::Opcode::GlobalAtomicCompareExchange32:
+    case IR::Opcode::GlobalAtomicIAdd64:
+    case IR::Opcode::GlobalAtomicSMin64:
+    case IR::Opcode::GlobalAtomicUMin64:
+    case IR::Opcode::GlobalAtomicSMax64:
+    case IR::Opcode::GlobalAtomicUMax64:
+    case IR::Opcode::GlobalAtomicAnd64:
+    case IR::Opcode::GlobalAtomicOr64:
+    case IR::Opcode::GlobalAtomicXor64:
+    case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicIAdd32x2:
+    case IR::Opcode::GlobalAtomicSMin32x2:
+    case IR::Opcode::GlobalAtomicUMin32x2:
+    case IR::Opcode::GlobalAtomicSMax32x2:
+    case IR::Opcode::GlobalAtomicUMax32x2:
+    case IR::Opcode::GlobalAtomicAnd32x2:
+    case IR::Opcode::GlobalAtomicOr32x2:
+    case IR::Opcode::GlobalAtomicXor32x2:
+    case IR::Opcode::GlobalAtomicExchange32x2:
+    case IR::Opcode::GlobalAtomicAddF32:
+    case IR::Opcode::GlobalAtomicAddF16x2:
+    case IR::Opcode::GlobalAtomicAddF32x2:
+    case IR::Opcode::GlobalAtomicMinF16x2:
+    case IR::Opcode::GlobalAtomicMinF32x2:
+    case IR::Opcode::GlobalAtomicMaxF16x2:
+    case IR::Opcode::GlobalAtomicMaxF32x2:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool IsRoutableStorageDescriptor(const Info& info, const StorageBufferDescriptor& descriptor) {
+    if (info.native_global_bounds) {
+        return true;
+    }
+    constexpr u32 descriptor_size = 0x10;
+    if (descriptor.cbuf_index != 0 || descriptor.cbuf_offset < info.nvn_buffer_base) {
+        return false;
+    }
+    const u32 offset = descriptor.cbuf_offset - info.nvn_buffer_base;
+    if (offset % descriptor_size != 0) {
+        return false;
+    }
+    const u32 slot = offset / descriptor_size;
+    return slot < info.nvn_buffer_used.size() && info.nvn_buffer_used.test(slot);
+}
+
+void MarkRoutedGlobalWriteDescriptors(IR::Program& program) {
+    Info& info{program.info};
+    if (!info.stores_global_memory || info.storage_buffers_descriptors.empty()) {
+        return;
+    }
+    bool writes_all_routable{};
+    for (const IR::Block* const block : program.post_order_blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            if (!IsGlobalMemoryWrite(inst.GetOpcode())) {
+                continue;
+            }
+            const auto route{program.global_memory_route.find(&inst)};
+            if (route == program.global_memory_route.end() ||
+                route->second >= program.global_memory_routes.size()) {
+                writes_all_routable = true;
+                break;
+            }
+            for (const u32 index : program.global_memory_routes[route->second]) {
+                if (index < info.storage_buffers_descriptors.size() &&
+                    IsRoutableStorageDescriptor(info, info.storage_buffers_descriptors[index])) {
+                    info.storage_buffers_descriptors[index].is_written = true;
+                    info.storage_buffers_descriptors[index].write_extent = {};
+                }
+            }
+        }
+        if (writes_all_routable) {
+            break;
+        }
+    }
+    if (writes_all_routable) {
+        for (StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
+            if (IsRoutableStorageDescriptor(info, desc)) {
+                desc.is_written = true;
+                desc.write_extent = {};
+            }
+        }
+    }
+}
+
 } // Anonymous namespace
 
 void CollectShaderInfoPass(Environment& env, IR::Program& program) {
@@ -1116,7 +1264,18 @@ void CollectShaderInfoPass(Environment& env, IR::Program& program) {
         }
     }
     GatherInfoFromHeader(env, info, direct_stores);
+    MarkRoutedGlobalWriteDescriptors(program);
     info.position_on_far_plane = program.stage == Stage::VertexB && PositionOnFarPlane(program);
+}
+
+void ChooseStorageBufferArray(IR::Program& program, const HostTranslateInfo& host_info) {
+    Info& info{program.info};
+    // A CAS loop takes the buffer as an argument, and a pointer into an array can only be passed
+    // as a variable pointer.
+    info.storage_buffer_array = host_info.index_storage_buffer_array &&
+                                program.stage == Stage::Compute && info.uses_global_memory &&
+                                info.storage_buffers_descriptors.size() > 1 &&
+                                !UsesStorageCasLoops(info);
 }
 
 } // namespace Shader::Optimization

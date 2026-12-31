@@ -6,6 +6,8 @@
 add_library(input_common STATIC
     drivers/camera.cpp
     drivers/camera.h
+    drivers/joycon2link.cpp
+    drivers/joycon2link.h
     drivers/keyboard.cpp
     drivers/keyboard.h
     drivers/mouse.cpp
@@ -20,6 +22,9 @@ add_library(input_common STATIC
     drivers/virtual_amiibo.h
     drivers/virtual_gamepad.cpp
     drivers/virtual_gamepad.h
+    helpers/joycon2link_wire.h
+    helpers/rumble_mapping.cpp
+    helpers/rumble_mapping.h
     helpers/stick_from_buttons.cpp
     helpers/stick_from_buttons.h
     helpers/touch_from_buttons.cpp
@@ -62,8 +67,6 @@ else()
         helpers/dualsense_haptics.h
         helpers/joycon_driver.cpp
         helpers/joycon_driver.h
-        helpers/rumble_mapping.cpp
-        helpers/rumble_mapping.h
         helpers/switch2_protocol.cpp
         helpers/switch2_protocol.h
         helpers/joycon_protocol/calibration.cpp

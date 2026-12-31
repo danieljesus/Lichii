@@ -1,24 +1,31 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <optional>
 #include <array>
 #include <cstdlib>
 #include <chrono>
 #include <atomic>
+#include <exception>
 #include <memory>
+#include <mutex>
 #include <new>
+#include <stdexcept>
 #include <utility>
 
 #include "game_settings.h"
 #include "common/cpu_features.h"
 #include "audio_core/audio_core.h"
 #include "common/fs/fs.h"
+#include "common/game_presets.h"
 #include "common/literals.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
+#include "common/memory_numbers.h"
 #include "common/nextendo.h"
 #include "common/nextendo_game_catalog.h"
+#include "common/nx2_activity.h"
 #include "common/nx2_sampler.h"
 #include "common/adpf.h"
 #include "common/scope_exit.h"
@@ -34,6 +41,8 @@
 #include "core/cpu_manager.h"
 #include "core/debugger/debugger.h"
 #include "core/debugger/nx2_debug_tools.h"
+#include "core/debugger/nx2_report_text.h"
+#include "core/debugger/nx2_session_use.h"
 #include "core/device_memory.h"
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/content_archive.h"
@@ -54,6 +63,11 @@
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_system_control.h"
 #include "core/hle/kernel/kernel.h"
+#ifdef LICHII_ENABLE_VTX_HLE
+#include "core/hle/nvn/bridge.h"
+#include "core/hle/nvn/hle_running.h"
+#include "core/hle/nvn/hle_runtime.h"
+#endif
 #include "core/hle/kernel/nx2_thread_stats.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/service/acc/profile_manager.h"
@@ -80,6 +94,7 @@
 #include "core/internal_network/network_interface.h"
 #include "core/loader/deconstructed_rom_directory.h"
 #include "core/loader/loader.h"
+#include "core/loader/nup.h"
 #include "core/loader/nx.h"
 #include "core/memory.h"
 #include "core/memory/cheat_engine.h"
@@ -101,15 +116,58 @@ namespace Core {
 std::atomic<u64> g_nx2_present_count{};
 static_assert(std::atomic<u64>::is_always_lock_free);
 std::array<std::atomic<u64>, 4096> g_nx2_present_times_ns{};
-std::atomic<void (*)(u64)> g_nx2_present_hook{};
+std::atomic<void (*)(GuestPresents)> g_nx2_present_hook{};
+
+namespace {
+
+/// Two vi2 sessions can present at the same time (AM serves them on several threads). Under this
+/// mutex the present numbers and their times have the same order.
+std::mutex g_present_mutex;
+u64 g_present_session = 1;
+
+u64 SteadyNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+} // Anonymous namespace
+
+void ResetGuestPresents() {
+    std::scoped_lock lock{g_present_mutex};
+    // The clock keeps the number different after a restart of the emulator too.
+    g_present_session = (std::max)(g_present_session + 1, SteadyNs());
+    g_nx2_present_count.store(0, std::memory_order_relaxed);
+}
+
+GuestPresents ReadGuestPresents(u64 before_ns) {
+    std::scoped_lock lock{g_present_mutex};
+    const u64 newest = g_nx2_present_count.load(std::memory_order_relaxed);
+    const u64 capacity = g_nx2_present_times_ns.size();
+    u64 count = newest;
+    while (count > 0 && g_nx2_present_times_ns[count % capacity].load(std::memory_order_relaxed) >=
+                            before_ns) {
+        // At 0 every present of the session was looked at, so none is missing.
+        if (--count > 0 && count + capacity == newest) {
+            throw std::runtime_error{"the presents of that time are no longer kept"};
+        }
+    }
+    return {.session = g_present_session, .count = count};
+}
 
 void RecordGuestPresent() {
-    const u64 present = g_nx2_present_count.fetch_add(1, std::memory_order_relaxed) + 1;
-    const u64 present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                               std::chrono::steady_clock::now().time_since_epoch())
-                               .count();
-    g_nx2_present_times_ns[present % g_nx2_present_times_ns.size()].store(
-        present_ns, std::memory_order_relaxed);
+    GuestPresents present{};
+    u64 present_ns{};
+    {
+        std::scoped_lock lock{g_present_mutex};
+        present = {.session = g_present_session,
+                   .count = g_nx2_present_count.load(std::memory_order_relaxed) + 1};
+        present_ns = SteadyNs();
+        g_nx2_present_times_ns[present.count % g_nx2_present_times_ns.size()].store(
+            present_ns, std::memory_order_relaxed);
+        g_nx2_present_count.store(present.count, std::memory_order_relaxed);
+    }
+    Common::Nx2Activity::NoteGuestPresent(present_ns);
     if (const auto hook = g_nx2_present_hook.load(std::memory_order_acquire)) {
         hook(present);
     }
@@ -408,8 +466,30 @@ struct System::Impl {
         debugger.emplace(system, port);
     }
 
+    /// The memory numbers for the report, when nothing says which request was refused.
+    static void NoteMemoryFailure() {
+        if (!Common::MemoryNumbers::LastRefusal()) {
+            Common::MemoryNumbers::NoteRefused({});
+        }
+    }
+
     SystemResultStatus InitializeKernel(System& system) {
         LOG_DEBUG(Core, "initialized OK");
+
+        if (shutdown_failed) {
+            LOG_CRITICAL(Core, "The last game was not shut down completely");
+            return SystemResultStatus::ErrorKernelBusy;
+        }
+
+        if (kernel_stayed_up) {
+            if (!kernel.FinishShutdown()) {
+                LOG_CRITICAL(Core, "The last game's kernel is still in use");
+                return SystemResultStatus::ErrorKernelBusy;
+            }
+            kernel_stayed_up = false;
+            device_memory.reset();
+            guest_memory_released = true;
+        }
 
         // ShutdownMainProcess releases it after a Switch 2 game; create it before the check below
         // so an empty slot alone does not rerun the full Initialize.
@@ -429,6 +509,7 @@ struct System::Impl {
         ReinitializeIfNecessary(system);
         if (!device_memory) {
             LOG_CRITICAL(Core, "Not enough host memory to start the guest kernel");
+            NoteMemoryFailure();
             return SystemResultStatus::ErrorMemoryAllocation;
         }
         Kernel::Nx2ThreadStats::ReadSwitch();
@@ -439,6 +520,7 @@ struct System::Impl {
         Service::FileSystem::ReadTraceScope::ReadSwitch();
         if (const auto result = kernel.Initialize(); result.IsFailure()) {
             LOG_CRITICAL(Core, "Failed to initialize guest kernel: {:#x}", result.raw);
+            NoteMemoryFailure();
             return SystemResultStatus::ErrorMemoryAllocation;
         }
         return SystemResultStatus::Success;
@@ -493,6 +575,15 @@ struct System::Impl {
         if (!gpu_core)
             return SystemResultStatus::ErrorVideoCore;
 
+        // The kernel allocates the game's main thread stack later, on another thread, where a
+        // refusal would leave the game loading forever. The rest is for the services' own start.
+        // Pages an earlier game committed need no more room.
+        constexpr size_t StartRoom = size_t{256} << 20;
+        const auto& buffer = device_memory->buffer;
+        if (!buffer.HasCommitRoom((std::min<size_t>)(StartRoom, buffer.BackingSize() - buffer.CommittedBytes()))) {
+            return SystemResultStatus::ErrorMemoryAllocation;
+        }
+
         audio_core.emplace(system);
 
         service_manager = std::make_shared<Service::SM::ServiceManager>(kernel);
@@ -525,11 +616,24 @@ struct System::Impl {
         }
 
         const auto file = GetGameFileFromPath(virtual_filesystem, filepath);
-        const auto switch2_program_id =
+        auto switch2_program_id =
             FindSwitch2Program(system, file, params.program_id, params.program_index);
+        std::unique_ptr<Loader::AppLoader> prepared_loader;
+        if (switch2_program_id == Settings::MarioPartyJamboreeNx2ProgramId &&
+            (params.program_index == 0 || params.program_index == 1) &&
+            FileSys::NupContainer::IsNupFile(file)) {
+            prepared_loader = std::make_unique<Loader::AppLoader_NUP>(file, params.program_index);
+            switch2_program_id = prepared_loader->ReadSwitch2ProgramId(params.program_id);
+        }
         const bool switch2_program = switch2_program_id.has_value();
+        Common::Nx2Activity::BeginSession(fmt::format(
+            "Started loading {:016X}", switch2_program_id.value_or(params.program_id)));
+        Nx2Debug::NoteSettings();
         Kernel::KSystemControl::SetApplicationProgramId(switch2_program_id.value_or(0));
         Settings::SetCurrentProgramIsSwitch2(switch2_program);
+#ifdef LICHII_ENABLE_VTX_HLE
+        Settings::SetNvnFallbackReason({});
+#endif
         Settings::SetAstcRecompressionOverride(std::nullopt);
         Network::LocalRedirect::Configure();
 
@@ -571,7 +675,8 @@ struct System::Impl {
         // there skews every guest timer by a constant factor (#105), so record what was measured:
         // tsc vs the CPUID base/max frequency is a sanity check at a glance.
 #ifdef ARCHITECTURE_x86_64
-        LOG_INFO(Core, "Host clock: tsc {} Hz, cpu base {} MHz, max {} MHz, invariant {}",
+        LOG_INFO(Core, "Host clock: {}, tsc {} Hz, cpu base {} MHz, max {} MHz, invariant {}",
+                 Common::g_wall_clock.IsNative() ? "tsc" : "system",
                  Common::g_cpu_caps.tsc_frequency, Common::g_cpu_caps.base_frequency,
                  Common::g_cpu_caps.max_frequency, Common::g_cpu_caps.invariant_tsc);
 #endif
@@ -580,6 +685,32 @@ struct System::Impl {
         if (kernel_result != SystemResultStatus::Success) {
             return kernel_result;
         }
+        // Left running by an exception, the kernel crashes when the System is destroyed. The
+        // process below is freed first, as everywhere else. A failed load tears down once: the
+        // guard covers exceptions that skip the explicit paths below, and must not run again when
+        // one of those throws.
+        bool teardown_started = false;
+        const auto shut_down_after_failure = [&] {
+            if (teardown_started) {
+                return false;
+            }
+            teardown_started = true;
+            // A second exception leaving here would end the program before the first is shown.
+            try {
+                ShutdownMainProcess();
+                return true;
+            } catch (...) {
+                shutdown_failed = true;
+                LOG_CRITICAL(Core, "Shutting down after the failed load failed too");
+                return false;
+            }
+        };
+        const int exceptions = std::uncaught_exceptions();
+        auto shut_down_on_throw = SCOPE_GUARD {
+            if (std::uncaught_exceptions() > exceptions) {
+                shut_down_after_failure();
+            }
+        };
 
         if (params.applet_type == Service::AM::AppletType::Application) {
             current_application_filepath = filepath;
@@ -588,13 +719,14 @@ struct System::Impl {
         // Create the application process
         Loader::ResultStatus load_result{};
         std::vector<u8> control;
+        app_loader = std::move(prepared_loader);
         auto process = Service::AM::CreateApplicationProcess(control, app_loader, load_result, system, file, params.program_id, params.program_index);
         if (load_result != Loader::ResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to load ROM (Error {})!", load_result);
             // Its destructor finalizes the KProcess through the kernel: free it before the kernel
             // shuts down, as a normal stop does.
             process.reset();
-            ShutdownMainProcess();
+            shut_down_after_failure();
             return SystemResultStatus(u32(SystemResultStatus::ErrorLoader) + u32(load_result));
         }
 
@@ -603,17 +735,26 @@ struct System::Impl {
             // The kernel is already initialized. Left running, it is destroyed with the global
             // System after main() returns, when device memory is already gone, and exit crashes.
             process.reset();
-            ShutdownMainProcess();
+            shut_down_after_failure();
             return SystemResultStatus::ErrorGetLoader;
         }
 
         kernel.SetApplicationProcess(process->GetHandle());
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (Settings::ResolveNvnHle().hle && !NvnHle::HleRenderEntryReady()) {
+            const char* reason = "This game has no supported NVN graphics entry point.";
+            Settings::SetNvnFallbackReason(reason);
+            LOG_WARNING(Core, "[nvn] Using the emulated GPU: {}", reason);
+        }
+#endif
 #ifdef HAS_HYPERVISOR
         const bool has_hypervisor = static_cast<bool>(process->GetHandle()->GetMemory().GetHypervisor());
         if (has_hypervisor && !cpu_manager.Initialize(process->GetHandle())) {
             LOG_WARNING(Core, "Hypervisor vCPU setup failed; reloading the guest with Dynarmic");
             process.reset();
-            ShutdownMainProcess();
+            if (!shut_down_after_failure()) {
+                return SystemResultStatus::ErrorKernelBusy;
+            }
             SetShuttingDown(false);
             allow_hypervisor_for_load = false;
             SCOPE_EXIT {
@@ -656,9 +797,14 @@ struct System::Impl {
         if (init_result != SystemResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to initialize system (Error {})!", int(init_result));
             process.reset();
-            ShutdownMainProcess();
+            shut_down_after_failure();
             return init_result;
         }
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (NvnHle::HleRenderEntryReady() && gpu_core->Renderer().NvnSink()) {
+            process->GetHandle()->GetMemory().EnablePageTracker();
+        }
+#endif
         // Waiting for GPU before initializing CPU
 #ifdef HAS_HYPERVISOR
         if (!has_hypervisor)
@@ -697,7 +843,8 @@ struct System::Impl {
         }
 
         GameSettings::LoadOverrides(program_id, gpu_core->Renderer());
-        if (auto room_member = Network::GetRoomMember().lock()) {
+        if (auto room_member = Network::GetRoomMember().lock();
+            room_member && !Network::LocalRedirect::Isolated()) {
             Network::GameInfo game_info;
             game_info.name = name;
             game_info.id = params.program_id;
@@ -707,10 +854,19 @@ struct System::Impl {
         VideoCore::Nx2Debug::BeginSession();
         debug_service = Nx2Debug::MaybeStartService(system, name, params.program_id);
         Nx2Sampler::StartFromEnvironment();
+        Network::LogSelectedNetworkInterface();
         return SystemResultStatus::Success;
     }
 
+    void NoteLoadFailed(SystemResultStatus result) {
+        game_online_play.reset();
+        Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::None);
+        Common::Nx2Activity::AddEvent(
+            fmt::format("Loading failed: result {}", static_cast<u32>(result)));
+    }
+
     void ShutdownMainProcess() {
+        Nx2Debug::SessionUse::BeginTeardown();
         VideoCore::Nx2Debug::EndSession();
         debug_service.reset();
         SetShuttingDown(true);
@@ -730,6 +886,12 @@ struct System::Impl {
         // every stop). Keep guest threads from running again first; the wait for running ones
         // comes after the GPU has released any that it holds in host code.
         kernel.RequestSuspendEmulation();
+#ifdef LICHII_ENABLE_VTX_HLE
+        const bool nvn_active = NvnHle::Bridge::Shutdown();
+        if (nvn_active) {
+            NvnHle::Hle::Runtime::Instance().Shutdown();
+        }
+#endif
         is_powered_on = false;
         exit_locked = false;
         exit_requested = false;
@@ -749,25 +911,34 @@ struct System::Impl {
         core_timing.SyncPause(false);
         Network::CancelPendingSocketOperations();
         kernel.SuspendEmulation(true);
-        // Host1x's devices run the lists nvdrv gave them on threads of their own, using what the
-        // services own (their sessions' memory mappings, which closing a session unmaps, and their
-        // syncpoint actions) and Host1x's memory managers, bound to the GPU's rasterizer. Stop
-        // them before CloseServices destroys the per-session nvdrv handlers (nvdrv:a's), and
-        // before the services and the GPU go away. The guest no longer runs; a request a service
-        // thread is still serving finds the devices stopped (StartDevice starts nothing now).
-        if (host1x_core) {
-            host1x_core->StopDevices();
-        }
-        if (service_manager) {
+        const bool guest_cores_started = cpu_manager.GuestCoresStarted();
+        if (service_manager && !guest_cores_started) {
             // Services on host threads that still wait for one on the guest cores give up (after
             // a close during the boot shader load, the guest cores never started).
             service_manager->Close();
         }
+        if (guest_cores_started) {
+            kernel.WaitForStartingServices();
+            // AM may just have started the game.
+            kernel.SuspendEmulation(true);
+        }
         kernel.CloseServices();
+        if (guest_cores_started) {
+            // Services that are still starting wait for others on the host threads, so those give
+            // up only afterwards.
+            kernel.WaitForGuestServices();
+            if (service_manager) {
+                service_manager->Close();
+            }
+        }
+        kernel.WaitForHostServices();
         applet_manager.DropPendingProcess();
         kernel.ShutdownCores();
         // Each step done tells the frontend the teardown still moves (see
         // Common::ShutdownProgress); the GPU's (pipeline caches) reports its own steps.
+        Common::NoteShutdownProgress();
+        // A bug report still reading the game goes on with the state freed below.
+        Nx2Debug::SessionUse::WaitForAll();
         Common::NoteShutdownProgress();
         services.reset();
         service_manager.reset();
@@ -778,6 +949,11 @@ struct System::Impl {
         audio_core.reset();
         Common::NoteShutdownProgress();
         gpu_core.reset();
+#ifdef LICHII_ENABLE_VTX_HLE
+        if (nvn_active) {
+            NvnHle::Hle::Runtime::Instance().Release();
+        }
+#endif
         Common::NoteShutdownProgress();
         host1x_core.reset();
         perf_stats.reset();
@@ -791,7 +967,7 @@ struct System::Impl {
             general_channel_event.reset();
             general_channel_context.reset();
         }
-        kernel.Shutdown();
+        kernel_stayed_up = !kernel.Shutdown();
         stop_event = {};
         Network::RestartSocketOperations();
 
@@ -806,7 +982,7 @@ struct System::Impl {
         // The guest RAM section keeps every page the game touched until it is destroyed (up to
         // 12 GiB), and the next Load reuses it. Switch 2 only: Switch 1 keeps its behaviour.
         // InitializeKernel creates it again, sized for the next game.
-        if (Settings::CurrentProgramIsSwitch2()) {
+        if (Settings::CurrentProgramIsSwitch2() && !kernel_stayed_up) {
             device_memory.reset();
             guest_memory_released = true;
         }
@@ -814,6 +990,7 @@ struct System::Impl {
         // The back releases its core when it stops; this covers a back that never got to.
         Common::ReleaseGpuBackCore();
         Settings::values.UpdateRescalingInfo(0);
+        Nx2Debug::SessionUse::EndTeardown();
         LOG_DEBUG(Core, "Shutdown OK");
     }
 
@@ -869,6 +1046,8 @@ struct System::Impl {
     std::optional<Tegra::Host1x::Host1x> host1x_core;
     std::optional<Core::DeviceMemory> device_memory;
     bool guest_memory_released{};
+    bool kernel_stayed_up{};
+    bool shutdown_failed{}; ///< It threw partway. Only a restart of Lichii helps.
 #ifdef HAS_HYPERVISOR
     bool allow_hypervisor_for_load{true};
 #endif
@@ -926,7 +1105,15 @@ System::System() : System{Service::Account::ProfileStorage::Shared} {}
 System::System(Service::Account::ProfileStorage profile_storage)
     : impl{std::make_unique<Impl>(*this, profile_storage)} {}
 
-System::~System() = default;
+System::~System() {
+    if (!impl->kernel.FinishShutdown()) {
+        // Leaked on purpose: a thread that never finished still uses it, and joining it hangs.
+        static_cast<void>(impl.release());
+        return;
+    }
+    // The timing thread registers with the kernel, which is destroyed before core_timing.
+    impl->core_timing.Reset();
+}
 
 CpuManager& System::GetCpuManager() {
     return impl->cpu_manager;
@@ -1006,10 +1193,23 @@ SystemResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::stri
     Service::Sockets::Nextendo::ClearRememberedHosts();
     const auto result = impl->Load(*this, emu_window, filepath, params);
     if (result != SystemResultStatus::Success) {
-        impl->game_online_play.reset();
-        return result;
+        impl->NoteLoadFailed(result);
     }
-    Network::LogSelectedNetworkInterface();
+    return result;
+}
+
+SystemResultStatus System::TryLoad(Frontend::EmuWindow& emu_window, const std::string& filepath,
+                                   Service::AM::FrontendAppletParameters& params) {
+    auto result = SystemResultStatus::ErrorUnknown;
+    try {
+        return Load(emu_window, filepath, params);
+    } catch (const std::bad_alloc& exception) {
+        LOG_CRITICAL(Core, "Loading ran out of memory: {}", exception.what());
+        result = SystemResultStatus::ErrorMemoryAllocation;
+    } catch (const std::exception& exception) {
+        LOG_CRITICAL(Core, "Loading stopped on an exception: {}", exception.what());
+    }
+    impl->NoteLoadFailed(result);
     return result;
 }
 
@@ -1449,6 +1649,7 @@ void System::NotifyApplicationChanged(u64 program_id) {
 }
 
 void System::ApplySettings() {
+    Nx2Debug::NoteSettings();
 #if defined(ARCHITECTURE_x86_64)
     impl->core_timing.RefreshInlineCntpct();
 #endif

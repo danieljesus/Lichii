@@ -10,6 +10,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <QByteArray>
@@ -31,6 +32,15 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent);
 /// One sentence on what makes the preparation of a game's precompiled shaders run again, for
 /// every text that explains it.
 QString PrecompiledPrepareRerunCauses();
+QString NvnFallbackMessage();
+QString GraphicsPathDescription();
+
+struct GraphicsPathStatus {
+    QString name;
+    QString tooltip;
+};
+
+GraphicsPathStatus GetGraphicsPathStatus(std::optional<bool> vtx_active);
 
 /// A text from the maps below, in the UI's language (the language `translator` holds). The maps
 /// hold the English texts, which QT_TRANSLATE_NOOP only marks for lupdate, so they are translated
@@ -81,14 +91,17 @@ static const std::map<Settings::NvidiaDlssPreset, QString> nvidia_dlss_preset_te
 };
 
 static const std::map<Settings::FrameGenType, QString> frame_gen_type_texts_map = {
+#ifdef HAS_LSFG4
+    {Settings::FrameGenType::Lsfg, QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "LSFG 3.1"))},
+#else
     {Settings::FrameGenType::Lsfg, QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "LSFG"))},
+#endif
     {Settings::FrameGenType::OpticalFlow,
      QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "Optical Flow"))},
     {Settings::FrameGenType::NvidiaDlssG,
      QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "NVIDIA DLSS Frame Generation"))},
     {Settings::FrameGenType::FlyHigh, QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "FlyHigh"))},
-    {Settings::FrameGenType::OpticalFlowClassic,
-     QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "Classic Flow"))},
+    {Settings::FrameGenType::Lsfg4, QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "LSFG 4.0"))},
 };
 
 static const std::map<Settings::ScalingFilter, QString> scaling_filter_texts_map = {
@@ -128,12 +141,6 @@ static const std::map<Settings::GpuAccuracy, QString> gpu_accuracy_texts_map = {
 
 static const std::map<Settings::RendererBackend, QString> renderer_backend_texts_map = {
     {Settings::RendererBackend::Vulkan, QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "Vulkan"))},
-    {Settings::RendererBackend::OpenGL_GLSL,
-     QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "OpenGL GLSL"))},
-    {Settings::RendererBackend::OpenGL_SPIRV,
-     QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "OpenGL SPIRV"))},
-    {Settings::RendererBackend::OpenGL_GLASM,
-     QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "OpenGL GLASM"))},
     {Settings::RendererBackend::Null, QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "Null"))},
 };
 

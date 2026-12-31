@@ -6,16 +6,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <filesystem>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 #include <QApplication>
+#include <QMessageBox>
 
+#include "common/driver_shader_cache.h"
 #include "common/fs/fs_paths.h"
 #include "common/fs/path_util.h"
+#include "common/net/broken_pipe.h"
 #include "core/launch_params.h"
+#include "frontend_common/settings_transfer.h"
 #include "nx2_switches.h"
 #include "startup_checks.h"
 
@@ -33,12 +35,15 @@
 
 #if defined(__APPLE__)
 #include <climits>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <mach-o/dyld.h>
 #endif
 
 #include "lichii/spotlight/startup_prompt.h"
 #include "lichii/spotlight/theme.h"
+#include "file_open_queue.h"
 #include "main_window.h"
 
 #if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
@@ -193,58 +198,29 @@ static bool PrintInformationRequested(int argc, char* argv[]) {
     return true;
 }
 
-#if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
-/// On NVIDIA, Lichii keeps no driver pipeline cache of its own (DriverCachesPipelines) and relies on
-/// the driver's disk cache, whose default limit is 1 GiB for the whole cache folder. A large Ocarina
-/// of Time cache (~20,000 pipelines) fills it, and every boot then compiles the pipelines that no
-/// longer fit again. Before anything loads the driver, give Lichii its own cache folder, so another
-/// application running with the default limit can't trim it, and raise the limit to 10 GiB. A value
-/// the user set for either variable is kept. Other drivers ignore both.
-static void SetUpNvidiaShaderDiskCache() {
-    if (std::getenv("__GL_SHADER_DISK_CACHE_PATH") == nullptr) {
-        const char* const xdg_cache = std::getenv("XDG_CACHE_HOME");
-        const char* const home = std::getenv("HOME");
-        std::filesystem::path base;
-        if (xdg_cache != nullptr && xdg_cache[0] == '/') {
-            base = xdg_cache;
-        } else if (home != nullptr && home[0] == '/') {
-            base = std::filesystem::path{home} / ".cache";
-        }
-        if (!base.empty()) {
-            const std::filesystem::path folder = base / "lichii" / "nvidia";
-            std::error_code ec;
-            std::filesystem::create_directories(folder, ec);
-            if (!ec) {
-                setenv("__GL_SHADER_DISK_CACHE_PATH", folder.c_str(), 0);
-            }
-        }
+static void ShowRecoveryFailure(int argc, char* argv[]) {
+    constexpr char message[] =
+        "Could not recover an interrupted settings import. The recovery files were kept; "
+        "check configuration access and restart.";
+    std::fprintf(stderr, "%s\n", message);
+#ifdef _WIN32
+    MessageBoxW(nullptr, Common::UTF8ToUTF16W(message).c_str(), L"Lichii", MB_OK | MB_ICONERROR);
+#else
+#if defined(__unix__) && !defined(__APPLE__)
+    if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+        qputenv("DISPLAY", ":0");
     }
-    setenv("__GL_SHADER_DISK_CACHE_SIZE", "10737418240", 0);
-}
-#elif defined(_WIN32)
-/// On Windows the driver honours the size variable too, and its default for Vulkan's cache
-/// (GLCache) also stopped near 1 GiB per application: too small for a precompiled preparation, so
-/// the driver drops prepared pipelines and the store prepares them again. 16 GiB holds about two
-/// builds' preparations (older builds' entries stay in the folder until evicted) and the boot
-/// pipelines. The variable wins over the NVIDIA Control Panel's "Shader Cache Size" either way, so
-/// a limit raised above this there is lowered to it for Lichii; a value the user set for the
-/// variable is kept. The folder stays the driver's: moving it would make every player prepare again
-/// from nothing.
-static void SetUpNvidiaShaderDiskCache() {
-    if (std::getenv("__GL_SHADER_DISK_CACHE_SIZE") == nullptr) {
-        _putenv_s("__GL_SHADER_DISK_CACHE_SIZE", "17179869184");
-    }
-}
 #endif
+    QApplication app(argc, argv);
+    QMessageBox::critical(nullptr, QStringLiteral("Lichii startup stopped"),
+                          QString::fromUtf8(message));
+#endif
+}
 
 int main(int argc, char* argv[]) {
     if (PrintInformationRequested(argc, argv)) {
         return 0;
     }
-#if (defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)) || defined(_WIN32)
-    SetUpNvidiaShaderDiskCache();
-#endif
-    LoadNx2Switches(argv[0]);
 #if LICHII_ROOM
     bool launch_room = false;
     for (int i = 1; i < argc; i++) {
@@ -254,21 +230,66 @@ int main(int argc, char* argv[]) {
     }
 
     if (launch_room) {
+        Common::SetUpNvidiaShaderDiskCache();
+        LoadNx2Switches(argv[0]);
+        Common::Net::IgnoreBrokenPipes();
         LaunchRoom(argc, argv, true);
         return 0;
     }
 #endif
+    std::string gui_executable;
+#if defined(__APPLE__)
+    {
+        // Resolve the GUI executable for switch lookup without changing argv.
+        std::uint32_t executable_size = 0;
+        _NSGetExecutablePath(nullptr, &executable_size);
+        if (executable_size > 0) {
+            std::vector<char> executable(executable_size);
+            if (_NSGetExecutablePath(executable.data(), &executable_size) == 0) {
+                char resolved[PATH_MAX];
+                if (realpath(executable.data(), resolved)) {
+                    gui_executable = resolved;
+                }
+            }
+        }
+        char resolved[PATH_MAX];
+        if (gui_executable.empty() && argv[0][0] != '/' && realpath(argv[0], resolved)) {
+            gui_executable = resolved;
+        }
+    }
+    // Convert the relative path to an absolute path before the chdir
+    char resolved[PATH_MAX];
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "-u") == 0 || strcmp(argv[i], "-input-profile") == 0) {
+            ++i;
+        } else if (argv[i][0] != '-' && argv[i][0] != '/' && realpath(argv[i], resolved)) {
+            argv[i] = strdup(resolved);
+        }
+    }
+
+    // If you start a bundle (binary) on OSX without the Terminal, the working directory is "/".
+    // But since we require the working directory to be the executable path for the location of
+    // the user folder in the Qt Frontend, we need to cd into that working directory
+    const auto bin_path = Common::FS::GetBundleDirectory() / "..";
+    chdir(Common::FS::PathToUTF8String(bin_path).c_str());
+#endif
+    Common::SetUpNvidiaShaderDiskCache();
+    if (!FrontendCommon::SettingsTransfer::RecoverInterruptedImport()) {
+        ShowRecoveryFailure(argc, argv);
+        return EXIT_FAILURE;
+    }
+    const char* const gui_executable_path =
+        gui_executable.empty() ? argv[0] : gui_executable.c_str();
+    LoadNx2Switches(gui_executable_path);
+    Common::Net::IgnoreBrokenPipes();
 
     bool has_broken_vulkan = false;
-    bool is_child = false;
-    if (CheckEnvVars(&is_child)) {
+    if (CheckEnvVars()) {
         return 0;
     }
 
-    if (StartupChecks(argv[0], &has_broken_vulkan,
-                      Settings::values.perform_vulkan_check.GetValue())) {
-        return 0;
-    }
+    StartupChecks(gui_executable_path, &has_broken_vulkan,
+                  Settings::values.perform_vulkan_check.GetValue());
 
 #ifdef LICHII_CRASH_DUMPS
     Breakpad::InstallCrashHandler();
@@ -298,24 +319,6 @@ int main(int argc, char* argv[]) {
     }
 #endif // _WIN32
 
-#if defined(__APPLE__)
-    // Convert the relative path to an absolute path before the chdir
-    char resolved[PATH_MAX];
-    for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "-u") == 0 || strcmp(argv[i], "-input-profile") == 0) {
-            ++i;
-        } else if (argv[i][0] != '-' && argv[i][0] != '/' && realpath(argv[i], resolved)) {
-            argv[i] = strdup(resolved);
-        }
-    }
-
-    // If you start a bundle (binary) on OSX without the Terminal, the working directory is "/".
-    // But since we require the working directory to be the executable path for the location of
-    // the user folder in the Qt Frontend, we need to cd into that working directory
-    const auto bin_path = Common::FS::GetBundleDirectory() / "..";
-    chdir(Common::FS::PathToUTF8String(bin_path).c_str());
-#endif
-
 #ifdef __unix__
     // Set the DISPLAY variable in order to open web browsers
     // TODO (lat9nq): Find a better solution for AppImages to start external applications
@@ -335,9 +338,6 @@ int main(int argc, char* argv[]) {
     // Disables the "?" button on all dialogs. Disabled by default on Qt6.
     QCoreApplication::setAttribute(Qt::AA_DisableWindowContextHelpButton);
 #endif
-
-    // Enables the core to make the qt created contexts current on std::threads
-    QCoreApplication::setAttribute(Qt::AA_DontCheckOpenGLContextThreadAffinity);
 
 #ifdef _WIN32
     // A native window (the render widget's, for the graphics surface) would otherwise make its
@@ -380,9 +380,14 @@ int main(int argc, char* argv[]) {
     // generating shaders
     setlocale(LC_ALL, "C");
 
+    FileOpenQueue file_open_queue;
+    app.installEventFilter(&file_open_queue);
+
     try {
         MainWindow main_window{has_broken_vulkan};
         main_window.show();
+        file_open_queue.SetTarget([&] { return main_window.CanOpenFile(); },
+                                  [&](const QString& file) { main_window.OpenFile(file); });
         app.connect(&app, &QGuiApplication::applicationStateChanged, &main_window,
                     &MainWindow::OnAppFocusStateChanged);
         return app.exec();

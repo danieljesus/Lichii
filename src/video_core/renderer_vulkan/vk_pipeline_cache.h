@@ -48,6 +48,7 @@
 #include "video_core/precompiled_store.h"
 #include "video_core/shader_jobs.h"
 #include "video_core/shader_stage_translation.h"
+#include "video_core/stage_cache.h"
 
 namespace Core {
 class System;
@@ -238,6 +239,13 @@ struct ComputePipelineCacheEntry {
                                        const ComputePipelineCacheKey& key) const;
 };
 
+struct ComputePrebuildBatch {
+    std::vector<std::pair<ComputePipelineLookupKey, ComputePipelineCacheEntry>> entries;
+
+    void Build();
+    [[nodiscard]] bool Failed() const noexcept;
+};
+
 class PipelineCache : public VideoCommon::ShaderCache {
 public:
     explicit PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, const Device& device,
@@ -286,13 +294,75 @@ public:
                            const VideoCore::DiskResourceLoadCallback& callback);
 
 private:
+    /// In-flight asynchronous runtime graphics pipeline translation submitted from the GPU thread
+    /// when the current draw may be skipped or timed-wait while unbuilt.
+    struct AsyncRuntimeBuild {
+        GraphicsPipelineCacheKey key{};
+        std::unique_ptr<GraphicsEnvironments> environments;
+        std::shared_ptr<AsyncTranslationActivity> activity;
+        VideoCommon::ShaderJobHandle job;
+        std::unique_ptr<GraphicsPipeline> pipeline;
+        std::chrono::microseconds gpu_setup_us{0};
+        std::chrono::microseconds stage_translate_worker_us{0};
+        std::chrono::steady_clock::duration translate_wait{};
+        VideoCommon::EvictedPointerSlots::Slots keep_pointers;
+        VideoCommon::DepthFeedback depth_feedback{VideoCommon::DepthFeedback::None};
+        size_t snapshot_bytes{};
+        bool requires_synchronous_retry{false};
+        bool evicted{false};
+        u32 unmasked_before{}; ///< unmasked_generation when it was queued
+    };
+
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
 
+    /// CurrentGraphicsPipeline by the key alone.
+    [[nodiscard]] GraphicsPipeline* LookupGraphicsPipeline(bool key_unchanged);
+
+    /// The translation of a SamplesRectTextures pipeline for the textures bound now, made when
+    /// there is none. Null when its build is pending and the draw is skipped.
+    [[nodiscard]] GraphicsPipeline* PipelineForRectTextures(GraphicsPipeline* pipeline);
+
     [[nodiscard]] bool SkipPendingMeshDraw() const;
+
+    /// Evaluates whether the current draw waits, timed-waits, or skips when its pipeline is
+    /// unbuilt. Pass `nullptr` before translation when mesh storage-write metadata is unknown.
+    [[nodiscard]] NativeDrawAction EvaluatePendingDrawAction(
+        const GraphicsPipeline* pipeline) noexcept;
 
     /// Returns `pipeline` when it is built or its draw must wait for it, nullptr when the draw
     /// may be skipped while it builds (asynchronous shaders, CanDiscardPendingDraw).
     [[nodiscard]] GraphicsPipeline* BuiltPipeline(GraphicsPipeline* pipeline) noexcept;
+
+    enum class AsyncSubmitResult {
+        Submitted,
+        DeferredQueueFull,
+        Unsupported,
+    };
+
+    /// Queues translation and creation of `graphics_key` onto `shader_jobs` after snapshotting
+    /// live Maxwell3D/cbuf state on the GPU thread.
+    AsyncSubmitResult StartAsyncGraphicsPipeline(
+        const VideoCommon::EvictedPointerSlots::Slots* keep_pointers, bool evicted = false);
+
+    /// Finalizes a ready `AsyncRuntimeBuild` into `graphics_cache` and queues disk serialization.
+    GraphicsPipeline* HarvestAsyncRuntimeBuild(AsyncRuntimeBuild& entry);
+
+    /// Harvests every completed entry in `async_runtime_builds`.
+    void HarvestReadyAsyncGraphicsBuilds();
+
+    /// Completes and harvests all pending async runtime builds before shutting down `shader_jobs`.
+    void DrainAsyncRuntimeBuilds();
+
+    void ApplyKeepPointers(GraphicsEnvironments& environments, const GraphicsPipelineCacheKey& key,
+                           const VideoCommon::EvictedPointerSlots::Slots* keep_pointers) const;
+
+    [[nodiscard]] bool TryFlushTexturePoolForWorkers(
+        GraphicsEnvironments& environments, const GraphicsPipelineCacheKey& key,
+        std::shared_ptr<const std::vector<u8>>* tex_pool_snapshot = nullptr) const;
+
+    void FinalizeGraphicsSerialization(const GraphicsPipelineCacheKey& key,
+                                       const GraphicsPipeline* pipeline,
+                                       GraphicsEnvironments& environments);
 
     /// How native work with an unbuilt pipeline is handled: native_async_draws, or Skip with
     /// EDEN_NX2_ASYNC_DISCARD=1.
@@ -304,6 +374,11 @@ private:
     /// With `keep_pointers`, the slots an evicted pipeline of this key bound stay storage buffer
     /// pointers whatever they hold now. `evicted`: a pipeline of this key was evicted.
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(
+        const VideoCommon::EvictedPointerSlots::Slots* keep_pointers, bool evicted);
+
+    /// The current key's pipeline from what was prepared before (CreatePrecompiledGraphicsPipeline),
+    /// or null when nothing was, or the game's state answers otherwise than the record.
+    std::unique_ptr<GraphicsPipeline> TryPrecompiledGraphicsPipeline(
         const VideoCommon::EvictedPointerSlots::Slots* keep_pointers, bool evicted);
 
     /// Builds the current key's pipeline again from what an evicted one kept, without translating
@@ -323,27 +398,18 @@ private:
         size_t count{};
     };
 
-    struct GraphicsStages;
-    /// Translates a graphics pipeline's programs and works out each stage's runtime info (the
-    /// work before SPIR-V emission); false when the pipeline is skipped, its draws dropped. With
-    /// `parallel` and `stage_pools`, the stages translate at once on shader_jobs, each in IR pools
-    /// added to `stage_pools`, which must outlive `out`.
-    bool TranslateGraphicsStages(ShaderPools& pools, const GraphicsPipelineCacheKey& key,
-                                 std::span<Shader::Environment* const> envs, GraphicsStages& out,
-                                 bool reference_spirv, ParallelTranslation* parallel = nullptr,
-                                 std::vector<std::shared_ptr<ShaderPools>>* stage_pools = nullptr);
-
+    struct StandaloneBuild;
     /// Builds the pipeline as a job of shader_jobs with build_in_parallel, else leaves it for the
     /// caller's Build() (see BuildQueue). With `parallel` the stages translate at once on
     /// shader_jobs, each in IR pools of its own; their environments must be safe to read from those
-    /// threads. With `without_pipeline_cache` the driver builds it without the Vulkan pipeline
-    /// cache.
+    /// threads. With `standalone` the build shares nothing with the pipelines draws make, and its
+    /// translation is handed back there.
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(
         ShaderPools& pools, const GraphicsPipelineCacheKey& key,
         std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
         bool build_in_parallel, std::shared_ptr<ShaderPools> emit_pools = nullptr,
-        ParallelTranslation* parallel = nullptr,
-        std::array<std::vector<u32>, 5>* spirv_out = nullptr, bool without_pipeline_cache = false);
+        ParallelTranslation* parallel = nullptr, bool* retryable_failure = nullptr,
+        StandaloneBuild* standalone = nullptr);
 
     /// Released IR pools for a build, or new ones
     [[nodiscard]] std::shared_ptr<ShaderPools> TakeSparePools();
@@ -577,12 +643,17 @@ private:
     /// Whether this boot's Vulkan pipeline cache started from the saved file, not empty
     bool vulkan_pipeline_cache_restored{};
     std::unique_ptr<Common::ThreadWorker> fragment_library_workers;
+    /// Cached per-stage shader libraries shared across fast-linked graphics pipelines.
+    /// Declared before `shader_jobs` and the pipeline maps so it outlives every pipeline.
+    GraphicsPipelineLibraryCache graphics_libraries;
     /// The pipelines' builds, the prebuild and the precache. Declared before the pipelines, whose
     /// builds it runs.
     std::optional<VideoCommon::ShaderJobScheduler> shader_jobs;
     /// IR of the pipelines whose job emits their SPIR-V
     QueuedIrBudget queued_ir{VideoCommon::DefaultShaderJobBudget()};
     std::optional<ScheduledPrebuild<GraphicsPipelineCacheKey, GraphicsPipeline>> scheduled_prebuild;
+    std::optional<ScheduledPrebuild<ComputePipelineCacheKey, ComputePrebuildBatch>>
+        scheduled_compute_prebuild;
     /// When the boot load that started the background prebuild began, until the prebuild is done
     std::optional<std::chrono::steady_clock::time_point> prebuild_load_begin;
 
@@ -600,6 +671,9 @@ private:
     u64 graphics_lookups{};
     bool last_lookup_kept{};
 
+    /// See RoomForUnusedPipeline. Called from the workers.
+    bool HasRoomForUnusedPipeline() const;
+
     /// Destroys graphics pipelines unused for a while, once the GPU is done with them.
     void EvictUnusedPipelines();
     u64 frame_count{};
@@ -610,6 +684,7 @@ private:
     std::deque<std::pair<u64, std::unique_ptr<GraphicsPipeline>>> evicted_pipelines; ///< (tick, pipeline)
     std::unordered_set<u64> used_and_evicted; ///< Key hashes of pipelines used this session, evicted since
     std::unordered_set<u64> evicted_hashes;   ///< Key hashes of evicted pipelines not created again
+    std::unordered_set<u64> synchronous_runtime_retries;
     VideoCommon::EvictedPointerSlots evicted_pointer_slots;
     /// The SPIR-V and stage infos of evicted pipelines, which build them again when used again
     VideoCommon::BoundedStore<GraphicsPipelineCacheKey, KeptGraphicsStages> kept_stages{0};
@@ -621,6 +696,9 @@ private:
     /// them (tick, pipeline)
     std::deque<std::pair<u64, std::unique_ptr<ComputePipeline>>> retired_compute_pipelines;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> graphics_cache;
+    ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<AsyncRuntimeBuild>>
+        async_runtime_builds;
+    size_t pending_async_snapshot_bytes{};
 
     ShaderPools main_pools;
     std::mutex spare_pools_mutex;
@@ -632,6 +710,7 @@ private:
     std::optional<bool> cooperative_hmma_test_passed;
     /// Whether the 8x8x8 tiles passed their self-test (TestCooperativeHmmaTiles), where it ran.
     std::optional<bool> hmma_tiles_test_passed;
+    VideoCommon::StageCache stage_cache;
 
     std::filesystem::path pipeline_cache_filename;
 
@@ -644,7 +723,9 @@ private:
     std::unordered_set<u64> incomplete_prebuilds;
     std::mutex incomplete_prebuilds_mutex;
     std::unordered_map<u64, u8> used_pipelines; ///< Key hash -> sessions since it was last used
+    std::unordered_map<u64, u8> used_compute_pipelines; ///< Compute key hash -> sessions since used
     std::unordered_set<const GraphicsPipeline*> used_this_session;
+    std::unordered_set<u64> used_compute_this_session;
     std::chrono::steady_clock::time_point used_pipelines_saved{};
     void SaveUsedPipelines();
 

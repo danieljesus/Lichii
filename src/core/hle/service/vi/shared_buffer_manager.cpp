@@ -65,7 +65,7 @@ Result AllocateSharedBufferMemory(std::unique_ptr<Kernel::KPageGroup>* out_page_
 
 Result MapSharedBufferIntoProcessAddressSpace(Common::ProcessAddress* out_map_address,
                                               std::unique_ptr<Kernel::KPageGroup>& pg,
-                                              Kernel::KProcess* process, Core::System& system) {
+                                              Kernel::KProcess* process) {
     using Core::Memory::LICHII_PAGESIZE;
 
     auto& page_table = process->GetPageTable();
@@ -95,13 +95,14 @@ Result MapSharedBufferIntoProcessAddressSpace(Common::ProcessAddress* out_map_ad
     R_SUCCEED();
 }
 
-Result CreateNvMapHandle(u32* out_nv_map_handle, Nvidia::Devices::nvmap& nvmap, u32 size) {
+Result CreateNvMapHandle(u32* out_nv_map_handle, Nvidia::Devices::nvmap& nvmap, u32 size,
+                         Nvidia::DeviceFD nvmap_fd) {
     // Create a handle.
     Nvidia::Devices::nvmap::IocCreateParams create_params{
         .size = size,
         .handle = 0,
     };
-    R_UNLESS(nvmap.IocCreate(create_params) == Nvidia::NvResult::Success,
+    R_UNLESS(nvmap.IocCreate(create_params, nvmap_fd) == Nvidia::NvResult::Success,
              VI::ResultOperationFailed);
 
     // Assign the output handle.
@@ -124,7 +125,7 @@ Result FreeNvMapHandle(Nvidia::Devices::nvmap& nvmap, u32 handle, Nvidia::Device
 }
 
 Result AllocNvMapHandle(Nvidia::Devices::nvmap& nvmap, u32 handle, Common::ProcessAddress buffer,
-                        u32 size, Nvidia::DeviceFD nvmap_fd) {
+                        Nvidia::DeviceFD nvmap_fd) {
     // Assign the allocated memory to the handle.
     Nvidia::Devices::nvmap::IocAllocParams alloc_params{
         .handle = handle,
@@ -148,7 +149,7 @@ Result AllocateHandleForBuffer(u32* out_handle, Nvidia::Module& nvdrv, Nvidia::D
     ASSERT(nvmap != nullptr);
 
     // Create a handle.
-    R_TRY(CreateNvMapHandle(out_handle, *nvmap, size));
+    R_TRY(CreateNvMapHandle(out_handle, *nvmap, size, nvmap_fd));
 
     // Ensure we maintain a clean state on failure.
     ON_RESULT_FAILURE {
@@ -156,7 +157,7 @@ Result AllocateHandleForBuffer(u32* out_handle, Nvidia::Module& nvdrv, Nvidia::D
     };
 
     // Assign the allocated memory to the handle.
-    R_RETURN(AllocNvMapHandle(*nvmap, *out_handle, buffer, size, nvmap_fd));
+    R_RETURN(AllocNvMapHandle(*nvmap, *out_handle, buffer, nvmap_fd));
 }
 
 void FreeHandle(u32 handle, Nvidia::Module& nvdrv, Nvidia::DeviceFD nvmap_fd) {
@@ -302,7 +303,7 @@ Result SharedBufferManager::CreateSession(Kernel::KProcess* owner_process, u64* 
         // Map into process.
         Common::ProcessAddress map_address{};
         R_TRY(MapSharedBufferIntoProcessAddressSpace(std::addressof(map_address), m_buffer_page_group,
-                                                     owner_process, m_system));
+                                                     owner_process));
 
         // Create new session.
         auto [it, was_emplaced] = m_sessions.emplace(aruid, SharedBufferSession{});

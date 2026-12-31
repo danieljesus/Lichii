@@ -82,6 +82,7 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
             std::unique_lock lock{mutex};
             wake.wait_for(lock, stop, interval, [] { return false; });
         }
+        buffer.ReportCommitFaults();
         if (stop.stop_requested()) {
             return;
         }
@@ -125,7 +126,6 @@ void DeviceMemory::TrimZeroPages(std::stop_token stop) {
             continue;
         }
         const auto [resident, trimmed] = result;
-        buffer.ReportCommitFaults();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
                             .count();

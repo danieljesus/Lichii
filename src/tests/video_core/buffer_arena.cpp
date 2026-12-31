@@ -332,6 +332,26 @@ TEST_CASE("Arena clock never answers earlier around a skipped stamp", "[buffer_a
     REQUIRE(clock.OutOfOrderMaps() == 1);
 }
 
+TEST_CASE("Arena clock keeps a skipped stamp's tick past the window", "[buffer_arena]") {
+    // Stamps 2 to 4 are skipped by the map of 5: they answer its tick or a later one, from their
+    // slots and then, past the window, from the edges.
+    constexpr u64 W = VideoCommon::ArenaClock::Window;
+    VideoCommon::ArenaClock clock;
+    clock.Map(1, 1);
+    clock.Map(5, 2);
+    bool ok = true;
+    for (u64 stamp = 6; stamp <= 3 * W; ++stamp) {
+        clock.Map(stamp, 2 + stamp / W);
+        for (u64 skipped = 2; skipped <= 4; ++skipped) {
+            ok = ok && clock.TickOf(skipped).value() >= 2 && clock.TickAt(skipped, stamp) >= 2;
+        }
+    }
+    REQUIRE(ok);
+    REQUIRE(clock.TickOf(1) == 1U);
+    REQUIRE(clock.TickOf(2) == 2U);
+    REQUIRE(clock.OutOfOrderMaps() == 0);
+}
+
 TEST_CASE("Arena clock never lowers a tick for a map with an earlier one", "[buffer_arena]") {
     // Ticks never decrease (the scheduler's CurrentTick); if one did, no stamp answers earlier.
     VideoCommon::ArenaClock clock;
@@ -385,42 +405,37 @@ TEST_CASE("Arena clock stamps map from another thread", "[buffer_arena]") {
 
 TEST_CASE("Arena clock answers old stamps while the edges wrap", "[buffer_arena]") {
     // Eight stamps a tick, read from another thread: old stamps' answers come from a search of
-    // a ring the mapping thread keeps overwriting. None may be earlier than the stamp's tick,
-    // and most must be exact (answered by the search, not the fallback).
-    VideoCommon::ArenaClock clock;
-    constexpr u64 Maps = 2000000;
-    std::atomic<bool> reading{};
+    // a ring the mapping thread keeps overwriting. None may be earlier than the stamp's tick. A
+    // search the mapper overtakes answers a later one, so exactness waits until it has stopped.
+    using VideoCommon::ArenaClock;
+    constexpr u64 Ring = ArenaClock::EdgeWindow * 8;
+    constexpr std::array<u64, 3> Backs{ArenaClock::Window, ArenaClock::Window * 2, 12288};
+    ArenaClock clock;
+    const auto map_next = [&clock] { clock.Map(clock.Now() / 8 + 1); };
+    // The ring is full before the first read, and the mapper goes on until the last one.
+    while (clock.Now() <= Ring) {
+        map_next();
+    }
+    std::atomic<bool> stop{};
     std::jthread mapper{[&] {
-        // Mapping alone outruns the start of this thread's reads.
-        while (!reading.load(std::memory_order_acquire)) {
-            std::this_thread::yield();
-        }
-        for (u64 i = 1; i <= Maps; ++i) {
-            clock.Map(i / 8 + 1);
+        while (!stop.load(std::memory_order_acquire)) {
+            map_next();
         }
     }};
     bool ok = true;
-    u64 answers = 0;
-    u64 exact = 0;
-    reading.store(true, std::memory_order_release);
-    while (clock.Now() <= Maps) {
+    for (u64 reads = 0; reads < 100000 || clock.Now() <= Ring * 4; ++reads) {
         const u64 last = clock.Now() - 1;
-        for (const u64 back : {VideoCommon::ArenaClock::Window, VideoCommon::ArenaClock::Window * 2,
-                               u64{12288}}) {
-            if (last > back) {
-                const u64 stamp = last - back;
-                const std::optional<u64> tick = clock.TickOf(stamp);
-                ok = ok && tick && *tick >= stamp / 8 + 1;
-                ++answers;
-                exact += tick && *tick == stamp / 8 + 1 ? 1 : 0;
-            }
+        for (const u64 back : Backs) {
+            const u64 stamp = last - back;
+            const std::optional<u64> tick = clock.TickOf(stamp);
+            ok = ok && tick && *tick >= stamp / 8 + 1;
         }
     }
+    stop.store(true, std::memory_order_release);
     mapper.join();
     REQUIRE(ok);
-    // A reader descheduled for the whole run (one CPU) reads little: exactness only with reads.
-    INFO(exact << " of " << answers << " answers exact");
-    if (answers >= 1000) {
-        REQUIRE(exact * 2 > answers);
+    for (const u64 back : Backs) {
+        const u64 stamp = clock.Now() - 1 - back;
+        REQUIRE(clock.TickOf(stamp) == stamp / 8 + 1);
     }
 }
