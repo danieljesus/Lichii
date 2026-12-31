@@ -5,11 +5,13 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/object_pool.h"
+#include "../maxwell-disas/dump_stage.h"
 #include "../maxwell-disas/file_environment.h"
 
 int IrShaderRecompilerImpl(int argc, char *argv[]) {
@@ -19,6 +21,16 @@ int IrShaderRecompilerImpl(int argc, char *argv[]) {
     Shader::ObjectPool<Shader::IR::Block> block_pool;
     Shader::ObjectPool<Shader::Maxwell::Flow::Block> cfg_blocks;
     FileEnvironment env;
+    const char* stage_option{};
+    if (!ProgramArguments(argc, argv, stage_option)) {
+        std::printf(ProgramUsage, argv[0]);
+        return EXIT_FAILURE;
+    }
+    const auto stage = ProgramStage(argv[1], stage_option);
+    if (!stage) {
+        return EXIT_FAILURE;
+    }
+    env.SetStage(*stage);
 
     FILE *fp = fopen(argv[1], "rb");
     if (fp != NULL) {
@@ -38,29 +50,32 @@ int IrShaderRecompilerImpl(int argc, char *argv[]) {
     // the last address it may read).
     env.read_highest = env.read_lowest + (env.code.size() - 1) * sizeof(u64);
 
-    Shader::Maxwell::Flow::CFG cfg(env, cfg_blocks, cfg_offset);
+    try {
+        Shader::Maxwell::Flow::CFG cfg(env, cfg_blocks, cfg_offset);
 
-    Shader::HostTranslateInfo host_info;
-    host_info.support_float64 = true;
-    host_info.support_float16 = true;
-    host_info.support_int64 = true;
-    host_info.needs_demote_reorder = true;
-    host_info.support_snorm_render_buffer = true;
-    host_info.support_viewport_index_layer = true;
-    host_info.support_geometry_shader_passthrough = true;
-    host_info.support_conditional_barrier = true;
-    host_info.min_ssbo_alignment = 0;
-    host_info.ApplyDescriptorLimitPolicy();
-    auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host_info);
-    auto const dumped_ir = Shader::IR::DumpProgram(program);
-    std::printf("%s\n", dumped_ir.c_str());
+        Shader::HostTranslateInfo host_info;
+        host_info.support_float64 = true;
+        host_info.support_float16 = true;
+        host_info.support_int64 = true;
+        host_info.needs_demote_reorder = true;
+        host_info.support_snorm_render_buffer = true;
+        host_info.support_viewport_index_layer = true;
+        host_info.support_geometry_shader_passthrough = true;
+        host_info.support_conditional_barrier = true;
+        host_info.min_ssbo_alignment = 0;
+        host_info.ApplyDescriptorLimitPolicy();
+        auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host_info);
+        auto const dumped_ir = Shader::IR::DumpProgram(program);
+        std::printf("%s\n", dumped_ir.c_str());
+    } catch (const Shader::Exception& exception) {
+        // The recompiler's exceptions: a program it refuses (NotImplementedException), as the
+        // emulator would refuse it, or a logic, runtime or argument error. Reported, not aborted.
+        std::fprintf(stderr, "%s\n", exception.what());
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }
 
 int main(int argc, char *argv[]) {
-    if (argc < 2) {
-        printf("usage: %s [input file]\n", argv[0]);
-        return EXIT_FAILURE;
-    }
     return IrShaderRecompilerImpl(argc, argv);
 }

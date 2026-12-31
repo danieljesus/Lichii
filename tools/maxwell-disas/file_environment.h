@@ -7,6 +7,7 @@
 #include <limits>
 #include <sys/stat.h>
 #include "shader_recompiler/environment.h"
+#include "shader_recompiler/exception.h"
 
 class FileEnvironment final : public Shader::Environment {
 public:
@@ -30,10 +31,14 @@ public:
     [[nodiscard]] u32 ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) override { return 0; }
     [[nodiscard]] Shader::TextureType ReadTextureType(u32 handle) override {
         auto const it{texture_types.find(handle)};
+        if (it == texture_types.end()) // No texture state: refused, not read past the map
+            throw Shader::NotImplementedException("Texture type of handle {:#x} without texture state", handle);
         return it->second;
     }
     [[nodiscard]] Shader::TexturePixelFormat ReadTexturePixelFormat(u32 handle) override {
         auto const it{texture_pixel_formats.find(handle)};
+        if (it == texture_pixel_formats.end()) // No texture state: refused, not read past the map
+            throw Shader::NotImplementedException("Pixel format of handle {:#x} without texture state", handle);
         return it->second;
     }
     [[nodiscard]] bool IsTexturePixelFormatInteger(u32 handle) override { return true; }
@@ -48,6 +53,8 @@ public:
     }
     [[nodiscard]] bool HasHLEMacroState() const override { return cbuf_replacements.size() != 0; }
     void Dump(u64 pipeline_hash, u64 shader_hash) override {}
+    /// The stage the program is translated as (VertexB until set).
+    void SetStage(Shader::Stage stage_) { stage = stage_; }
     std::vector<u64> code;
     std::unordered_map<u32, Shader::TextureType> texture_types;
     std::unordered_map<u32, Shader::TexturePixelFormat> texture_pixel_formats;

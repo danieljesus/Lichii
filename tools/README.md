@@ -12,6 +12,10 @@ Tools for Eden and other subprojects. When adding new scripts please use `#!/bin
 - `maxwell-disas`: Dumb raw Maxwell disassembler.
 - `maxwell-ir`: Dump generated IR of Maxwell shaders.
 
+`maxwell-ir` and `maxwell-spirv` take `<program file> [--stage <name>]` (`maxwell-spirv <program file> -n` runs its reference recompiler instead). They translate a dump as the stage its name gives (`<program>_<hash>_fs.ash`: `vs`, `tc`, `te`, `gs`, `fs`, `cs` or `va`), or as `--stage` says; task and mesh dumps (suffix `uk`) can't be translated. `va` is for `maxwell-ir`: a vertex A program has no SPIR-V entry point of its own (the emulator merges it with its vertex B program), so `maxwell-spirv` refuses it and says so; `--stage vs` translates it as a vertex program instead, which is an approximation.
+
+They read the program words only. The program header is all zero, which is not a neutral program: a fragment program has no colour outputs (so it keeps little more than its side effects), a geometry program has output topology 0, a tessellation control program 0 invocations, and a compute program a local size of 0. Constant buffer reads give 0, shared and local memory sizes are 0, and there is no texture state: a program that asks for a texture's type or pixel format is refused. They exit with an error, and print the message, when the recompiler throws: for a program it refuses, or for a logic, runtime or argument error.
+
 ## Scripts
 
 - `dev-build.sh`: Installs the build dependencies on Ubuntu 24.04 and builds Lichii with a compiler cache that all checkouts share.

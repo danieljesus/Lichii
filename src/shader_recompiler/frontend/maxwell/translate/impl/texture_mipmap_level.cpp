@@ -81,6 +81,19 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
     if ((tmml.mask & 0b1100) != 0) {
         throw NotImplementedException("TMML BA results are not implemented");
     }
+    if (v.env.ShaderStage() != Stage::Fragment) {
+        // Only fragment programs have the derivatives a level of detail comes from, and only they
+        // can query it on the host. Elsewhere Maxwell behaves as if the level of detail were zero,
+        // as the backends already take it for implicit-lod sampling outside fragment programs.
+        IR::Reg dest_reg{tmml.dest_reg};
+        for (size_t element = 0; element < 4; ++element) {
+            if (((tmml.mask >> element) & 1) != 0) {
+                v.X(dest_reg, v.ir.Imm32(0));
+                ++dest_reg;
+            }
+        }
+        return;
+    }
     const IR::Value coords{MakeCoords(v, tmml.coord_reg, tmml.type)};
 
     IR::U32 handle;

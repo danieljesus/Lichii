@@ -960,6 +960,7 @@ target_compile_definitions(shader_translation_tests PRIVATE
     SHADER_SWEEP_FIXTURES="${PROJECT_SOURCE_DIR}/tools/shader-sweep/fixtures")
 target_sources(shader_translation_tests PRIVATE video_core/isberd_unhandled_fields.cpp)
 add_test(NAME shader_translation_tests COMMAND shader_translation_tests)
+target_sources(shader_translation_tests PRIVATE video_core/stage_misuse_refusal.cpp)
 
 if (TARGET vtx_shader_recompiler)
     add_executable(vtx_shader_tests video_core/vtx_shader.cpp)

@@ -44,7 +44,10 @@ constexpr u64 StoreResult =
 class HandWrittenEnvironment final : public Shader::Environment {
 public:
     explicit HandWrittenEnvironment(const std::vector<u64>& instructions) {
-        stage = Shader::Stage::Compute;
+        // ISBERD reads a geometry program's inputs; a compute program has none to read.
+        stage = Shader::Stage::Geometry;
+        sph.common3.output_topology.Assign(Shader::OutputTopology::TriangleStrip);
+        sph.common4.max_output_vertices.Assign(3);
         start_address = 0;
         // A scheduling word wherever the decoder expects one.
         u32 address = 0;
