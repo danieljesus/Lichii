@@ -35,13 +35,14 @@ not stall while the driver compiles them.
    cache already holds last; each pipeline becomes drawable from kept infos as soon as it is done.
    **Before the game starts** prepares on the loading screen with every CPU thread; its Skip
    button continues in the background. Either way a later launch continues where one stopped
-   (closed, skipped or crashed). A machine low on memory (under 24 GiB installed, or 20 GiB the
-   OS manages when the installed amount is unknown; `precompiled_memory` overrides it, see
+   (closed, skipped or crashed), except while it waits after the driver's cache lost the pipelines
+   again (below, with the index's marks). A machine low on memory (under 24 GiB installed, or 20 GiB
+   the OS manages when the installed amount is unknown; `precompiled_memory` overrides it, see
    `src/common/precompiled_memory.h`) never prepares while a game runs: there While playing, the
-   default, works as Never, and Skip starts the game without preparing the rest at that launch. Ocarina of Time on an RX 9070 XT (RADV, Ryzen 7 9800X3D): about
-   21 pipelines a second per job with a cold driver cache (~26 min for 133,822 with 4 jobs), about
-   1,000 a second with 4 jobs when Mesa's cache already holds them (a new emulator build), 50 s on
-   the loading screen then.
+   default, works as Never, and Skip starts the game without preparing the rest at that launch.
+   Ocarina of Time on an RX 9070 XT (RADV, Ryzen 7 9800X3D): about 21 pipelines a second per job
+   with a cold driver cache (~26 min for 133,822 with 4 jobs), about 1,000 a second with 4 jobs when
+   Mesa's cache already holds them (a new emulator build), 50 s on the loading screen then.
 4. When a draw first needs a pipeline the file predicted, the GPU thread checks that the game's state
    answers the recorded environments' questions as they were answered
    (`FileEnvironment::AnswersHoldFor`: a constant buffer value only used as a texture handle stands
@@ -240,10 +241,17 @@ then entries appended as the step runs: a blob (u8 1, u8 kind 0 info / 1 SPIR-V,
 u64 offset, u64 CityHash64 of the info's bytes or the SPIR-V's words), a prepared record (u8 2, u8
 environment count, u8 flags 1 compute / 2 failed, u8 0, u32 record index, u64 key hash, u32
 environments[5], u32 info blobs[5], u32 SPIR-V blobs[5], ~0 for none), and the start (u8 3) or
-cancel (u8 4) of a record (3 bytes 0, u32 record index). A record's entry is written after the data
+cancel (u8 4) of a record (3 bytes 0, u32 record index), and three marks (3 bytes 0, u32 number):
+the driver's cache lost what the entries before prepared (u8 5, number 0), the records it returned
+are prepared again (u8 9, number the time in seconds since 1970), and a launch's boot load was
+complete (u8 8, number 0). A record's entry is written after the data
 it names is flushed; an open drops a cut-off tail and anything after an entry naming data the file
 lacks. A record two runs started and never finished or cancelled (crashes) is noted as failed and
-not prepared again. Another stamp starts both files again. Ocarina of Time: 730 MiB and 12 MiB.
+not prepared again. A loss is looked for on NVIDIA's driver and RADV only, and only once a launch's
+boot load was complete. After one the prepared records that did not fail are prepared again: the
+first time at once, then no sooner than 1, 7 and 30 days after the last time began, and 30 from then
+on; more than 60 days after it, counted from the start. Until then nothing is prepared, and the log
+says until when. Another stamp starts both files again. Ocarina of Time: 730 MiB and 12 MiB.
 The stamp holds the build's `scm_rev`: a build that changes the translator without a new revision
 needs `EDEN_NX2_PRECOMPILED_FORCE=1`, or its kept SPIR-V is the old one's. Infos read for a draw are
 checked against their hash. Files of the format before (`precompiled_infos`, `precompiled_prepared`,

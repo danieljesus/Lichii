@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <optional>
@@ -274,7 +275,7 @@ PrecompiledStore::ResumeResult PrecompiledStore::Resume(const std::filesystem::p
                 starts[record.index] = 0;
             }
             offset += RecordEntrySize;
-        } else if (type == EntryType::DriverCacheLost || type == EntryType::DriverCacheGaveUp ||
+        } else if (type == EntryType::DriverCacheLost || type == EntryType::PreparingAgain ||
                    type == EntryType::BootLoadComplete) {
             if (left < MarkerEntrySize) {
                 break;
@@ -282,10 +283,11 @@ PrecompiledStore::ResumeResult PrecompiledStore::Resume(const std::filesystem::p
             switch (type) {
             case EntryType::DriverCacheLost:
                 ReturnToPending(loaded.states, records);
-                ++loaded.driver_cache_losses;
+                loaded.driver_cache.waiting = true;
                 break;
-            case EntryType::DriverCacheGaveUp:
-                loaded.driver_cache_gave_up = true;
+            case EntryType::PreparingAgain:
+                loaded.driver_cache =
+                    AfterPreparingAgain(loaded.driver_cache, Get<u32>(bytes, offset + 4));
                 break;
             default:
                 loaded.boot_load_complete = true;
@@ -353,13 +355,6 @@ PrecompiledStore::ResumeResult PrecompiledStore::Resume(const std::filesystem::p
         }
     }
     index.flush();
-    if (loaded.driver_cache_losses != 0) {
-        // Kept records still pending are those the last loss returned and no run prepared again.
-        loaded.driver_cache_pending =
-            static_cast<size_t>(std::ranges::count_if(records, [&](const Record& record) {
-                return loaded.states[record.index] == RecordState::Pending;
-            }));
-    }
     loaded.blobs = std::move(read_blobs);
     loaded.records = std::move(records);
     loaded.resumed = true;
@@ -386,14 +381,14 @@ u32 PrecompiledStore::AddBlob(BlobKind kind, u64 hash, std::span<const u8> bytes
     return it->second;
 }
 
-bool PrecompiledStore::WriteMarker(EntryType type, u32 record_index) {
+bool PrecompiledStore::WriteMarker(EntryType type, u32 number) {
     std::scoped_lock lock{mutex};
     if (!index.is_open()) {
         return false;
     }
     Put(index, static_cast<u8>(type));
     Put(index, std::array<u8, 3>{});
-    Put(index, record_index);
+    Put(index, number);
     // On disk before the build starts: a driver crash ends the process without unwinding.
     index.flush();
     if (!index) {
@@ -416,16 +411,15 @@ std::optional<size_t> PrecompiledStore::MarkDriverCacheLost(Loaded& loaded) {
     if (!WriteMarker(EntryType::DriverCacheLost, 0)) {
         return std::nullopt;
     }
-    ++loaded.driver_cache_losses;
-    loaded.driver_cache_pending = ReturnToPending(loaded.states, loaded.records);
-    return loaded.driver_cache_pending;
+    loaded.driver_cache.waiting = true;
+    return ReturnToPending(loaded.states, loaded.records);
 }
 
-bool PrecompiledStore::MarkDriverCacheGaveUp(Loaded& loaded) {
-    if (!WriteMarker(EntryType::DriverCacheGaveUp, 0)) {
+bool PrecompiledStore::MarkPreparingAgain(Loaded& loaded, u32 now) {
+    if (!WriteMarker(EntryType::PreparingAgain, now)) {
         return false;
     }
-    loaded.driver_cache_gave_up = true;
+    loaded.driver_cache = AfterPreparingAgain(loaded.driver_cache, now);
     return true;
 }
 
@@ -522,6 +516,40 @@ void PrecompiledStore::Close() {
         index.flush();
         index.close();
     }
+}
+
+DriverCacheCheck CheckDriverCache(PrecompiledStore& store, PrecompiledStore::Loaded& loaded,
+                                  bool judged, size_t fast_builds, size_t builds, u32 now) {
+    DriverCacheCheck check;
+    if (!loaded.driver_cache.waiting) {
+        // A failed record left nothing in the driver's cache.
+        const auto prepared =
+            std::ranges::count_if(loaded.records, [&](const PrecompiledStore::Record& record) {
+                return !record.failed &&
+                       loaded.states[record.index] == PrecompiledStore::RecordState::Prepared;
+            });
+        check.verdict = JudgeDriverCache(fast_builds, builds, static_cast<size_t>(prepared));
+        if (!judged || check.verdict != DriverCacheVerdict::Lost) {
+            return check;
+        }
+        const std::optional<size_t> returned = store.MarkDriverCacheLost(loaded);
+        if (!returned) {
+            check.noted = false;
+            return check;
+        }
+        check.returned = *returned;
+    }
+    if (!MayPrepareAgain(loaded.driver_cache, now)) {
+        check.action = DriverCacheCheck::Action::Wait;
+        const std::chrono::seconds wait = DriverCacheWait(loaded.driver_cache.repreparations);
+        check.wait_until = u64{loaded.driver_cache.began_at} + static_cast<u64>(wait.count());
+        return check;
+    }
+    check.noted = store.MarkPreparingAgain(loaded, now);
+    if (check.noted) {
+        check.action = DriverCacheCheck::Action::PrepareAgain;
+    }
+    return check;
 }
 
 } // namespace VideoCommon

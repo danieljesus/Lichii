@@ -346,70 +346,204 @@ TEST_CASE("PrecompiledStore: no start marker once the store is closed", "[video_
     REQUIRE_FALSE(store.MarkStarted(1));
 }
 
-TEST_CASE("PrecompiledStore: a loss after a finished re-preparation gives up on the driver cache",
+TEST_CASE("PrecompiledStore: records lost again wait until the time since the last re-preparation",
           "[video_core]") {
-    using VideoCommon::ActOnDriverCache;
-    using VideoCommon::DriverCacheAction;
+    using VideoCommon::CheckDriverCache;
+    using VideoCommon::DriverCacheCheck;
     using VideoCommon::DriverCacheVerdict;
+    using Action = DriverCacheCheck::Action;
+    constexpr u32 Day = 24 * 60 * 60;
+    constexpr size_t Lost = 10;
+    constexpr size_t Kept = 90;
     TempDir dir;
-    {
+    u32 now = 1'000'000'000;
+    const auto prepare = [](PrecompiledStore& store, u32 index) {
+        REQUIRE(store.MarkStarted(index));
+        REQUIRE(store.AddRecord(PreparedRecord(
+            index, store.AddBlob(Kind::Info, index + 1, Bytes("info")), PrecompiledStore::NoBlob)));
+    };
+    // One launch with `fast` of 100 boot builds from the driver's cache, which then prepares the
+    // first `prepared` of the three records.
+    const auto launch = [&](size_t fast, u32 prepared) {
         PrecompiledStore store;
         PrecompiledStore::Loaded loaded;
-        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
-        REQUIRE(loaded.driver_cache_losses == 0);
-        REQUIRE(store.AddRecord(PreparedRecord(0, store.AddBlob(Kind::Info, 1, Bytes("zero")),
-                                               PrecompiledStore::NoBlob)));
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "build 15", 3, loaded));
+        const DriverCacheCheck check = CheckDriverCache(store, loaded, true, fast, 100, now);
+        REQUIRE(check.noted);
+        REQUIRE(loaded.driver_cache.waiting == (check.action == Action::Wait));
+        for (u32 index = 0; index < prepared; ++index) {
+            if (loaded.states[index] == State::Pending) {
+                prepare(store, index);
+            }
+        }
+        store.Close();
+        // The next open reads the history this launch left.
+        PrecompiledStore::Loaded reopened;
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "build 15", 3, reopened));
+        REQUIRE(reopened.driver_cache.repreparations == loaded.driver_cache.repreparations);
+        REQUIRE(reopened.driver_cache.began_at == loaded.driver_cache.began_at);
+        REQUIRE(reopened.driver_cache.waiting == loaded.driver_cache.waiting);
+        return check;
+    };
+    // Two of three prepared: a loss doesn't need the preparation to be finished.
+    REQUIRE(launch(Lost, 2).action == Action::None);
+    REQUIRE(launch(Kept, 0).verdict == DriverCacheVerdict::Kept);
+    DriverCacheCheck check = launch(Lost, 1);
+    REQUIRE(check.action == Action::PrepareAgain);
+    REQUIRE(check.returned == 2);
+    // Lost again with one of them prepared again: that one is pending again too, and all wait,
+    // whatever later launches find.
+    for (const u32 days : {1, 7, 30, 30}) {
+        const u32 began = now;
+        now += 1000;
+        check = launch(Lost, 0);
+        REQUIRE(check.action == Action::Wait);
+        REQUIRE(check.returned != 0);
+        REQUIRE(check.wait_until == u64{began} + days * Day);
+        now = began + days * Day - 1;
+        for (const size_t fast : {Lost, Kept}) {
+            check = launch(fast, 0);
+            REQUIRE(check.action == Action::Wait);
+            REQUIRE(check.returned == 0);
+            REQUIRE(check.wait_until == u64{began} + days * Day);
+        }
+        ++now;
+        REQUIRE(launch(Lost, 3).action == Action::PrepareAgain);
+        REQUIRE(launch(Kept, 0).action == Action::None);
     }
     {
+        // Their kept infos serve draws throughout.
         PrecompiledStore store;
         PrecompiledStore::Loaded loaded;
-        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
-        REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, loaded.driver_cache_losses,
-                                 loaded.driver_cache_pending,
-                                 loaded.driver_cache_gave_up) == DriverCacheAction::Requeue);
-        REQUIRE(store.MarkDriverCacheLost(loaded) == size_t{1});
-        REQUIRE(loaded.driver_cache_losses == 1);
-        REQUIRE(loaded.driver_cache_pending == 1);
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "build 15", 3, loaded));
+        REQUIRE(loaded.records.size() == 3);
+        REQUIRE(loaded.driver_cache.repreparations == 5);
     }
-    {
-        // Lost again before record 0 is prepared again: no new mark.
-        PrecompiledStore store;
-        PrecompiledStore::Loaded loaded;
-        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
-        REQUIRE(loaded.driver_cache_losses == 1);
-        REQUIRE(loaded.driver_cache_pending == 1);
-        REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, loaded.driver_cache_losses,
-                                 loaded.driver_cache_pending,
-                                 loaded.driver_cache_gave_up) == DriverCacheAction::Wait);
-        REQUIRE(store.MarkStarted(0));
-        REQUIRE(store.AddRecord(PreparedRecord(0, store.AddBlob(Kind::Info, 1, Bytes("zero")),
-                                               PrecompiledStore::NoBlob)));
-    }
-    {
-        // Prepared again, then lost again: the driver's cache can't hold them.
-        PrecompiledStore store;
-        PrecompiledStore::Loaded loaded;
-        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
-        REQUIRE(loaded.states[0] == State::Prepared);
-        REQUIRE(loaded.driver_cache_losses == 1);
-        REQUIRE(loaded.driver_cache_pending == 0);
-        REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, loaded.driver_cache_losses,
-                                 loaded.driver_cache_pending,
-                                 loaded.driver_cache_gave_up) == DriverCacheAction::GiveUp);
-        REQUIRE(store.MarkDriverCacheGaveUp(loaded));
-        REQUIRE(loaded.driver_cache_gave_up);
-        REQUIRE(loaded.states[0] == State::Prepared);
-    }
+    // Long after the last one: at once, counted from the start.
+    now += 61 * Day;
+    REQUIRE(launch(Lost, 3).action == Action::PrepareAgain);
+    now += 1000;
+    REQUIRE(launch(Lost, 0).wait_until == u64{now} - 1000 + Day);
+
+    // Another build's stamp starts the store again: no wait is left.
+    PrecompiledStore store;
+    PrecompiledStore::Loaded loaded;
+    REQUIRE(store.Open(dir.Data(), dir.Index(), "build 16", 3, loaded));
+    REQUIRE_FALSE(loaded.driver_cache.waiting);
+    REQUIRE(loaded.driver_cache.repreparations == 0);
+    REQUIRE(loaded.records.empty());
+}
+
+TEST_CASE("PrecompiledStore: a driver cache not judged, or with only failed records, is not lost",
+          "[video_core]") {
+    using VideoCommon::CheckDriverCache;
+    using VideoCommon::DriverCacheVerdict;
+    using Action = VideoCommon::DriverCacheCheck::Action;
+    TempDir dir;
     PrecompiledStore store;
     PrecompiledStore::Loaded loaded;
     REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
-    REQUIRE(loaded.driver_cache_gave_up);
-    REQUIRE(loaded.driver_cache_losses == 1);
+    PrecompiledStore::Record failed;
+    failed.index = 0;
+    failed.failed = true;
+    REQUIRE(store.AddRecord(failed));
+    store.Close();
+    REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
     REQUIRE(loaded.states[0] == State::Prepared);
-    REQUIRE(loaded.records.size() == 1);
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, loaded.driver_cache_losses,
-                             loaded.driver_cache_pending,
-                             loaded.driver_cache_gave_up) == DriverCacheAction::None);
+    // A failed record left nothing in the driver's cache.
+    auto check = CheckDriverCache(store, loaded, true, 0, 100, 1000);
+    REQUIRE(check.verdict == DriverCacheVerdict::NothingPrepared);
+    REQUIRE(check.action == Action::None);
+    REQUIRE(store.AddRecord(
+        PreparedRecord(1, store.AddBlob(Kind::Info, 1, Bytes("one")), PrecompiledStore::NoBlob)));
+    store.Close();
+    REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
+    check = CheckDriverCache(store, loaded, false, 0, 100, 1000);
+    REQUIRE(check.verdict == DriverCacheVerdict::Lost);
+    REQUIRE(check.action == Action::None);
+    REQUIRE_FALSE(loaded.driver_cache.waiting);
+    // Judged, it is lost: only the record the driver built goes back.
+    check = CheckDriverCache(store, loaded, true, 0, 100, 1000);
+    REQUIRE(check.action == Action::PrepareAgain);
+    REQUIRE(check.returned == 1);
+    REQUIRE(loaded.states[0] == State::Prepared);
+    REQUIRE(loaded.states[1] == State::Pending);
+    // A closed store: the loss is not noted, and nothing is prepared.
+    loaded.states[1] = State::Prepared;
+    store.Close();
+    check = CheckDriverCache(store, loaded, true, 0, 100, 1000);
+    REQUIRE_FALSE(check.noted);
+    REQUIRE(check.action == Action::None);
+}
+
+TEST_CASE("PrecompiledStore: a loss an earlier launch noted is acted on without judging again",
+          "[video_core]") {
+    using VideoCommon::CheckDriverCache;
+    using VideoCommon::DriverCacheCheck;
+    using Action = DriverCacheCheck::Action;
+    constexpr u32 Day = 24 * 60 * 60;
+    constexpr u32 Began = 1'000'000'000;
+    TempDir dir;
+    const auto prepare = [](PrecompiledStore& store) {
+        REQUIRE(store.AddRecord(PreparedRecord(0, store.AddBlob(Kind::Info, 1, Bytes("zero")),
+                                               PrecompiledStore::NoBlob)));
+    };
+    {
+        PrecompiledStore store;
+        PrecompiledStore::Loaded loaded;
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
+        prepare(store);
+    }
+    {
+        // The launch ends with the loss noted and no re-preparation begun.
+        PrecompiledStore store;
+        PrecompiledStore::Loaded loaded;
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
+        REQUIRE(store.MarkDriverCacheLost(loaded) == size_t{1});
+    }
+    // One launch whose boot load is not judged.
+    const auto launch = [&](u32 now, bool prepares) {
+        PrecompiledStore store;
+        PrecompiledStore::Loaded loaded;
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
+        REQUIRE(loaded.driver_cache.waiting);
+        REQUIRE(loaded.states[0] == State::Pending);
+        const DriverCacheCheck check = CheckDriverCache(store, loaded, false, 0, 0, now);
+        REQUIRE(check.noted);
+        REQUIRE(check.returned == 0);
+        if (prepares) {
+            prepare(store);
+        }
+        return check;
+    };
+    const auto history = [&] {
+        PrecompiledStore store;
+        PrecompiledStore::Loaded loaded;
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
+        return loaded.driver_cache;
+    };
+    // The next one begins it: the first, at once.
+    REQUIRE(launch(Began, true).action == Action::PrepareAgain);
+    REQUIRE(history().repreparations == 1);
+    REQUIRE(history().began_at == Began);
+    REQUIRE_FALSE(history().waiting);
+    {
+        // Lost again soon after.
+        PrecompiledStore store;
+        PrecompiledStore::Loaded loaded;
+        REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
+        REQUIRE(CheckDriverCache(store, loaded, true, 0, 100, Began + 1000).action ==
+                Action::Wait);
+    }
+    // The wait holds on a launch that is not judged.
+    const DriverCacheCheck check = launch(Began + 2000, false);
+    REQUIRE(check.action == Action::Wait);
+    REQUIRE(check.wait_until == u64{Began} + Day);
+    // A clock set back to before the last one began does not: the next begins, counted on.
+    REQUIRE(launch(Began - 1000, true).action == Action::PrepareAgain);
+    REQUIRE(history().repreparations == 2);
+    REQUIRE(history().began_at == Began - 1000);
+    REQUIRE_FALSE(history().waiting);
 }
 
 TEST_CASE("PrecompiledStore: a driver cache loss makes prepared records pending again",
@@ -568,7 +702,7 @@ TEST_CASE("PrecompiledStore: a complete boot load is kept for later opens", "[vi
     REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 2, loaded));
     // Still complete after a loss, which the open replays.
     REQUIRE(loaded.boot_load_complete);
-    REQUIRE(loaded.driver_cache_losses == 1);
+    REQUIRE(loaded.driver_cache.waiting);
     REQUIRE(loaded.states[0] == State::Pending);
     REQUIRE(loaded.records.size() == 1);
     // A store closed: no mark.
@@ -593,13 +727,13 @@ TEST_CASE("PrecompiledStore: no driver cache mark noted once the store is closed
     }
     REQUIRE_FALSE(store.MarkDriverCacheLost(reopened).has_value());
     REQUIRE(reopened.states[0] == State::Prepared);
-    REQUIRE(reopened.driver_cache_losses == 0);
-    REQUIRE_FALSE(store.MarkDriverCacheGaveUp(reopened));
-    REQUIRE_FALSE(reopened.driver_cache_gave_up);
+    REQUIRE_FALSE(reopened.driver_cache.waiting);
+    REQUIRE_FALSE(store.MarkPreparingAgain(reopened, 1000));
+    REQUIRE(reopened.driver_cache.repreparations == 0);
     PrecompiledStore::Loaded again;
     REQUIRE(store.Open(dir.Data(), dir.Index(), "s", 4, again));
-    REQUIRE(again.driver_cache_losses == 0);
-    REQUIRE_FALSE(again.driver_cache_gave_up);
+    REQUIRE_FALSE(again.driver_cache.waiting);
+    REQUIRE(again.driver_cache.repreparations == 0);
     REQUIRE(again.states[0] == State::Prepared);
 }
 

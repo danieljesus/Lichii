@@ -350,27 +350,40 @@ TEST_CASE("Driver cache check: most boot builds from the cache is kept, most com
     REQUIRE(JudgeDriverCache(0, 967, 0) == DriverCacheVerdict::NothingPrepared);
 }
 
-TEST_CASE("Driver cache check: a loss prepares again once, then gives up on the driver's cache",
+TEST_CASE("Driver cache check: the time since the last re-preparation decides the next",
           "[video_core][precompiled]") {
-    using VideoCommon::ActOnDriverCache;
-    using VideoCommon::DriverCacheAction;
-    using VideoCommon::DriverCacheVerdict;
-    // Not lost: nothing to do, whatever came before.
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Kept, 0, 0, false) == DriverCacheAction::None);
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Kept, 1, 0, false) == DriverCacheAction::None);
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::TooFewBuilds, 1, 0, false) ==
-            DriverCacheAction::None);
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::NothingPrepared, 0, 0, false) ==
-            DriverCacheAction::None);
-    // The first loss prepares them again.
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 0, 0, false) == DriverCacheAction::Requeue);
-    // Lost while the last loss's records are still being prepared again: no new mark.
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 120, false) == DriverCacheAction::Wait);
-    // Lost again once they were all prepared again: the cache can't hold them.
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 0, false) == DriverCacheAction::GiveUp);
-    // Given up: never again for this store.
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 0, true) == DriverCacheAction::None);
-    REQUIRE(ActOnDriverCache(DriverCacheVerdict::Lost, 1, 50, true) == DriverCacheAction::None);
+    using VideoCommon::AfterPreparingAgain;
+    using VideoCommon::DriverCacheHistory;
+    using VideoCommon::MayPrepareAgain;
+    constexpr u32 Day = 24 * 60 * 60;
+    u32 now = 1'000'000'000;
+    DriverCacheHistory history;
+    // The first at once.
+    REQUIRE(MayPrepareAgain(history, now));
+    history = AfterPreparingAgain({.waiting = true}, now);
+    REQUIRE(history.repreparations == 1);
+    REQUIRE(history.began_at == now);
+    REQUIRE_FALSE(history.waiting);
+    // Then a day, a week, and 30 days from then on after the last one began.
+    for (const u32 days : {1, 7, 30, 30, 30}) {
+        REQUIRE_FALSE(MayPrepareAgain(history, now));
+        REQUIRE_FALSE(MayPrepareAgain(history, now + days * Day - 1));
+        REQUIRE(MayPrepareAgain(history, now + days * Day));
+        // A clock set back does not hold it.
+        REQUIRE(MayPrepareAgain(history, now - 1));
+        now += days * Day;
+        const u32 before = history.repreparations;
+        history = AfterPreparingAgain(history, now);
+        REQUIRE(history.repreparations == before + 1);
+    }
+    // 60 days after the last one still counts on; later it counts from the start.
+    REQUIRE(AfterPreparingAgain(history, now + 60 * Day).repreparations ==
+            history.repreparations + 1);
+    history = AfterPreparingAgain(history, now + 60 * Day + 1);
+    REQUIRE(history.repreparations == 1);
+    now += 60 * Day + 1;
+    REQUIRE_FALSE(MayPrepareAgain(history, now + Day - 1));
+    REQUIRE(MayPrepareAgain(history, now + Day));
 }
 
 TEST_CASE(

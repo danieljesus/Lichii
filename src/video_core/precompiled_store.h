@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/precompiled_slow.h"
 
 namespace VideoCommon {
 
@@ -25,7 +26,7 @@ namespace VideoCommon {
 ///
 /// Two files: the data file holds the blobs (an info, or one zstd frame of SPIR-V words); the
 /// index file is an append-only list of entries: blobs, prepared records, the records a run
-/// started, and what the driver's cache lost (after a loss records are prepared again, once). A
+/// started, and what the driver's cache lost (after a loss records are prepared again). A
 /// record's entry is written only after the data it names is flushed, and a torn tail is dropped,
 /// so an interrupted run leaves files a later launch reads. Both start with the stamp of the run
 /// (the precompiled file, driver, build and shader settings): another stamp starts them again.
@@ -74,11 +75,8 @@ public:
         size_t poisoned{};           ///< Records found poisoned by this open
         size_t interrupted{};        ///< Records an earlier run started and never finished
         bool resumed{};              ///< The files held this stamp's earlier work
-        u32 driver_cache_losses{};   ///< Driver-cache losses noted (MarkDriverCacheLost)
-        /// Records the last loss made pending again that are not prepared again yet
-        size_t driver_cache_pending{};
-        /// The driver's cache lost them again after a re-preparation (MarkDriverCacheGaveUp)
-        bool driver_cache_gave_up{};
+        /// When they were last prepared again after a loss of the driver's cache
+        DriverCacheHistory driver_cache;
         /// An earlier launch's boot load was complete (MarkBootLoadComplete)
         bool boot_load_complete{};
     };
@@ -113,18 +111,16 @@ public:
     void MarkAbandoned(u32 index);
 
     /// Notes that the driver's cache lost the pipelines this store's records were prepared into
-    /// (ActOnDriverCache): every prepared record that did not fail is pending again, here in
-    /// `loaded` and for every later open (a failed one would fail again). The kept records stay
-    /// in `loaded.records` and on disk for draws; preparing one again notes it prepared again.
-    /// Returns how many records went back to pending, or nothing when the mark is not on disk (the
-    /// store is then closed).
+    /// (CheckDriverCache): every prepared record that did not fail is pending again, here in
+    /// `loaded` and for every later open (a failed one would fail again), and waits for
+    /// MarkPreparingAgain. The kept records stay in `loaded.records` and on disk for draws;
+    /// preparing one again notes it prepared again. Returns how many records went back to
+    /// pending, or nothing when the mark is not on disk (the store is then closed).
     std::optional<size_t> MarkDriverCacheLost(Loaded& loaded);
 
-    /// Notes that the driver's cache lost them again after every record the last loss returned
-    /// was prepared again (ActOnDriverCache): it cannot hold them, and later opens find
-    /// `driver_cache_gave_up`. Returns false when the mark is not on disk (the store is then
-    /// closed).
-    bool MarkDriverCacheGaveUp(Loaded& loaded);
+    /// Notes that the records a loss returned are prepared again from `now` on (seconds since
+    /// 1970). Returns false when the mark is not on disk (the store is then closed).
+    bool MarkPreparingAgain(Loaded& loaded, u32 now);
 
     /// Notes that a launch's boot load was complete (IsBootLoadComplete): later opens find
     /// `boot_load_complete`, and only then is the driver's cache checked. Returns false when the
@@ -161,11 +157,12 @@ private:
         Abandoned = 4,
         /// The driver's cache lost what the records before it prepared (MarkDriverCacheLost)
         DriverCacheLost = 5,
-        /// The driver's cache cannot hold the prepared records (MarkDriverCacheGaveUp)
-        DriverCacheGaveUp = 6,
-        // 7 is reserved: an entry a development build wrote; files with it have another stamp.
+        // 6 and 7 are reserved: entries development builds wrote; files with them have another
+        // stamp.
         /// A launch's boot load was complete (MarkBootLoadComplete)
         BootLoadComplete = 8,
+        /// The records a loss returned are prepared again (MarkPreparingAgain); its number is when
+        PreparingAgain = 9,
     };
 
     bool Start(const std::filesystem::path& data_path, const std::filesystem::path& index_path,
@@ -180,7 +177,7 @@ private:
                         const std::filesystem::path& index_path, std::string_view stamp,
                         u32 record_count, Loaded& loaded);
     void FailLocked();
-    bool WriteMarker(EntryType type, u32 index);
+    bool WriteMarker(EntryType type, u32 number);
     void WriteRecordLocked(const Record& record);
 
     mutable std::mutex mutex;
@@ -194,5 +191,26 @@ private:
     std::unordered_map<u64, u32> blob_ids[2]; ///< By kind, by hash
     std::vector<Record> published;
 };
+
+/// What a launch found when it checked the driver's cache.
+struct DriverCacheCheck {
+    enum class Action : u8 {
+        None,         ///< Not lost, or not judged: the preparation goes on as it was
+        PrepareAgain, ///< The records a loss returned are prepared again from now on
+        Wait,         ///< Nothing is prepared before `wait_until`
+    };
+    Action action{};
+    DriverCacheVerdict verdict{DriverCacheVerdict::NothingPrepared}; ///< Not judged while waiting
+    size_t returned{};    ///< Records this launch's loss made pending again
+    u64 wait_until{};     ///< With Wait: seconds since 1970 (UTC)
+    bool noted{true};     ///< False when a mark is not on disk (the store is then closed)
+};
+
+/// Once per launch, after the boot load built `builds` pipelines, `fast_builds` of them in under
+/// 10 ms: notes a loss of the driver's cache in the store, and whether what it returned is
+/// prepared again at `now` (seconds since 1970) or waits. `judged` says that the build times tell
+/// whether the cache was lost; a loss noted before waits either way.
+DriverCacheCheck CheckDriverCache(PrecompiledStore& store, PrecompiledStore::Loaded& loaded,
+                                  bool judged, size_t fast_builds, size_t builds, u32 now);
 
 } // namespace VideoCommon

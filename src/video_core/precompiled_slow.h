@@ -48,11 +48,11 @@ enum class DriverCacheVerdict : u8 {
     Kept,            ///< Most boot builds came from the driver's cache
     Lost,            ///< Most were compiled again: what the store says is prepared is not
     TooFewBuilds,    ///< The boot load built too few pipelines to tell
-    NothingPrepared, ///< Nothing to lose: the store holds no prepared records
+    NothingPrepared, ///< Nothing to lose: the store holds no record the driver built
 };
 
 /// `fast_builds` of the boot load's `builds` took under 10 ms (DriverBuildTimes); `prepared`
-/// records of the store are prepared.
+/// records of the store are prepared and did not fail.
 [[nodiscard]] constexpr DriverCacheVerdict JudgeDriverCache(size_t fast_builds, size_t builds,
                                                             size_t prepared) {
     if (prepared == 0) {
@@ -64,27 +64,49 @@ enum class DriverCacheVerdict : u8 {
     return fast_builds * 2 < builds ? DriverCacheVerdict::Lost : DriverCacheVerdict::Kept;
 }
 
-enum class DriverCacheAction : u8 {
-    None,    ///< Not lost, or the store gave up on the driver's cache before
-    Wait,    ///< Lost while the last loss's records are still being prepared again: no new mark
-    Requeue, ///< Lost: the prepared records are prepared again
-    /// Lost again after the last loss's records were all prepared again: the driver's cache cannot
-    /// hold them (too small, or off), or it was wiped again; preparing them again could repeat on
-    /// every launch
-    GiveUp,
+/// When a store's records were last prepared again after the driver's cache lost them.
+struct DriverCacheHistory {
+    u32 repreparations{}; ///< How many began, each at most DriverCacheForgetAfter after the last
+    u32 began_at{};       ///< When the last one began, in seconds since 1970 (UTC)
+    bool waiting{};       ///< A loss was noted since, and no re-preparation began for it yet
 };
 
-/// What a launch does about `verdict`. `losses` were noted in the store before, `requeued_pending`
-/// of the records the last one returned are still pending, and `gave_up` says the store gave up.
-[[nodiscard]] constexpr DriverCacheAction ActOnDriverCache(DriverCacheVerdict verdict, u32 losses,
-                                                           size_t requeued_pending, bool gave_up) {
-    if (gave_up || verdict != DriverCacheVerdict::Lost) {
-        return DriverCacheAction::None;
+/// A re-preparation is the whole file's work again, and what empties the driver's cache may empty
+/// it again soon. So the time since the last one began decides when the next may, whatever the
+/// cause: the first at once, then a day, a week, and 30 days from then on.
+[[nodiscard]] constexpr std::chrono::seconds DriverCacheWait(u32 repreparations) {
+    switch (repreparations) {
+    case 0:
+        return std::chrono::seconds{0};
+    case 1:
+        return std::chrono::days{1};
+    case 2:
+        return std::chrono::days{7};
+    default:
+        return std::chrono::days{30};
     }
-    if (requeued_pending != 0) {
-        return DriverCacheAction::Wait;
-    }
-    return losses == 0 ? DriverCacheAction::Requeue : DriverCacheAction::GiveUp;
+}
+
+/// A last re-preparation that began longer ago than this is forgotten: the next is a first one.
+inline constexpr std::chrono::seconds DriverCacheForgetAfter = std::chrono::days{60};
+
+/// Whether a re-preparation may begin at `now`. A clock set back to before the last one began
+/// does not hold it.
+[[nodiscard]] constexpr bool MayPrepareAgain(const DriverCacheHistory& history, u32 now) {
+    return now < history.began_at || std::chrono::seconds{now - history.began_at} >=
+                                         DriverCacheWait(history.repreparations);
+}
+
+/// `history` once a re-preparation begins at `now`.
+[[nodiscard]] constexpr DriverCacheHistory AfterPreparingAgain(const DriverCacheHistory& history,
+                                                               u32 now) {
+    const bool forgotten = now >= history.began_at &&
+                           std::chrono::seconds{now - history.began_at} > DriverCacheForgetAfter;
+    return {
+        .repreparations = (forgotten ? 0 : history.repreparations) + 1,
+        .began_at = now,
+        .waiting = false,
+    };
 }
 
 /// Whether a launch's boot load counts as complete, so a later launch's boot build times can be
