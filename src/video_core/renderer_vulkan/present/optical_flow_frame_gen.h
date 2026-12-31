@@ -80,7 +80,12 @@ private:
     /// Indexed by parity * FLOW_LEVELS + level.
     vk::DescriptorSets m_downsample_desc_sets;
     vk::DescriptorSets m_search_desc_sets;
+    /// Indexed by parity.
+    vk::DescriptorSets m_reverse_desc_sets;
     std::array<FlowLevel, FLOW_LEVELS> m_levels;
+    /// The coarsest level's motion from the older frame to the newer, which its search checks.
+    vk::Image m_reverse_motion;
+    vk::ImageView m_reverse_motion_view;
     u32 m_parity{};
     std::optional<DescriptorPool> m_interp_pool;
     DescriptorAllocator m_interp_allocator;

@@ -7,11 +7,16 @@
 // pyramid level, the offset d where PreviousLuma(p + d) best matches CurrentLuma(p), in this
 // level's pixels. The coarsest level searches every offset within the radius; finer levels search
 // around the doubled offsets of the coarser level's pixel and its neighbours, and around zero.
+//
+// With check_reverse, a motion found by the full search must also match back in the same search run
+// from the older frame to the newer. A match one way only (a highlight changing in place, matched
+// to a look-alike nearby) is not motion, and the finer levels would only refine it.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(binding = 0) uniform sampler2D CurrentLuma;
 layout(binding = 1) uniform sampler2D PreviousLuma;
+// The coarser level's motion; with check_reverse, the reverse search's motion at this level.
 layout(binding = 2) uniform sampler2D CoarseMotion;
 layout(binding = 3, rg16f) uniform writeonly image2D OutMotion;
 
@@ -20,6 +25,7 @@ layout(push_constant) uniform PushConstants {
     int radius;
     int has_coarse;
     int subpixel;
+    int check_reverse;
 };
 
 // In the full search, ties go to the smaller motion; this keeps flat areas and static overlays
@@ -34,6 +40,9 @@ const float PREDICTOR_LIMIT = 4.0;
 // Per-tap difference cap, so a few mismatched taps (a static HUD edge in the block) cannot
 // outweigh the rest of the block.
 const float TAP_LIMIT = 0.1;
+// How far, in this level's pixels, the reverse search may miss the way back on each axis: a motion
+// of half a pixel can round to either side both ways. The finer levels refine within it.
+const float REVERSE_TOLERANCE = 1.0;
 
 // 5x5 blocks: 3x3 ones match the wrong offset on pixel art and other fine, repeating detail. Each
 // block is compared without its mean, so fades and menus darkening the scene don't make the search
@@ -92,6 +101,12 @@ void main() {
                     best_cost = cost;
                     best = d;
                 }
+            }
+        }
+        if (check_reverse != 0 && best != ivec2(0)) {
+            const vec2 back = texelFetch(CoarseMotion, clamp(p + best, ivec2(0), last), 0).rg;
+            if (any(greaterThan(abs(vec2(best) + back), vec2(REVERSE_TOLERANCE)))) {
+                best = ivec2(0);
             }
         }
     } else {

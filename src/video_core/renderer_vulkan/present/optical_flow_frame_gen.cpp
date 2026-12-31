@@ -147,6 +147,7 @@ struct SearchPushConstants {
     s32 radius;
     s32 has_coarse;
     s32 subpixel;
+    s32 check_reverse;
 };
 
 struct InterpPushConstants {
@@ -295,9 +296,16 @@ void OpticalFlowFrameGen::CreateResources(const Device& device) {
         level.motion_view = CreateWrappedImageView(device, level.motion, VK_FORMAT_R16G16_SFLOAT);
     }
 
-    constexpr u32 SETS = 2 * 2 * FLOW_LEVELS;
+    m_reverse_motion =
+        CreateWrappedImage(m_allocator, m_levels.back().extent, VK_FORMAT_R16G16_SFLOAT);
+    m_reverse_motion_view =
+        CreateWrappedImageView(device, m_reverse_motion, VK_FORMAT_R16G16_SFLOAT);
+
+    // A downsample and a search set per parity and level, and a reverse search set per parity.
+    constexpr u32 SETS = 2 * 2 * FLOW_LEVELS + 2;
     const std::array pool_sizes{
-        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * 4 * FLOW_LEVELS},
+        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                             2 * 4 * FLOW_LEVELS + 2 * 3},
         VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, SETS},
     };
     m_desc_pool = device.GetLogical().CreateDescriptorPool(VkDescriptorPoolCreateInfo{
@@ -338,6 +346,8 @@ void OpticalFlowFrameGen::CreatePipelines(const Device& device) {
     std::vector<VkDescriptorSetLayout> search_layouts(2 * FLOW_LEVELS, *m_search_desc_layout);
     m_downsample_desc_sets = CreateWrappedDescriptorSets(m_desc_pool, downsample_layouts);
     m_search_desc_sets = CreateWrappedDescriptorSets(m_desc_pool, search_layouts);
+    std::vector<VkDescriptorSetLayout> reverse_layouts(2, *m_search_desc_layout);
+    m_reverse_desc_sets = CreateWrappedDescriptorSets(m_desc_pool, reverse_layouts);
 }
 
 void OpticalFlowFrameGen::WriteFlowDescriptors(const Device& device) {
@@ -378,12 +388,19 @@ void OpticalFlowFrameGen::WriteFlowDescriptors(const Device& device) {
             const VkDescriptorSet search = m_search_desc_sets[parity * FLOW_LEVELS + level];
             sampled(*here.luma_view[parity], search, 0);
             sampled(*here.luma_view[parity ^ 1], search, 1);
-            // The coarsest level has no coarser motion; it binds the finest, which it never reads.
+            // The coarsest level has no coarser motion; it checks its own against the reverse one.
             sampled(level + 1 < FLOW_LEVELS ? *m_levels[level + 1].motion_view
-                                            : *m_levels[0].motion_view,
+                                            : *m_reverse_motion_view,
                     search, 2);
             storage(*here.motion_view, search, 3);
         }
+        const VkDescriptorSet reverse = m_reverse_desc_sets[parity];
+        sampled(*m_levels.back().luma_view[parity ^ 1], reverse, 0);
+        sampled(*m_levels.back().luma_view[parity], reverse, 1);
+        // Nothing to check the reverse search against; it binds the finest motion, which it never
+        // reads.
+        sampled(*m_levels[0].motion_view, reverse, 2);
+        storage(*m_reverse_motion_view, reverse, 3);
     }
     device.GetLogical().UpdateDescriptorSets(updates, {});
 }
@@ -408,6 +425,20 @@ void OpticalFlowFrameGen::RecordFlow(vk::CommandBuffer cmdbuf, u32 parity, bool 
         return;
     }
     cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *m_search_pipeline);
+    const VkExtent2D coarsest_extent = m_levels.back().extent;
+    cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *m_search_pipe_layout, 0,
+                              m_reverse_desc_sets[parity], {});
+    cmdbuf.PushConstants(*m_search_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                         SearchPushConstants{
+                             .width = static_cast<s32>(coarsest_extent.width),
+                             .height = static_cast<s32>(coarsest_extent.height),
+                             .radius = COARSE_SEARCH_RADIUS,
+                             .has_coarse = 0,
+                             .subpixel = 0,
+                             .check_reverse = 0,
+                         });
+    cmdbuf.Dispatch(GroupCount(coarsest_extent.width), GroupCount(coarsest_extent.height), 1);
+    ComputeToComputeBarrier(cmdbuf);
     for (size_t level = FLOW_LEVELS; level-- > 0;) {
         const VkExtent2D extent = m_levels[level].extent;
         const bool coarsest = level + 1 == FLOW_LEVELS;
@@ -420,6 +451,7 @@ void OpticalFlowFrameGen::RecordFlow(vk::CommandBuffer cmdbuf, u32 parity, bool 
                                  .radius = coarsest ? COARSE_SEARCH_RADIUS : 1,
                                  .has_coarse = coarsest ? 0 : 1,
                                  .subpixel = level == 0 ? 1 : 0,
+                                 .check_reverse = coarsest ? 1 : 0,
                              });
         cmdbuf.Dispatch(GroupCount(extent.width), GroupCount(extent.height), 1);
         ComputeToComputeBarrier(cmdbuf);
@@ -447,6 +479,8 @@ void OpticalFlowFrameGen::Process(const Device& device, Scheduler& scheduler, Vk
                 barriers.push_back(MakeBarrier(*level.motion, 0, VK_ACCESS_SHADER_WRITE_BIT,
                                                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL));
             }
+            barriers.push_back(MakeBarrier(*m_reverse_motion, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                                           VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL));
             cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, {}, {}, barriers);
             RecordFlow(cmdbuf, parity, false);

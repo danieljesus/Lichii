@@ -66,7 +66,9 @@ Disable leak detection for the Python/driver host with
 `frame_gen_flow_search.comp`, with the same requirements and no `--build`. It
 checks that a coarser level which matched the next step of a repeating pattern
 does not outweigh the true small motion, and that fast motion and flat areas
-still follow the coarser level. `--shader <file>` checks another version.
+still follow the coarser level. It also runs the coarsest level's search, and
+checks that a match which the reverse search does not confirm is rejected, and
+that true motion is kept. `--shader <file>` checks another version.
 
 ```sh
 python tools/nx2/test_frame_gen_flow_search.py
