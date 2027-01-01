@@ -1346,6 +1346,8 @@ void TryTransformSwizzleIfNeeded(PixelFormat format, std::array<SwizzleSource, 4
         return VK_FORMAT_R32G32_UINT;
     case Shader::ImageFormat::R32G32B32A32_UINT:
         return VK_FORMAT_R32G32B32A32_UINT;
+    case Shader::ImageFormat::R64_UINT:
+        return VK_FORMAT_R64_UINT;
     }
     ASSERT_MSG(false, "Invalid image format={}", format);
     return VK_FORMAT_R32_UINT;
@@ -1569,6 +1571,11 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
                 }
             }
         }
+        // Only for the format a guest 64-bit image has: more formats in the list can cost an image
+        // its compression, and most 64-bit images are render targets that never see an atomic.
+        if (image_format == PixelFormat::R32G32_UINT && device.IsImageInt64AtomicsSupported()) {
+            view_formats[index_a].push_back(VK_FORMAT_R64_UINT);
+        }
         // A transcoded or recompressed image is made without sRGB (SurfaceHostFormats asks
         // SurfaceFormat for no sRGB, which only the transcode paths read), its views with it.
         // Where the view class has no linear twin of the sRGB format (ASTC 8x6 recompressed to
@@ -1608,8 +1615,8 @@ TextureCacheRuntime::~TextureCacheRuntime() {
     TrimImagePool(0);
 }
 
-void TextureCacheRuntime::Finish() {
-    scheduler.Finish();
+void TextureCacheRuntime::Finish(std::source_location location) {
+    scheduler.Finish({}, {}, location);
 }
 
 StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool deferred) {
@@ -2763,8 +2770,8 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
     if (fsr3_unsupported) {
         return false;
     }
-    // Reversed D32 depth (Fire Emblem, The Duskbloods) or standard D24 depth (Fast Fusion).
-    const auto fsr3_profile = (output_motion || depth.format == PixelFormat::D32_FLOAT)
+    const auto fsr3_profile = VideoCommon::DlssContract::IsUpscalerDepthReversed(
+                                  Settings::GetCurrentProgramID(), depth.format, output_motion)
                                   ? Fsr3Upscaler::Profile::HdrReversedDepth
                                   : Fsr3Upscaler::Profile::HdrStandardDepth;
     if (fsr3_upscaler && fsr3_upscaler->GetProfile() != fsr3_profile) {
@@ -2943,9 +2950,8 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
             .motion_vector_scale = {motion_scale[0] * static_cast<f32>(render_size[0]),
                                     motion_scale[1] * static_cast<f32>(render_size[1])},
             .reset = reset,
-            // Reversed D32 depth (Fire Emblem, The Duskbloods) or standard D24 (Fast Fusion), as
-            // in UpscaleWithFsr3.
-            .depth_inverted = (output_motion || depth.format == PixelFormat::D32_FLOAT),
+            .depth_inverted = VideoCommon::DlssContract::IsUpscalerDepthReversed(
+                Settings::GetCurrentProgramID(), depth.format, output_motion),
         });
     } catch (const vk::Exception& exception) {
         LOG_WARNING(Render_Vulkan, "NVIDIA DLSS evaluation unavailable ({}); {}", exception.what(),
@@ -6608,6 +6614,18 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
             }
             return TypelessStorageView(texture_type);
         }
+        // R64_UINT has no sampled or attachment use, which a view takes over from its image.
+        const bool is_atomic64{image_format == Shader::ImageFormat::R64_UINT};
+        if (is_atomic64) {
+            const Image* const image{BackingImage()};
+            if (!device->IsKhrImageFormatListSupported() || !image ||
+                image->info.format != PixelFormat::R32G32_UINT ||
+                samples != VK_SAMPLE_COUNT_1_BIT) {
+                throw Shader::RuntimeError(
+                    "64-bit image atomic on a {} view of a {} image at {:#x} ({} samples)", format,
+                    image ? image->info.format : PixelFormat::Invalid, gpu_addr, samples);
+            }
+        }
         if (!storage_views)
             storage_views.emplace();
         const size_t access_index{static_cast<size_t>(image_format)};
@@ -6626,11 +6644,12 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
             const VkFormat requested{Format(image_format)};
             if (StorageViewAllowed(storage_image, requested, image_format,
                                    device->IsKhrImageFormatListSupported())) {
-                view = MakeView(requested, VK_IMAGE_ASPECT_COLOR_BIT, texture_type);
+                view = MakeView(requested, VK_IMAGE_ASPECT_COLOR_BIT, texture_type,
+                                is_atomic64 ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
             } else {
                 const VkImageView typeless{TypelessStorageView(texture_type)};
                 constexpr size_t AccessFormats{
-                    static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1};
+                    static_cast<size_t>(Shader::ImageFormat::R64_UINT) + 1};
                 static std::array<std::atomic_bool,
                                   VideoCore::Surface::MaxPixelFormat * AccessFormats>
                     logged{};
@@ -6787,7 +6806,8 @@ bool ImageView::IsRescaled() const noexcept {
 }
 
 vk::ImageView ImageView::MakeView(VkFormat vk_format, VkImageAspectFlags aspect_mask,
-                                  std::optional<Shader::TextureType> texture_type) {
+                                  std::optional<Shader::TextureType> texture_type,
+                                  VkImageUsageFlags usage) {
     VkImageViewType view_type = ImageViewType(type);
     VkImageSubresourceRange subresource_range =
         MakeSubresourceRange(aspect_mask, compact_view_range.value_or(range));
@@ -6813,9 +6833,14 @@ vk::ImageView ImageView::MakeView(VkFormat vk_format, VkImageAspectFlags aspect_
             break;
         }
     }
+    const VkImageViewUsageCreateInfo view_usage{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .usage = usage,
+    };
     return device->GetLogical().CreateImageView({
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .pNext = nullptr,
+        .pNext = usage != 0 ? &view_usage : nullptr,
         .flags = 0,
         .image = image_handle,
         .viewType = view_type,

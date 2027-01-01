@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <source_location>
 #include <span>
 
 #include "common/settings.h"
@@ -118,7 +119,7 @@ public:
     /// transcode that starts at this layer.
     void (*before_transcode_group)(u32 first_layer){};
 
-    void Finish();
+    void Finish(std::source_location location = std::source_location::current());
 
     /// Throws std::bad_alloc when the device has no memory for it.
     StagingBufferRef UploadStagingBuffer(size_t size, bool deferred = false);
@@ -1214,12 +1215,12 @@ public:
 private:
     struct StorageViews {
         std::array<std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES>,
-                   static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1> formats;
+                   static_cast<size_t>(Shader::ImageFormat::R64_UINT) + 1> formats;
         std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> typeless;
         /// Accesses StorageView refused, which are given the typeless view.
         // No initializer: emplace() zeroes it, and one makes Clang + libstdc++ reject emplace().
         std::array<std::array<bool, Shader::NUM_TEXTURE_TYPES>,
-                   static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1>
+                   static_cast<size_t>(Shader::ImageFormat::R64_UINT) + 1>
             refused;
     };
 
@@ -1227,7 +1228,8 @@ private:
     [[nodiscard]] VkImageView TypelessStorageView(Shader::TextureType texture_type);
 
     [[nodiscard]] vk::ImageView MakeView(VkFormat vk_format, VkImageAspectFlags aspect_mask,
-                                         std::optional<Shader::TextureType> texture_type = std::nullopt);
+                                         std::optional<Shader::TextureType> texture_type = std::nullopt,
+                                         VkImageUsageFlags usage = 0);
 
     [[nodiscard]] VkImageView TypelessReadView(Shader::TextureType texture_type,
                                                Shader::TexturePixelFormat read_format);

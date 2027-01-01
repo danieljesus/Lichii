@@ -945,6 +945,13 @@ ResultStatus AppLoader_NX::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
     return impl->native->ReadUpdateRaw(out_file);
 }
 
+std::optional<u32> AppLoader_NX::ReadPackedUpdateVersion() const {
+    if (impl->status != ResultStatus::Success || impl->tree || !impl->native) {
+        return std::nullopt;
+    }
+    return impl->native->ReadPackedUpdateVersion();
+}
+
 bool AppLoader_NX::IsRomFSUpdatable() const {
     // A tree snapshot is already the complete updated view.
     return !impl->tree;

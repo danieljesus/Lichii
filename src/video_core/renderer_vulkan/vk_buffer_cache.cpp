@@ -1167,16 +1167,16 @@ void BufferCacheRuntime::WaitSubmittedTick(u64 tick) {
     master.Wait(tick);
 }
 
-void BufferCacheRuntime::Finish() {
+void BufferCacheRuntime::Finish(std::source_location location) {
     const BufferArena::ImmediateScope immediate{arena};
-    scheduler.Finish();
+    scheduler.Finish({}, {}, location);
 }
 
-void BufferCacheRuntime::FinishForHostRead() {
+void BufferCacheRuntime::FinishForHostRead(std::source_location location) {
     const BufferArena::ImmediateScope immediate{arena};
     arena.OutsideRenderPass();
     arena.CopyBarrier(BufferArena::Barrier::HostRead);
-    scheduler.Finish();
+    scheduler.Finish({}, {}, location);
 }
 
 u64 BufferCacheRuntime::SubmitForHostRead() {

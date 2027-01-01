@@ -1334,6 +1334,70 @@ TEST_CASE("A descriptor finds the image made over a remapped one",
     }
 }
 
+TEST_CASE("A 64-bit atomic gets an image it can work on, with the old contents",
+          "[video_core][texture_cache][image_atomic64]") {
+    using namespace VideoCommon;
+    using namespace Tegra::Texture;
+    using VideoCore::Surface::PixelFormat;
+    constexpr u32 tile = 0x10000;
+    constexpr GPUVAddr pool = 0x100000;
+    constexpr GPUVAddr base = 0x200000;
+    Fixture f{2 * tile};
+    f.runtime.allow_cpu_uploads = true;
+    f.memory->Map(base, 0x10000 + tile, tile, Tegra::PTEKind::PITCH, true);
+
+    const auto make_tic = [](TextureFormat format, ComponentType type) {
+        TICEntry tic{};
+        tic.address_low = base;
+        tic.format.Assign(format);
+        tic.r_type.Assign(type);
+        tic.g_type.Assign(type);
+        tic.b_type.Assign(type);
+        tic.a_type.Assign(type);
+        tic.texture_type.Assign(TextureType::Texture2D);
+        tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+        tic.width_minus_one.Assign(63);
+        tic.height_minus_1.Assign(63);
+        return tic;
+    };
+    const TICEntry tic = make_tic(TextureFormat::R32G32, ComponentType::UINT);
+    std::memcpy(f.bytes, &tic, sizeof(tic));
+    auto& cache = *f.cache;
+    Access::ImageTable(cache).Refresh(pool, 4);
+    const auto bind = [&](bool atomic64) {
+        std::array views{ImageViewInOut{.index = 0, .blacklist = true, .atomic64 = atomic64}};
+        cache.FillImageViews(views, false);
+        REQUIRE(views[0].id);
+        return cache.GetImageView(views[0].id).image_id;
+    };
+
+    // The game drew to the memory as RGBA16F first.
+    bool retry = false;
+    const ImageInfo target{make_tic(TextureFormat::R16G16B16A16, ComponentType::FLOAT)};
+    REQUIRE(target.format == PixelFormat::R16G16B16A16_FLOAT);
+    const ImageId drawn = Access::FindOrInsert(cache, target, base, retry);
+    REQUIRE(drawn);
+    Access::WriteGpu(cache, drawn, {});
+    // Any other use keeps that image.
+    REQUIRE(bind(false) == drawn);
+    CHECK(Access::Image(cache, drawn).info.format == PixelFormat::R16G16B16A16_FLOAT);
+
+    f.runtime.image_copies.emplace();
+    const ImageId atomic = bind(true);
+    const auto& image = Access::Image(cache, atomic);
+    CHECK(image.info.format == PixelFormat::R32G32_UINT);
+    CHECK(image.info.size == target.size);
+    CHECK(True(image.flags & ImageFlagBits::GpuModified));
+    REQUIRE(f.runtime.image_copies->size() == 1);
+    CHECK(f.runtime.image_copies->front().extent == target.size);
+
+    // The next atomic and the old format both find the new image: nothing is copied again.
+    CHECK(bind(true) == atomic);
+    CHECK(Access::FindOrInsert(cache, target, base, retry) == atomic);
+    CHECK(bind(true) == atomic);
+    CHECK(f.runtime.image_copies->size() == 1);
+}
+
 TEST_CASE("A large bound BC6H layer uploads in bounded rows without changing its mip chain",
           "[video_core][texture_cache][sparse_layer_rows]") {
     using VideoCommon::ImageFlagBits;

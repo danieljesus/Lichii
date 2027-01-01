@@ -929,6 +929,7 @@ std::shared_ptr<const ShaderInfo> ShaderCache::MakeShaderInfo(GenericEnvironment
         info->unique_hash = env.CalculateHash();
         info->size_bytes = env.ReadSizeBytes();
     }
+    info->has_coverage_mask = env.HasCoverageMask();
     info->lowered_native = env.LoweredNative();
     if (const auto record = env.TakeProgramRecord(); record && shader_cache_v2) {
         shader_cache_v2->RecordProgram(*record);

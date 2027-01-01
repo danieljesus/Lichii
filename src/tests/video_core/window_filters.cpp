@@ -292,6 +292,26 @@ TEST_CASE("The Area filter averages the pixels it covers", "[video_core][vulkan]
     CHECK(high == 120);
 }
 
+TEST_CASE("Bilinear enlargement samples only the visible picture",
+          "[video_core][vulkan][window_filter]") {
+    Presenter presenter;
+    const Picture expected = Draw(240, 135, [](u32, u32) { return Grey(180); });
+    const auto check = [&](u32 width, u32 height, Common::Rectangle<int> crop,
+                           BufferTransformFlags transform = {}) {
+        const Picture picture = Draw(width, height, [&](int x, int y) {
+            const bool inside =
+                x >= crop.left && x < crop.right && y >= crop.top && y < crop.bottom;
+            return Grey(inside ? 180 : 60);
+        });
+        const Picture shown = presenter.Show(picture, ScalingFilter::Bilinear, expected.width,
+                                             expected.height, crop, transform);
+        CHECK(LargestDifference(shown, expected) <= 1);
+    };
+    check(160, 90, {0, 0, 160, 90});
+    check(320, 180, {0, 0, 160, 90});
+    check(320, 180, {32, 18, 192, 108}, BufferTransformFlags::FlipH | BufferTransformFlags::FlipV);
+}
+
 TEST_CASE("FSR samples the image produced by antialiasing at its actual size",
           "[video_core][vulkan][window_filter]") {
     const auto previous = Settings::values.resolution_setup.GetValue();

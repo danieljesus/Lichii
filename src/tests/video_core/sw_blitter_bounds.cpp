@@ -9,6 +9,7 @@
 #include <limits>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "core/core.h"
 #include "core/device_memory.h"
@@ -171,6 +172,90 @@ TEST_CASE("SoftwareBlit copies between pitch surfaces whose width register is 0"
     Tegra::Engines::Blitter::SoftwareBlitEngine blit{*f.memory};
     CHECK(blit.Blit(src, dst, config));
     CHECK(f.ReadGpu(BlitFixture::DstBase, pattern.size()) == pattern);
+}
+
+TEST_CASE("SoftwareBlit snapshots packed surfaces before writing overlapping pages",
+          "[video_core][sw_blitter]") {
+    using Layout = Tegra::Engines::Fermi2D::MemoryLayout;
+    BlitFixture f;
+    constexpr u32 width = 256;
+    constexpr u32 height = 128;
+    constexpr size_t bytes = width * height * 4;
+    constexpr size_t chunk = 0x10000;
+    constexpr auto base = BlitFixture::SrcBase;
+    f.memory->Unmap(base, BlitFixture::MapSize);
+    for (u64 page = 0; page < BlitFixture::MapSize / chunk; ++page) {
+        f.memory->Map(base + page * chunk, 0x10000 + (page ^ 1) * chunk, chunk,
+                      Tegra::PTEKind::PITCH, false);
+    }
+    REQUIRE_FALSE(f.memory->GetSpan(base, bytes));
+    std::vector<u8> initial(BlitFixture::MapSize);
+    for (size_t i = 0; i < initial.size(); ++i) {
+        initial[i] = static_cast<u8>((i * 13) ^ (i >> 8) ^ (i >> 16));
+    }
+    f.memory->EnableNativeTiling();
+    Tegra::Engines::Blitter::SoftwareBlitEngine blit{*f.memory};
+    for (auto layout : {Layout::Pitch, Layout::BlockLinear}) {
+        for (size_t from : {size_t{0}, chunk}) {
+            const size_t to = chunk - from;
+            auto src = BlitFixture::MakeSurface(base + from);
+            src.linear = layout;
+            src.width = width;
+            src.height = height;
+            src.pitch = width * 4;
+            src.block_height.Assign(2);
+            auto dst = src;
+            dst.addr_lower = static_cast<u32>(base + to);
+            auto cfg = BlitFixture::MakeConfig();
+            cfg.src_x1 = cfg.dst_x1 = width;
+            cfg.src_y1 = cfg.dst_y1 = height;
+            f.memory->WriteBlock(base, initial.data(), initial.size());
+            auto expected = initial;
+            std::memcpy(expected.data() + to, initial.data() + from, bytes);
+            std::pair<GPUVAddr, size_t> written{};
+            REQUIRE(blit.Blit(src, dst, cfg, &written));
+            CHECK(f.ReadGpu(base, initial.size()) == expected);
+            if (layout == Layout::BlockLinear) {
+                CHECK(written == std::pair<GPUVAddr, size_t>{base + to, bytes});
+            } else {
+                CHECK(written.second == 0);
+            }
+            auto next = dst;
+            next.addr_lower = BlitFixture::DstBase;
+            REQUIRE(blit.Blit(dst, next, cfg));
+            std::memcpy(expected.data() + (BlitFixture::DstBase - base), initial.data() + from,
+                        bytes);
+            CHECK(f.ReadGpu(base, initial.size()) == expected);
+        }
+    }
+}
+
+TEST_CASE("SoftwareBlit preserves padding in a complete surface copy", "[video_core][sw_blitter]") {
+    BlitFixture f;
+    auto src = BlitFixture::MakeSurface(BlitFixture::SrcBase);
+    auto dst = BlitFixture::MakeSurface(BlitFixture::DstBase);
+    auto cfg = BlitFixture::MakeConfig();
+    src.height = dst.height = cfg.src_y1 = cfg.dst_y1 = 8;
+    const bool tiled = GENERATE(false, true);
+    if (tiled) {
+        src.linear = dst.linear = Tegra::Engines::Fermi2D::MemoryLayout::BlockLinear;
+        src.block_height.Assign(1);
+        dst.block_height.Assign(1);
+    } else {
+        src.pitch = dst.pitch = BlitFixture::Pitch + 32;
+    }
+    const std::vector<u8> source(4096, 0xAC);
+    std::vector<u8> expected(4096, 0x37);
+    f.memory->WriteBlock(src.Address(), source.data(), source.size());
+    f.memory->WriteBlock(dst.Address(), expected.data(), expected.size());
+    const size_t stride = tiled ? 1024 : src.pitch;
+    const size_t copied = tiled ? 512 : BlitFixture::Pitch;
+    for (size_t i = 0; i < BlitFixture::Pitch * src.height / copied; ++i) {
+        std::memset(expected.data() + i * stride, 0xAC, copied);
+    }
+    Tegra::Engines::Blitter::SoftwareBlitEngine blit{*f.memory};
+    REQUIRE(blit.Blit(src, dst, cfg));
+    CHECK(f.ReadGpu(dst.Address(), expected.size()) == expected);
 }
 
 TEST_CASE("SoftwareBlit still copies the lines a block linear surface has of a taller blit",

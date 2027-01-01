@@ -2665,6 +2665,12 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
                                                  native_tiling);
             }
             previous = &view;
+            if (view.atomic64 && view.id != NULL_IMAGE_VIEW_ID) {
+                PrepareAtomic64(slot_image_views[view.id].image_id);
+                if (has_deleted_images) {
+                    continue;
+                }
+            }
             if (blacklist) {
                 if (view.blacklist && view.id != NULL_IMAGE_VIEW_ID) {
                     const ImageViewBase& image_view = slot_image_views[view.id];
@@ -7105,6 +7111,24 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
     }
     slot_image_allocs[it->second].images.push_back(image_id);
     return image_id;
+}
+
+template <class P>
+void TextureCache<P>::PrepareAtomic64(ImageId image_id) {
+    if (image_id == NULL_IMAGE_ID) {
+        return;
+    }
+    const ImageBase& image = slot_images[image_id];
+    if (image.info.format == PixelFormat::R32G32_UINT || image.info.type == ImageType::Linear ||
+        image.info.num_samples != 1 || True(image.flags & ImageFlagBits::CompactLayers) ||
+        !IsViewCompatible(image.info.format, PixelFormat::R32G32_UINT, false, true)) {
+        return;
+    }
+    // The game used this memory as another 64-bit format first. The new image takes over its
+    // contents, and views of the old format work on it.
+    ImageInfo info = image.info;
+    info.format = PixelFormat::R32G32_UINT;
+    static_cast<void>(InsertImage(info, image.gpu_addr, RelaxedOptions{}));
 }
 
 template <class P>

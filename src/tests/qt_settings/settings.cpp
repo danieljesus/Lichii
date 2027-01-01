@@ -5,6 +5,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -53,12 +54,14 @@
 #include "core/core.h"
 #include "core/crypto/ncz_decompressor.h"
 #include "core/file_sys/vfs/vfs_vector.h"
+#include "core/hle/service/filesystem/filesystem.h"
 #include "core/internal_network/network_interface.h"
 #include "frontend_common/profile_import.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
+#include "qt_common/render/ncz_cache_notice.h"
 #include "lichii/automatic_reports_dialog.h"
 #include "lichii/bootmanager.h"
 #include "lichii/bug_report_dialog.h"
@@ -235,6 +238,54 @@ class SettingsTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void NczCacheNoticeAtShutdown() {
+        Core::System system;
+        auto& fs = system.GetFileSystemController();
+        enum class Timing { BeforePoll, Queued, Shown, DuringDrain };
+        for (const auto timing :
+             {Timing::BeforePoll, Timing::Queued, Timing::Shown, Timing::DuringDrain}) {
+            QList<u64> received;
+            const auto show = [&](u64 size) { received.append(size); };
+            {
+                NczCacheNotice session;
+                if (timing != Timing::DuringDrain) {
+                    fs.NoteNczCacheFailure(123);
+                }
+                if (timing == Timing::Queued || timing == Timing::Shown) {
+                    session.Queue(fs.FailedNczCacheSize(), show);
+                    QVERIFY(received.isEmpty());
+                }
+                if (timing == Timing::Shown) {
+                    QCoreApplication::processEvents();
+                    session.Queue(fs.FailedNczCacheSize(), show);
+                    QCOMPARE(received, QList<u64>{123});
+                }
+                auto stop = std::unique_ptr<QThread>{QThread::create([&] {
+                    if (timing == Timing::DuringDrain) {
+                        fs.NoteNczCacheFailure(123);
+                    }
+                    fs.Reset();
+                })};
+                stop->start();
+                QVERIFY(stop->wait());
+                QCOMPARE(fs.FailedNczCacheSize(), u64{0});
+                if (const u64 pending = session.TakeAfterJoin(fs.TakeStoppedNczCacheSize())) {
+                    show(pending);
+                }
+                QCOMPARE(received, QList<u64>{123});
+                QCOMPARE(fs.TakeStoppedNczCacheSize(), u64{0});
+            }
+            NczCacheNotice next;
+            next.Queue(fs.FailedNczCacheSize(), show);
+            QCoreApplication::processEvents();
+            QCOMPARE(received, QList<u64>{123});
+            next.Queue(456, show);
+            QCoreApplication::processEvents();
+            QCOMPARE(received, (QList<u64>{123, 456}));
+            QCOMPARE(next.TakeAfterJoin(456), u64{0});
+        }
+    }
+
     void UnpackingKeepsTheWindowAnswering() {
         QWidget window;
         window.show();
@@ -533,6 +584,76 @@ private slots:
         QCOMPARE(label("buttonA"), QStringLiteral("C"));
         QCOMPARE(label("buttonHome"), QStringLiteral("[not set]"));
         QCOMPARE(label("buttonScreenshot"), QStringLiteral("[not set]"));
+    }
+
+    void ControlsShowsTemporaryControllerAndKeepsSaved() {
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        auto& players = Settings::values.players.GetValue();
+        const auto old_players = players;
+        SCOPE_EXIT {
+            input.Shutdown();
+            players = old_players;
+        };
+        constexpr auto A = Settings::NativeButton::A;
+        const auto saved = InputCommon::GenerateKeyboardParam(Qt::Key_C);
+        players[0].buttons[A] = saved;
+        Core::System system;
+        auto* const controller =
+            system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+        controller->ReloadFromSettings();
+        Core::HID::ButtonParams buttons;
+        buttons[A] = Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_J)};
+        controller->SetTemporaryInputParams(buttons, {}, {});
+
+        InputProfiles profiles;
+        QWidget parent;
+        ConfigureInputPlayer page(&parent, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        QCOMPARE(page.findChild<QPushButton*>(QStringLiteral("buttonA"))->text(),
+                 QStringLiteral("J"));
+        page.ApplyConfiguration();
+        QCOMPARE(players[0].buttons[A], saved);
+        controller->SetButtonParam(
+            A, Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_K)});
+        page.ApplyConfiguration();
+        QCOMPARE(Common::ParamPackage{players[0].buttons[A]}.Get("code", 0), int{Qt::Key_K});
+    }
+
+    void SavingProfileKeepsTemporaryController() {
+        using namespace Common::FS;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto old_config = GetEdenPath(EdenPath::ConfigDir);
+        SetEdenPath(EdenPath::ConfigDir, QDir(temp.path()).filesystemPath());
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        auto& players = Settings::values.players.GetValue();
+        const auto old_players = players;
+        SCOPE_EXIT {
+            input.Shutdown();
+            players = old_players;
+            SetEdenPath(EdenPath::ConfigDir, old_config);
+        };
+        constexpr auto A = Settings::NativeButton::A;
+        players[0].buttons[A] = InputCommon::GenerateKeyboardParam(Qt::Key_C);
+        InputProfiles profiles;
+        QVERIFY(profiles.CreateProfile("Pad", 0));
+        players[0].profile_name = "Pad";
+        Core::System system;
+        auto* const controller =
+            system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+        controller->ReloadFromSettings();
+        Core::HID::ButtonParams buttons;
+        buttons[A] = Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_J)};
+        controller->SetTemporaryInputParams(buttons, {}, {});
+
+        QWidget parent;
+        ConfigureInputPlayer page(&parent, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        auto* const save = page.findChild<QPushButton*>(QStringLiteral("buttonProfilesSave"));
+        QVERIFY(save);
+        save->click();
+        QVERIFY(profiles.LoadProfile("Pad", 1));
+        QCOMPARE(Common::ParamPackage{players[1].buttons[A]}.Get("code", 0), int{Qt::Key_J});
     }
 
     void MousePanningUsesPendingMouseMode_data() {

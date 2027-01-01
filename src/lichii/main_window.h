@@ -30,6 +30,7 @@
 #include "common/nextendo_game_catalog.h"
 #include "common/settings_enums.h"
 #include "core/file_sys/nup_writer.h"
+#include "core/frontend/applets/controller.h"
 #include "frontend_common/content_manager.h"
 #include "input_common/drivers/tas_input.h"
 #include "qt_common/config/qt_config.h"
@@ -97,7 +98,6 @@ class GameListPlaceholder;
 
 class QtAmiiboSettingsDialog;
 class QtControllerSelectorDialog;
-class QtProfileSelectionDialog;
 class QtSoftwareKeyboardDialog;
 class QtNXWebEngineView;
 
@@ -111,7 +111,6 @@ enum class SystemResultStatus : u32;
 
 namespace Core::Frontend {
 struct CabinetParameters;
-struct ControllerParameters;
 struct InlineAppearParameters;
 struct InlineTextParameters;
 struct KeyboardInitializeParameters;
@@ -245,8 +244,6 @@ signals:
 
     void ErrorDisplayFinished();
 
-    void ProfileSelectorFinishedSelection(std::optional<Common::UUID> uuid);
-
     void SoftwareKeyboardSubmitNormalText(Service::AM::Frontend::SwkbdResult result,
                                           std::u16string submitted_text, bool confirmed);
     void SoftwareKeyboardSubmitInlineText(Service::AM::Frontend::SwkbdReplyType reply_type,
@@ -272,7 +269,7 @@ public slots:
     void AmiiboSettingsRequestExit();
     void ControllerSelectorReconfigureControllers(
         const Core::Frontend::ControllerParameters& parameters,
-        const std::function<void(bool)>& callback);
+        const Core::Frontend::ControllerApplet::ReconfigureCallback& callback);
     void ControllerSelectorRequestExit();
     void SoftwareKeyboardInitialize(
         bool is_inline, Core::Frontend::KeyboardInitializeParameters initialize_parameters);
@@ -286,8 +283,6 @@ public slots:
     void SoftwareKeyboardExit();
     void ErrorDisplayDisplayError(QString error_code, QString error_text);
     void ErrorDisplayRequestExit();
-    void ProfileSelectorSelectProfile(const Core::Frontend::ProfileSelectParameters& parameters);
-    void ProfileSelectorRequestExit();
     void WebBrowserOpenWebPage(const std::string& main_url, const std::string& additional_args,
                                bool is_local);
     void WebBrowserRequestExit();
@@ -318,6 +313,7 @@ private:
     void AllowOSSleep();
 
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
+    void ShowNczCacheError(u64 size);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal,
                   BootScanWait scan_wait = BootScanWait::VisibleRows,
@@ -595,7 +591,7 @@ private:
     void UpdateMenuIcons();
     void UpdateUISettings();
     void UpdateInputDrivers();
-    /// Binds Player 1 to the only connected controller when no input device is configured.
+    /// Keeps Player 1 or Handheld working on the only free controller while its saved one is away.
     void AutoAssignSingleController();
     void HideMouseCursor();
     void ShowMouseCursor();
@@ -648,7 +644,6 @@ private:
     std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;
     std::shared_ptr<InputCommon::InputSubsystem> input_subsystem;
     std::chrono::steady_clock::time_point last_controller_autodetect{};
-    std::string controller_autodetect_key;
 
 #ifdef ENABLE_UPDATE_CHECKER
     QFuture<UpdateChecker::CheckResult> update_future;
@@ -846,7 +841,6 @@ private:
     // Applets
     QtAmiiboSettingsDialog* cabinet_applet = nullptr;
     QtControllerSelectorDialog* controller_applet = nullptr;
-    QtProfileSelectionDialog* profile_select_applet = nullptr;
     QDialog* error_applet = nullptr;
     QtSoftwareKeyboardDialog* software_keyboard = nullptr;
     QtNXWebEngineView* web_applet = nullptr;

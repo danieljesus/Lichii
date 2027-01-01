@@ -546,7 +546,7 @@ struct GPU::Impl {
             if (!rasterizer->TryCacheInvalidation(addr, size)) {
                 (void)RunSyncOperation([rasterizer, addr, size] {
                     rasterizer->FlushRegion(addr, size, VideoCommon::CacheType::BufferCache);
-                    rasterizer->OnCacheInvalidation(addr, size);
+                    rasterizer->OnFaultedWrite(addr, size);
                 });
             }
             return;

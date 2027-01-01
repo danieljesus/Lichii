@@ -173,7 +173,8 @@ public:
         const Core::Frontend::ControllerParameters& parameters) const override;
 
 signals:
-    void MainWindowReconfigureControllers(const Core::Frontend::ControllerParameters& parameters,
-                                          const std::function<void(bool)>& callback) const;
+    void MainWindowReconfigureControllers(
+        const Core::Frontend::ControllerParameters& parameters,
+        const Core::Frontend::ControllerApplet::ReconfigureCallback& callback) const;
     void MainWindowRequestExit() const;
 };

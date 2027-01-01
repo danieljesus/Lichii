@@ -230,8 +230,6 @@ protected:
 
 private:
     std::mutex screenshot_request_mutex;
-    /// Updates the framebuffer layout of the contained render window handle.
-    void UpdateCurrentFramebufferLayout();
 };
 
 } // namespace VideoCore

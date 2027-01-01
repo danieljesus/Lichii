@@ -2080,6 +2080,7 @@ void GpuSplit::SiteCounts::Log(const char* what) const {
 }
 
 void GpuSplit::RenderLoop() {
+    const StutterTrace::ThreadScope stutter_thread{StutterTrace::Thread::Render};
     Common::SetCurrentThreadName("GPURender");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
@@ -2106,10 +2107,12 @@ void GpuSplit::RenderLoop() {
             render_flush_hook != nullptr) [[unlikely]] {
             run_flush(this);
         }
-        const auto kind = [&] {
+        if (!render_follower->HasPacket()) {
+            // Only the wait: what the packets do outside the zones is this thread's own time.
             const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
-            return render_follower->PlayNext(&render_flush_requested, run_flush, this);
-        }();
+            render_follower->WaitForPacket(&render_flush_requested, run_flush, this);
+        }
+        const auto kind = render_follower->PlayNext(&render_flush_requested, run_flush, this);
         if (kind == Nx2RenderFollower::Kind::Wake) {
             run_flush(this);
             continue;

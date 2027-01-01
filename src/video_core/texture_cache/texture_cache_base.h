@@ -102,6 +102,8 @@ struct ImageViewInOut {
     /// The image takes the resolution scale of the render targets bound now, which the caller
     /// updates before (Shader::ImageDescriptor::is_pixel_state).
     bool follow_targets{};
+    /// The shader has 64-bit atomics on it, which only an R32G32_UINT image can take.
+    bool atomic64{};
     ImageViewId id{};
 };
 
@@ -848,6 +850,9 @@ private:
     /// Create an image from the given parameters
     [[nodiscard]] ImageId InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
                                       RelaxedOptions options);
+
+    /// Replaces an image of another 64-bit format with an R32G32_UINT one, for 64-bit atomics.
+    void PrepareAtomic64(ImageId image_id);
 
     /// Create a new image and join perfectly matching existing images
     /// Remove joined images from the cache

@@ -658,6 +658,7 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
         if (staged.empty() && mapped.empty()) {
             return;
         }
+        const StutterTrace::SiteScope site{StutterTrace::Site::BufferDownload};
         // Once the host GPU ran the copies: the CPU writes collected meanwhile keep their bytes
         // too.
         const auto land = [&](const Async_Buffer* staging) {

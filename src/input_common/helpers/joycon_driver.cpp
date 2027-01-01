@@ -29,6 +29,17 @@ JoyconDriver::~JoyconDriver() {
 void JoyconDriver::Stop() {
     is_connected = false;
     input_thread = {};
+
+    // If the input thread never ran, the controller is still open.
+    std::scoped_lock lock{mutex};
+    CloseDevice();
+}
+
+void JoyconDriver::CloseDevice() {
+    if (hidapi_handle->handle) {
+        SDL_hid_close(hidapi_handle->handle);
+        hidapi_handle->handle = nullptr;
+    }
 }
 
 Common::Input::DriverResult JoyconDriver::RequestDeviceAccess(SDL_hid_device_info* device_info) {
@@ -40,9 +51,13 @@ Common::Input::DriverResult JoyconDriver::RequestDeviceAccess(SDL_hid_device_inf
         return Common::Input::DriverResult::UnsupportedControllerType;
     }
 
-    hidapi_handle->handle =
-        SDL_hid_open(device_info->vendor_id, device_info->product_id, device_info->serial_number);
-    std::memcpy(&handle_serial_number, device_info->serial_number, 15);
+    if (const auto result = GetHandleId(device_info, handle_id);
+        result != Common::Input::DriverResult::Success) {
+        return result;
+    }
+
+    // By its path, because it may have no serial number.
+    hidapi_handle->handle = SDL_hid_open_path(device_info->path);
     if (!hidapi_handle->handle) {
         LOG_ERROR(Input, "Lichii can't gain access to this device: ID {:04X}:{:04X}.",
                   device_info->vendor_id, device_info->product_id);
@@ -148,8 +163,7 @@ void JoyconDriver::InputThread(std::stop_token stop_token) {
         int status = 0;
 
         if (!IsInputThreadValid()) {
-            input_thread.request_stop();
-            continue;
+            break;
         }
 
         // By disabling the input thread we can ensure custom commands will succeed as no package is
@@ -182,6 +196,9 @@ void JoyconDriver::InputThread(std::stop_token stop_token) {
         joycon_poller->OnDisconnect();
     }
 
+    // Close it before this driver can be given another controller.
+    std::scoped_lock lock{mutex};
+    CloseDevice();
     is_connected = false;
     LOG_INFO(Input, "Joycon Adapter input thread stopped");
 }
@@ -685,9 +702,9 @@ SerialNumber JoyconDriver::GetSerialNumber() const {
     return serial_number;
 }
 
-SerialNumber JoyconDriver::GetHandleSerialNumber() const {
+HandleId JoyconDriver::GetHandleId() const {
     std::scoped_lock lock{mutex};
-    return handle_serial_number;
+    return handle_id;
 }
 
 Common::Input::DriverResult JoyconDriver::GetDeviceType(SDL_hid_device_info* device_info,
@@ -713,12 +730,18 @@ Common::Input::DriverResult JoyconDriver::GetDeviceType(SDL_hid_device_info* dev
     return Common::Input::DriverResult::UnsupportedControllerType;
 }
 
-Common::Input::DriverResult JoyconDriver::GetSerialNumber(SDL_hid_device_info* device_info,
-                                                          SerialNumber& serial_number) {
-    if (device_info->serial_number == nullptr) {
+Common::Input::DriverResult JoyconDriver::GetHandleId(const SDL_hid_device_info* device_info,
+                                                      HandleId& handle_id) {
+    if (device_info->path == nullptr) {
         return Common::Input::DriverResult::Unknown;
     }
-    std::memcpy(&serial_number, device_info->serial_number, 15);
+    handle_id = {};
+    if (device_info->serial_number != nullptr) {
+        handle_id.serial_number = device_info->serial_number;
+    }
+    if (handle_id.serial_number.empty()) {
+        handle_id.path = device_info->path;
+    }
     return Common::Input::DriverResult::Success;
 }
 

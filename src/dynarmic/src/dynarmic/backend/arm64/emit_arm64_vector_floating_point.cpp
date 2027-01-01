@@ -281,8 +281,122 @@ static void EmitTwoOpFallback(oaknut::CodeGenerator& code, EmitContext& ctx, IR:
     ctx.reg_alloc.SpillFlags();
     ctx.fpsr.Spill();
 
-    const bool fpcr_controlled = args[fpcr_controlled_arg_index].GetImmediateU1();
+    const bool fpcr_controlled = args[fpcr_controlled_arg_index].IsVoid() ||
+                                 args[fpcr_controlled_arg_index].GetImmediateU1();
     EmitTwoOpFallbackWithoutRegAlloc(code, ctx, Qresult, Qarg1, lambda, fpcr_controlled);
+}
+
+template<typename Lambda>
+static void EmitTwoOpFallbackExtraWithoutRegAlloc(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::QReg Qresult, oaknut::QReg Qarg1, Lambda lambda, bool fpcr_controlled, u32 extra) {
+    const auto fn = static_cast<mcl::equivalent_function_type<Lambda>*>(lambda);
+
+    const u32 fpcr = ctx.FPCR(fpcr_controlled).Value();
+    constexpr u64 stack_size = sizeof(u64) * 4;  // sizeof(u128) * 2
+
+    ABI_PushRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+
+    code.MOV(Xscratch0, std::bit_cast<u64>(fn));
+    code.ADD(X0, SP, 0 * 16);
+    code.ADD(X1, SP, 1 * 16);
+    code.MOV(X2, fpcr);
+    code.MOV(X3, extra);
+    code.ADD(X4, Xstate, ctx.conf.state_fpsr_offset);
+    code.STR(Qarg1, X1);
+    code.BLR(Xscratch0);
+    code.LDR(Qresult, SP);
+
+    ABI_PopRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+}
+
+template<std::size_t fpcr_controlled_arg_index = 1, typename Lambda>
+static void EmitTwoOpFallbackExtra(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, Lambda lambda, u32 extra) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    auto Qarg1 = ctx.reg_alloc.ReadQ(args[0]);
+    auto Qresult = ctx.reg_alloc.WriteQ(inst);
+    RegAlloc::Realize(Qarg1, Qresult);
+    ctx.reg_alloc.SpillFlags();
+    ctx.fpsr.Spill();
+
+    const bool fpcr_controlled = args[fpcr_controlled_arg_index].IsVoid() ||
+                                 args[fpcr_controlled_arg_index].GetImmediateU1();
+    EmitTwoOpFallbackExtraWithoutRegAlloc(code, ctx, Qresult, Qarg1, lambda, fpcr_controlled, extra);
+}
+
+template<typename Lambda>
+static void EmitThreeOpFallbackWithoutRegAlloc(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::QReg Qresult, oaknut::QReg Qarg1, oaknut::QReg Qarg2, Lambda lambda, bool fpcr_controlled) {
+    const auto fn = static_cast<mcl::equivalent_function_type<Lambda>*>(lambda);
+
+    const u32 fpcr = ctx.FPCR(fpcr_controlled).Value();
+    constexpr u64 stack_size = sizeof(u64) * 6;  // sizeof(u128) * 3
+
+    ABI_PushRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+
+    code.MOV(Xscratch0, std::bit_cast<u64>(fn));
+    code.ADD(X0, SP, 0 * 16);
+    code.ADD(X1, SP, 1 * 16);
+    code.ADD(X2, SP, 2 * 16);
+    code.MOV(X3, fpcr);
+    code.ADD(X4, Xstate, ctx.conf.state_fpsr_offset);
+    code.STR(Qarg1, X1);
+    code.STR(Qarg2, X2);
+    code.BLR(Xscratch0);
+    code.LDR(Qresult, SP);
+
+    ABI_PopRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+}
+
+template<std::size_t fpcr_controlled_arg_index = 2, typename Lambda>
+static void EmitThreeOpFallback(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, Lambda lambda) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    auto Qarg1 = ctx.reg_alloc.ReadQ(args[0]);
+    auto Qarg2 = ctx.reg_alloc.ReadQ(args[1]);
+    auto Qresult = ctx.reg_alloc.WriteQ(inst);
+    RegAlloc::Realize(Qarg1, Qarg2, Qresult);
+    ctx.reg_alloc.SpillFlags();
+    ctx.fpsr.Spill();
+
+    const bool fpcr_controlled = args[fpcr_controlled_arg_index].GetImmediateU1();
+    EmitThreeOpFallbackWithoutRegAlloc(code, ctx, Qresult, Qarg1, Qarg2, lambda, fpcr_controlled);
+}
+
+template<typename Lambda>
+static void EmitFourOpFallbackWithoutRegAlloc(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::QReg Qresult, oaknut::QReg Qarg1, oaknut::QReg Qarg2, oaknut::QReg Qarg3, Lambda lambda, bool fpcr_controlled) {
+    const auto fn = static_cast<mcl::equivalent_function_type<Lambda>*>(lambda);
+
+    const u32 fpcr = ctx.FPCR(fpcr_controlled).Value();
+    constexpr u64 stack_size = sizeof(u64) * 8;  // sizeof(u128) * 4
+
+    ABI_PushRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+
+    code.MOV(Xscratch0, std::bit_cast<u64>(fn));
+    code.ADD(X0, SP, 0 * 16);
+    code.ADD(X1, SP, 1 * 16);
+    code.ADD(X2, SP, 2 * 16);
+    code.ADD(X3, SP, 3 * 16);
+    code.MOV(X4, fpcr);
+    code.ADD(X5, Xstate, ctx.conf.state_fpsr_offset);
+    code.STR(Qarg1, X1);
+    code.STR(Qarg2, X2);
+    code.STR(Qarg3, X3);
+    code.BLR(Xscratch0);
+    code.LDR(Qresult, SP);
+
+    ABI_PopRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+}
+
+template<std::size_t fpcr_controlled_arg_index = 3, typename Lambda>
+static void EmitFourOpFallback(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, Lambda lambda) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    auto Qarg1 = ctx.reg_alloc.ReadQ(args[0]);
+    auto Qarg2 = ctx.reg_alloc.ReadQ(args[1]);
+    auto Qarg3 = ctx.reg_alloc.ReadQ(args[2]);
+    auto Qresult = ctx.reg_alloc.WriteQ(inst);
+    RegAlloc::Realize(Qarg1, Qarg2, Qarg3, Qresult);
+    ctx.reg_alloc.SpillFlags();
+    ctx.fpsr.Spill();
+
+    const bool fpcr_controlled = args[fpcr_controlled_arg_index].GetImmediateU1();
+    EmitFourOpFallbackWithoutRegAlloc(code, ctx, Qresult, Qarg1, Qarg2, Qarg3, lambda, fpcr_controlled);
 }
 
 template<>
@@ -326,10 +440,11 @@ void EmitIR<IR::Opcode::FPVectorDiv64>(oaknut::CodeGenerator& code, EmitContext&
 
 template<>
 void EmitIR<IR::Opcode::FPVectorEqual16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitThreeOpFallback(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& op1, const VectorArray<u16>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = FP::FPCompareEQ(op1[i], op2[i], fpcr, fpsr) ? 0xFFFF : 0;
+        }
+    });
 }
 
 template<>
@@ -451,10 +566,11 @@ void EmitIR<IR::Opcode::FPVectorMul64>(oaknut::CodeGenerator& code, EmitContext&
 
 template<>
 void EmitIR<IR::Opcode::FPVectorMulAdd16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitFourOpFallback(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& addend, const VectorArray<u16>& op1, const VectorArray<u16>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = FP::FPMulAdd<u16>(addend[i], op1[i], op2[i], fpcr, fpsr);
+        }
+    });
 }
 
 template<>
@@ -479,10 +595,11 @@ void EmitIR<IR::Opcode::FPVectorMulX64>(oaknut::CodeGenerator& code, EmitContext
 
 template<>
 void EmitIR<IR::Opcode::FPVectorNeg16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitTwoOpFallback<1>(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& input, FP::FPCR, FP::FPSR&) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = static_cast<u16>(input[i] ^ 0x8000);
+        }
+    });
 }
 
 template<>
@@ -524,10 +641,11 @@ void EmitIR<IR::Opcode::FPVectorPairedAddLower64>(oaknut::CodeGenerator& code, E
 
 template<>
 void EmitIR<IR::Opcode::FPVectorRecipEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitTwoOpFallback<1>(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& operand, FP::FPCR fpcr, FP::FPSR& fpsr) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = FP::FPRecipEstimate<u16>(operand[i], fpcr, fpsr);
+        }
+    });
 }
 
 template<>
@@ -542,10 +660,11 @@ void EmitIR<IR::Opcode::FPVectorRecipEstimate64>(oaknut::CodeGenerator& code, Em
 
 template<>
 void EmitIR<IR::Opcode::FPVectorRecipStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitThreeOpFallback<2>(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& op1, const VectorArray<u16>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = FP::FPRecipStepFused<u16>(op1[i], op2[i], fpcr, fpsr);
+        }
+    });
 }
 
 template<>
@@ -685,10 +804,11 @@ void EmitIR<IR::Opcode::FPVectorRoundInt64>(oaknut::CodeGenerator& code, EmitCon
 
 template<>
 void EmitIR<IR::Opcode::FPVectorRSqrtEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitTwoOpFallback<1>(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& operand, FP::FPCR fpcr, FP::FPSR& fpsr) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = FP::FPRSqrtEstimate<u16>(operand[i], fpcr, fpsr);
+        }
+    });
 }
 
 template<>
@@ -703,10 +823,11 @@ void EmitIR<IR::Opcode::FPVectorRSqrtEstimate64>(oaknut::CodeGenerator& code, Em
 
 template<>
 void EmitIR<IR::Opcode::FPVectorRSqrtStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitThreeOpFallback<2>(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& op1, const VectorArray<u16>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = FP::FPRSqrtStepFused<u16>(op1[i], op2[i], fpcr, fpsr);
+        }
+    });
 }
 
 template<>
@@ -758,10 +879,16 @@ void EmitIR<IR::Opcode::FPVectorToHalf32>(oaknut::CodeGenerator& code, EmitConte
 
 template<>
 void EmitIR<IR::Opcode::FPVectorToSignedFixed16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    const u32 fbits = inst->GetArg(1).GetU8();
+    const u32 rounding = inst->GetArg(2).GetU8();
+    const u32 extra = fbits | (rounding << 8);
+    EmitTwoOpFallbackExtra<3>(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& input, FP::FPCR fpcr, u32 extra_args, FP::FPSR& fpsr) {
+        const std::size_t fixed_bits = extra_args & 0xff;
+        const auto rounding_mode = static_cast<FP::RoundingMode>((extra_args >> 8) & 0xff);
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = static_cast<u16>(FP::FPToFixed<u16>(16, input[i], fixed_bits, false, fpcr, rounding_mode, fpsr));
+        }
+    }, extra);
 }
 
 template<>
@@ -776,10 +903,16 @@ void EmitIR<IR::Opcode::FPVectorToSignedFixed64>(oaknut::CodeGenerator& code, Em
 
 template<>
 void EmitIR<IR::Opcode::FPVectorToUnsignedFixed16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    const u32 fbits = inst->GetArg(1).GetU8();
+    const u32 rounding = inst->GetArg(2).GetU8();
+    const u32 extra = fbits | (rounding << 8);
+    EmitTwoOpFallbackExtra<3>(code, ctx, inst, [](VectorArray<u16>& result, const VectorArray<u16>& input, FP::FPCR fpcr, u32 extra_args, FP::FPSR& fpsr) {
+        const std::size_t fixed_bits = extra_args & 0xff;
+        const auto rounding_mode = static_cast<FP::RoundingMode>((extra_args >> 8) & 0xff);
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = static_cast<u16>(FP::FPToFixed<u16>(16, input[i], fixed_bits, true, fpcr, rounding_mode, fpsr));
+        }
+    }, extra);
 }
 
 template<>
