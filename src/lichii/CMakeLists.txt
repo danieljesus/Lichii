@@ -31,6 +31,7 @@ if(LICHII_TESTS)
         add_subdirectory(../tests/qt_mod_store ${CMAKE_BINARY_DIR}/qt_mod_store_tests)
         add_subdirectory(../tests/qt_lobby_span ${CMAKE_BINARY_DIR}/qt_lobby_span_tests)
         add_subdirectory(../tests/qt_nup ${CMAKE_BINARY_DIR}/qt_nup_tests)
+        add_subdirectory(../tests/qt_save_backups ${CMAKE_BINARY_DIR}/qt_save_backups_tests)
         add_subdirectory(../tests/qt_sgdb ${CMAKE_BINARY_DIR}/qt_sgdb_tests)
         add_subdirectory(../tests/qt_settings ${CMAKE_BINARY_DIR}/qt_settings_tests)
         add_subdirectory(../tests/qt_settings_transfer ${CMAKE_BINARY_DIR}/qt_settings_transfer_tests)
@@ -299,6 +300,8 @@ add_executable(lichii
     nup_dialogs.h nup_dialogs.cpp
     shader_warm_dialog.h shader_warm_dialog.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
+    save_manager.h save_manager.cpp
+    saves_page.h saves_page.cpp
     save_recovery_dialog.h save_recovery_dialog.cpp
     settings_transfer_dialog.h settings_transfer_dialog.cpp
     whats_new_dialog.h whats_new_dialog.cpp

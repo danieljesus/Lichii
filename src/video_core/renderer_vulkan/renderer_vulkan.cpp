@@ -228,19 +228,22 @@ try
                    memory_allocator,
                    present_manager,
                    scheduler,
-                   PresentFiltersForDisplay)
+                   PresentFiltersForDisplay,
+                   display_filter_fallback)
     , blit_capture(device_memory,
                    device,
                    memory_allocator,
                    present_manager,
                    scheduler,
-                   PresentFiltersForDisplay)
+                   PresentFiltersForDisplay,
+                   display_filter_fallback)
     , blit_applet(device_memory,
                   device,
                   memory_allocator,
                   present_manager,
                   scheduler,
-                  PresentFiltersForAppletCapture)
+                  PresentFiltersForAppletCapture,
+                  applet_filter_fallback)
     , rasterizer(render_window, gpu, device_memory, device, memory_allocator, state_tracker, scheduler)
 #ifdef HAS_LSFG
     , frame_gen(memory_allocator, scheduler)

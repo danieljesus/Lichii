@@ -70,7 +70,7 @@ static std::string GetRelativePathFromNcaID(const std::array<u8, 16>& nca_id, bo
     const auto nca_str = Common::HexToString(nca_id, second_hex_upper);
 
     if (!within_two_digit) {
-        const auto format_str = fmt::runtime(cnmt_suffix ? "{}.cnmt.nca" : "/{}.nca");
+        const auto format_str = fmt::runtime(cnmt_suffix ? "/{}.cnmt.nca" : "/{}.nca");
         return fmt::format(format_str, nca_str);
     }
 
@@ -84,6 +84,88 @@ static std::string GetRelativePathFromNcaID(const std::array<u8, 16>& nca_id, bo
     LOG_DEBUG(Loader, "Decoded {} bytes, nca id {}", hash_len, nca_str);
 
     return fmt::format(format_str, hash[0], nca_str);
+}
+
+static std::array<std::string, 5> GetNcaRelativePaths(const NcaID& nca_id) {
+    return {
+        GetRelativePathFromNcaID(nca_id, true, true, false),
+        GetRelativePathFromNcaID(nca_id, true, false, false),
+        GetRelativePathFromNcaID(nca_id, false, true, false),
+        GetRelativePathFromNcaID(nca_id, false, false, false),
+        GetRelativePathFromNcaID(nca_id, false, false, true),
+    };
+}
+
+struct ExistingNca {
+    std::string path;
+    bool is_directory = false;
+};
+
+static std::optional<ExistingNca> FindExistingNcaAt(const VirtualDir& dir,
+                                                    const std::string& path) {
+    if (dir->GetFileRelative(path) != nullptr) {
+        return ExistingNca{path, false};
+    }
+    if (dir->GetDirectoryRelative(path) != nullptr) {
+        return ExistingNca{path, true};
+    }
+    return std::nullopt;
+}
+
+static std::optional<ExistingNca> FindExistingNca(const VirtualDir& dir, const NcaID& id) {
+    for (const auto& path : GetNcaRelativePaths(id)) {
+        if (auto existing = FindExistingNcaAt(dir, path)) {
+            return existing;
+        }
+    }
+    return std::nullopt;
+}
+
+static bool DeleteExistingNca(const VirtualDir& dir, const ExistingNca& existing) {
+    const auto name = Common::FS::GetFilename(existing.path);
+    if (existing.is_directory) {
+        const auto entry = dir->GetDirectoryRelative(existing.path);
+        const auto parent = entry != nullptr ? entry->GetParentDirectory() : nullptr;
+        return parent != nullptr && parent->DeleteSubdirectoryRecursive(name);
+    }
+    const auto entry = dir->GetFileRelative(existing.path);
+    const auto parent = entry != nullptr ? entry->GetContainingDirectory() : nullptr;
+    return parent != nullptr && parent->DeleteFile(name);
+}
+
+static bool DeleteAllExistingNcas(const VirtualDir& dir, const NcaID& id, bool* found = nullptr) {
+    bool any = false;
+    bool removed = true;
+    for (const auto& path : GetNcaRelativePaths(id)) {
+        const auto existing = FindExistingNcaAt(dir, path);
+        if (!existing) {
+            continue;
+        }
+        any = true;
+        removed &= DeleteExistingNca(dir, *existing);
+    }
+    if (found != nullptr) {
+        *found = any;
+    }
+    return any && removed;
+}
+
+static bool DeleteNcaTemporaryEntries(const VirtualDir& dir, const NcaID& id) {
+    bool removed = true;
+    for (const auto& path : GetNcaRelativePaths(id)) {
+        for (const auto suffix : {".bak", ".tmp"}) {
+            const auto temp_path = path + suffix;
+            const auto name = Common::FS::GetFilename(temp_path);
+            if (const auto file = dir->GetFileRelative(temp_path)) {
+                const auto parent = file->GetContainingDirectory();
+                removed &= parent != nullptr && parent->DeleteFile(name);
+            } else if (const auto directory = dir->GetDirectoryRelative(temp_path)) {
+                const auto parent = directory->GetParentDirectory();
+                removed &= parent != nullptr && parent->DeleteSubdirectoryRecursive(name);
+            }
+        }
+    }
+    return removed;
 }
 
 static std::string GetCNMTName(TitleType type, u64 title_id) {
@@ -586,7 +668,6 @@ VirtualFile RegisteredCache::OpenFileOrDirectoryConcat(const VirtualDir& open_di
 }
 
 VirtualFile RegisteredCache::GetFileAtID(NcaID id) const {
-    VirtualFile file;
     // Try all five relevant modes of file storage:
     // (bit 2 = uppercase/lower, bit 1 = within a two-digit dir, bit 0 = .cnmt suffix)
     // 000: /000000**/{:032X}.nca
@@ -594,16 +675,13 @@ VirtualFile RegisteredCache::GetFileAtID(NcaID id) const {
     // 100: /000000**/{:032x}.nca
     // 110: /{:032x}.nca
     // 111: /{:032x}.cnmt.nca
-    for (u8 i = 0; i < 8; ++i) {
-        if ((i % 2) == 1 && i != 7)
-            continue;
-        const auto path =
-            GetRelativePathFromNcaID(id, (i & 0b100) == 0, (i & 0b010) == 0, (i & 0b001) == 0b001);
-        file = OpenFileOrDirectoryConcat(dir, path);
-        if (file != nullptr)
+    for (const auto& path : GetNcaRelativePaths(id)) {
+        auto file = OpenFileOrDirectoryConcat(dir, path);
+        if (file != nullptr) {
             return file;
+        }
     }
-    return file;
+    return nullptr;
 }
 
 static std::optional<NcaID> CheckMapForContentRecord(const ::Common::unordered_map<u64, CNMT>& map, u64 title_id, ContentRecordType type) {
@@ -708,13 +786,23 @@ void RegisteredCache::ProcessFiles(const std::vector<NcaID>& ids) {
         }
 
         const auto section0 = nca->GetSubdirectories()[0];
+        const auto title_id = nca->GetTitleId();
 
         for (const auto& section0_file : section0->GetFiles()) {
             if (section0_file->GetExtension() != "cnmt")
                 continue;
 
-            meta.insert_or_assign(nca->GetTitleId(), CNMT(section0_file));
-            meta_id.insert_or_assign(nca->GetTitleId(), id);
+            const CNMT cnmt(section0_file);
+            auto& title_meta_ids = meta_ids[title_id];
+            if (std::ranges::find(title_meta_ids, id) == title_meta_ids.end()) {
+                title_meta_ids.push_back(id);
+            }
+            const auto existing = meta.find(title_id);
+            if (existing == meta.end() ||
+                existing->second.GetTitleVersion() <= cnmt.GetTitleVersion()) {
+                meta.insert_or_assign(title_id, cnmt);
+                meta_id.insert_or_assign(title_id, id);
+            }
             break;
         }
     }
@@ -737,6 +825,10 @@ void RegisteredCache::AccumulateRawMeta() {
 }
 
 void RegisteredCache::Refresh() {
+    meta.clear();
+    meta_id.clear();
+    raw_meta.clear();
+    meta_ids.clear();
     if (dir == nullptr) {
         return;
     }
@@ -925,11 +1017,102 @@ InstallResult RegisteredCache::InstallMeta(const NSP& nsp, const NCA& meta_nca,
         return InstallResult::ErrorBaseInstall;
     }
 
-    const auto result = RemoveExistingEntry(title_id);
+    std::vector<NcaID> old_ids;
+    if (HasEntry(title_id, ContentRecordType::Meta)) {
+        LOG_INFO(Loader,
+                 "Previously installed entry (v{}) for title_id={:016X} detected! "
+                 "Attempting to remove...",
+                 GetEntryVersion(title_id).value_or(0), title_id);
+        old_ids = {
+            GetNcaIDFromMetadata(title_id, ContentRecordType::Meta).value_or(NcaID{}),
+            GetNcaIDFromMetadata(title_id, ContentRecordType::Program).value_or(NcaID{}),
+            GetNcaIDFromMetadata(title_id, ContentRecordType::Data).value_or(NcaID{}),
+            GetNcaIDFromMetadata(title_id, ContentRecordType::Control).value_or(NcaID{}),
+            GetNcaIDFromMetadata(title_id, ContentRecordType::HtmlDocument).value_or(NcaID{}),
+            GetNcaIDFromMetadata(title_id, ContentRecordType::LegalInformation).value_or(NcaID{}),
+        };
+    }
+
+    std::vector<std::string> old_meta_files;
+    if (const auto meta_dir = dir->GetDirectoryRelative("yuzu_meta")) {
+        for (u8 i = 0; i < 0x10; i++) {
+            const auto filename = GetCNMTName(TitleType::Update, title_id + i);
+            if (meta_dir->GetFile(filename) != nullptr) {
+                old_meta_files.push_back(filename);
+            }
+        }
+    }
+
+    bool had_existing = !old_meta_files.empty();
+    for (const auto& id : old_ids) {
+        if (FindExistingNca(dir, id)) {
+            had_existing = true;
+            break;
+        }
+    }
+
+    struct InstalledNca {
+        NcaID id;
+        bool preexisting = false;
+    };
+    struct SubPatchMeta {
+        std::string name;
+        std::string backup_name;
+        bool had_old = false;
+    };
+    std::vector<InstalledNca> installed;
+    std::vector<SubPatchMeta> sub_meta_snapshots;
+    std::vector<std::string> written_meta_files;
+
+    const auto rollback_new = [this, &installed] {
+        for (auto it = installed.rbegin(); it != installed.rend(); ++it) {
+            if (!it->preexisting) {
+                DeleteAllExistingNcas(dir, it->id);
+            }
+        }
+    };
+    const auto restore_sub_meta = [this, &sub_meta_snapshots] {
+        if (sub_meta_snapshots.empty()) {
+            return;
+        }
+        const auto meta_dir = dir->CreateDirectoryRelative("yuzu_meta");
+        if (meta_dir == nullptr) {
+            LOG_ERROR(Loader, "Could not open yuzu_meta to restore replaced metadata");
+            return;
+        }
+        for (auto it = sub_meta_snapshots.rbegin(); it != sub_meta_snapshots.rend(); ++it) {
+            if (meta_dir->GetFile(it->name) != nullptr &&
+                !meta_dir->DeleteFile(it->name)) {
+                LOG_ERROR(Loader, "Could not remove the replaced metadata {}", it->name);
+            }
+            if (!it->had_old) {
+                continue;
+            }
+            const auto backup = meta_dir->GetFile(it->backup_name);
+            if (backup == nullptr || !backup->Rename(it->name)) {
+                LOG_ERROR(Loader, "Could not restore the replaced metadata {}", it->name);
+            }
+        }
+    };
+    const auto rollback = [this, &rollback_new, &restore_sub_meta] {
+        rollback_new();
+        restore_sub_meta();
+        Refresh();
+    };
+    const auto install_nca = [this, &copy, overwrite_if_exists,
+                              &installed](const NCA& nca, const NcaID& id) {
+        const bool preexisting = FindExistingNca(dir, id).has_value();
+        const auto result = RawInstallNCA(nca, copy, overwrite_if_exists, id);
+        if (result == InstallResult::Success) {
+            installed.push_back({id, preexisting});
+        }
+        return result;
+    };
 
     // Install Metadata File
-    const auto meta_result = RawInstallNCA(meta_nca, copy, overwrite_if_exists, meta_id_data);
+    const auto meta_result = install_nca(meta_nca, meta_id_data);
     if (meta_result != InstallResult::Success) {
+        rollback();
         return meta_result;
     }
 
@@ -941,26 +1124,123 @@ InstallResult RegisteredCache::InstallMeta(const NSP& nsp, const NCA& meta_nca,
         }
         const auto nca = GetNCAFromNSPForID(nsp, record.nca_id);
         if (nca == nullptr) {
+            rollback();
             return InstallResult::ErrorCopyFailed;
         }
         if (nca->GetStatus() == Loader::ResultStatus::ErrorMissingBKTRBaseRomFS &&
             nca->GetTitleId() != title_id) {
             // Create fake cnmt for patch to multiprogram application
+            const bool preexisting = FindExistingNca(dir, record.nca_id).has_value();
+            const std::string sub_meta_name =
+                GetCNMTName(cnmt.GetType(), nca->GetTitleId());
+            const bool first_for_sub_title =
+                std::ranges::find(written_meta_files, sub_meta_name) == written_meta_files.end();
+            if (first_for_sub_title) {
+                SubPatchMeta snapshot;
+                snapshot.name = sub_meta_name;
+                snapshot.backup_name = sub_meta_name + ".bak";
+                if (const auto meta_dir = dir->GetDirectoryRelative("yuzu_meta")) {
+                    if (const auto file = meta_dir->GetFile(snapshot.name)) {
+                        const CNMT old_sub_cnmt{file};
+                        for (const auto& old_record : old_sub_cnmt.GetContentRecords()) {
+                            old_ids.push_back(old_record.nca_id);
+                        }
+                        if (meta_dir->GetFile(snapshot.backup_name) != nullptr &&
+                            !meta_dir->DeleteFile(snapshot.backup_name)) {
+                            LOG_ERROR(Loader, "Could not remove the stale metadata backup {}",
+                                      snapshot.backup_name);
+                            rollback();
+                            return InstallResult::ErrorMetaFailed;
+                        }
+                        if (!file->Rename(snapshot.backup_name)) {
+                            LOG_ERROR(Loader, "Could not move the replaced metadata {} aside",
+                                      snapshot.name);
+                            rollback();
+                            return InstallResult::ErrorMetaFailed;
+                        }
+                        snapshot.had_old = true;
+                    } else if (const auto backup = meta_dir->GetFile(snapshot.backup_name)) {
+                        const CNMT old_sub_cnmt{backup};
+                        for (const auto& old_record : old_sub_cnmt.GetContentRecords()) {
+                            old_ids.push_back(old_record.nca_id);
+                        }
+                        snapshot.had_old = true;
+                    }
+                }
+                sub_meta_snapshots.push_back(std::move(snapshot));
+            }
             const auto sub_nca_result =
                 InstallEntry(*nca, cnmt.GetHeader(), record, overwrite_if_exists, copy);
             if (sub_nca_result != InstallResult::Success) {
+                rollback();
                 return sub_nca_result;
+            }
+            installed.push_back({record.nca_id, preexisting});
+            if (first_for_sub_title) {
+                written_meta_files.push_back(sub_meta_name);
             }
             continue;
         }
-        const auto nca_result = RawInstallNCA(*nca, copy, overwrite_if_exists, record.nca_id);
+        const auto nca_result = install_nca(*nca, record.nca_id);
         if (nca_result != InstallResult::Success) {
+            rollback();
             return nca_result;
         }
     }
 
+    if (const auto it = meta_ids.find(title_id); it != meta_ids.end()) {
+        for (const auto& id : it->second) {
+            if (id == meta_id_data || std::ranges::find(old_ids, id) != old_ids.end()) {
+                continue;
+            }
+            std::vector<NcaID> content_ids;
+            if (!CollectMetaContentIds(title_id, id, content_ids)) {
+                continue;
+            }
+            old_ids.push_back(id);
+            old_ids.insert(old_ids.end(), content_ids.begin(), content_ids.end());
+        }
+    }
+
+    for (const auto& id : old_ids) {
+        const bool replaced = std::ranges::any_of(installed, [&id](const InstalledNca& entry) {
+            return entry.id == id;
+        });
+        if (!replaced) {
+            DeleteAllExistingNcas(dir, id);
+        }
+        if (!DeleteNcaTemporaryEntries(dir, id)) {
+            LOG_WARNING(Loader, "Could not remove a temporary NCA entry for {}",
+                        Common::HexToString(id, false));
+        }
+    }
+    if (!old_meta_files.empty()) {
+        if (const auto meta_dir = dir->GetDirectoryRelative("yuzu_meta")) {
+            for (const auto& filename : old_meta_files) {
+                if (std::ranges::find(written_meta_files, filename) != written_meta_files.end()) {
+                    continue;
+                }
+                if (meta_dir->GetFile(filename) != nullptr) {
+                    meta_dir->DeleteFile(filename);
+                }
+            }
+        }
+    }
+    if (const auto meta_dir = dir->GetDirectoryRelative("yuzu_meta")) {
+        for (const auto& snapshot : sub_meta_snapshots) {
+            if (!snapshot.had_old) {
+                continue;
+            }
+            if (meta_dir->GetFile(snapshot.backup_name) != nullptr &&
+                !meta_dir->DeleteFile(snapshot.backup_name)) {
+                LOG_WARNING(Loader, "Could not remove the replaced metadata copy {}",
+                            snapshot.backup_name);
+            }
+        }
+    }
+
     Refresh();
-    if (result) {
+    if (had_existing) {
         return InstallResult::OverwriteExisting;
     }
     return InstallResult::Success;
@@ -1028,18 +1308,12 @@ bool RegisteredCache::RemoveExistingEntry(u64 title_id) const {
     bool removed_data = false;
 
     const auto delete_nca = [this](const NcaID& id) {
-        const auto path = GetRelativePathFromNcaID(id, false, true, false);
-
-        const bool isFile = dir->GetFileRelative(path) != nullptr;
-        const bool isDir = dir->GetDirectoryRelative(path) != nullptr;
-
-        if (isFile) {
-            return dir->DeleteFile(path);
-        } else if (isDir) {
-            return dir->DeleteSubdirectoryRecursive(path);
+        const bool removed = DeleteAllExistingNcas(dir, id);
+        if (!DeleteNcaTemporaryEntries(dir, id)) {
+            LOG_WARNING(Loader, "Could not remove a temporary NCA entry for {}",
+                        Common::HexToString(id, false));
         }
-
-        return false;
+        return removed;
     };
 
     // If an entry exists in the registered cache, remove it
@@ -1072,6 +1346,20 @@ bool RegisteredCache::RemoveExistingEntry(u64 title_id) const {
 
         removed_data |= (deleted_meta || deleted_program || deleted_data || deleted_control ||
                          deleted_html || deleted_legal);
+
+        if (const auto it = meta_ids.find(title_id); it != meta_ids.end()) {
+            for (const auto& id : it->second) {
+                if (id == meta_old_id) {
+                    continue;
+                }
+                std::vector<NcaID> content_ids;
+                CollectMetaContentIds(title_id, id, content_ids);
+                removed_data |= delete_nca(id);
+                for (const auto& content_id : content_ids) {
+                    removed_data |= delete_nca(content_id);
+                }
+            }
+        }
     }
 
     // If patch entries for any program exist in the yuzu_meta directory, remove them
@@ -1087,19 +1375,13 @@ bool RegisteredCache::RemoveExistingEntry(u64 title_id) const {
 }
 
 bool RegisteredCache::Delete(const NcaID& id) const {
-    const auto path = GetRelativePathFromNcaID(id, false, true, false);
-
-    const bool is_file = dir->GetFileRelative(path) != nullptr;
-    const bool is_dir = dir->GetDirectoryRelative(path) != nullptr;
-
-    if (is_file) {
-        return dir->DeleteFile(path);
+    bool found = false;
+    const bool removed = DeleteAllExistingNcas(dir, id, &found);
+    if (!DeleteNcaTemporaryEntries(dir, id)) {
+        LOG_WARNING(Loader, "Could not remove a temporary NCA entry for {}",
+                    Common::HexToString(id, false));
     }
-    if (is_dir) {
-        return dir->DeleteSubdirectoryRecursive(path);
-    }
-
-    return true;
+    return found ? removed : true;
 }
 
 InstallResult RegisteredCache::RawInstallNCA(const NCA& nca, const VfsCopyFunction& copy,
@@ -1126,56 +1408,249 @@ InstallResult RegisteredCache::RawInstallNCA(const NCA& nca, const VfsCopyFuncti
         memcpy(id.data(), hash.data(), 16);
     }
 
-    std::string path = GetRelativePathFromNcaID(id, false, true, false);
-
-    if (GetFileAtID(id) != nullptr && !overwrite_if_exists) {
+    const auto existing = FindExistingNca(dir, id);
+    if (existing && !overwrite_if_exists) {
         LOG_WARNING(Loader, "Attempting to overwrite existing NCA. Skipping...");
         return InstallResult::ErrorAlreadyExists;
     }
 
-    if (GetFileAtID(id) != nullptr) {
-        LOG_WARNING(Loader, "Overwriting existing NCA...");
-        VirtualDir c_dir;
-        { c_dir = dir->GetFileRelative(path)->GetContainingDirectory(); }
-        c_dir->DeleteFile(Common::FS::GetFilename(path));
-    }
-
-    auto out = dir->CreateFileRelative(path);
+    const std::string path = GetRelativePathFromNcaID(id, false, true, false);
+    const std::string staging_path = path + ".tmp";
+    auto out = dir->CreateFileRelative(staging_path);
     if (out == nullptr) {
         return InstallResult::ErrorCopyFailed;
     }
-    if (!copy(in, out, VFS_RC_LARGE_COPY_BLOCK)) {
+
+    const auto discard_staging = [&out, &staging_path] {
         const auto parent = out->GetContainingDirectory();
         out->Resize(0);
         out.reset();
-        if (parent) {
-            parent->DeleteFile(Common::FS::GetFilename(path));
+        if (parent != nullptr) {
+            parent->DeleteFile(Common::FS::GetFilename(staging_path));
         }
+    };
+
+    if (!copy(in, out, VFS_RC_LARGE_COPY_BLOCK) || !out->Flush() ||
+        out->GetSize() != in->GetSize()) {
+        discard_staging();
         return InstallResult::ErrorCopyFailed;
     }
+
+    struct MovedNca {
+        std::string path;
+        bool is_directory = false;
+        VirtualDir parent;
+        std::string old_name;
+        std::string backup_name;
+    };
+    std::vector<MovedNca> moved;
+
+    const auto restore_moved = [&moved] {
+        for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+            bool restored = false;
+            if (it->is_directory) {
+                const auto entry = it->parent->GetDirectoryRelative(it->backup_name);
+                restored = entry != nullptr && entry->Rename(it->old_name);
+            } else {
+                const auto entry = it->parent->GetFile(it->backup_name);
+                restored = entry != nullptr && entry->Rename(it->old_name);
+            }
+            if (!restored) {
+                LOG_ERROR(Loader, "Could not restore the replaced NCA {}", it->path);
+            }
+        }
+    };
+
+    const auto remove_backup = [](const VirtualDir& parent, const std::string& name) {
+        if (parent->GetFile(name) != nullptr) {
+            return parent->DeleteFile(name);
+        }
+        if (parent->GetDirectoryRelative(name) != nullptr) {
+            return parent->DeleteSubdirectoryRecursive(name);
+        }
+        return true;
+    };
+
+    if (existing) {
+        LOG_WARNING(Loader, "Overwriting existing NCA...");
+        for (const auto& path_to_replace : GetNcaRelativePaths(id)) {
+            const std::string old_name{Common::FS::GetFilename(path_to_replace)};
+            const auto backup_name = old_name + ".bak";
+            if (const auto file = dir->GetFileRelative(path_to_replace)) {
+                const auto parent = file->GetContainingDirectory();
+                if (parent == nullptr) {
+                    restore_moved();
+                    discard_staging();
+                    return InstallResult::ErrorCopyFailed;
+                }
+                remove_backup(parent, backup_name);
+                if (!file->Rename(backup_name)) {
+                    restore_moved();
+                    discard_staging();
+                    return InstallResult::ErrorCopyFailed;
+                }
+                moved.push_back({path_to_replace, false, parent, old_name, backup_name});
+                continue;
+            }
+            const auto directory = dir->GetDirectoryRelative(path_to_replace);
+            if (directory == nullptr) {
+                continue;
+            }
+            const auto parent = directory->GetParentDirectory();
+            if (parent == nullptr) {
+                restore_moved();
+                discard_staging();
+                return InstallResult::ErrorCopyFailed;
+            }
+            remove_backup(parent, backup_name);
+            if (!directory->Rename(backup_name)) {
+                restore_moved();
+                discard_staging();
+                return InstallResult::ErrorCopyFailed;
+            }
+            moved.push_back({path_to_replace, true, parent, old_name, backup_name});
+        }
+    }
+
+    if (!out->Rename(Common::FS::GetFilename(path))) {
+        restore_moved();
+        discard_staging();
+        return InstallResult::ErrorCopyFailed;
+    }
+    out.reset();
+
+    for (const auto& entry : moved) {
+        if (!remove_backup(entry.parent, entry.backup_name)) {
+            LOG_WARNING(Loader, "Could not remove the replaced NCA copy {}", entry.backup_name);
+        }
+    }
+    if (!DeleteNcaTemporaryEntries(dir, id)) {
+        LOG_WARNING(Loader, "Could not remove a temporary NCA entry for {}",
+                    Common::HexToString(id, false));
+    }
     return InstallResult::Success;
+}
+
+bool RegisteredCache::CollectMetaContentIds(u64 title_id, const NcaID& id,
+                                            std::vector<NcaID>& out) const {
+    const auto file = GetFileAtID(id);
+    if (file == nullptr) {
+        return false;
+    }
+    const auto parsed = parser(file, id);
+    if (parsed == nullptr) {
+        return false;
+    }
+    const NCA nca{parsed};
+    if (nca.GetStatus() != Loader::ResultStatus::Success ||
+        nca.GetType() != NCAContentType::Meta || nca.GetSubdirectories().empty()) {
+        return false;
+    }
+    for (const auto& section0_file : nca.GetSubdirectories()[0]->GetFiles()) {
+        if (section0_file->GetExtension() != "cnmt") {
+            continue;
+        }
+        const CNMT cnmt(section0_file);
+        if (cnmt.GetTitleID() != title_id) {
+            return false;
+        }
+        for (const auto& record : cnmt.GetContentRecords()) {
+            out.push_back(record.nca_id);
+        }
+        return true;
+    }
+    return false;
 }
 
 bool RegisteredCache::RawInstallMeta(const CNMT& cnmt) {
     // Reasoning behind this method can be found in the comment for InstallEntry, NCA overload.
     const auto meta_dir = dir->CreateDirectoryRelative("yuzu_meta");
+    if (meta_dir == nullptr) {
+        return false;
+    }
     const auto filename = GetCNMTName(cnmt.GetType(), cnmt.GetTitleID());
+    const auto temp_name = filename + ".tmp";
+    const auto backup_name = filename + ".meta.bak";
+
     if (meta_dir->GetFile(filename) == nullptr) {
-        auto out = meta_dir->CreateFile(filename);
-        const auto buffer = cnmt.Serialize();
-        out->Resize(buffer.size());
-        out->WriteBytes(buffer);
-    } else {
-        auto out = meta_dir->GetFile(filename);
-        CNMT old_cnmt(out);
-        // Returns true on change
-        if (old_cnmt.UnionRecords(cnmt)) {
-            out->Resize(0);
-            const auto buffer = old_cnmt.Serialize();
-            out->Resize(buffer.size());
-            out->WriteBytes(buffer);
+        if (const auto stale_backup = meta_dir->GetFile(backup_name)) {
+            if (meta_dir->GetFile(temp_name) != nullptr) {
+                if (!stale_backup->Rename(filename)) {
+                    LOG_ERROR(Loader, "Could not restore the metadata backup {}", backup_name);
+                    return false;
+                }
+            } else if (!meta_dir->DeleteFile(backup_name)) {
+                LOG_WARNING(Loader, "Could not remove the stale metadata backup {}", backup_name);
+            }
         }
     }
+
+    std::vector<u8> buffer;
+    bool needs_write = true;
+    if (const auto existing = meta_dir->GetFile(filename)) {
+        CNMT old_cnmt(existing);
+        // Returns true on change
+        if (old_cnmt.UnionRecords(cnmt)) {
+            buffer = old_cnmt.Serialize();
+        } else {
+            needs_write = false;
+        }
+    } else {
+        buffer = cnmt.Serialize();
+    }
+
+    if (needs_write) {
+        if (meta_dir->GetFile(temp_name) != nullptr && !meta_dir->DeleteFile(temp_name)) {
+            return false;
+        }
+        auto out = meta_dir->CreateFile(temp_name);
+        if (out == nullptr) {
+            return false;
+        }
+        const auto discard_temp = [&out, &meta_dir, &temp_name] {
+            out.reset();
+            meta_dir->DeleteFile(temp_name);
+        };
+        if (!out->Resize(buffer.size()) || out->WriteBytes(buffer) != buffer.size() ||
+            !out->Flush() || out->GetSize() != buffer.size()) {
+            discard_temp();
+            return false;
+        }
+
+        bool moved_old = false;
+        if (const auto existing = meta_dir->GetFile(filename)) {
+            if (meta_dir->GetFile(backup_name) != nullptr &&
+                !meta_dir->DeleteFile(backup_name)) {
+                discard_temp();
+                return false;
+            }
+            if (!existing->Rename(backup_name)) {
+                discard_temp();
+                return false;
+            }
+            moved_old = true;
+        }
+        if (!out->Rename(filename)) {
+            if (moved_old) {
+                const auto backup = meta_dir->GetFile(backup_name);
+                if (backup == nullptr || !backup->Rename(filename)) {
+                    LOG_ERROR(Loader, "Could not restore the metadata backup {}", backup_name);
+                    out.reset();
+                    return false;
+                }
+            }
+            discard_temp();
+            return false;
+        }
+        out.reset();
+        if (moved_old) {
+            if (meta_dir->GetFile(backup_name) != nullptr &&
+                !meta_dir->DeleteFile(backup_name)) {
+                LOG_WARNING(Loader, "Could not remove the metadata backup {}", backup_name);
+            }
+        }
+    }
+
     Refresh();
     return std::find_if(raw_meta.begin(), raw_meta.end(), [&cnmt](const std::pair<u64, CNMT>& kv) {
         return kv.second.GetType() == cnmt.GetType() && kv.second.GetTitleID() == cnmt.GetTitleID();

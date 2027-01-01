@@ -16,6 +16,7 @@
 #include "common/adpf.h"
 #include "common/assert.h"
 #include "common/core_pinning.h"
+#include "common/crash_record.h"
 #include "common/error.h"
 #include "common/event_wait.h"
 #include "common/logging.h"
@@ -882,6 +883,7 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 }
 
 void SetCurrentThreadName(const char* name) {
+    CrashRecord::InstallThreadHandler();
 #ifdef _WIN32
     // Sets the debugger-visible name of the current thread (Windows 10+). Looked up at run time,
     // which also covers MinGW, whose headers may not declare it.

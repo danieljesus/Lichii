@@ -65,6 +65,7 @@
 #include "lichii/sent_reports.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/configure_filesystem.h"
 #include "lichii/configuration/configure_input_advanced.h"
 #include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_touch_from_button.h"
@@ -1111,6 +1112,39 @@ private slots:
     }
 #endif
 
+    void ConfiguringGlobalScopesRestorePrevious() {
+        const bool original = Settings::IsConfiguringGlobal();
+        SCOPE_EXIT {
+            Settings::SetConfiguringGlobal(original);
+        };
+        Settings::SetConfiguringGlobal(true);
+        {
+            Settings::ConfiguringGlobalScope global_scope{true};
+            QVERIFY(Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+                {
+                    Settings::ConfiguringGlobalScope nested_global_scope{true};
+                    QVERIFY(Settings::IsConfiguringGlobal());
+                }
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+        {
+            Settings::ConfiguringGlobalScope per_game_scope{false};
+            QVERIFY(!Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope nested_per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(!Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+    }
+
     void PresetsAndInheritance() {
         Settings::SetConfiguringGlobal(false);
         QWidget source;
@@ -1448,6 +1482,138 @@ private slots:
             QtConfig reloaded_true{"qt-config", Config::ConfigType::GlobalConfig};
             QCOMPARE(UISettings::values.show_library_banner.GetValue(), true);
         }
+    }
+
+    void SaveFoldersPersistence() {
+        using namespace Common::FS;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const std::filesystem::path root{temp.path().toStdU16String()};
+        const auto eden = GetEdenPath(EdenPath::EdenDir);
+        const auto config_dir = GetEdenPath(EdenPath::ConfigDir);
+        const auto nand = GetEdenPath(EdenPath::NANDDir);
+        const auto saves = GetEdenPath(EdenPath::SaveDir);
+        auto& backups = UISettings::values.save_backup_folder;
+        SCOPE_EXIT {
+            backups.SetValue({});
+            Config::SetSaveDirectory(PathToUTF8String(saves));
+            SetEdenPath(EdenPath::EdenDir, eden);
+            SetEdenPath(EdenPath::ConfigDir, config_dir);
+            SetEdenPath(EdenPath::NANDDir, nand);
+        };
+        for (const auto* const folder : {"config", "drive", "nand"}) {
+            QVERIFY(std::filesystem::create_directories(root / folder));
+        }
+        SetEdenPath(EdenPath::EdenDir, root);
+        SetEdenPath(EdenPath::ConfigDir, root / "config");
+        SetEdenPath(EdenPath::NANDDir, root / "nand");
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        const auto drive = temp.path().toStdString() + "/drive";
+        const auto file = root / "config" / "qt-config.ini";
+        const auto stored = root / "stored.ini";
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            Config::SetSaveDirectory(drive);
+            backups.SetValue(drive + "/backups");
+            QVERIFY(config.SaveFolders());
+            // What a crash right after this leaves.
+            QVERIFY(std::filesystem::copy_file(file, stored));
+            // A folder in the place of the file can't be replaced.
+            std::filesystem::remove(file);
+            std::filesystem::create_directories(file / "folder");
+            QVERIFY(!config.SaveFolders());
+            std::filesystem::remove_all(file);
+        }
+        const auto load_stored = [&] {
+            std::filesystem::copy_file(stored, file,
+                                       std::filesystem::copy_options::overwrite_existing);
+            backups.SetValue({});
+        };
+        load_stored();
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(backups.GetValue(), drive + "/backups");
+            QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "drive");
+            QVERIFY(Config::MissingSaveDirectory().empty());
+        }
+
+        // Without the drive Lichii uses its own folder, and the choice survives storing.
+        std::filesystem::rename(root / "drive", root / "unplugged");
+        for (int start = 0; start < 2; ++start) {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(Config::MissingSaveDirectory(), drive);
+            QVERIFY(GetEdenPath(EdenPath::SaveDir) == GetEdenPath(EdenPath::NANDDir));
+            QVERIFY(!Config::FindSaveDirectoryAgain());
+        }
+        std::filesystem::rename(root / "unplugged", root / "drive");
+        QVERIFY(Config::FindSaveDirectoryAgain());
+        QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "drive");
+        QVERIFY(Config::MissingSaveDirectory().empty());
+
+        // Resetting the settings forgets the missing folder too.
+        std::filesystem::rename(root / "drive", root / "unplugged");
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(Config::MissingSaveDirectory(), drive);
+        }
+        std::filesystem::remove(file);
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QVERIFY(Config::MissingSaveDirectory().empty());
+        }
+    }
+
+    void TypedSaveFolder() {
+        using Common::FS::EdenPath;
+        using Common::FS::GetEdenPath;
+        using Common::FS::SetEdenPath;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const std::filesystem::path root{temp.path().toStdU16String()};
+        const auto save_dir = GetEdenPath(EdenPath::SaveDir);
+        const auto eden_dir = GetEdenPath(EdenPath::EdenDir);
+        const auto config_dir = GetEdenPath(EdenPath::ConfigDir);
+        const auto nand = GetEdenPath(EdenPath::NANDDir);
+        SCOPE_EXIT {
+            Config::SetSaveDirectory(Common::FS::PathToUTF8String(save_dir));
+            SetEdenPath(EdenPath::EdenDir, eden_dir);
+            SetEdenPath(EdenPath::ConfigDir, config_dir);
+            SetEdenPath(EdenPath::NANDDir, nand);
+        };
+        for (const auto* const folder : {"config", "drive", "nand", "typed"}) {
+            QVERIFY(std::filesystem::create_directories(root / folder));
+        }
+        SetEdenPath(EdenPath::EdenDir, root);
+        SetEdenPath(EdenPath::ConfigDir, root / "config");
+        SetEdenPath(EdenPath::NANDDir, root / "nand");
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        const auto drive = temp.path().toStdString() + "/drive";
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            Config::SetSaveDirectory(drive);
+            QVERIFY(config.SaveFolders());
+        }
+        std::filesystem::remove(root / "drive");
+        QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+        QCOMPARE(Config::MissingSaveDirectory(), drive);
+
+        ConfigureFilesystem page;
+        QSignalSpy changed(&page, &ConfigureFilesystem::SaveDirectoryChanged);
+        auto* const edit = page.findChild<QLineEdit*>(QStringLiteral("save_directory_edit"));
+        QVERIFY(edit);
+        // Other changes, or a folder that isn't there, don't forget the player's choice.
+        page.ApplyConfiguration();
+        edit->setText(temp.path() + QStringLiteral("/nowhere"));
+        page.ApplyConfiguration();
+        QCOMPARE(Config::MissingSaveDirectory(), drive);
+        QCOMPARE(changed.size(), 0);
+
+        edit->setText(temp.path() + QStringLiteral("/typed"));
+        page.ApplyConfiguration();
+        page.ApplyConfiguration();
+        QVERIFY(Config::MissingSaveDirectory().empty());
+        QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "typed");
+        QCOMPARE(changed.size(), 1);
     }
 
     void ShowConsoleBadgesPersistence() {

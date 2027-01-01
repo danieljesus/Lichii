@@ -22,8 +22,10 @@ constexpr int NextHeight = 17;
 
 } // namespace
 
-StoppingOverlay::StoppingOverlay(QWidget* game_, const QString& next_, QWidget* parent)
+StoppingOverlay::StoppingOverlay(QWidget* game_, const QString& next_, QWidget* parent,
+                                 const QString& title_)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint), game(game_), next(next_),
+      title(title_.isEmpty() ? tr("Closing software…") : title_),
       spin(new QVariantAnimation(this)) {
     setAttribute(Qt::WA_TranslucentBackground);
     setWindowModality(Qt::WindowModal);
@@ -99,8 +101,7 @@ void StoppingOverlay::paintEvent(QPaintEvent*) {
     int top = spinner.bottom() + 1 + gap;
     painter.setFont(Font(qRound(20 * scale), 600));
     painter.setPen(Color::Text());
-    painter.drawText(QRect{0, top, width(), qRound(TitleHeight * scale)}, Qt::AlignCenter,
-                     tr("Closing software…"));
+    painter.drawText(QRect{0, top, width(), qRound(TitleHeight * scale)}, Qt::AlignCenter, title);
     if (!next.isEmpty()) {
         top += qRound(TitleHeight * scale) + gap;
         painter.setFont(Font(qRound(13 * scale)));

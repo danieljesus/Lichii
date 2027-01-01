@@ -85,6 +85,55 @@ private:
 
 } // namespace
 
+/// Says when the save was last backed up. A click opens the game's saves.
+class SaveLine final : public QAbstractButton {
+public:
+    explicit SaveLine(QWidget* parent) : QAbstractButton(parent) {
+        setFont(Font(13, 600));
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        hide();
+    }
+
+    void Set(const QString& text, const QString& icon_, const QColor& tint_) {
+        icon = icon_;
+        tint = tint_;
+        setText(text);
+        setAccessibleName(text);
+        updateGeometry();
+        update();
+    }
+
+    QSize sizeHint() const override {
+        return {fontMetrics().horizontalAdvance(text()) + 54, 34};
+    }
+    QSize minimumSizeHint() const override {
+        return {44, 34};
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(HasKeyboardFocus(this) ? QPen(Color::Accent(), 2) : QPen(Qt::NoPen));
+        painter.setBrush(underMouse() ? Color::ControlHover() : Color::Control());
+        painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 16, 16);
+        painter.drawPixmap(14, (height() - 16) / 2,
+                           IconPixmap(icon, 16, tint, devicePixelRatioF()));
+        painter.setPen(Color::Text());
+        painter.setFont(font());
+        const QRect area(38, 0, width() - 52, height());
+        painter.drawText(area, Qt::AlignLeft | Qt::AlignVCenter,
+                         fontMetrics().elidedText(text(), Qt::ElideRight, area.width()));
+    }
+
+private:
+    QString icon;
+    QColor tint;
+};
+
 Hero::Hero(QWidget* parent)
     : QWidget(parent), details(new QWidget(this)), platform(new QLabel(this)),
       playtime(new QLabel(this)), version(new QLabel(this)), online(new NextendoGameLine(this)),
@@ -94,7 +143,7 @@ Hero::Hero(QWidget* parent)
       menu(new CircleButton(QStringLiteral("dots-three"), 44, this)),
       add(new PillButton(tr("Add game folder"), QStringLiteral("folder-open"),
                          PillButton::Kind::Accent, 44, this)),
-      grip(new BannerGrip(this)) {
+      save(new SaveLine(this)), grip(new BannerGrip(this)) {
     setObjectName(QStringLiteral("spotlightHero"));
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
     setMaximumHeight(MaximumHeight);
@@ -142,6 +191,8 @@ Hero::Hero(QWidget* parent)
     version->setTextFormat(Qt::PlainText);
     version->setProperty("spotlightInk", QStringLiteral("soft"));
     buttons_row->addWidget(version);
+    buttons_row->addWidget(save);
+    connect(save, &QAbstractButton::clicked, this, &Hero::SavesRequested);
     buttons_row->addStretch();
     column->addLayout(buttons_row);
     column->addStretch(1);
@@ -194,6 +245,11 @@ void Hero::SetEmpty(bool has_library, bool filtered) {
     SetTitle(!has_library ? tr("Add your games")
              : filtered   ? tr("No games found")
                           : tr("Select a game"));
+}
+
+void Hero::SetSave(const QString& text, const QString& icon, const QColor& tint) {
+    save->Set(text, icon, tint);
+    UpdateDetails();
 }
 
 void Hero::SetTitle(const QString& text) {
@@ -322,6 +378,8 @@ void Hero::SetFormFactor(BigPictureFormFactor factor, qreal next_scale) {
 
 void Hero::UpdateDetails() {
     details->setVisible(has_game && (!compact || form_factor != BigPictureFormFactor::Desktop));
+    save->setVisible(has_game && !save->text().isEmpty() &&
+                     form_factor == BigPictureFormFactor::Desktop && width() >= 620);
 }
 
 void Hero::paintEvent(QPaintEvent*) {

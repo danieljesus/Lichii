@@ -26,6 +26,8 @@ add_library(qt_common STATIC
     util/applet.h util/applet.cpp
     util/compress.h util/compress.cpp
     util/fs.h util/fs.cpp
+    util/save_backups.h util/save_backups.cpp util/save_archive.h
+    util/console_saves.h util/console_saves.cpp
     util/mod.h util/mod.cpp
     util/vk.h util/vk.cpp
 
@@ -120,7 +122,8 @@ target_compile_definitions(qt_common PUBLIC
     QT_NO_URL_CAST_FROM_STRING
 )
 
-target_link_libraries(qt_common PRIVATE core Qt6::Core Qt6::Concurrent SimpleIni::SimpleIni QuaZip::QuaZip)
+target_link_libraries(qt_common PRIVATE core Qt6::Core Qt6::Concurrent SimpleIni::SimpleIni QuaZip::QuaZip
+    OpenSSL::Crypto)
 target_link_libraries(qt_common PUBLIC frozen::frozen-headers Vulkan::Headers)
 target_link_libraries(qt_common PRIVATE gamemode::headers frontend_common)
 
