@@ -220,6 +220,9 @@ private:
     bool Parse();
     bool ParseMeta(PackageInfo& package);
     bool ValidateDirTree() const;
+    /// Gives a program package without a RomFS record the romfs folder beside its ExeFS.
+    void ResolveSiblingRomFS();
+    std::optional<u32> FindSubdirectoryIndex(u32 root, std::string_view path) const;
     /// With serve_stand_ins, a .zs member with no zstd header is served from a sound sibling.
     void BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool serve_stand_ins,
                       ZstdProbeScratch& scratch);

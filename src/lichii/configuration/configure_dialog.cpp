@@ -82,6 +82,9 @@
 #include "lichii/spotlight/menu.h"
 #include "lichii/spotlight/quick_settings.h"
 #include "lichii/spotlight/settings_get_started.h"
+#include "lichii/save_manager.h"
+#include "lichii/save_sync_page.h"
+#include "lichii/saves_page.h"
 #include "lichii/spotlight/settings_page.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/top_bar.h"
@@ -380,7 +383,16 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
           [this] { return std::make_unique<ConfigureAudio>(system, nullptr, *builder, this); }},
       cpu_tab{[this] { return std::make_unique<ConfigureCpu>(system, nullptr, *builder, this); }},
       debug_tab_tab{[this] { return std::make_unique<ConfigureDebugTab>(system, this); }},
-      filesystem_tab{[this] { return std::make_unique<ConfigureFilesystem>(this); }},
+      filesystem_tab{[this] {
+          auto tab = std::make_unique<ConfigureFilesystem>(this);
+          connect(tab.get(), &ConfigureFilesystem::SaveDirectoryChanged, this, [this] {
+              if (!config.SaveFolders()) {
+                  TellFolderNotStored(this);
+              }
+              emit SaveManager::Instance()->Changed();
+          });
+          return tab;
+      }},
       general_tab{std::make_unique<ConfigureGeneral>(system_, nullptr, *builder, this)},
       graphics_advanced_tab{[this] {
           auto tab = std::make_unique<ConfigureGraphicsAdvanced>(system, nullptr, *builder, this);
@@ -425,8 +437,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       system_tab{
           [this] { return std::make_unique<ConfigureSystem>(system, nullptr, *builder, this); }},
       web_tab{std::make_unique<ConfigureWeb>(this)} {
-    Settings::SetConfiguringGlobal(true);
-
     ui->setupUi(this);
     Spotlight::FadeInOnShow(this);
 
@@ -607,6 +617,51 @@ void ConfigureDialog::ShowBugReports() {
     settings_page->SetTab(diagnostics_category, tr("Bug reports"));
 }
 
+void ConfigureDialog::ShowSaves(bool folders) {
+    settings_page->SetTab(saves_category, folders ? tr("Backups and folder") : tr("Games"));
+}
+
+void ConfigureDialog::BuildSaves() {
+    auto* const list = new SavesList;
+    list->setProperty("searchText", list->SearchText());
+    connect(list, &SavesList::Loaded, this,
+            [list] { list->setProperty("searchText", list->SearchText()); });
+    connect(list, &SavesList::FoldersRequested, this, [this] { ShowSaves(true); });
+    connect(list, &SavesList::OpenRequested, this,
+            [this](const QtCommon::SaveBackups::SaveKey& key, const QString& name, bool keyboard) {
+                auto* const holder = save_page_holder;
+                while (auto* const old = holder->findChild<SaveDetails*>()) {
+                    delete old;
+                }
+                auto* const details = new SaveDetails(key, name);
+                holder->layout()->addWidget(details);
+                connect(details, &SaveDetails::FoldersRequested, this, [this] { ShowSaves(true); });
+                connect(details, &SaveDetails::PlayRequested, this, [this](quint64 title_id) {
+                    accept();
+                    emit PlayRequested(title_id);
+                });
+                settings_page->SetTitle(save_page, name);
+                settings_page->SetCategory(save_page);
+                if (keyboard) {
+                    details->FocusWhenLoaded();
+                }
+            });
+    settings_page->AddToTab(saves_category, tr("Games"), list);
+
+    auto* const sync = new SaveSyncPage;
+    sync->setProperty("searchText", SaveSyncPage::SearchText());
+    settings_page->AddToTab(saves_category, tr("Sync"), sync);
+    connect(this, &ConfigureDialog::CurrentUserChanged, sync, &SaveSyncPage::ShowProfile);
+
+    auto* const filesystem = filesystem_tab.get();
+    auto* const source =
+        filesystem->findChild<QAbstractButton*>(QStringLiteral("save_directory_button"));
+    auto* const folders =
+        new SaveFolders(source ? SettingsPage::BindButton(source, tr("Move")) : nullptr);
+    folders->setProperty("searchText", SaveFolders::SearchText());
+    settings_page->AddToTab(saves_category, tr("Backups and folder"), folders);
+}
+
 void ConfigureDialog::BuildSettings() {
     Spotlight::UseClientFrame(this);
     settings_page = new SettingsPage(this, false);
@@ -631,6 +686,8 @@ void ConfigureDialog::BuildSettings() {
         settings_page->AddCategory(tr("Audio"), {}, QStringLiteral("speaker-high"), Tints::Blue());
     controls_category = settings_page->AddCategory(
         tr("Controls"), {}, QStringLiteral("game-controller"), Tints::Lavender());
+    saves_category = settings_page->AddCategory(tr("Saves"), {}, QStringLiteral("floppy-disk"),
+                                                Tints::Green());
     settings_page->AddDivider();
     general_category = settings_page->AddCategory(tr("General"), {}, QStringLiteral("gear-six"),
                                                   Color::TextSoft());
@@ -654,6 +711,10 @@ void ConfigureDialog::BuildSettings() {
     connect(settings_page->ResetButton(), &QAbstractButton::clicked, reset,
             &QAbstractButton::click);
     settings_page->SetProfileWidget(profile_tab->CreateSwitcher([this] { ShowProfiles(); }));
+    connect(profile_tab.get(), &ConfigureProfileManager::CurrentUserChanged, this,
+            &ConfigureDialog::CurrentUserChanged);
+    connect(profile_tab->Model(), &QAbstractItemModel::rowsRemoved, this,
+            &ConfigureDialog::CurrentUserChanged);
     settings_page->SetBuilder(quick, [this, quick, graphics] {
         auto* review = new Spotlight::PillButton(tr("Save & review"), {},
                                                  Spotlight::PillButton::Kind::Accent);
@@ -704,6 +765,18 @@ void ConfigureDialog::BuildSettings() {
     settings_page->SetBuilder(general,
                               [this, general, controls] { BuildGeneral(general, controls); });
     settings_page->SetBuilder(system_category, [this] { BuildSystem(system_category); });
+    settings_page->SetAdvancedSections(
+        saves_category,
+        {Spotlight::AdvancedSection{{}, {}, {QStringLiteral("saves")}, tr("Games")},
+         Spotlight::AdvancedSection{{}, {}, {QStringLiteral("save_sync")}, tr("Sync")},
+         Spotlight::AdvancedSection{
+             {}, {}, {QStringLiteral("save_backups")}, tr("Backups and folder")}});
+    settings_page->SetAdvancedBuilder(saves_category, [this] { BuildSaves(); });
+    save_page = settings_page->AddSubPage(saves_category, tr("Saves"), {});
+    save_page_holder = new QWidget;
+    auto* const save_page_layout = new QVBoxLayout(save_page_holder);
+    save_page_layout->setContentsMargins(0, 0, 0, 0);
+    settings_page->AddBlock(save_page, save_page_holder, {});
 
     using Spotlight::AdvancedSection;
     settings_page->SetAdvancedSections(

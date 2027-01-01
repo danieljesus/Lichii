@@ -35,6 +35,7 @@ public:
     void UpdateRing(s16 value, const RingStatus& ring_status);
     void UpdateAmiibo(const Joycon::TagInfo& tag_info);
     void UpdateCamera(const std::vector<u8>& camera_data, IrsResolution format);
+    void OnDisconnect();
 
 private:
     void UpdateActiveLeftPadInput(const InputReportActive& input,

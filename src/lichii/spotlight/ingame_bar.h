@@ -27,6 +27,7 @@ public:
     explicit InGameBar(QWidget* parent);
     void SetConfiguration(const QString& renderer, const QString& mode, const QString& path,
                           const QString& tooltip);
+    static QString FrameTimeDetail(double frame_ms);
     void SetStats(double game_fps, double generated_fps, double frame_ms, bool at_target,
                   const QString& details);
     void SetSpeedStatus(const QString& description);

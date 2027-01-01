@@ -352,10 +352,11 @@ TEST_CASE("Failed preparation keeps both originals and offers recovery", "[profi
     Fixture f;
     Write(f.source / "save", "legacy");
     Write(f.destination / "save", "existing");
-    REQUIRE_THROWS(RunImport(f.MakePlan(Strategy::Move), [&](const auto& staged) {
+    const auto prepare = [&](const auto& staged) {
         CHECK(Read(staged[0].destination / "save") == "legacy");
         throw std::runtime_error("cannot remap config");
-    }));
+    };
+    REQUIRE_THROWS(RunImport(f.MakePlan(Strategy::Move), prepare));
     CHECK(Read(f.source / "save") == "legacy");
     CHECK(Read(f.destination / "save") == "existing");
     CHECK(GetState(f.state) == State::Pending);

@@ -7,6 +7,24 @@
 include_directories(.)
 include(CheckCompilerFlag)
 
+# The headers of these bundled libraries shadow names, so they are system ones for our targets.
+# That is said here and not on the libraries, because of the order: system folders are searched
+# after the others, and there a package's folder with another Boost in it (/opt/homebrew/include)
+# could come first. A directory's own folders come before those of the libraries a target links.
+if (Boost_ADDED)
+    include_directories(SYSTEM
+        ${Boost_SOURCE_DIR}/libs/asio/include
+        ${Boost_SOURCE_DIR}/libs/heap/include
+        ${Boost_SOURCE_DIR}/libs/icl/include)
+endif()
+if (TARGET xbyak)
+    get_target_property(xbyak_imported xbyak IMPORTED)
+    if (NOT xbyak_imported)
+        get_target_property(xbyak_source_dir xbyak SOURCE_DIR)
+        include_directories(SYSTEM ${xbyak_source_dir})
+    endif()
+endif()
+
 # Extra compiler options scoped strictly to Lichii's own targets (including dynarmic) so CI can
 # apply ThinLTO, PGO, and embedded debug symbols to src/ without compiling bundled third-party
 # externals into bitcode or emitting thousands of external PGO warnings. Appended directly to

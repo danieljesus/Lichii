@@ -21,6 +21,7 @@ class Lobby;
 
 namespace Multiplayer {
 class RoomForm;
+class RoomJoin;
 }
 
 class LobbyModel;
@@ -40,7 +41,7 @@ class Lobby : public Spotlight::Dialog {
 public:
     explicit Lobby(QWidget* parent, QStandardItemModel* list,
                    std::shared_ptr<Core::AnnounceMultiplayerSession> session,
-                   Core::System& system_);
+                   Core::System& system_, Multiplayer::RoomJoin& room_join_);
     ~Lobby() override;
 
     /**
@@ -111,7 +112,7 @@ private:
 
     QFutureWatcher<AnnounceMultiplayerRoom::RoomList> room_list_watcher;
     std::weak_ptr<Core::AnnounceMultiplayerSession> announce_multiplayer_session;
-    QFutureWatcher<void>* watcher;
+    Multiplayer::RoomJoin& room_join;
     Validation validation;
     Core::System& system;
 };

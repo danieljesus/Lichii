@@ -1324,4 +1324,15 @@ void RestoreGlobalState(bool is_powered_on);
 bool IsConfiguringGlobal();
 void SetConfiguringGlobal(bool is_global);
 
+class ConfiguringGlobalScope {
+public:
+    explicit ConfiguringGlobalScope(bool is_global);
+    ~ConfiguringGlobalScope();
+    ConfiguringGlobalScope(const ConfiguringGlobalScope&) = delete;
+    ConfiguringGlobalScope& operator=(const ConfiguringGlobalScope&) = delete;
+
+private:
+    const bool previous;
+};
+
 } // namespace Settings

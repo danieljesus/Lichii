@@ -65,7 +65,13 @@ struct RecorderStatus {
 [[nodiscard]] RecorderStatus GetRecorderStatus();
 
 /// The guest CPU wrote [pointer, pointer + size) of guest physical memory. Call after the store.
-void NoteCpuWrite(const u8* pointer, size_t size);
+void NoteCpuWriteSlow(const u8* pointer, size_t size);
+inline void NoteCpuWrite(const u8* pointer, size_t size) {
+    if (!g_recording.load(std::memory_order_relaxed) || size == 0) [[likely]] {
+        return;
+    }
+    NoteCpuWriteSlow(pointer, size);
+}
 /// The same, by device address, after a service wrote the range (GPU::InvalidateRegion).
 void NoteDeviceWrite(DAddr address, u64 size);
 
