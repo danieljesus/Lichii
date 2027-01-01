@@ -246,14 +246,16 @@ struct GPU::Impl {
             return false;
         }
         std::unique_lock lck{sync_request_mutex};
-        if (CurrentSyncRequestFence() < fence && !sync_requests_dropped) {
+        const auto finished = [this, fence] {
+            return CurrentSyncRequestFence() >= fence ||
+                   (sync_requests_dropped && active_sync_fence != fence);
+        };
+        if (!finished()) {
             ++sync_request_waiters;
             SCOPE_EXIT {
                 --sync_request_waiters;
             };
-            sync_request_cv.wait(lck, [this, fence] {
-                return CurrentSyncRequestFence() >= fence || sync_requests_dropped;
-            });
+            sync_request_cv.wait(lck, finished);
         }
         return CurrentSyncRequestFence() >= fence;
     }
@@ -315,7 +317,17 @@ struct GPU::Impl {
         while (!sync_requests_dropped && !sync_requests.empty()) {
             auto request = std::move(sync_requests.front());
             sync_requests.pop_front();
+            active_sync_fence = CurrentSyncRequestFence() + 1;
             lck.unlock();
+            SCOPE_EXIT {
+                if (!lck.owns_lock()) {
+                    lck.lock();
+                }
+                active_sync_fence = 0;
+                if (sync_request_waiters != 0) {
+                    sync_request_cv.notify_all();
+                }
+            };
             try {
                 if (request.needs_render_sync) {
                     if (VideoCommon::GpuSplit::LendsToRender()) {
@@ -341,8 +353,11 @@ struct GPU::Impl {
                 FailSyncRequests("unknown exception");
                 return;
             }
-            current_sync_fence.fetch_add(1, std::memory_order_release);
             lck.lock();
+            if (sync_request_failed.load(std::memory_order_acquire)) {
+                return;
+            }
+            current_sync_fence.fetch_add(1, std::memory_order_release);
             if (sync_request_waiters != 0) {
                 sync_request_cv.notify_all();
             }
@@ -661,7 +676,8 @@ struct GPU::Impl {
         if (shutting_down.load(std::memory_order_relaxed)) {
             return !sync_request_failed.load(std::memory_order_acquire);
         }
-        return WaitForSyncOperation(fence);
+        return WaitForSyncOperation(fence) &&
+               !sync_request_failed.load(std::memory_order_acquire);
     }
 
     std::vector<u8> GetAppletCaptureBuffer() {
@@ -714,6 +730,8 @@ struct GPU::Impl {
     std::mutex sync_request_mutex;
     std::condition_variable sync_request_cv;
     u32 sync_request_waiters{};
+    /// The fence of the request TickWork is running, until its action returns.
+    u64 active_sync_fence{};
     /// The GPU threads stopped and the requests were dropped (NotifyShutdown, under the mutex).
     bool sync_requests_dropped{};
     std::atomic_bool sync_request_failed{};
@@ -735,7 +753,8 @@ struct GPU::Impl {
     std::deque<size_t> free_swap_counters;
     std::deque<size_t> request_swap_counters;
     std::mutex request_swap_mutex;
-    VideoCommon::DueComposites due_composites;
+    VideoCommon::DueComposites due_composites{
+        [this](std::string_view reason) { FailSyncRequests(reason); }};
     u64 pending_composite_fence{};
 };
 

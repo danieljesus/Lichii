@@ -557,6 +557,7 @@ Launcher::Launcher(QMainWindow* window, GameList* games_, GameListPlaceholder* p
 
     auto* more = new Menu(this);
     more->setTitle(tr("Tools & help"));
+    more->addAction(actions.saves);
     more->AddSharedMenu(actions.tools, Icon(u"wrench", Color::MenuInk, 16));
     more->AddSharedMenu(actions.help, Icon(u"question", Color::MenuInk, 16));
     if constexpr (HiddenMenuBar) {
@@ -690,6 +691,7 @@ Launcher::Launcher(QMainWindow* window, GameList* games_, GameListPlaceholder* p
 
     connect(top, &TopBar::PlatformChanged, games, &GameList::SetPlatform);
     connect(hero, &Hero::PlayRequested, games, &GameList::PlaySelected);
+    connect(hero, &Hero::SavesRequested, this, &Launcher::SavesRequested);
     connect(hero, &Hero::MenuRequested, games, &GameList::ShowSelectedGameMenu);
     connect(hero, &Hero::AddDirectoryRequested, games, &GameList::AddDirectory);
     connect(hero, &Hero::HeightDragged, this, &Launcher::SetBannerHeight);
@@ -1212,6 +1214,10 @@ void Launcher::UpdateNoGames() {
         DisplayFont(form_factor == BigPictureFormFactor::TV ? qRound(40.0 * tv_scale) : 26));
     no_games->setVisible(big_picture && library_available && library_count == 0 &&
                          !games->IsCarouselMode() && !games->IsPopulating());
+}
+
+void Launcher::SetSaveLine(const QString& text, const QString& icon, const QColor& tint) {
+    hero->SetSave(text, icon, tint);
 }
 
 void Launcher::UpdateSelection(const QModelIndex& game, int count) {

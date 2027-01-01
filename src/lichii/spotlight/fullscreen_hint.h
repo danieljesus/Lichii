@@ -23,6 +23,8 @@ public:
     void ShowShaders(QWidget* anchor, int count);
     void SetShaderCount(int count);
     void ShowScreenshot(QWidget* anchor, const QString& error);
+    /// The backup of a save after a game, or why there is none.
+    void ShowSaveBackup(QWidget* anchor, const QString& error);
     QRect DismissRect() const;
 
 signals:
@@ -47,7 +49,8 @@ private:
     QString controller_key;
     QString exit_key;
     bool dismiss_hovered = false;
-    bool screenshot_failed = false;
+    bool failed = false;
+    bool about_save = false;
     qreal scale = 1.0;
     QTimer* timer;
     QPropertyAnimation* fade;

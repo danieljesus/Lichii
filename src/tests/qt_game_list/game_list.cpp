@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 #include <QAbstractItemView>
@@ -23,6 +25,7 @@
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/hle/service/filesystem/filesystem.h"
+#include "core/perf_stats.h"
 #include "frontend_common/play_time_manager.h"
 #include "frontend_common/profile_import.h"
 #include "lichii/game/game_list.h"
@@ -70,6 +73,14 @@ private slots:
         bar.SetConfiguration(QStringLiteral("Vulkan"), QStringLiteral("Handheld"),
                              QStringLiteral("NVN"), {});
         QCOMPARE((*label)->toolTip(), QStringLiteral("Vulkan · Handheld · NVN"));
+    }
+
+    void StatusBarFrameTimeDetail() {
+        const auto stats = std::make_unique<Core::PerfStats>(0);
+        const auto empty = stats->GetAndResetStats(std::chrono::microseconds{});
+        QVERIFY(Spotlight::InGameBar::FrameTimeDetail(empty.frametime * 1000.0).isEmpty());
+        QVERIFY(Spotlight::InGameBar::FrameTimeDetail(0.0).isEmpty());
+        QCOMPARE(Spotlight::InGameBar::FrameTimeDetail(500.0), QStringLiteral("Frame: 500.00 ms"));
     }
 
     void StatusBarButtons() {

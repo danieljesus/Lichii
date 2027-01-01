@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include <QDialog>
+#include "common/settings.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/util/vk.h"
 
@@ -89,6 +90,8 @@ public:
     void ShowProfiles();
     /// Opens Diagnostics on the sent bug reports.
     void ShowBugReports();
+    /// Opens the saves of all games, or how and where they are backed up.
+    void ShowSaves(bool folders);
     /// Runs the Get Started wizard; returns true if the user asked to map Player 1's buttons.
     bool RunGetStarted(QWidget* wizard_parent = nullptr);
     void SetGameScope(const QString& title, std::function<void()> open);
@@ -115,6 +118,10 @@ signals:
     void FullscreenOnStartChanged(bool enabled);
     void OpenGameFolderRequested(const QString& folder);
     void GraphicsPresetChanged();
+    /// Another profile is current, or one is gone.
+    void CurrentUserChanged();
+    /// The player wants to start a game, and the settings are closed.
+    void PlayRequested(quint64 title_id);
     /// The background brightness slider moved; Spotlight::BackgroundTone holds the preview.
     void BackgroundTonePreviewed();
 
@@ -146,6 +153,7 @@ private:
     void BuildShortcuts(int hotkeys);
     void BuildDiagnostics(int diagnostics);
     void BuildSystem(int system_page);
+    void BuildSaves();
     void RebuildProfiles();
     void EnsureInput();
     void AddSettingRow(QVBoxLayout* group, QWidget* page, const Settings::BasicSetting& setting,
@@ -162,6 +170,7 @@ private:
     bool OpenGetStarted(int controls, const QList<Spotlight::PresetCard*>& presets,
                         QWidget* wizard_parent = nullptr);
 
+    Settings::ConfiguringGlobalScope configuring_global_scope{true};
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
     QtConfig& config;
@@ -176,10 +185,14 @@ private:
     int controls_category = -1;
     int general_category = -1;
     int diagnostics_category = -1;
+    int saves_category = -1;
+    int save_page = -1;
     ReportNews* const news;
     /// Keeps the dot on Diagnostics right until its list is built.
     QMetaObject::Connection news_dot;
     QList<Spotlight::PresetCard*> get_started_presets;
+    /// Holds the save that the page shows now.
+    QWidget* save_page_holder = nullptr;
     QVBoxLayout* profile_rows = nullptr;
     QAbstractButton* add_profile = nullptr;
     bool input_initialized = false;

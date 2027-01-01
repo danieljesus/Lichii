@@ -315,7 +315,7 @@ public:
         /// Buffer descriptor entries, stage by stage.
         boost::container::small_vector<DescriptorUpdateEntry, 24> entries;
         /// Clean small uniform binds deferred from GPUBack to GPURender (zero payload copy).
-        boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> stream_uniforms;
+        VideoCommon::DeferredUniformList stream_uniforms;
         /// Snapshotted slices of hot stream-written handle cbufs & small UBOs in the SPSC ring.
         struct InlineCbufSlice {
             GPUVAddr gpu_begin;
@@ -403,6 +403,14 @@ public:
 
     [[nodiscard]] u64 LastUse() const noexcept {
         return last_use_frame;
+    }
+
+    [[nodiscard]] bool WaitTimedOut() const noexcept {
+        return wait_timed_out;
+    }
+
+    void MarkWaitTimedOut() noexcept {
+        wait_timed_out = true;
     }
 
     /// Whether the cache has handed this pipeline out at all (frame 0 included), as opposed to a
@@ -672,6 +680,7 @@ private:
         u8 stage{};
         u8 slot{};
         bool single_page{};
+        bool tracked_at_capture{};
         GPUVAddr gpu_addr{};
         DAddr dev_addr{};
         u32 size{};
@@ -827,9 +836,9 @@ private:
     vk::DescriptorUpdateTemplate descriptor_update_template;
     GraphicsPipelineLibraryCache* const library_cache;
     std::array<u128, NUM_STAGES> spirv_hashes{};
-    std::array<vk::Pipeline, 2> interface_libraries;
-    std::array<std::shared_ptr<const GplLibrary>, 2> shader_libraries;
+    std::array<std::shared_ptr<const GplLibrary>, 4> gpl_libraries;
     vk::Pipeline pipeline;
+    bool wait_timed_out{false};
 
     DescriptorBufferLayout descriptor_buffer_layout;
     std::vector<DescriptorUpdateEntry> last_descriptor_payload;

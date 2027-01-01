@@ -727,10 +727,9 @@ public:
           allocation{allocation_}, dld{&dld_} {}
     Image() = default;
 
-    /// True for an image created without memory (an unbacked sparse image).
-#ifdef LICHII_ENABLE_VTX_HLE
     [[nodiscard]] bool IsDeviceLocal() const noexcept;
-#endif
+
+    /// True for an image created without memory (an unbacked sparse image).
     bool IsUnbacked() const noexcept {
         return handle != VK_NULL_HANDLE && allocation == VK_NULL_HANDLE;
     }
