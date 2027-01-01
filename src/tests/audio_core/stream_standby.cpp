@@ -952,7 +952,7 @@ private:
 
 /// Queues blocks without end, as the audio renderer does: with nothing playing the stream it waits
 /// for space, and the stream counts checks, for as long as the test needs.
-std::jthread KeepRendering(LosableStream& stream) {
+static std::jthread KeepRendering(LosableStream& stream) {
     return std::jthread([&stream](std::stop_token stop_token) {
         SinkBuffer block{240, 0, 0, false};
         std::array<s16, 480> samples{};
