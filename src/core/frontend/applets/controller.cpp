@@ -100,12 +100,12 @@ void DefaultControllerApplet::ReconfigureControllers(ReconfigureCallback callbac
             controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::Handheld);
             controller->Connect(true);
         } else {
-            callback(false);
+            callback(ControllerSupportResult::NotSupportedNpadStyle);
             return;
         }
     }
 
-    callback(true);
+    callback(ControllerSupportResult::Success);
 }
 
 } // namespace Core::Frontend

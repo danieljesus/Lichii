@@ -3,10 +3,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
+#include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,10 +21,12 @@
 #include "core/core_timing.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
+#include "core/file_sys/decrypted_nca.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs_factory.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/romfs.h"
+#include "core/file_sys/submission_package.h"
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/hle/kernel/k_process.h"
@@ -28,7 +34,9 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/loader/loader.h"
 #include "core/loader/nca.h"
+#include "core/loader/nsp.h"
 #include "core/loader/nx.h"
+#include "core/loader/xci.h"
 #include "tests/core/system_test_context.h"
 
 namespace {
@@ -42,6 +50,123 @@ FileSys::VirtualFile OpenFixture(std::string_view name) {
     return filesystem->OpenFile(std::string(LICHII_NX_FIXTURE_DIR) + "/" + std::string(name),
                                 FileSys::OpenMode::Read);
 }
+
+void PutLe32(std::vector<u8>& out, std::size_t offset, u32 value) {
+    std::memcpy(out.data() + offset, &value, sizeof(value));
+}
+
+void PutLe64(std::vector<u8>& out, std::size_t offset, u64 value) {
+    std::memcpy(out.data() + offset, &value, sizeof(value));
+}
+
+// A gamecard image whose secure partition holds the NSP fixture's entries.
+FileSys::VirtualFile MakeXci(FileSys::VirtualFile nsp) {
+    std::vector<u8> normal(0x10, 0);
+    std::memcpy(normal.data(), "PFS0", 4);
+    const std::pair<std::string, std::vector<u8>> parts[] = {
+        {"normal", std::move(normal)},
+        {"secure", nsp->ReadAllBytes()},
+    };
+    constexpr std::size_t part_count = std::size(parts);
+    std::string names;
+    std::vector<u32> name_offsets;
+    for (const auto& [name, data] : parts) {
+        name_offsets.push_back(static_cast<u32>(names.size()));
+        names += name;
+        names.push_back('\0');
+    }
+    const std::size_t strtab_size = (names.size() + 0x1F) & ~std::size_t{0x1F};
+    names.resize(strtab_size, 0);
+    std::vector<u8> root(0x10 + part_count * 0x40 + strtab_size, 0);
+    std::memcpy(root.data(), "HFS0", 4);
+    PutLe32(root, 4, static_cast<u32>(part_count));
+    PutLe32(root, 8, static_cast<u32>(strtab_size));
+    u64 offset = 0;
+    for (std::size_t i = 0; i < part_count; ++i) {
+        const auto entry = 0x10 + i * 0x40;
+        PutLe64(root, entry, offset);
+        PutLe64(root, entry + 8, parts[i].second.size());
+        PutLe32(root, entry + 16, name_offsets[i]);
+        offset += parts[i].second.size();
+    }
+    std::memcpy(root.data() + 0x10 + part_count * 0x40, names.data(), names.size());
+    for (const auto& [name, data] : parts) {
+        root.insert(root.end(), data.begin(), data.end());
+    }
+    std::vector<u8> image(0x1000, 0);
+    std::memcpy(image.data() + 0x100, "HEAD", 4);
+    PutLe64(image, 0x130, 0x1000);
+    image.insert(image.end(), root.begin(), root.end());
+    return std::make_shared<FileSys::VectorVfsFile>(std::move(image), "packed_update.xci");
+}
+
+enum class PackedContainer { Nsp, Xci };
+
+std::unique_ptr<Loader::AppLoader> OpenPackedLoader(Core::System& system, PackedContainer kind,
+                                                    FileSys::VirtualFile file, u64 program_id) {
+    if (kind == PackedContainer::Nsp) {
+        return std::make_unique<Loader::AppLoader_NSP>(
+            file, system.GetFileSystemController(), system.GetContentProvider(), program_id, 0);
+    }
+    return std::make_unique<Loader::AppLoader_XCI>(
+        file, system.GetFileSystemController(), system.GetContentProvider(), program_id, 0);
+}
+
+std::optional<u32> PackedVersion(Core::System& system, PackedContainer kind,
+                                 FileSys::VirtualFile file, u64 program_id) {
+    const auto loader = OpenPackedLoader(system, kind, file, program_id);
+    REQUIRE(loader != nullptr);
+    return loader->ReadPackedUpdateVersion();
+}
+
+FileSys::VirtualFile BaseProgramRaw(FileSys::VirtualFile nsp_file, u64 program_id) {
+    const FileSys::NSP nsp{nsp_file, program_id};
+    return nsp.GetNCAFile(program_id, FileSys::ContentRecordType::Program);
+}
+
+FileSys::VirtualFile PackedUpdateRaw(FileSys::VirtualFile nsp_file, u64 program_id) {
+    const FileSys::NSP nsp{nsp_file, program_id};
+    return nsp.GetPackedUpdateFile(program_id);
+}
+
+struct PackedUpdateHarness {
+    ScopedSystemTestContext environment;
+    Core::System system;
+    FileSys::ManualContentProvider provider;
+
+    PackedUpdateHarness() {
+        system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
+        system.RegisterContentProvider(FileSys::ContentProviderUnionSlot::FrontendManual, &provider);
+    }
+
+    u8 DataByte(PackedContainer kind, FileSys::VirtualFile file, u64 program_id,
+                FileSys::VirtualFile base_raw, FileSys::VirtualFile packed_raw,
+                const std::vector<std::pair<u32, FileSys::VirtualFile>>& updates = {}) {
+        provider.ClearAllEntries();
+        provider.AddEntry(FileSys::TitleType::Application, FileSys::ContentRecordType::Program,
+                          program_id, base_raw);
+        for (const auto& [version, update_raw] : updates) {
+            provider.AddEntryWithVersion(FileSys::TitleType::Update,
+                                         FileSys::ContentRecordType::Program,
+                                         FileSys::GetUpdateTitleID(program_id), version, "",
+                                         update_raw);
+        }
+        const auto loader = OpenPackedLoader(system, kind, file, program_id);
+        REQUIRE(loader != nullptr);
+        FileSys::RomFSFactory factory{*loader, system.GetContentProvider(),
+                                      system.GetFileSystemController()};
+        factory.SetPackedUpdate(packed_raw);
+        const auto romfs = factory.OpenCurrentProcess(program_id);
+        REQUIRE(romfs != nullptr);
+        const auto tree = FileSys::ExtractRomFS(romfs);
+        REQUIRE(tree != nullptr);
+        const auto data = tree->GetFile("data.bin");
+        REQUIRE(data != nullptr);
+        const auto bytes = data->ReadAllBytes();
+        REQUIRE(bytes.size() == 4096);
+        return bytes.front();
+    }
+};
 
 /// The fixture generator's xorshift64 byte stream (see nx_fixtures/README.md).
 std::vector<u8> Xorshift(u64 x, std::size_t count) {
@@ -344,6 +469,19 @@ TEST_CASE("NX: a native base loads in a System nobody gave a content provider", 
     CHECK(loader.ReadRomFS(romfs) == Loader::ResultStatus::Success);
 }
 
+TEST_CASE("NX: a snapshot package without a directory is not a loose ExeFS", "[core][nx]") {
+    // A snapshot package starts with a header part that has no containing directory. Probing
+    // the package as a loose ExeFS directory must report an error, not call into a null directory.
+    const auto package = FileSys::BuildPartitionFile(
+        "snapshot.nsp",
+        {std::make_shared<FileSys::VectorVfsFile>(std::vector<u8>{1, 2, 3}, "a.bin")});
+    REQUIRE(package != nullptr);
+    CHECK(package->GetContainingDirectory() == nullptr);
+    CHECK(Loader::IdentifyFile(package) == Loader::FileType::Unknown);
+    FileSys::ManualContentProvider provider;
+    CHECK_FALSE(provider.AddEntriesFromContainer(package));
+}
+
 TEST_CASE("NX: a native base supports external updates and version disabling",
           "[core][nx][external]") {
     for (const auto archive : {"native_external_base.nx", "native_embedded_update.nx"}) {
@@ -415,6 +553,139 @@ TEST_CASE("NX: a native base supports external updates and version disabling",
             CHECK(patches.PatchRomFS(base.get(), base->GetRomFS(),
                                      FileSys::ContentRecordType::Program, packed) ==
                   base->GetRomFS());
+        }
+    }
+}
+
+TEST_CASE("Packed update follows its version when disabled in Add-Ons",
+          "[core][nx][external]") {
+    for (const auto kind : {PackedContainer::Nsp, PackedContainer::Xci}) {
+        DYNAMIC_SECTION((kind == PackedContainer::Nsp ? "NSP" : "XCI")) {
+            PackedUpdateHarness harness;
+            const auto nsp = OpenFixture("packed_update.nsp");
+            const auto file = kind == PackedContainer::Nsp ? nsp : MakeXci(nsp);
+            const auto base_raw = BaseProgramRaw(nsp, ApplicationId);
+            const auto update_raw = PackedUpdateRaw(nsp, ApplicationId);
+            REQUIRE(base_raw != nullptr);
+            REQUIRE(update_raw != nullptr);
+            CHECK(PackedVersion(harness.system, kind, file, ApplicationId) == 2);
+            const auto previous = Settings::values.disabled_addons[ApplicationId];
+            SCOPE_EXIT {
+                Settings::values.disabled_addons[ApplicationId] = previous;
+            };
+            Settings::values.disabled_addons[ApplicationId].clear();
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x33);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@2"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x11);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@131072"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x33);
+            Settings::values.disabled_addons[ApplicationId] = {"Update"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x11);
+            Settings::values.disabled_addons[ApplicationId].clear();
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw,
+                                   {{2, update_raw}}) == 0x33);
+        }
+    }
+}
+
+TEST_CASE("Packed update version follows the selected program when CNMTs share an ID",
+          "[core][nx][external]") {
+    for (const auto kind : {PackedContainer::Nsp, PackedContainer::Xci}) {
+        DYNAMIC_SECTION((kind == PackedContainer::Nsp ? "NSP" : "XCI")) {
+            PackedUpdateHarness harness;
+            const auto nsp = OpenFixture("packed_update_shared_id.nsp");
+            const auto file = kind == PackedContainer::Nsp ? nsp : MakeXci(nsp);
+            const auto base_raw = BaseProgramRaw(nsp, ApplicationId);
+            const auto selected = PackedUpdateRaw(nsp, ApplicationId);
+            REQUIRE(base_raw != nullptr);
+            REQUIRE(selected != nullptr);
+            CHECK(PackedVersion(harness.system, kind, file, ApplicationId) == 2);
+            const auto previous = Settings::values.disabled_addons[ApplicationId];
+            SCOPE_EXIT {
+                Settings::values.disabled_addons[ApplicationId] = previous;
+            };
+            Settings::values.disabled_addons[ApplicationId].clear();
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, selected) == 0x22);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@2"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, selected) == 0x11);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@3"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, selected) == 0x22);
+            Settings::values.disabled_addons[ApplicationId] = {"Update"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, selected) == 0x11);
+        }
+    }
+}
+
+TEST_CASE("Packed update with unknown version ignores Update@0 but honors Update",
+          "[core][nx][external]") {
+    for (const auto kind : {PackedContainer::Nsp, PackedContainer::Xci}) {
+        DYNAMIC_SECTION((kind == PackedContainer::Nsp ? "NSP" : "XCI")) {
+            PackedUpdateHarness harness;
+            const auto nsp = OpenFixture("packed_update_zero.nsp");
+            const auto file = kind == PackedContainer::Nsp ? nsp : MakeXci(nsp);
+            const auto base_raw = BaseProgramRaw(nsp, ApplicationId);
+            const auto update_raw = PackedUpdateRaw(nsp, ApplicationId);
+            REQUIRE(base_raw != nullptr);
+            REQUIRE(update_raw != nullptr);
+            CHECK_FALSE(PackedVersion(harness.system, kind, file, ApplicationId).has_value());
+            const auto previous = Settings::values.disabled_addons[ApplicationId];
+            SCOPE_EXIT {
+                Settings::values.disabled_addons[ApplicationId] = previous;
+            };
+            Settings::values.disabled_addons[ApplicationId].clear();
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x33);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@0"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x33);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@2"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x33);
+            Settings::values.disabled_addons[ApplicationId] = {"Update"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x11);
+        }
+    }
+}
+
+TEST_CASE("Packed update versions stay with distinct program IDs", "[core][nx][external]") {
+    constexpr u64 ChildId = ApplicationId + 1;
+    for (const auto kind : {PackedContainer::Nsp, PackedContainer::Xci}) {
+        DYNAMIC_SECTION((kind == PackedContainer::Nsp ? "NSP" : "XCI")) {
+            PackedUpdateHarness harness;
+            const auto nsp = OpenFixture("packed_update_distinct.nsp");
+            const auto file = kind == PackedContainer::Nsp ? nsp : MakeXci(nsp);
+            const auto base_raw = BaseProgramRaw(nsp, ApplicationId);
+            const auto base_child = BaseProgramRaw(nsp, ChildId);
+            const auto update_raw = PackedUpdateRaw(nsp, ApplicationId);
+            const auto update_child = PackedUpdateRaw(nsp, ChildId);
+            REQUIRE(base_raw != nullptr);
+            REQUIRE(base_child != nullptr);
+            REQUIRE(update_raw != nullptr);
+            REQUIRE(update_child != nullptr);
+            CHECK(PackedVersion(harness.system, kind, file, ApplicationId) == 2);
+            CHECK(PackedVersion(harness.system, kind, file, ChildId) == 3);
+            const auto previous = Settings::values.disabled_addons;
+            SCOPE_EXIT {
+                Settings::values.disabled_addons = previous;
+            };
+            Settings::values.disabled_addons.clear();
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x22);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@2"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x11);
+            Settings::values.disabled_addons[ApplicationId] = {"Update@3"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x22);
+            Settings::values.disabled_addons[ApplicationId] = {"Update"};
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw) == 0x11);
+            Settings::values.disabled_addons.clear();
+            CHECK(harness.DataByte(kind, file, ChildId, base_child, update_child) == 0x33);
+            Settings::values.disabled_addons[ChildId] = {"Update@3"};
+            CHECK(harness.DataByte(kind, file, ChildId, base_child, update_child) == 0x44);
+            Settings::values.disabled_addons[ChildId] = {"Update@2"};
+            CHECK(harness.DataByte(kind, file, ChildId, base_child, update_child) == 0x33);
+            Settings::values.disabled_addons[ChildId] = {"Update"};
+            CHECK(harness.DataByte(kind, file, ChildId, base_child, update_child) == 0x44);
+            Settings::values.disabled_addons.clear();
+            CHECK(harness.DataByte(kind, file, ApplicationId, base_raw, update_raw,
+                                   {{2, update_raw}}) == 0x22);
+            CHECK(harness.DataByte(kind, file, ChildId, base_child, update_child,
+                                   {{3, update_child}}) == 0x33);
         }
     }
 }
@@ -510,4 +781,104 @@ TEST_CASE("NX: registering an archive preserves an external NSP add-on", "[core]
             CHECK(file->ReadAllBytes() == std::vector<u8>(8192, 0x44));
         }
     }
+}
+
+TEST_CASE("Guest control fallback respects the external update switch", "[external][boot-version]") {
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
+    auto directory = std::make_shared<FileSys::VectorVfsDirectory>();
+    directory->AddFile(OpenFixture("external_update.nsp"));
+    FileSys::ExternalContentProvider external{{directory}};
+    system.RegisterContentProvider(FileSys::ContentProviderUnionSlot::External, &external);
+
+    auto& disabled = Settings::values.disabled_addons[ApplicationId];
+    const auto previous = disabled;
+    SCOPE_EXIT {
+        disabled = previous;
+    };
+    const auto control = [&] {
+        return FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, ApplicationId).first;
+    };
+    disabled = {"Update@1"};
+    const auto enabled = control();
+    REQUIRE(enabled);
+    CHECK(enabled->GetVersionString() == "1.2");
+    disabled = {"Update@2"};
+    CHECK_FALSE(control());
+    disabled = {"Update"};
+    CHECK_FALSE(control());
+
+    const auto update_id = FileSys::GetUpdateTitleID(ApplicationId);
+    const auto raw = external.GetEntryRaw(update_id, FileSys::ContentRecordType::Control);
+    REQUIRE(raw);
+    external.ClearDirectories();
+    FileSys::ManualContentProvider manual;
+    system.RegisterContentProvider(FileSys::ContentProviderUnionSlot::FrontendManual, &manual);
+    manual.AddEntry(FileSys::TitleType::Update, FileSys::ContentRecordType::Control, update_id, raw);
+    disabled.clear();
+    const auto standalone = control();
+    REQUIRE(standalone);
+    CHECK(standalone->GetVersionString() == "1.2");
+}
+
+TEST_CASE("Guest control fallback follows each program's selected version",
+          "[external][boot-version]") {
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
+    FileSys::ManualContentProvider fixture;
+    Loader::AppLoader_NX archive{system, OpenFixture("native_embedded_update.nx")};
+    REQUIRE(archive.RegisterContent(fixture));
+    REQUIRE(fixture.AddEntriesFromContainer(OpenFixture("external_update.nsp")));
+    FileSys::ManualContentProvider provider;
+    system.RegisterContentProvider(FileSys::ContentProviderUnionSlot::FrontendManual, &provider);
+    constexpr auto Sibling = ApplicationId + 1;
+    constexpr auto Child = ApplicationId + 2;
+    const auto base = fixture.GetEntryRaw(ApplicationId, FileSys::ContentRecordType::Program);
+    const auto meta = fixture.GetEntryRaw(ApplicationId, FileSys::ContentRecordType::Meta);
+    REQUIRE(base);
+    REQUIRE(meta);
+    for (const auto id : {ApplicationId, Sibling}) {
+        provider.AddEntry(FileSys::TitleType::Application, FileSys::ContentRecordType::Meta, id,
+                          meta);
+        for (auto type : {FileSys::ContentRecordType::Program, FileSys::ContentRecordType::Control}) {
+            for (auto [version, revision] : {std::pair{1U, 262144U}, std::pair{2U, 393216U}}) {
+                const auto file =
+                    fixture.GetEntryForVersion(FileSys::GetUpdateTitleID(ApplicationId), type, version);
+                REQUIRE(file);
+                provider.AddEntryWithVersion(FileSys::TitleType::Update, type,
+                                             FileSys::GetUpdateTitleID(id), revision, "", file);
+            }
+        }
+    }
+    provider.AddEntry(FileSys::TitleType::Application, FileSys::ContentRecordType::Program, Child,
+                      base);
+    REQUIRE_FALSE(provider.GetParentApplicationId(Sibling));
+    REQUIRE(provider.GetParentApplicationId(Child) == ApplicationId);
+    const auto previous = Settings::values.disabled_addons[ApplicationId];
+    const auto sibling_previous = Settings::values.disabled_addons[Sibling];
+    SCOPE_EXIT {
+        Settings::values.disabled_addons[ApplicationId] = previous;
+        Settings::values.disabled_addons[Sibling] = sibling_previous;
+    };
+    const auto check_version = [&](u64 id, std::string_view expected) {
+        CAPTURE(id);
+        Loader::AppLoader_NCA loader{base, id};
+        CHECK(loader.ReadBootVersion(system) == expected);
+        const auto control = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, id).first;
+        REQUIRE(control);
+        CHECK(control->GetVersionString() == expected);
+    };
+    Settings::values.disabled_addons[ApplicationId] = {"Update@262144"};
+    Settings::values.disabled_addons[Sibling] = {"Update@393216"};
+    check_version(ApplicationId, "1.2");
+    check_version(Sibling, "1.1");
+    Settings::values.disabled_addons[ApplicationId].push_back("Update@393216");
+    CHECK_FALSE(FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, ApplicationId).first);
+    CHECK_FALSE(FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, Child).first);
+    check_version(Sibling, "1.1");
+    provider.AddEntryWithVersion(FileSys::TitleType::Update, FileSys::ContentRecordType::Program,
+                                 FileSys::GetUpdateTitleID(Sibling), 458752, "", base);
+    CHECK_FALSE(FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, Sibling).first);
 }

@@ -139,18 +139,22 @@ TEST_CASE("A crash report has the memory numbers of its record",
         REQUIRE(report);
         return report->body.value("memory", json{});
     };
-    // 31.4 GiB, 430.5 MiB, 12 GiB, 7.5 GiB, 7.9 GiB, 64 MiB
+    // 31.4 GiB, 430.5 MiB, 12 GiB, 10 GiB guest, 7.5 GiB, 7.9 GiB, 64 MiB
     CHECK(memory("memory pc_limit 0x7d999999a\nmemory pc_left 0x1ae80000\n"
-                 "memory pc_lichii 0x300000000\nmemory graphics_used 0x1e0000000\n"
+                 "memory pc_lichii 0x300000000\nmemory guest_memory_committed 0x280000000\n"
+                 "memory graphics_used 0x1e0000000\n"
                  "memory graphics_available 0x1f999999a\nmemory refused_graphics 0x4000000\n") ==
           json{{"pc_limit_mib", 31 * 1024},
                {"pc_left_mib", 431},
                {"pc_lichii_mib", 12 * 1024},
+               {"guest_memory_committed_mib", 10 * 1024},
                {"graphics_used_mib", 7680},
                {"graphics_available_mib", 8064},
                {"refused_graphics_kib", 65536}});
     CHECK(memory("memory refused_pc 0x10000\n") == json{{"refused_pc_kib", 64}});
     CHECK(memory("memory pc_left 0x0\n") == json{{"pc_left_mib", 0}});
+    CHECK(memory("memory guest_memory_committed 0x0\n") ==
+          json{{"guest_memory_committed_mib", 0}});
     CHECK(memory("") == json{});
     // The server would refuse these.
     CHECK(memory("memory\nmemory pc_left\nmemory pc_left 12\nmemory pc_left 0x\n"

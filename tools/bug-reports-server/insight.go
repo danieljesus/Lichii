@@ -29,6 +29,7 @@ type fact struct {
 	tag, program, title, version    string
 	vendor, gpu, driver, os, system string
 	stored, screenshot              bool
+	replies                         int
 }
 
 type problemRow struct {
@@ -85,7 +86,7 @@ func (s *server) insight(ctx context.Context, zone *time.Location) (*insight, er
 	}
 	rows, err = tx.QueryContext(ctx, `SELECT r.id, r.description, coalesce(r.problem_id,0), r.registered_at, coalesce(r.failed_build, r.build_tag), r.program_id,
 	    r.game_title, r.game_version, r.gpu_vendor, r.gpu_name, r.gpu_driver, r.os, r.os_version, r.stored,
-	    `+hasScreenshot+` FROM reports r ORDER BY r.registered_at, r.id`)
+	    `+hasScreenshot+`, (SELECT count(*) FROM replies y WHERE y.report_id=r.id) FROM reports r ORDER BY r.registered_at, r.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +94,7 @@ func (s *server) insight(ctx context.Context, zone *time.Location) (*insight, er
 	for rows.Next() {
 		var f fact
 		if err := rows.Scan(&f.id, &f.description, &f.problem, &f.at, &f.tag, &f.program, &f.title, &f.version, &f.vendor, &f.gpu,
-			&f.driver, &f.os, &f.system, &f.stored, &f.screenshot); err != nil {
+			&f.driver, &f.os, &f.system, &f.stored, &f.screenshot, &f.replies); err != nil {
 			return nil, err
 		}
 		f.title = cmp.Or(listedTitle(f.program), f.title)
@@ -169,17 +170,18 @@ type problemItem struct {
 	Players  outcome `json:"players"`
 	AnswerAt *string `json:"answer_at"`
 
-	Game      *gameRef   `json:"game"`
-	Reports   int        `json:"reports"`
-	Today     int        `json:"reports_today"`
-	Recent    int        `json:"reports_7_days"`
-	Days      []int      `json:"days"`
-	FirstSeen string     `json:"first_seen"`
-	LastSeen  string     `json:"last_seen"`
-	Builds    buildRange `json:"builds"`
-	StartedIn *startedIn `json:"started_in"`
-	Vendors   []count    `json:"gpu_vendors"`
-	ZIPs      int        `json:"zips"`
+	Game       *gameRef   `json:"game"`
+	Reports    int        `json:"reports"`
+	Today      int        `json:"reports_today"`
+	Recent     int        `json:"reports_7_days"`
+	Days       []int      `json:"days"`
+	FirstSeen  string     `json:"first_seen"`
+	LastSeen   string     `json:"last_seen"`
+	Builds     buildRange `json:"builds"`
+	StartedIn  *startedIn `json:"started_in"`
+	Vendors    []count    `json:"gpu_vendors"`
+	ZIPs       int        `json:"zips"`
+	ReplyCount int        `json:"reply_count"`
 }
 
 // happened is the short word the dashboard shows for a kind.
@@ -230,6 +232,7 @@ func (in *insight) item(p *problemRow) problemItem {
 		if f.stored {
 			item.ZIPs++
 		}
+		item.ReplyCount += f.replies
 	}
 	item.FirstSeen, item.LastSeen = timestamp(p.facts[0].at), timestamp(p.facts[len(p.facts)-1].at)
 	if program := in.mainGame(p); program != "" {
@@ -359,6 +362,7 @@ type problemDetail struct {
 	Screenshot   *screenshotRef `json:"screenshot"`
 	Failure      *latestFailure `json:"failure"`
 	Numbers      *latestNumbers `json:"numbers"`
+	Replies      []playerReply  `json:"replies"`
 }
 
 func (in *insight) detail(p *problemRow) problemDetail {

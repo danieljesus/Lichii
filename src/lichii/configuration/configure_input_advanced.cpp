@@ -122,6 +122,10 @@ void ConfigureInputAdvanced::OnControllerButtonClick(std::size_t player_idx,
             .arg(controllers_colors[player_idx][button_idx].name()));
 }
 
+bool ConfigureInputAdvanced::IsMouseEnabled() const {
+    return ui->mouse_enabled->isChecked();
+}
+
 void ConfigureInputAdvanced::ApplyConfiguration() {
     for (std::size_t player_idx = 0; player_idx < controllers_color_buttons.size(); ++player_idx) {
         auto& player = Settings::values.players.GetValue()[player_idx];
@@ -138,7 +142,7 @@ void ConfigureInputAdvanced::ApplyConfiguration() {
     }
 
     Settings::values.debug_pad_enabled = ui->debug_enabled->isChecked();
-    Settings::values.mouse_enabled = ui->mouse_enabled->isChecked();
+    Settings::values.mouse_enabled = IsMouseEnabled();
     Settings::values.joycon2_mouse_left = ui->joycon2_mouse_left->isChecked();
     Settings::values.joycon2_mouse_both_hands_button =
         static_cast<u8>(ui->joycon2_mouse_both_hands_button->currentIndex());

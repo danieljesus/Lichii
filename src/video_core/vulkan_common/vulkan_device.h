@@ -111,6 +111,7 @@ struct VmaBudget;
     FEATURE(EXT, Robustness2, ROBUSTNESS_2, robustness2)                                           \
     FEATURE(EXT, TexelBufferAlignment, TEXEL_BUFFER_ALIGNMENT, texel_buffer_alignment)             \
     FEATURE(EXT, ShaderFloat8, SHADER_FLOAT8, shader_float8)                                       \
+    FEATURE(EXT, ShaderImageAtomicInt64, SHADER_IMAGE_ATOMIC_INT64, shader_image_atomic_int64)     \
     FEATURE(EXT, TransformFeedback, TRANSFORM_FEEDBACK, transform_feedback)                        \
     FEATURE(EXT, VertexInputDynamicState, VERTEX_INPUT_DYNAMIC_STATE, vertex_input_dynamic_state)  \
     FEATURE(KHR, CooperativeMatrix, COOPERATIVE_MATRIX, cooperative_matrix)                        \
@@ -133,6 +134,7 @@ struct VmaBudget;
     EXTENSION(EXT, ASTC_DECODE_MODE, astc_decode_mode)                                             \
     EXTENSION(EXT, CONSERVATIVE_RASTERIZATION, conservative_rasterization)                         \
     EXTENSION(EXT, DEPTH_RANGE_UNRESTRICTED, depth_range_unrestricted)                             \
+    EXTENSION(EXT, POST_DEPTH_COVERAGE, post_depth_coverage)                                       \
     EXTENSION(EXT, HDR_METADATA, hdr_metadata)                                                     \
     EXTENSION(EXT, MEMORY_BUDGET, memory_budget)                                                   \
     EXTENSION(EXT, ROBUSTNESS_2, robustness_2)                                                     \
@@ -1105,6 +1107,10 @@ FN_MAX_LIMIT_LIST
         return extensions.depth_range_unrestricted;
     }
 
+    bool IsExtPostDepthCoverageSupported() const {
+        return extensions.post_depth_coverage;
+    }
+
     /// Returns true if the device supports VK_EXT_depth_clip_control.
     bool IsExtDepthClipControlSupported() const {
         return extensions.depth_clip_control;
@@ -1333,6 +1339,11 @@ FN_MAX_LIMIT_LIST
     /// Returns true if the device supports VK_KHR_shader_atomic_int64.
     bool IsExtShaderAtomicInt64Supported() const {
         return extensions.shader_atomic_int64;
+    }
+
+    /// Returns true if R64_UINT storage images have atomics (VK_EXT_shader_image_atomic_int64).
+    bool IsImageInt64AtomicsSupported() const {
+        return extensions.shader_image_atomic_int64 && features.features.shaderInt64;
     }
 
     bool IsSharedInt64AtomicsSupported() const {

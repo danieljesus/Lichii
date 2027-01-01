@@ -200,15 +200,24 @@ struct WordManager {
     }
 
     /// ChangeRegionState(Type::CPU, true, ...) leaving the pages tracked (Untracked unchanged):
-    /// pages tracked now stay tracked, so clearing the bits later tracks nothing again.
-    void MarkWrittenTracked(u64 dirty_addr, u64 size) noexcept {
+    /// pages tracked now stay tracked, so clearing the bits later tracks nothing again. Clears
+    /// Type::GPU bits on the overwritten pages too (matching MarkRegionAsCpuModified's masking)
+    /// and returns whether any GPU-modified bit was cleared.
+    bool MarkWrittenTracked(u64 dirty_addr, u64 size) noexcept {
         std::span<u64> cpu_words = Span(Type::CPU);
+        std::span<u64> gpu_words = Span(Type::GPU);
         std::span<u64> cached_words = Span(Type::CachedCPU);
+        bool cleared_gpu = false;
         IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
             cpu_words[index] |= mask;
+            if ((gpu_words[index] & mask) != 0) {
+                gpu_words[index] &= ~mask;
+                cleared_gpu = true;
+            }
             cached_words[index] &= ~mask;
             NoteCleanWord(index);
         });
+        return cleared_gpu;
     }
 
     /// @brief Change the state of a range of pages

@@ -137,13 +137,14 @@ private:
     u32 m_version{};
 
     std::atomic<u16> m_num_running_threads{};
+    /// Written under the scheduler lock; the audio renderer reads it without.
+    std::atomic<bool> m_is_suspended{};
 
     bool m_is_signaled : 1 = false;
     bool m_is_initialized : 1 = false;
     bool m_is_application : 1 = false;
     bool m_is_switch2 : 1 = false;
     bool m_is_default_application_system_resource : 1 = false;
-    bool m_is_suspended : 1 = false;
     bool m_is_immortal : 1 = false;
     bool m_is_handle_table_initialized : 1 = false;
 

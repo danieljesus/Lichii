@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/common_types.h"
+#include "common/logging.h"
 
 #include "video_core/host_shaders/fxaa_frag_spv.h"
 #include "video_core/host_shaders/fxaa_vert_spv.h"
@@ -19,7 +20,12 @@ FXAA::FXAA(const Device& device, MemoryAllocator& allocator, size_t image_count,
     : m_extent(extent)
     , m_image_count(u32(image_count))
 {
-    CreateImages(device, allocator);
+    if (!CreateImages(device, allocator)) {
+        m_dynamic_images.clear();
+        LOG_WARNING(Render_Vulkan, "Not enough memory for {}x{} FXAA images, drawing without FXAA",
+                    extent.width, extent.height);
+        return;
+    }
     CreateRenderPasses(device);
     CreateSampler(device);
     CreateShaders(device);
@@ -32,12 +38,17 @@ FXAA::FXAA(const Device& device, MemoryAllocator& allocator, size_t image_count,
 
 FXAA::~FXAA() = default;
 
-void FXAA::CreateImages(const Device& device, MemoryAllocator& allocator) {
+bool FXAA::CreateImages(const Device& device, MemoryAllocator& allocator) {
+    const auto info = WrappedImageCreateInfo(m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
     for (u32 i = 0; i < m_image_count; i++) {
         Image& image = m_dynamic_images.emplace_back();
-        image.image = CreateWrappedImage(allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
-        image.image_view = CreateWrappedImageView(device, image.image, VK_FORMAT_R16G16B16A16_SFLOAT);
+        image.image = allocator.TryCreateImage(info);
+        if (!image.image) {
+            return false;
+        }
+        image.image_view = CreateWrappedImageView(device, image.image, info.format);
     }
+    return true;
 }
 
 void FXAA::CreateRenderPasses(const Device& device) {
@@ -114,6 +125,9 @@ void FXAA::UploadImages(const Device& device, Scheduler& scheduler) {
 }
 
 void FXAA::Draw(const Device& device, Scheduler& scheduler, size_t image_index, VkImage* inout_image, VkImageView* inout_image_view) {
+    if (m_dynamic_images.empty()) {
+        return;
+    }
     const Image& image{m_dynamic_images[image_index]};
     const VkImage input_image{*inout_image};
     const VkImage output_image{*image.image};

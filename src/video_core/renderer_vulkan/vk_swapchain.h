@@ -59,8 +59,7 @@ public:
         VkSurfaceKHR_T* surface,
         const Device& device,
         Scheduler& scheduler,
-        u32 width,
-        u32 height,
+        const Layout::FramebufferLayout& layout,
         VkSurfaceFormatKHR requested = {VK_FORMAT_B8G8R8A8_UNORM,
                                         VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
     ~Swapchain();

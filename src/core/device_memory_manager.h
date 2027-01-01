@@ -170,6 +170,20 @@ public:
     /// rasterizer (Core::Memory's write paths) instead of landing unseen.
     [[nodiscard]] bool IsRangeCached(DAddr addr, size_t size) const;
 
+    /// Bumped whenever any page's cached count is decremented (potentially dropping to 0).
+    /// Returns 0 while any decrement is in flight so callers never cache or reuse a mid-update
+    /// generation across concurrent range-locked writers.
+    [[nodiscard]] u64 UncacheGeneration() const noexcept {
+        const u64 gen = uncache_generation.load(std::memory_order_acquire);
+        if (uncache_in_flight.load(std::memory_order_acquire) != 0) [[unlikely]] {
+            return 0;
+        }
+        if (uncache_generation.load(std::memory_order_acquire) != gen) [[unlikely]] {
+            return 0;
+        }
+        return gen;
+    }
+
     /// Whether every page of [addr, addr + size) has no physical backing and no non-zero kept
     /// writes (so reading it yields all zeros without faulting or copying).
     [[nodiscard]] bool IsRangeUnbackedZero(DAddr addr, size_t size) const;
@@ -314,9 +328,14 @@ private:
 
     /// Starts past every earlier manager's: one built where a destroyed one was must not match
     /// the translations a thread kept for that one (Translations compares owner and generation).
-    static inline std::atomic<u64> next_generation_base{1};
-    /// Bumped by Map and Unmap
+    /// Even base so translation_generation is even when stable and odd while Map/Unmap mutates.
+    static inline std::atomic<u64> next_generation_base{2};
+    /// Seqlock-bumped by Map and Unmap (odd while mutating, even when stable).
     std::atomic<u64> translation_generation{next_generation_base.fetch_add(1ULL << 32)};
+    /// Bumped whenever UpdatePagesCached* decrements page counts (delta < 0).
+    std::atomic<u64> uncache_generation{1};
+    /// Number of concurrent UpdatePagesCached*(delta < 0) calls currently in flight.
+    std::atomic<u32> uncache_in_flight{0};
     using CounterType = u8;
     using CounterAtomicType = std::atomic_uint8_t;
     static constexpr size_t subentries = 8 / sizeof(CounterType);

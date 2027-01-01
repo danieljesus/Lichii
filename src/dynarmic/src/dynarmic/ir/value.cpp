@@ -17,11 +17,6 @@
 
 namespace Dynarmic::IR {
 
-Value::Value(Inst* value)
-        : type(Type::Opaque) {
-    inner.inst = value;
-}
-
 Value::Value(A32::Reg value)
         : type(Type::A32Reg) {
     inner.imm_a32regref = value;
@@ -88,38 +83,6 @@ Value Value::EmptyNZCVImmediateMarker() {
     return result;
 }
 
-/// @brief ?
-bool Value::IsIdentity() const noexcept {
-    if (type == Type::Opaque)
-        return inner.inst->GetOpcode() == Opcode::Identity;
-    return false;
-}
-
-/// The value at the end of a chain of Identity instructions, or this value when it isn't one.
-/// A guest block decides how long a chain is, so it is walked in a loop: one call per link would
-/// let the guest choose how much host stack a compile takes.
-Value Value::ResolveIdentity() const noexcept {
-    Value value = *this;
-    while (value.IsIdentity())
-        value = value.inner.inst->GetArg(0);
-    return value;
-}
-
-bool Value::IsEmpty() const noexcept {
-    return type == Type::Void;
-}
-
-bool Value::IsImmediate() const noexcept {
-    return ResolveIdentity().type != Type::Opaque;
-}
-
-Type Value::GetType() const noexcept {
-    const Value value = ResolveIdentity();
-    if (value.type == Type::Opaque)
-        return value.inner.inst->GetType();
-    return value.type;
-}
-
 A32::Reg Value::GetA32RegRef() const {
     ASSERT(type == Type::A32Reg);
     return inner.imm_a32regref;
@@ -138,11 +101,6 @@ A64::Reg Value::GetA64RegRef() const {
 A64::Vec Value::GetA64VecRef() const {
     ASSERT(type == Type::A64Vec);
     return inner.imm_a64vecref;
-}
-
-Inst* Value::GetInst() const {
-    ASSERT(type == Type::Opaque);
-    return inner.inst;
 }
 
 Inst* Value::GetInstRecursive() const {

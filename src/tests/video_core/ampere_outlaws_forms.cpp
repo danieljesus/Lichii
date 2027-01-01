@@ -419,3 +419,36 @@ TEST_CASE("Ampere uniform handle gathers compare depth in an array with an offse
     past_limit.words[0] = 0xf40a7f63;
     CHECK_FALSE(Lowers(past_limit));
 }
+
+TEST_CASE("Packed uniform array gathers take the offset after Y", "[shader][ampere][gather]") {
+    constexpr Instruction gather{{0x140a7f63, 0xb000041a, 0x081e1f1a, 0}};
+    std::vector<u64> code{
+        Mov32i(20, 2), Mov32i(21, 0x3E800000), Mov32i(26, 0x3F400000), Mov32i(27, 0xFF02),
+        0x4C98078000270000ULL | 220,
+    };
+    const auto lowered = Lower(gather);
+    code.insert(code.end(), lowered.begin(), lowered.end());
+    code.insert(code.end() - 1, StsB32(27));
+    const Translation translation{std::move(code), "tld4_array_packed_offset",
+                                  Shader::TextureType::ColorArray2D};
+    CHECK(translation.Count(spv::Op::OpImageGather) == 1);
+    const IR::Inst& inst = translation.Only(IR::Opcode::ImageGather);
+    const auto& coords = *inst.Arg(1).InstRecursive();
+    CHECK(coords.Arg(0).Resolve().F32() == 0.25f);
+    CHECK(coords.Arg(1).Resolve().F32() == 0.75f);
+    const auto& layer = *coords.Arg(2).InstRecursive();
+    REQUIRE(layer.GetOpcode() == IR::Opcode::ConvertF32U16);
+    CHECK(layer.Arg(0).Resolve().U32() == 2U);
+    const auto& offset = *inst.Arg(2).InstRecursive();
+    CHECK(offset.Arg(0).Resolve().U32() == 2U);
+    CHECK(offset.Arg(1).Resolve().U32() == 0xFFFFFFFFU);
+
+    Instruction boundary{gather};
+    boundary.words[1] = 0xb00004d6;
+    CHECK(Lowers(boundary));
+    ++boundary.words[1];
+    CHECK_FALSE(Lowers(boundary));
+    Instruction unpacked{gather};
+    unpacked.words[1] &= ~(1U << 28);
+    CHECK_FALSE(Lowers(unpacked));
+}

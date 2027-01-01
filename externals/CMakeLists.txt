@@ -122,7 +122,8 @@ if(ENABLE_CUBEB)
                 target_compile_options(speex PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-compare>)
             endif()
             set_target_properties(cubeb PROPERTIES COMPILE_OPTIONS "")
-            target_compile_options(cubeb INTERFACE
+            # Only for its own files: as INTERFACE options they would turn the checks off in ours
+            target_compile_options(cubeb PRIVATE
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-const-int-float-conversion>
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-shadow>
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-declarations>
