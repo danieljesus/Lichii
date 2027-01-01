@@ -134,6 +134,15 @@ CREATE TABLE IF NOT EXISTS notes (
     created_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS notes_report ON notes(report_id);
+CREATE TABLE IF NOT EXISTS replies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    -- the answer that players could read when it came in
+    answer TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS replies_report ON replies(report_id);
 CREATE TABLE IF NOT EXISTS sends (
     id TEXT PRIMARY KEY,
     problem_id INTEGER NOT NULL,
@@ -158,6 +167,7 @@ type server struct {
 	limits *limiter
 	// automaticLimits is separate, so automatic reports can't use up a player's Ctrl+F12 reports.
 	automaticLimits *limiter
+	replyLimits     *limiter
 	slots           chan struct{}
 	active          map[string]int
 	slotMu          sync.Mutex
@@ -191,7 +201,7 @@ func openServer(c config) (*server, error) {
 	}
 	db.SetMaxOpenConns(8)
 	s := &server{config: c, db: db, limits: newLimiter(addressPerHour, addressPerDay),
-		automaticLimits: newLimiter(automaticPerHour, automaticPerDay), slots: make(chan struct{}, partSlots),
+		automaticLimits: newLimiter(automaticPerHour, automaticPerDay), replyLimits: newLimiter(repliesPerHour, repliesPerDay), slots: make(chan struct{}, partSlots),
 		active: map[string]int{}, wake: make(chan struct{}, 1), deleted: make(chan struct{}, 1), now: time.Now, readZIP: readInChild}
 	s.free = func() (int64, error) {
 		var fs syscall.Statfs_t

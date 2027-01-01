@@ -146,6 +146,7 @@ Users report game bugs with Lichii logs (`eden_log.txt`, `eden_log.txt.old`). Ea
 | 0100A2902051A000 | Poppy Playtime: Chapter 4 (Switch 1) |
 | 01000F1021FB0000 | Dragon Quest Monsters: The Withered World (Switch 1) |
 | 01005640080B0000 | Crimsonland (Switch 1) |
+| 010008900705C000 | Dragon Quest Builders (Switch 1) |
 
 Add ids here when a report identifies a new game.
 

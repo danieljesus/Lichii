@@ -71,8 +71,26 @@ void QtConfig::ReloadAllValues() {
 }
 
 void QtConfig::SaveAllValues() {
+    auto& players = Settings::values.players;
+    const bool keep_profiles = global && !players.UsingGlobal() &&
+                               std::ranges::any_of(players.GetValue(), [](const auto& player) {
+                                   return !player.profile_name.empty();
+                               });
     SaveValues();
     SaveQtValues();
+    if (keep_profiles) {
+        players.SetGlobal(false);
+        auto& live = players.GetValue();
+        const auto& defaults = players.GetValue(true);
+        for (std::size_t i = 0; i < live.size(); ++i) {
+            live[i].vibration_enabled = defaults[i].vibration_enabled;
+            live[i].vibration_strength = defaults[i].vibration_strength;
+            live[i].body_color_left = defaults[i].body_color_left;
+            live[i].body_color_right = defaults[i].body_color_right;
+            live[i].button_color_left = defaults[i].button_color_left;
+            live[i].button_color_right = defaults[i].button_color_right;
+        }
+    }
 }
 
 bool QtConfig::IsAutoGraphicsPreset() {
@@ -114,6 +132,16 @@ void QtConfig::SaveAutomaticReportsNumbersTold() {
     WriteSettingGeneric(&UISettings::values.automatic_reports_numbers_told);
     EndGroup();
     WriteToIni();
+}
+
+bool QtConfig::SaveFolders() {
+    BeginGroup(Settings::TranslateCategory(Settings::Category::Ui));
+    BeginGroup(Settings::TranslateCategory(Settings::Category::Paths));
+    WriteSettingGeneric(&UISettings::values.save_backup_folder);
+    EndGroup();
+    EndGroup();
+    SaveDataStorageValues();
+    return WriteToIni();
 }
 
 void QtConfig::SaveShowFullscreenHint(bool show) {

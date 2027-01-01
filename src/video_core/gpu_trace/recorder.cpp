@@ -467,7 +467,7 @@ RecorderStatus GetRecorderStatus() {
     };
 }
 
-void NoteCpuWrite(const u8* pointer, size_t size) {
+void NoteCpuWriteSlow(const u8* pointer, size_t size) {
     if (!g_recording.load(std::memory_order_relaxed) || size == 0) {
         return;
     }

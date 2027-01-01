@@ -21,6 +21,8 @@ const (
 	addressPerDay     = 30
 	automaticPerHour  = 10
 	automaticPerDay   = 20
+	repliesPerHour    = 10
+	repliesPerDay     = 30
 	uploadExpiry      = 7 * 24 * time.Hour
 	silentUpload      = time.Hour
 	partSlots         = 24

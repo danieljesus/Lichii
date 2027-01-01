@@ -1444,6 +1444,11 @@ private:
 
 #endif // ^^^ POSIX ^^^
 
+namespace {
+/// Guest memory in a private fallback buffer, whose bytes are counted as private instead.
+std::atomic<u32> g_fallback_guest_memory{};
+} // namespace
+
 HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
     : backing_size(allocation_test_control ? allocation_test_control->backing_size : backing_size_)
     , virtual_size(allocation_test_control ? allocation_test_control->virtual_size : virtual_size_)
@@ -1485,15 +1490,20 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
         }
     }
 #endif
+    if (fallback_buffer && backing_base != nullptr) {
+        g_fallback_guest_memory.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 HostMemory::~HostMemory() {
 #ifdef _WIN32
     if (fallback_buffer && backing_base) {
+        g_fallback_guest_memory.fetch_sub(1, std::memory_order_relaxed);
         VirtualFree(backing_base, 0, MEM_RELEASE);
     }
 #else
     if (fallback_buffer && backing_base) {
+        g_fallback_guest_memory.fetch_sub(1, std::memory_order_relaxed);
         munmap(backing_base, backing_size);
     }
 #endif
@@ -2052,17 +2062,29 @@ u64 HostMemory::RefusedCommits() noexcept {
     return g_refused_commits.load(std::memory_order_relaxed);
 }
 
-u64 HostMemory::SharedGuestBytes() noexcept {
+std::optional<u64> HostMemory::SharedGuestBytes() noexcept {
 #ifdef _WIN32
     const u64 all = g_section_bytes.load(std::memory_order_relaxed);
+    if (all == 0 && g_fallback_guest_memory.load(std::memory_order_relaxed) != 0) {
+        return std::nullopt;
+    }
     return all - (std::min)(all, UncommittedGuestBytes());
 #elif defined(__linux__)
     // The blocks of a file in memory are the pages it holds.
-    struct stat file;
     const int fd = g_guest_file.load(std::memory_order_relaxed);
-    return fd >= 0 && fstat(fd, &file) == 0 ? static_cast<u64>(file.st_blocks) * 512 : 0;
+    if (fd < 0) {
+        if (g_fallback_guest_memory.load(std::memory_order_relaxed) != 0) {
+            return std::nullopt;
+        }
+        return 0;
+    }
+    struct stat file;
+    if (fstat(fd, &file) != 0) {
+        return std::nullopt;
+    }
+    return static_cast<u64>(file.st_blocks) * 512;
 #else
-    return 0;
+    return std::nullopt;
 #endif
 }
 

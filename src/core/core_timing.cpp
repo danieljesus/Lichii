@@ -361,19 +361,16 @@ void CoreTiming::RescheduleEvent(std::chrono::nanoseconds ns_into_future,
         event_type->sequence_number++;
 
         bool updated = false;
-        s64 previous_time = (std::numeric_limits<s64>::max)();
         std::optional<heap_t::handle_type> existing_handle;
-        std::vector<heap_t::handle_type> duplicate_handles;
+        boost::container::small_vector<heap_t::handle_type, 4> duplicate_handles;
         for (auto itr = event_queue.begin(); itr != event_queue.end(); ++itr) {
             if (itr->type_ptr == target_ptr) {
                 if (!existing_handle) {
                     existing_handle = itr->handle;
-                    previous_time = itr->time;
                 } else {
                     // Collect duplicate handles before erasing: fibonacci_heap::erase
                     // consolidates the heap and invalidates in-flight iterators.
                     duplicate_handles.push_back(itr->handle);
-                    previous_time = (std::min)(previous_time, itr->time);
                 }
             }
         }
@@ -389,8 +386,7 @@ void CoreTiming::RescheduleEvent(std::chrono::nanoseconds ns_into_future,
             const bool within_margin =
                 prev_top >= (std::numeric_limits<s64>::max)() - HostWaitMargin::MaxMarginNs ||
                 target_ns < prev_top + HostWaitMargin::MaxMarginNs;
-            should_wake =
-                wait_set.load(std::memory_order_relaxed) || within_margin || target_ns < previous_time;
+            should_wake = wait_set.load(std::memory_order_relaxed) || within_margin;
         }
         if (!updated) {
             const bool was_empty = event_queue.empty();

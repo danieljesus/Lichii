@@ -77,8 +77,9 @@ size_t BytesPerIndex(VkIndexType index_type) {
     }
 }
 
-vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allocator,
-                        StagingBufferPool& staging_pool, u64 size, VkDeviceSize sparse_alignment) {
+} // Anonymous namespace
+
+vk::Buffer BufferCacheRuntime::CreateBuffer(u64 size, VkDeviceSize sparse_alignment) {
     VkBufferUsageFlags flags =
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
         VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
@@ -123,9 +124,11 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
                             size);
             }
             staging_pool.ReleaseMemory();
+            if (upload_pool) {
+                upload_pool->ReleaseMemory();
+            }
         });
 }
-} // Anonymous namespace
 
 Buffer::Buffer(BufferCacheRuntime& runtime_, VideoCommon::NullBufferParams null_params)
     : VideoCommon::BufferBase(null_params), runtime{&runtime_}, arena{&runtime_.arena},
@@ -145,8 +148,7 @@ Buffer::Buffer(BufferCacheRuntime& runtime_, DAddr cpu_addr_, u64 size_bytes_,
                bool sparse_compatible_)
     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime_.device}, runtime{&runtime_},
       arena{&runtime_.arena},
-      buffer{CreateBuffer(*device, runtime_.memory_allocator, runtime_.staging_pool, SizeBytes(),
-                          runtime_.SparseAlignmentFor(sparse_compatible_))},
+      buffer{runtime_.CreateBuffer(SizeBytes(), runtime_.SparseAlignmentFor(sparse_compatible_))},
       tracker{SizeBytes()} {
     sparse_compatible = sparse_compatible_;
     if (device->IsMoltenVK()) {
@@ -952,23 +954,84 @@ void BufferCacheRuntime::ResolveDeferredUniforms(
         }
         for (const auto& u : uniforms) {
             render_runtime.target_entry = &entries[u.entry_index];
-            if ((u.device_addr >> 63) != 0) {
+            if ((u.device_addr & VideoCommon::DEFERRED_REUSE_BIT) != 0) [[likely]] {
+                auto& slot = reuse->slots[u.stage][u.slot];
+                if (slot.size >= u.size && slot.ref.alloc_size >= u.size &&
+                    VideoCommon::uniform_reuse_detail::StreamUniformSlotAlive(
+                        render_runtime, slot.ref, slot.tick)) [[likely]] {
+                    render_runtime.RebindStreamUniform(slot.ref, u.size);
+                } else {
+                    const std::span<u8> span =
+                        render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+                    VideoCommon::uniform_reuse_detail::SmallBytesCopy(span.data(),
+                                                                      slot.SavedBytesData(), u.size);
+                    slot.ref = render_runtime.LastStreamUniformRef();
+                    slot.tick = render_runtime.CurrentTick();
+                }
+                continue;
+            }
+            if ((u.device_addr & VideoCommon::DEFERRED_INLINE_BIT) != 0) {
                 const u8* const src =
-                    inline_data.data() + static_cast<size_t>(u.device_addr & 0x7FFFFFFFULL);
-                if (u.size > RenderUniformReuse::MaxBytes || u.stage >= VideoCommon::NUM_STAGES) {
+                    inline_data.data() +
+                    static_cast<size_t>(u.device_addr & VideoCommon::DEFERRED_RING_OFFSET_MASK);
+                if (u.stage >= VideoCommon::NUM_STAGES || u.size > RenderUniformReuse::MaxLargeBytes) {
                     const std::span<u8> span =
                         render_runtime.BindMappedUniformBuffer(0, 0, u.size);
                     std::memcpy(span.data(), src, u.size);
                     continue;
                 }
                 auto& slot = reuse->slots[u.stage][u.slot];
+                const bool save_slot = (u.device_addr & VideoCommon::DEFERRED_SAVE_SLOT_BIT) != 0;
+                if (u.size > RenderUniformReuse::MaxBytes) {
+                    if ((u.device_addr & VideoCommon::DEFERRED_VERIFY_BIT) != 0) [[unlikely]] {
+                        static std::atomic<u32> deferred_verify_mismatches{};
+                        if (slot.size < u.size ||
+                            std::memcmp(slot.SavedBytesData(), src, u.size) != 0) {
+                            if (deferred_verify_mismatches.fetch_add(1, std::memory_order_relaxed) <
+                                16) {
+                                LOG_ERROR(HW_GPU,
+                                          "Deferred uniform keep verify mismatch: stage {} slot {} "
+                                          "size {} (saved {})",
+                                          u.stage, u.slot, u.size, slot.size);
+                            }
+                        }
+                    }
+                    const std::span<u8> span =
+                        render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+                    std::memcpy(span.data(), src, u.size);
+                    if (save_slot) {
+                        std::memcpy(slot.EnsureBytesData(u.size), src, u.size);
+                        slot.ref = render_runtime.LastStreamUniformRef();
+                        slot.tick = render_runtime.CurrentTick();
+                        slot.device_addr = u.device_addr;
+                        slot.size = u.size;
+                    } else {
+                        slot.size = 0;
+                    }
+                    continue;
+                }
+                if ((u.device_addr & VideoCommon::DEFERRED_VERIFY_BIT) != 0) [[unlikely]] {
+                    static std::atomic<u32> deferred_verify_mismatches{};
+                    if (slot.size < u.size ||
+                        !VideoCommon::uniform_reuse_detail::SmallBytesEqual(slot.SavedBytesData(),
+                                                                            src, u.size)) {
+                        if (deferred_verify_mismatches.fetch_add(1, std::memory_order_relaxed) <
+                            16) {
+                            LOG_ERROR(HW_GPU,
+                                      "Deferred uniform keep verify mismatch: stage {} slot {} "
+                                      "size {} (saved {})",
+                                      u.stage, u.slot, u.size, slot.size);
+                        }
+                    }
+                }
                 if (slot.direct > 0) {
                     --slot.direct;
                     const std::span<u8> span =
                         render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
-                    std::memcpy(span.data(), src, u.size);
-                    if (slot.direct == 0) {
-                        std::memcpy(slot.bytes.data(), src, u.size);
+                    VideoCommon::uniform_reuse_detail::SmallBytesCopy(span.data(), src, u.size);
+                    if (save_slot || slot.direct == 0) {
+                        VideoCommon::uniform_reuse_detail::SmallBytesCopy(slot.bytes.data(), src,
+                                                                          u.size);
                         slot.ref = render_runtime.LastStreamUniformRef();
                         slot.tick = render_runtime.CurrentTick();
                         slot.device_addr = u.device_addr;
@@ -976,10 +1039,11 @@ void BufferCacheRuntime::ResolveDeferredUniforms(
                     }
                     continue;
                 }
-                if (slot.size == u.size &&
+                if (slot.size == u.size && slot.ref.alloc_size >= u.size &&
                     VideoCommon::uniform_reuse_detail::StreamUniformSlotAlive(
                         render_runtime, slot.ref, slot.tick) &&
-                    std::memcmp(slot.bytes.data(), src, u.size) == 0) {
+                    VideoCommon::uniform_reuse_detail::SmallBytesEqual(slot.bytes.data(), src,
+                                                                       u.size)) {
                     slot.misses = 0;
                     slot.direct_cap = RenderUniformReuse::DirectBinds;
                     render_runtime.RebindStreamUniform(slot.ref, u.size);
@@ -987,15 +1051,25 @@ void BufferCacheRuntime::ResolveDeferredUniforms(
                 }
                 const std::span<u8> span =
                     render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
-                std::memcpy(span.data(), src, u.size);
+                VideoCommon::uniform_reuse_detail::SmallBytesCopy(span.data(), src, u.size);
                 if (++slot.misses >= RenderUniformReuse::MissStreak) {
                     slot.direct = slot.direct_cap;
                     slot.direct_cap = (std::min<u16>)(
                         static_cast<u16>(slot.direct_cap * 2), RenderUniformReuse::DirectBindsMax);
                     slot.misses = 0;
-                    slot.size = 0;
+                    if (save_slot) {
+                        VideoCommon::uniform_reuse_detail::SmallBytesCopy(slot.bytes.data(), src,
+                                                                          u.size);
+                        slot.ref = render_runtime.LastStreamUniformRef();
+                        slot.tick = render_runtime.CurrentTick();
+                        slot.device_addr = u.device_addr;
+                        slot.size = u.size;
+                    } else {
+                        slot.size = 0;
+                    }
                 } else {
-                    std::memcpy(slot.bytes.data(), src, u.size);
+                    VideoCommon::uniform_reuse_detail::SmallBytesCopy(slot.bytes.data(), src,
+                                                                      u.size);
                     slot.ref = render_runtime.LastStreamUniformRef();
                     slot.tick = render_runtime.CurrentTick();
                     slot.device_addr = u.device_addr;
@@ -1093,16 +1167,16 @@ void BufferCacheRuntime::WaitSubmittedTick(u64 tick) {
     master.Wait(tick);
 }
 
-void BufferCacheRuntime::Finish() {
+void BufferCacheRuntime::Finish(std::source_location location) {
     const BufferArena::ImmediateScope immediate{arena};
-    scheduler.Finish();
+    scheduler.Finish({}, {}, location);
 }
 
-void BufferCacheRuntime::FinishForHostRead() {
+void BufferCacheRuntime::FinishForHostRead(std::source_location location) {
     const BufferArena::ImmediateScope immediate{arena};
     arena.OutsideRenderPass();
     arena.CopyBarrier(BufferArena::Barrier::HostRead);
-    scheduler.Finish();
+    scheduler.Finish({}, {}, location);
 }
 
 u64 BufferCacheRuntime::SubmitForHostRead() {
@@ -1347,8 +1421,7 @@ void BufferCacheRuntime::ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t si
 
 void BufferCacheRuntime::PushMultiRangeHole(u32 size) {
     if (!zero_pages) {
-        zero_pages = CreateBuffer(device, memory_allocator, staging_pool,
-                                  Common::AlignUp(ZERO_PAGES_SIZE, MultiRangeBlockSize()),
+        zero_pages = CreateBuffer(Common::AlignUp(ZERO_PAGES_SIZE, MultiRangeBlockSize()),
                                   SparseAlignmentFor(true));
         arena.OutsideRenderPass();
         arena.Fill(*zero_pages, 0, VK_WHOLE_SIZE,

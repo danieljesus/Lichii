@@ -593,10 +593,24 @@ TEST_CASE("Ampere generic loads read their global address", "[video_core][ampere
     CHECK(sum.instructions[2] == 0xeed420000107fa04ULL);
 
     // LD.E.64 R4, [R2+0x8].
-    const auto pair = lower(Instruction{{0x02047980, 0x00000800, 0x0010ab00, 0}});
+    const auto pair = lower(Instruction{{0x02047980, 0x00000008, 0x0010ab00, 0}});
     INFO(pair.error);
     REQUIRE(static_cast<bool>(pair));
     CHECK(pair.instructions.front() == 0xeed5200000870204ULL);
+
+    // The register form carries a signed 32-bit offset; offsets that fit Maxwell's 24-bit field
+    // keep it, and wider ones are refused.
+    constexpr u64 load_base = 0xeed5200000070204ULL;
+    for (const s32 offset : {4, 0x48, -4, 0x7fffff, -0x800000}) {
+        const auto shifted = lower(Instruction{{0x02047980, static_cast<u32>(offset),
+                                               0x0010ab00, 0}});
+        INFO(shifted.error);
+        REQUIRE(static_cast<bool>(shifted));
+        CHECK(shifted.instructions.front() ==
+              (load_base | (u64{static_cast<u32>(offset) & 0xffffff} << 20)));
+    }
+    for (const s32 offset : {0x800000, -0x800001})
+        CHECK_FALSE(lower(Instruction{{0x02047980, static_cast<u32>(offset), 0x0010ab00, 0}}));
 
     // An odd uniform pair, a 32-bit address and an unknown modifier.
     for (const Instruction& invalid : {Instruction{{0xff037980, 0x00001007, 0x0c10a900, 0}},
@@ -632,6 +646,55 @@ TEST_CASE("Ampere SHF.R.U64 immediate shifts keep their amount", "[video_core][a
         CHECK(((shf >> 20) & 0x7ffff) == shift);
         CHECK(((shf >> 39) & 0xff) == 17);
     }
+}
+
+TEST_CASE("Ampere uniform SHF.R.U64 low results shift by the uniform amount",
+          "[video_core][ampere]") {
+    for (const auto source : std::array<std::array<u32, 2>, 3>{{{3, 219}, {28, 214}, {40, 214}}}) {
+        for (const u32 low : {0x89abcdefU, 0xffffffffU}) {
+            for (const u32 high : {0x01234567U, 0x80000000U}) {
+                for (const u32 amount : {0U, 1U, 15U, 31U, 32U, 33U, 47U, 63U, 64U}) {
+                    const Instruction shift{{0x0a097c19U, source[0], 0x08001200U | 11, 0}};
+                    const auto lowered = LowerToMaxwell(std::array{shift, EXIT});
+                    INFO(lowered.error);
+                    REQUIRE(static_cast<bool>(lowered));
+                    std::array<u32, 256> registers{};
+                    registers[10] = low;
+                    registers[11] = high;
+                    registers[source[1]] = amount;
+                    for (const u64 word : lowered.instructions) {
+                        if ((word >> 56) == 0xe3) break;
+                        const u32 dest = word & 255, a = (word >> 8) & 255, b = (word >> 20) & 255;
+                        if ((word >> 48) == 0x0100) {
+                            registers[dest] = static_cast<u32>(word >> 20);
+                        } else if (((word >> 48) & 0xfffc) == 0x5c10) {
+                            const u32 lhs = ((word >> 49) & 1) ? -registers[a] : registers[a];
+                            const u32 rhs = ((word >> 48) & 1) ? -registers[b] : registers[b];
+                            registers[dest] = lhs + rhs;
+                        } else if ((word >> 48) == 0x5c28) {
+                            const u32 count = registers[b];
+                            registers[dest] = count >= 32 ? 0 : registers[a] >> count;
+                        } else if ((word >> 48) == 0x5c48) {
+                            const u32 count = registers[b];
+                            registers[dest] = count >= 32 ? 0 : registers[a] << count;
+                        } else if (((word >> 48) & 0xfff8) == 0x5c40) {
+                            REQUIRE(((word >> 41) & 3) == 1);
+                            registers[dest] = registers[a] | registers[b];
+                        } else if ((word >> 56) == 0x1c) {
+                            registers[dest] = registers[a] + static_cast<u32>(word >> 20);
+                        } else {
+                            FAIL("Unexpected instruction in uniform SHF.R.U64 lowering");
+                        }
+                    }
+                    const u64 value = u64{high} << 32 | low;
+                    const u32 expected = amount >= 64 ? 0 : static_cast<u32>(value >> amount);
+                    REQUIRE(registers[9] == expected);
+                }
+            }
+        }
+    }
+    const Instruction wrong_size{{0x0a097c19U, 3, 0x08001300U | 11, 0}};
+    REQUIRE_FALSE(LowerToMaxwell(std::array{wrong_size, EXIT}));
 }
 
 TEST_CASE("Ampere USHF.L.U64.HI funnels two uniform words", "[video_core][ampere]") {

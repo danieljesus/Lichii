@@ -426,8 +426,8 @@ void OpticalFlowFrameGen::RecordFlow(vk::CommandBuffer cmdbuf, u32 parity, bool 
     }
 }
 
-void OpticalFlowFrameGen::Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
-                                  VkImageView, u64 frame_count) {
+void OpticalFlowFrameGen::Process(Scheduler& scheduler, VkImage current_frame, u64 frame_count,
+                                  bool generate) {
     if (frame_count == 0) {
         m_has_history = false;
         m_flow_valid = false;
@@ -462,13 +462,13 @@ void OpticalFlowFrameGen::Process(const Device& device, Scheduler& scheduler, Vk
     }
     m_last_frame_count = frame_count;
 
-    scheduler.Record([this, current_frame, parity](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([this, current_frame, parity, generate](vk::CommandBuffer cmdbuf) {
         CopyImageToImage(cmdbuf, *m_current_image, *m_history_image, m_extent);
         CopyImageToImage(cmdbuf, current_frame, *m_current_image, m_extent);
-        RecordFlow(cmdbuf, parity, true);
+        RecordFlow(cmdbuf, parity, generate);
     });
 
-    m_flow_valid = true;
+    m_flow_valid = generate;
 }
 
 void OpticalFlowFrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage destination,

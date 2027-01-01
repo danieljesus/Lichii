@@ -127,6 +127,12 @@ export function openMenu(anchor, items) {
 /** One line of a summary list, with smaller lines below its value. */
 export const row = (name, value, ...below) => value && h("div", {}, h("dt", {}, name), h("dd", {}, h("span", { class: "untrusted" }, value), below.filter(Boolean).map((line) => h("span", { class: "small soft untrusted" }, line))));
 
+/** What players wrote back to an answer, newest first. `count` is how many there are when some are left out. */
+export const replies = (list, { count, link } = {}) => list.length > 0 && h("section", { class: "section replies", "aria-label": "Replies from players" },
+  sectionHead(link ? "Replies from players" : "The player's reply", count > list.length && h("span", { class: "quiet" }, `The newest ${list.length} of ${count}`)),
+  h("ul", {}, list.map((r) => h("li", { class: "card" }, h("p", { class: "body untrusted lines" }, clean(r.text)),
+    h("p", { class: "quiet" }, time(r.created_at), link && [" on ", h("a", { class: "link", href: `/reports/${r.report_id}` }, r.report_id)])))));
+
 /** Opens a modal dialog. `build(close)` returns its contents; the dialog is gone once closed. */
 export function openDialog(title, build, kind = "") {
   const heading = h("h2", { id: "dialog-title" }, title);

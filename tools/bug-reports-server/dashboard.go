@@ -456,6 +456,7 @@ type reportDetail struct {
 	Summary   json.RawMessage `json:"summary"`
 	FileCount int             `json:"file_count"`
 	Notes     []note          `json:"notes"`
+	Replies   []playerReply   `json:"replies"`
 	Problem   *problemRef     `json:"problem"`
 }
 
@@ -475,6 +476,9 @@ func (s *server) report(ctx context.Context, id string) (reportDetail, error) {
 			return detail, err
 		}
 		detail.Problem = &p
+	}
+	if detail.Replies, err = s.replies(ctx, "r.id=?", id); err != nil {
+		return detail, err
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT id, author, text, created_at FROM notes WHERE report_id=? ORDER BY id", id)
 	if err != nil {
@@ -991,7 +995,10 @@ func (s *server) problem(r *http.Request, id int64) (problemDetail, error) {
 	if detail.Failure, err = s.latestFailure(r.Context(), id); err != nil {
 		return problemDetail{}, err
 	}
-	detail.Numbers, err = s.latestNumbers(r.Context(), id)
+	if detail.Numbers, err = s.latestNumbers(r.Context(), id); err != nil {
+		return problemDetail{}, err
+	}
+	detail.Replies, err = s.replies(r.Context(), "r.problem_id=?", id)
 	return detail, err
 }
 

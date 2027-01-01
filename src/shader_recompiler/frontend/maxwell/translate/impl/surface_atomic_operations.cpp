@@ -149,11 +149,14 @@ void ImageAtomOp(TranslatorVisitor& v, IR::Reg dest_reg, IR::Reg operand_reg, IR
     if (clamp != Clamp::IGN) {
         throw NotImplementedException("Clamp {}", clamp);
     }
-    if (!IsSizeInt32(size)) {
+    const bool is_u64_max{size == Size::U64 && op == AtomicOp::MAX && type == Type::_2D &&
+                          !write_result};
+    if (!IsSizeInt32(size) && !is_u64_max) {
         throw NotImplementedException("Size {}", size);
     }
     const bool is_signed{size == Size::S32};
-    const ImageFormat format{Format(size)};
+    // R64_UINT doesn't fit TextureInstInfo: the texture pass takes it from the opcode.
+    const ImageFormat format{is_u64_max ? ImageFormat::Typeless : Format(size)};
     const TextureType tex_type{GetType(type)};
     const IR::Value coords{MakeCoords(v, coord_reg, type)};
 
@@ -162,7 +165,12 @@ void ImageAtomOp(TranslatorVisitor& v, IR::Reg dest_reg, IR::Reg operand_reg, IR
     info.type.Assign(tex_type);
     info.image_format.Assign(format);
 
-    // TODO: float/64-bit operand
+    if (is_u64_max) {
+        v.ir.ImageAtomicUMax64(handle, coords, v.L(operand_reg), info);
+        return;
+    }
+
+    // TODO: float operand
     const IR::Value op_b{v.X(operand_reg)};
     const IR::Value color{ApplyAtomicOp(v.ir, handle, coords, op_b, info, op, is_signed)};
 

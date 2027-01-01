@@ -358,13 +358,24 @@ void InGameBar::SetSpeedLimit(bool limited, bool can_change) {
     metrics->SetUnlocked(!limited);
 }
 
+static bool HasFrameTime(double frame_ms) {
+    return std::isfinite(frame_ms) && frame_ms > 0;
+}
+
+QString InGameBar::FrameTimeDetail(double frame_ms) {
+    if (!HasFrameTime(frame_ms)) {
+        return {};
+    }
+    return QCoreApplication::translate("MainWindow", "Frame: %1 ms").arg(frame_ms, 0, 'f', 2);
+}
+
 void InGameBar::SetStats(double fps, double generated, double frame_ms, bool at_target,
                          const QString& details) {
     const bool fg = std::isfinite(fps) && std::isfinite(generated) && generated >= 0.5;
     metrics->Set(std::isfinite(fps) ? QString::number(fps, 'f', 0) : QStringLiteral("—"),
                  fg ? QString::number(fps + generated, 'f', 0) : QString{},
-                 std::isfinite(frame_ms) && frame_ms > 0 ? tr("%1 ms").arg(frame_ms, 0, 'f', 1)
-                                                         : QStringLiteral("—"),
+                 HasFrameTime(frame_ms) ? tr("%1 ms").arg(frame_ms, 0, 'f', 1)
+                                        : QStringLiteral("—"),
                  at_target);
     metrics->SetDetails(details);
 }

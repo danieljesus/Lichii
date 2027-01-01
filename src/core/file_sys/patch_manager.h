@@ -137,10 +137,13 @@ public:
     [[nodiscard]] VirtualFile PatchRomFS(const NCA* base_nca, VirtualFile base_romfs,
                                          ContentRecordType type = ContentRecordType::Program,
                                          VirtualFile packed_update_raw = nullptr,
-                                         bool apply_layeredfs = true) const;
+                                         bool apply_layeredfs = true,
+                                         std::optional<u32> packed_update_version =
+                                             std::nullopt) const;
 
-    // Returns a vector of patches
-    [[nodiscard]] std::vector<Patch> GetPatches(VirtualFile update_raw = nullptr) const;
+    enum class UpdateView { Configured, Selected };
+    [[nodiscard]] std::vector<Patch> GetPatches(
+        VirtualFile update_raw = nullptr, UpdateView update_view = UpdateView::Configured) const;
 
     // If the game update exists, returns the u32 version field in its Meta-type NCA. If that fails,
     // it will fallback to the Meta-type NCA of the base game. If that fails, the result will be
@@ -165,6 +168,7 @@ private:
     struct SelectedUpdate;
     [[nodiscard]] std::optional<SelectedUpdate> SelectUpdate(
         const std::vector<std::string>& disabled) const;
+    [[nodiscard]] Metadata GetUpdateControlMetadata() const;
     [[nodiscard]] VirtualDir GetModificationLoadRoot(bool sdmc = false) const;
     void ApplyLayeredFS(VirtualFile& romfs, ContentRecordType type) const;
     [[nodiscard]] std::vector<VirtualFile> CollectPatches(const std::vector<VirtualDir>& patch_dirs,

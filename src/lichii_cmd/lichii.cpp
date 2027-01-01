@@ -61,6 +61,7 @@
 #include "core/loader/loader.h"
 #include "frontend_common/config.h"
 #include "frontend_common/profile_import.h"
+#include "frontend_common/save_files.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
 #include "network/network.h"
@@ -197,6 +198,8 @@ static void OnStatusMessageReceived(const Network::StatusMessageEntry& msg) {
 }
 
 struct SdlState {
+    // Must outlive the system, which closes the saves.
+    FrontendCommon::SaveFiles::GameLock save_lock;
     Core::System system{};
     // Must outlive emu_window, which keeps a pointer to it.
     InputCommon::InputSubsystem input_subsystem{};
@@ -774,6 +777,14 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     const Core::SystemResultStatus load_result = state->system.TryLoad(*state->emu_window, lp.filepath, load_parameters);
     switch (load_result) {
     case Core::SystemResultStatus::Success:
+        if (FrontendCommon::SaveFiles::HoldForGame(FrontendCommon::SaveFiles::StateFolder(),
+                                                   state->system.GetApplicationProcessProgramID(),
+                                                   state->save_lock)) {
+            fmt::print(stderr,
+                       "Another Lichii window changes this game's save, or a restore stopped "
+                       "halfway and its drive is missing. The game was not started.\n");
+            return SDL_APP_FAILURE;
+        }
         if (restarted) {
             std::error_code ec;
             std::filesystem::remove(RestartHandoffPath(), ec);

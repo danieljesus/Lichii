@@ -82,6 +82,8 @@ type automaticMemory struct {
 	PCLimitMiB  *int64 `json:"pc_limit_mib,omitempty"`
 	PCLeftMiB   *int64 `json:"pc_left_mib,omitempty"`
 	PCLichiiMiB *int64 `json:"pc_lichii_mib,omitempty"`
+	// GuestMemoryCommittedMiB is part of PCLichiiMiB that is the game's memory, not Lichii's.
+	GuestMemoryCommittedMiB *int64 `json:"guest_memory_committed_mib,omitempty"`
 	// GraphicsAvailableMiB is all that Lichii may use, with what it already uses.
 	GraphicsUsedMiB      *int64 `json:"graphics_used_mib,omitempty"`
 	GraphicsAvailableMiB *int64 `json:"graphics_available_mib,omitempty"`
@@ -102,6 +104,7 @@ func (m *automaticMemory) valid() bool {
 		return value == nil || (*value >= 0 && *value <= limit && *value%step == 0)
 	}
 	return in(m.PCLimitMiB, maxMemoryMiB, limitStepMiB) && in(m.PCLeftMiB, maxMemoryMiB, 1) && in(m.PCLichiiMiB, maxMemoryMiB, 1) &&
+		in(m.GuestMemoryCommittedMiB, maxMemoryMiB, 1) &&
 		in(m.GraphicsUsedMiB, maxMemoryMiB, 1) && in(m.GraphicsAvailableMiB, maxMemoryMiB, availableStepMiB) &&
 		in(m.RefusedPCKiB, maxMemoryMiB<<10, 1) && in(m.RefusedGraphicsKiB, maxMemoryMiB<<10, 1)
 }

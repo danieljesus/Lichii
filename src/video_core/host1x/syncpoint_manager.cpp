@@ -103,6 +103,21 @@ void SyncpointManager::SetGuestMirror(GuestMirror mirror) {
     guest_mirror = std::move(mirror);
 }
 
+u64 SyncpointManager::AddGuestMirror(GuestMirror mirror) {
+    std::scoped_lock lk(guard);
+    const u64 id = next_guest_mirror_id++;
+    guest_mirrors.emplace_back(id, std::move(mirror));
+    return id;
+}
+
+void SyncpointManager::RemoveGuestMirror(u64 id) {
+    if (id == 0) {
+        return;
+    }
+    std::scoped_lock lk(guard);
+    std::erase_if(guest_mirrors, [id](const auto& entry) { return entry.first == id; });
+}
+
 void SyncpointManager::IncrementHost(u32 syncpoint_id) {
     if (syncpoint_id >= NUM_MAX_SYNCPOINTS) {
         return;
@@ -136,10 +151,16 @@ void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_var
         // MSVC's std::list can allocate its sentinel even when it is empty.
         due.emplace();
     }
-    if (mirrored_id && guest_mirror) {
+    if (mirrored_id && (guest_mirror || !guest_mirrors.empty())) {
         // Before the value is published: the lock-free ready checks in RegisterAction and Wait
         // must not see it ahead of the page.
-        guest_mirror(*mirrored_id, syncpoint.load(std::memory_order_relaxed) + 1);
+        const u32 mirrored_value = syncpoint.load(std::memory_order_relaxed) + 1;
+        if (guest_mirror) {
+            guest_mirror(*mirrored_id, mirrored_value);
+        }
+        for (const auto& [id, mirror] : guest_mirrors) {
+            mirror(*mirrored_id, mirrored_value);
+        }
     }
     const u32 new_value{syncpoint.fetch_add(1, std::memory_order_acq_rel) + 1};
     if (waiters != 0) {

@@ -15,7 +15,7 @@
 #include "qt_common/config/qt_config.h"
 #include "qt_common/config/uisettings.h"
 
-bool TestQuickControls(bool locked) {
+static bool TestQuickControls(bool locked) {
     QMenu controls;
     QMenu shared;
     int changes = 0;
@@ -27,7 +27,7 @@ bool TestQuickControls(bool locked) {
            changes == (locked ? 0 : 1);
 }
 
-bool TestClose() {
+static bool TestClose() {
     int ends[2];
     if (pipe2(ends, O_NONBLOCK | O_CLOEXEC) != 0 ||
         !qputenv("LICHII_PC_CLOSE_FD", QByteArray::number(ends[0]))) {

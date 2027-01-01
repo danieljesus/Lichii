@@ -178,6 +178,9 @@ public:
     VirtualDir GetRomFSDir(std::size_t package_index);
     VirtualDir GetPackageDir(std::size_t package_index);
     VirtualDir GetPackageSubdirectory(std::size_t package_index, std::string_view path);
+    /// Whether an update's RomFS holds only what it changes in the base's, as Convert to NUP writes
+    /// it. Nothing in the format says so: such a tree repeats no file of the base and has fewer.
+    bool HoldsChangesOnly(std::size_t update_index, std::size_t base_index) const;
     std::optional<u32> FindPackageSubdirectoryIndex(std::size_t package_index,
                                                     std::string_view path) const;
 
@@ -220,6 +223,9 @@ private:
     bool Parse();
     bool ParseMeta(PackageInfo& package);
     bool ValidateDirTree() const;
+    /// Gives a program package without a RomFS record the romfs folder beside its ExeFS.
+    void ResolveSiblingRomFS();
+    std::optional<u32> FindSubdirectoryIndex(u32 root, std::string_view path) const;
     /// With serve_stand_ins, a .zs member with no zstd header is served from a sound sibling.
     void BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool serve_stand_ins,
                       ZstdProbeScratch& scratch);
