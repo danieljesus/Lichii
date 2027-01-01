@@ -169,8 +169,8 @@ std::atomic<VkResult> fxaa_failure{};
 std::atomic<u32> fxaa_requests{};
 // And the images a multisampled one is copied through. Not the sparse ones: those need no memory.
 std::atomic<bool> no_msaa_scratch{};
-// Or there is no memory to record the draw that copies it.
-std::atomic<bool> no_framebuffers{};
+// Or the framebuffer of the draw that copies it can't be made, and this is why.
+std::atomic<VkResult> framebuffer_failure{};
 PFN_vkGetDeviceProcAddr get_device_proc_addr{};
 PFN_vkAllocateMemory allocate_memory{};
 // Image views destroyed: a decode image's go with it.
@@ -257,9 +257,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,
                                                  const VkFramebufferCreateInfo* info,
                                                  const VkAllocationCallbacks* callbacks,
                                                  VkFramebuffer* framebuffer) {
-    if (no_framebuffers) {
+    if (framebuffer_failure != VK_SUCCESS) {
         ++refusals;
-        throw std::bad_alloc{};
+        return framebuffer_failure;
     }
     return create_framebuffer(device, info, callbacks, framebuffer);
 }
@@ -392,7 +392,7 @@ struct Harness {
         fxaa_failure = VK_SUCCESS;
         fxaa_requests = 0;
         no_msaa_scratch = false;
-        no_framebuffers = false;
+        framebuffer_failure = VK_SUCCESS;
         watch = {};
     }
 
@@ -2188,7 +2188,9 @@ TEST_CASE("A DMA copy into a scaled image without memory leaves it as it was dra
     const bool whole = GENERATE(false, true);
     // Refused before the image is touched, or with the one of the guest's size in use.
     const bool scratch = GENERATE(true, false);
-    CAPTURE(whole, scratch);
+    const VkResult failure =
+        scratch ? VK_SUCCESS : GENERATE(VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY);
+    CAPTURE(whole, scratch, failure);
     const auto drawn = std::make_unique<Drawn>(Drawn::PixelFormat::A8B8G8R8_UNORM, true);
     DmaToDrawn dma{*drawn};
     drawn->ClearOriginal();
@@ -2199,14 +2201,15 @@ TEST_CASE("A DMA copy into a scaled image without memory leaves it as it was dra
 
     const u32 origin = whole ? 0 : Drawn::Size / 2;
     refusals = 0;
-    (scratch ? no_msaa_scratch : no_framebuffers) = true;
+    no_msaa_scratch = scratch;
+    framebuffer_failure = failure;
     bool copied = false;
     REQUIRE_NOTHROW(copied = dma.CopyIn(origin, Drawn::Size - origin));
     CHECK(refusals != 0);
     // The engine makes the whole one.
     CHECK(copied == !whole);
     no_msaa_scratch = false;
-    no_framebuffers = false;
+    framebuffer_failure = VK_SUCCESS;
     REQUIRE(drawn->Image().IsRescaled());
     CHECK((scaled.Read() == words));
 
@@ -2216,6 +2219,28 @@ TEST_CASE("A DMA copy into a scaled image without memory leaves it as it was dra
         CHECK(std::ranges::all_of(scaled.Read(),
                                   [](u32 texel) { return texel == DmaToDrawn::Word; }));
     }
+    drawn->h.scheduler->Finish();
+}
+
+TEST_CASE("A DMA copy into a scaled image passes on that the device is lost",
+          "[video_core][vulkan][scaled_partial_upload]") {
+    using Drawn = DrawnMultisampled;
+    const bool whole = GENERATE(false, true);
+    CAPTURE(whole);
+    const auto drawn = std::make_unique<Drawn>(Drawn::PixelFormat::A8B8G8R8_UNORM, true);
+    DmaToDrawn dma{*drawn};
+    drawn->ClearOriginal();
+    ScaledTexels scaled{*drawn};
+    std::vector<u32> words(size_t{scaled.size} * scaled.size);
+    std::ranges::generate(words, [word = 0x40000000U]() mutable { return word++; });
+    scaled.Write(words);
+
+    const u32 origin = whole ? 0 : Drawn::Size / 2;
+    framebuffer_failure = VK_ERROR_DEVICE_LOST;
+    CHECK_THROWS_AS(dma.CopyIn(origin, Drawn::Size - origin), Vulkan::vk::Exception);
+    framebuffer_failure = VK_SUCCESS;
+    REQUIRE(drawn->Image().IsRescaled());
+    CHECK((scaled.Read() == words));
     drawn->h.scheduler->Finish();
 }
 
