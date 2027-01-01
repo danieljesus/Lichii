@@ -87,16 +87,6 @@ template <typename Pipeline>
            topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
 }
 
-/// The input assembly topology of a pipeline made for the draw topology `topology`: tessellation
-/// stages take a patch list, and a patch list without them is drawn as points.
-[[nodiscard]] constexpr VkPrimitiveTopology PipelineInputAssemblyTopology(
-    VkPrimitiveTopology topology, bool tessellation) {
-    if (topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
-        return tessellation ? topology : VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
-    }
-    return tessellation ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : topology;
-}
-
 /// The input assembly topology of a mesh pipeline drawn through the compute emulation, whose
 /// primitives have `primitive_vertices` vertices: 1 points, 2 lines, otherwise triangles.
 [[nodiscard]] constexpr VkPrimitiveTopology EmulatedMeshTopology(unsigned primitive_vertices) {

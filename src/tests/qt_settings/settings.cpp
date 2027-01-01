@@ -5,6 +5,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -14,6 +15,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -27,6 +29,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRawFont>
 #include <QScrollArea>
@@ -36,6 +39,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolTip>
@@ -48,12 +52,16 @@
 #include <QTextLayout>
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/crypto/ncz_decompressor.h"
+#include "core/file_sys/vfs/vfs_vector.h"
+#include "core/hle/service/filesystem/filesystem.h"
 #include "core/internal_network/network_interface.h"
 #include "frontend_common/profile_import.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
+#include "qt_common/render/ncz_cache_notice.h"
 #include "lichii/automatic_reports_dialog.h"
 #include "lichii/bootmanager.h"
 #include "lichii/bug_report_dialog.h"
@@ -63,6 +71,7 @@
 #include "lichii/multiplayer/host_room.h"
 #include "lichii/multiplayer/state.h"
 #include "lichii/sent_reports.h"
+#include "lichii/unpack_progress.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
 #include "lichii/configuration/configure_filesystem.h"
@@ -108,6 +117,47 @@ QAbstractButton* FindButton(QWidget& parent, const QString& text) {
     }
     return nullptr;
 }
+
+/// A solid NCZ on a slow disk: reading all of it takes at least 1.28 s.
+class SlowNcz final : public FileSys::VectorVfsFile {
+public:
+    static constexpr std::size_t Header = 0x4000;
+    static constexpr std::size_t Size = 64 << 20;
+
+    SlowNcz() : FileSys::VectorVfsFile(Make(), "synthetic.ncz") {}
+
+    std::size_t Read(u8* out, std::size_t length, std::size_t offset) const override {
+        if (length == 1 << 20) {
+            QThread::msleep(20);
+        }
+        return FileSys::VectorVfsFile::Read(out, length, offset);
+    }
+
+private:
+    static std::vector<u8> Make() {
+        std::vector<u8> out(Header);
+        const auto put = [&out](u64 value) {
+            for (int i = 0; i < 8; ++i) {
+                out.push_back(static_cast<u8>(value >> (i * 8)));
+            }
+        };
+        out.insert(out.end(), {'N', 'C', 'Z', 'S', 'E', 'C', 'T', 'N'});
+        for (const u64 value : {u64{1}, u64{Header}, u64{Size}, u64{1}, u64{0}}) {
+            put(value);
+        }
+        out.resize(out.size() + 32);
+        // One Zstandard frame of raw blocks, with a 1 MiB window.
+        out.insert(out.end(), {0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x50});
+        constexpr std::size_t Block = 128 << 10;
+        for (std::size_t at = 0; at < Size; at += Block) {
+            const u32 head = static_cast<u32>(Block << 3) | (at + Block == Size ? 1 : 0);
+            out.insert(out.end(), {static_cast<u8>(head), static_cast<u8>(head >> 8),
+                                   static_cast<u8>(head >> 16)});
+            out.resize(out.size() + Block, static_cast<u8>(at / Block));
+        }
+        return out;
+    }
+};
 
 constexpr const char* ReplyReport = "LR-7K3M-0001";
 
@@ -188,6 +238,101 @@ class SettingsTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void NczCacheNoticeAtShutdown() {
+        Core::System system;
+        auto& fs = system.GetFileSystemController();
+        enum class Timing { BeforePoll, Queued, Shown, DuringDrain };
+        for (const auto timing :
+             {Timing::BeforePoll, Timing::Queued, Timing::Shown, Timing::DuringDrain}) {
+            QList<u64> received;
+            const auto show = [&](u64 size) { received.append(size); };
+            {
+                NczCacheNotice session;
+                if (timing != Timing::DuringDrain) {
+                    fs.NoteNczCacheFailure(123);
+                }
+                if (timing == Timing::Queued || timing == Timing::Shown) {
+                    session.Queue(fs.FailedNczCacheSize(), show);
+                    QVERIFY(received.isEmpty());
+                }
+                if (timing == Timing::Shown) {
+                    QCoreApplication::processEvents();
+                    session.Queue(fs.FailedNczCacheSize(), show);
+                    QCOMPARE(received, QList<u64>{123});
+                }
+                auto stop = std::unique_ptr<QThread>{QThread::create([&] {
+                    if (timing == Timing::DuringDrain) {
+                        fs.NoteNczCacheFailure(123);
+                    }
+                    fs.Reset();
+                })};
+                stop->start();
+                QVERIFY(stop->wait());
+                QCOMPARE(fs.FailedNczCacheSize(), u64{0});
+                if (const u64 pending = session.TakeAfterJoin(fs.TakeStoppedNczCacheSize())) {
+                    show(pending);
+                }
+                QCOMPARE(received, QList<u64>{123});
+                QCOMPARE(fs.TakeStoppedNczCacheSize(), u64{0});
+            }
+            NczCacheNotice next;
+            next.Queue(fs.FailedNczCacheSize(), show);
+            QCoreApplication::processEvents();
+            QCOMPARE(received, QList<u64>{123});
+            next.Queue(456, show);
+            QCoreApplication::processEvents();
+            QCOMPARE(received, (QList<u64>{123, 456}));
+            QCOMPARE(next.TakeAfterJoin(456), u64{0});
+        }
+    }
+
+    void UnpackingKeepsTheWindowAnswering() {
+        QWidget window;
+        window.show();
+        constexpr std::size_t Last = SlowNcz::Header + SlowNcz::Size - 1;
+        const auto open = [] {
+            return Core::Crypto::DecompressNCZ(std::make_shared<SlowNcz>(), "synthetic.nca");
+        };
+        u8 byte = 0;
+        {
+            // Desktops ask the window for an answer, and offer to end Lichii without one.
+            QElapsedTimer since_answer;
+            qint64 longest = 0;
+            QTimer desktop;
+            connect(&desktop, &QTimer::timeout, &window,
+                    [&] { longest = qMax(longest, since_answer.restart()); });
+            const auto file = open();
+            QVERIFY(file != nullptr);
+            const UnpackProgress unpacking{&window};
+            desktop.start(10);
+            since_answer.start();
+            QCOMPARE(file->Read(&byte, 1, Last), std::size_t{1});
+            longest = qMax(longest, since_answer.elapsed());
+            QCOMPARE(byte, static_cast<u8>(SlowNcz::Size / (128 << 10) - 1));
+            QVERIFY(!unpacking.Cancelled());
+            QVERIFY2(longest < 1000, qPrintable(QString::number(longest)));
+        }
+        QVERIFY(QApplication::activeModalWidget() == nullptr);
+        {
+            const auto file = open();
+            const UnpackProgress unpacking{&window};
+            QTimer::singleShot(600, &window, [] {
+                auto* const dialog =
+                    qobject_cast<QProgressDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog != nullptr);
+                QVERIFY(dialog->value() > 0 && dialog->value() < 100);
+                dialog->cancel();
+            });
+            QCOMPARE(file->Read(&byte, 1, Last), std::size_t{0});
+            QVERIFY(unpacking.Cancelled());
+            QVERIFY(QApplication::activeModalWidget() == nullptr);
+        }
+        const auto file = open();
+        const UnpackProgress unpacking{&window, [] { return true; }};
+        QCOMPARE(file->Read(&byte, 1, Last), std::size_t{0});
+        QVERIFY(unpacking.Cancelled());
+    }
+
     void GamepadNavigation() {
         using namespace Common::FS;
         QTemporaryDir temp;
@@ -439,6 +584,76 @@ private slots:
         QCOMPARE(label("buttonA"), QStringLiteral("C"));
         QCOMPARE(label("buttonHome"), QStringLiteral("[not set]"));
         QCOMPARE(label("buttonScreenshot"), QStringLiteral("[not set]"));
+    }
+
+    void ControlsShowsTemporaryControllerAndKeepsSaved() {
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        auto& players = Settings::values.players.GetValue();
+        const auto old_players = players;
+        SCOPE_EXIT {
+            input.Shutdown();
+            players = old_players;
+        };
+        constexpr auto A = Settings::NativeButton::A;
+        const auto saved = InputCommon::GenerateKeyboardParam(Qt::Key_C);
+        players[0].buttons[A] = saved;
+        Core::System system;
+        auto* const controller =
+            system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+        controller->ReloadFromSettings();
+        Core::HID::ButtonParams buttons;
+        buttons[A] = Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_J)};
+        controller->SetTemporaryInputParams(buttons, {}, {});
+
+        InputProfiles profiles;
+        QWidget parent;
+        ConfigureInputPlayer page(&parent, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        QCOMPARE(page.findChild<QPushButton*>(QStringLiteral("buttonA"))->text(),
+                 QStringLiteral("J"));
+        page.ApplyConfiguration();
+        QCOMPARE(players[0].buttons[A], saved);
+        controller->SetButtonParam(
+            A, Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_K)});
+        page.ApplyConfiguration();
+        QCOMPARE(Common::ParamPackage{players[0].buttons[A]}.Get("code", 0), int{Qt::Key_K});
+    }
+
+    void SavingProfileKeepsTemporaryController() {
+        using namespace Common::FS;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto old_config = GetEdenPath(EdenPath::ConfigDir);
+        SetEdenPath(EdenPath::ConfigDir, QDir(temp.path()).filesystemPath());
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        auto& players = Settings::values.players.GetValue();
+        const auto old_players = players;
+        SCOPE_EXIT {
+            input.Shutdown();
+            players = old_players;
+            SetEdenPath(EdenPath::ConfigDir, old_config);
+        };
+        constexpr auto A = Settings::NativeButton::A;
+        players[0].buttons[A] = InputCommon::GenerateKeyboardParam(Qt::Key_C);
+        InputProfiles profiles;
+        QVERIFY(profiles.CreateProfile("Pad", 0));
+        players[0].profile_name = "Pad";
+        Core::System system;
+        auto* const controller =
+            system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+        controller->ReloadFromSettings();
+        Core::HID::ButtonParams buttons;
+        buttons[A] = Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_J)};
+        controller->SetTemporaryInputParams(buttons, {}, {});
+
+        QWidget parent;
+        ConfigureInputPlayer page(&parent, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        auto* const save = page.findChild<QPushButton*>(QStringLiteral("buttonProfilesSave"));
+        QVERIFY(save);
+        save->click();
+        QVERIFY(profiles.LoadProfile("Pad", 1));
+        QCOMPARE(Common::ParamPackage{players[1].buttons[A]}.Get("code", 0), int{Qt::Key_J});
     }
 
     void MousePanningUsesPendingMouseMode_data() {

@@ -63,7 +63,9 @@ TEST_CASE("Ampere surface reductions preserve every U32 and S32 atomic operation
                 for (u32 size = 2; size < 8; ++size) {
                     auto invalid = instruction;
                     invalid.words[2] |= size << 9;
-                    CHECK_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+                    // The one wide form is the 2D U64 MAX (ampere_image_atomic64.cpp).
+                    CHECK(static_cast<bool>(LowerToMaxwell(std::array{invalid, Exit})) ==
+                          (size == 2 && op == 2 && dimension == 3));
                 }
             }
         }

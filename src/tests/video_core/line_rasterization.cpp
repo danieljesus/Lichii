@@ -140,6 +140,23 @@ TEST_CASE("The sample shading setting gives way only to a pipeline's own smooth 
     }
 }
 
+TEST_CASE("Both a shader that reads the coverage and smooth lines turn sample shading off",
+          "[video_core][vulkan][line_rasterization]") {
+    using Vulkan::SampleShadingPercent;
+    const Vulkan::LineRasterization smooth{VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT,
+                                           false};
+    const Vulkan::LineRasterization rectangular{VK_LINE_RASTERIZATION_MODE_RECTANGULAR_EXT, false};
+    const Shader::Info other{}; // As with no fragment shader
+    Shader::Info coverage{};
+    coverage.uses_sample_mask = true;
+    CHECK(SampleShadingPercent(other, 50, true, rectangular) == 50);
+    CHECK(SampleShadingPercent(other, 50, false, smooth) == 50);
+    CHECK(SampleShadingPercent(other, 50, true, smooth) == 0);
+    CHECK(SampleShadingPercent(coverage, 50, true, rectangular) == 0);
+    CHECK(SampleShadingPercent(coverage, 50, false, smooth) == 0);
+    CHECK(SampleShadingPercent(coverage, 50, true, smooth) == 0);
+}
+
 TEST_CASE("Only line lists and strips are line topologies",
           "[video_core][vulkan][line_rasterization]") {
     CHECK(Vulkan::IsLineTopology(VK_PRIMITIVE_TOPOLOGY_LINE_LIST));
@@ -151,21 +168,6 @@ TEST_CASE("Only line lists and strips are line topologies",
           VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY, VK_PRIMITIVE_TOPOLOGY_PATCH_LIST}) {
         CHECK_FALSE(Vulkan::IsLineTopology(topology));
     }
-}
-
-TEST_CASE("A pipeline's input assembly topology follows its tessellation stages",
-          "[video_core][vulkan][line_rasterization]") {
-    using Vulkan::PipelineInputAssemblyTopology;
-    for (const VkPrimitiveTopology topology :
-         {VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
-          VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST}) {
-        CHECK(PipelineInputAssemblyTopology(topology, false) == topology);
-        CHECK(PipelineInputAssemblyTopology(topology, true) == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST);
-    }
-    CHECK(PipelineInputAssemblyTopology(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, true) ==
-          VK_PRIMITIVE_TOPOLOGY_PATCH_LIST);
-    CHECK(PipelineInputAssemblyTopology(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, false) ==
-          VK_PRIMITIVE_TOPOLOGY_POINT_LIST);
 }
 
 TEST_CASE("Line state follows the input assembly topology, which tessellation makes a patch list",
@@ -185,9 +187,8 @@ TEST_CASE("Line state follows the input assembly topology, which tessellation ma
         if (tessellation_stage) {
             infos[*tessellation_stage] = &info;
         }
-        const VkPrimitiveTopology input_assembly = Vulkan::PipelineInputAssemblyTopology(
-            Vulkan::MaxwellToVK::PrimitiveTopology(device, topology),
-            Vulkan::GraphicsPipeline::HasTessellation(infos));
+        const VkPrimitiveTopology input_assembly = Vulkan::MaxwellToVK::PipelineTopology(
+            device, topology, Vulkan::GraphicsPipeline::HasTessellation(infos));
         return Vulkan::GraphicsPipeline::LineStateFor(device, input_assembly, nullptr);
     };
     CAPTURE(extension);

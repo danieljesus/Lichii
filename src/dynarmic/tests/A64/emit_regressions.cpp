@@ -4,6 +4,8 @@
 // Emitter regressions found by tools/jitbench/fuzz: each instruction compiled in a normal block
 // (Run) must give the result single-stepping gives, without the emitter throwing.
 
+#include <bit>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <oaknut/oaknut.hpp>
@@ -59,6 +61,49 @@ TEST_CASE("A64: SM4E table address", "[a64][emit_regressions]") {
     // 64bit disp") whenever the host image sits above 4 GiB (PIE, Windows).
     const auto gen = [](auto& code) { code.SM4E(V0.S4(), V1.S4()); };
     REQUIRE(RunV0(false, gen) == RunV0(true, gen));
+}
+
+TEST_CASE("A64: UCVTF of 64 bits to a single keeps every other register", "[a64][emit_regressions]") {
+    // Without AVX-512 the sign of the value picks one of two paths. With no free register, a value
+    // was moved to the stack on one path only, and read back from there after both.
+    constexpr int live = 20;  // More than x64 has registers
+    const u64 value = GENERATE(u64{0}, u64{0x1'2345'6789}, u64{0x7FFF'FFFF'FFFF'FFFF},
+                               u64{0x8000'0000'0000'0000}, u64{0x8000'0123'4567'89AB},
+                               ~u64{0});
+    // How the emulator's cores keep values off the stack
+    const bool spare_registers = GENERATE(false, true);
+    CAPTURE(value, spare_registers);
+
+    HaltOnSvcEnv env;
+    oaknut::VectorCodeGenerator code{env.code_mem, nullptr};
+    for (int i = 0; i < live; ++i) {
+        code.ADD(oaknut::XReg{i}, oaknut::XReg{i}, i + 1);
+    }
+    code.UCVTF(S0, X30);
+    for (int i = 0; i < live; ++i) {
+        code.ADD(oaknut::XReg{i}, oaknut::XReg{i}, 0x100);
+    }
+    code.SVC(0);
+    A64::UserConfig config{};
+    config.callbacks = &env;
+    config.enable_cycle_counting = false;
+    config.spill_to_free_gpr = spare_registers;
+    config.scratch_copy_to_free_reg = spare_registers;
+    A64::Jit jit{config};
+    env.jit = &jit;
+    jit.SetPC(0);
+    for (int i = 0; i < live; ++i) {
+        jit.SetRegister(i, u64(i) << 32);
+    }
+    jit.SetRegister(30, value);
+    jit.Run();
+
+    CHECK(jit.GetVector(0) == Vector{std::bit_cast<u32>(static_cast<float>(value)), 0});
+    CHECK(jit.GetRegister(30) == value);
+    for (int i = 0; i < live; ++i) {
+        CAPTURE(i);
+        CHECK(jit.GetRegister(i) == (u64(i) << 32) + i + 1 + 0x100);
+    }
 }
 
 TEST_CASE("A64: inline CNTPCT applies live clock changes to compiled code",
@@ -262,4 +307,63 @@ TEST_CASE("A64: LSE atomics retry an exclusive store that fails with a halt pend
     CHECK(jit.GetRegister(atomic.result_reg) == atomic.result);
     CHECK(jit.GetRegister(3) == 5);
     CHECK(env.MemoryRead(address, size) == atomic.memory);
+}
+
+TEST_CASE("A64: FRINTA keeps every other vector register", "[a64][emit_regressions]") {
+    // A NaN skips the rounding. With no free register, a value was moved to the stack on the other
+    // path only, and read back from there after both.
+    constexpr int live = 24;  // More than the x64 JIT can use
+    struct Case {
+        bool is_double;
+        u64 input;
+        u64 result;
+    };
+    const Case c = GENERATE(Case{false, 0x40200000, 0x40400000},  // 2.5 to 3
+                            Case{false, 0x7FC12345, 0x7FC12345},  // Quiet NaN
+                            Case{false, 0xFF812345, 0xFFC12345},  // Signaling NaN
+                            Case{true, 0x4004000000000000, 0x4008000000000000},
+                            Case{true, 0x7FF8123456789ABC, 0x7FF8123456789ABC},
+                            Case{true, 0xFFF0123456789ABC, 0xFFF8123456789ABC});
+    const bool default_nan = GENERATE(false, true);
+    // How the emulator's cores keep values off the stack
+    const bool spare_registers = GENERATE(false, true);
+    CAPTURE(c.is_double, c.input, default_nan, spare_registers);
+
+    HaltOnSvcEnv env;
+    oaknut::VectorCodeGenerator code{env.code_mem, nullptr};
+    for (int i = 0; i < live; ++i) {
+        code.ADD(oaknut::QReg{i}.D2(), oaknut::QReg{i}.D2(), V31.D2());
+    }
+    if (c.is_double) {
+        code.FRINTA(D29, D30);
+    } else {
+        code.FRINTA(S29, S30);
+    }
+    for (int i = 0; i < live; ++i) {
+        code.ADD(oaknut::QReg{i}.D2(), oaknut::QReg{i}.D2(), V31.D2());
+    }
+    code.SVC(0);
+    A64::UserConfig config{};
+    config.callbacks = &env;
+    config.enable_cycle_counting = false;
+    config.spill_to_free_gpr = spare_registers;
+    config.scratch_copy_to_free_reg = spare_registers;
+    A64::Jit jit{config};
+    env.jit = &jit;
+    jit.SetPC(0);
+    jit.SetFpcr(default_nan ? 1u << 25 : 0);
+    for (int i = 0; i < live; ++i) {
+        jit.SetVector(i, {u64(i) << 32, ~u64(i)});
+    }
+    jit.SetVector(30, {c.input, 0});
+    jit.SetVector(31, {3, 5});
+    jit.Run();
+
+    const bool is_nan = (c.input & ~(u64{1} << (c.is_double ? 63 : 31))) > (c.is_double ? 0x7FF0000000000000 : 0x7F800000);
+    const u64 nan = c.is_double ? 0x7FF8000000000000 : 0x7FC00000;
+    CHECK(jit.GetVector(29) == Vector{is_nan && default_nan ? nan : c.result, 0});
+    for (int i = 0; i < live; ++i) {
+        CAPTURE(i);
+        CHECK(jit.GetVector(i) == Vector{(u64(i) << 32) + 6, ~u64(i) + 10});
+    }
 }

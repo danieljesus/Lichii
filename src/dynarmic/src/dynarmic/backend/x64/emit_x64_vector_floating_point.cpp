@@ -26,6 +26,7 @@
 #include "dynarmic/common/fp/op.h"
 #include "dynarmic/common/fp/rounding_mode.h"
 #include "dynarmic/common/fp/util.h"
+#include "dynarmic/common/math_util.h"
 #include "dynarmic/interface/optimization_flags.h"
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/microinstruction.h"
@@ -456,7 +457,7 @@ void EmitTwoOpFallbackWithoutRegAlloc(BlockOfCode& code, EmitContext& ctx, Xbyak
     code.lea(code.ABI_PARAM1, ptr[rsp + ABI_SHADOW_SPACE + 0 * 16]);
     code.lea(code.ABI_PARAM2, ptr[rsp + ABI_SHADOW_SPACE + 1 * 16]);
     code.mov(code.ABI_PARAM3.cvt32(), fpcr);
-    code.lea(code.ABI_PARAM4, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
+    code.lea(code.ABI_PARAM4, code.ptr[code.JIT_STATE + code.GetJitStateInfo().offsetof_fpsr_exc]);
 
     code.movaps(xword[code.ABI_PARAM2], arg1);
     code.CallFunction(fn);
@@ -493,7 +494,7 @@ void EmitThreeOpFallbackWithoutRegAlloc(BlockOfCode& code, EmitContext& ctx, Xby
     code.lea(code.ABI_PARAM2, ptr[rsp + ABI_SHADOW_SPACE + 2 * 16]);
     code.lea(code.ABI_PARAM3, ptr[rsp + ABI_SHADOW_SPACE + 3 * 16]);
     code.mov(code.ABI_PARAM4.cvt32(), fpcr);
-    code.lea(rax, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
+    code.lea(rax, code.ptr[code.JIT_STATE + code.GetJitStateInfo().offsetof_fpsr_exc]);
     code.mov(qword[rsp + ABI_SHADOW_SPACE + 0], rax);
 #else
     constexpr u32 stack_space = 3 * 16;
@@ -502,7 +503,7 @@ void EmitThreeOpFallbackWithoutRegAlloc(BlockOfCode& code, EmitContext& ctx, Xby
     code.lea(code.ABI_PARAM2, ptr[rsp + ABI_SHADOW_SPACE + 1 * 16]);
     code.lea(code.ABI_PARAM3, ptr[rsp + ABI_SHADOW_SPACE + 2 * 16]);
     code.mov(code.ABI_PARAM4.cvt32(), fpcr);
-    code.lea(code.ABI_PARAM5, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
+    code.lea(code.ABI_PARAM5, code.ptr[code.JIT_STATE + code.GetJitStateInfo().offsetof_fpsr_exc]);
 #endif
 
     code.movaps(xword[code.ABI_PARAM2], arg1);
@@ -551,7 +552,7 @@ void EmitFourOpFallbackWithoutRegAlloc(BlockOfCode& code, EmitContext& ctx, Xbya
     code.lea(code.ABI_PARAM3, ptr[rsp + ABI_SHADOW_SPACE + 3 * 16]);
     code.lea(code.ABI_PARAM4, ptr[rsp + ABI_SHADOW_SPACE + 4 * 16]);
     code.mov(qword[rsp + ABI_SHADOW_SPACE + 0], ctx.FPCR(fpcr_controlled).Value());
-    code.lea(rax, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
+    code.lea(rax, code.ptr[code.JIT_STATE + code.GetJitStateInfo().offsetof_fpsr_exc]);
     code.mov(qword[rsp + ABI_SHADOW_SPACE + 8], rax);
 #else
     constexpr u32 stack_space = 4 * 16;
@@ -561,7 +562,7 @@ void EmitFourOpFallbackWithoutRegAlloc(BlockOfCode& code, EmitContext& ctx, Xbya
     code.lea(code.ABI_PARAM3, ptr[rsp + ABI_SHADOW_SPACE + 2 * 16]);
     code.lea(code.ABI_PARAM4, ptr[rsp + ABI_SHADOW_SPACE + 3 * 16]);
     code.mov(code.ABI_PARAM5.cvt32(), ctx.FPCR(fpcr_controlled).Value());
-    code.lea(code.ABI_PARAM6, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
+    code.lea(code.ABI_PARAM6, code.ptr[code.JIT_STATE + code.GetJitStateInfo().offsetof_fpsr_exc]);
 #endif
 
     if constexpr (load_previous_result == LoadPreviousResult::Yes) {
@@ -1757,6 +1758,12 @@ template<size_t fsize>
 static void EmitRecipEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
 
+    const auto fallback_fn = [](VectorArray<FPT>& result, const VectorArray<FPT>& operand, FP::FPCR fpcr, FP::FPSR& fpsr) {
+        for (size_t i = 0; i < result.size(); i++) {
+            result[i] = FP::FPRecipEstimate<FPT>(operand[i], fpcr, fpsr);
+        }
+    };
+
     if constexpr (fsize != 16) {
         if (ctx.HasOptimization(OptimizationFlag::Unsafe_ReducedErrorFP)) {
             auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -1778,13 +1785,133 @@ static void EmitRecipEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* ins
             ctx.reg_alloc.DefineValue(code, inst, result);
             return;
         }
+
+        if (code.HasHostFeature(HostFeature::AVX)) {
+            alignas(64) static const std::array<u8, 256> recip_estimate_lut = [] {
+                std::array<u8, 256> lut{};
+                for (size_t i = 0; i < lut.size(); ++i) {
+                    lut[i] = Common::RecipEstimate(256 + i);
+                }
+                return lut;
+            }();
+
+            auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+            const bool fpcr_controlled = args[1].GetImmediateU1();
+
+            const Xbyak::Xmm operand = ctx.reg_alloc.UseXmm(code, args[0]);
+            const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
+            const Xbyak::Xmm exp = ctx.reg_alloc.ScratchXmm(code);
+            const Xbyak::Xmm vtmp = ctx.reg_alloc.ScratchXmm(code);
+            const Xbyak::Reg64 idx = ctx.reg_alloc.ScratchGpr(code);
+            const Xbyak::Reg64 lut = ctx.reg_alloc.ScratchGpr(code);
+            const Xbyak::Reg64 out = ctx.reg_alloc.ScratchGpr(code);
+            const Xbyak::Reg64 byte_tmp = ctx.reg_alloc.ScratchGpr(code);
+
+            SharedLabel bad_values = ctx.GenSharedLabel(), end = ctx.GenSharedLabel();
+
+            if constexpr (fsize == 32) {
+                code.vpsrld(exp, operand, 23);
+                code.vpand(exp, exp, GetVectorOf<32, 0xFF>(code));
+                code.vmovdqa(vtmp, GetVectorOf<32, 1>(code));
+                code.vpcmpgtd(vtmp, vtmp, exp);
+                code.vpcmpgtd(xmm0, exp, GetVectorOf<32, 252>(code));
+                code.vpor(vtmp, vtmp, xmm0);
+                code.vptest(vtmp, vtmp);
+                code.jnz(*bad_values, code.T_NEAR);
+
+                code.vmovdqa(result, GetVectorOf<32, 253>(code));
+                code.vpsubd(result, result, exp);
+                code.vpslld(result, result, 23);
+                code.vpand(vtmp, operand, GetNegativeZeroVector<32>(code));
+                code.vpor(result, result, vtmp);
+
+                code.vpsrld(vtmp, operand, 15);
+                code.vpshufb(vtmp, vtmp, code.Const(xword, 0x808080800C080400ull, 0x8080808080808080ull));
+                code.vmovd(idx.cvt32(), vtmp);
+                code.mov(lut, reinterpret_cast<u64>(recip_estimate_lut.data()));
+
+                code.mov(byte_tmp.cvt32(), idx.cvt32());
+                code.shr(byte_tmp.cvt32(), 24);
+                code.movzx(out.cvt32(), byte[lut + byte_tmp]);
+
+                code.mov(byte_tmp.cvt32(), idx.cvt32());
+                code.shr(byte_tmp.cvt32(), 16);
+                code.and_(byte_tmp.cvt32(), 0xFF);
+                code.movzx(byte_tmp.cvt32(), byte[lut + byte_tmp]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), byte_tmp.cvt32());
+
+                code.mov(byte_tmp.cvt32(), idx.cvt32());
+                code.shr(byte_tmp.cvt32(), 8);
+                code.and_(byte_tmp.cvt32(), 0xFF);
+                code.movzx(byte_tmp.cvt32(), byte[lut + byte_tmp]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), byte_tmp.cvt32());
+
+                code.and_(idx.cvt32(), 0xFF);
+                code.movzx(byte_tmp.cvt32(), byte[lut + idx]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), byte_tmp.cvt32());
+
+                code.vmovd(vtmp, out.cvt32());
+                code.vpmovzxbd(vtmp, vtmp);
+                code.vpslld(vtmp, vtmp, 15);
+                code.vpor(result, result, vtmp);
+            } else {
+                code.vpsrld(exp, operand, 20);
+                code.vpand(exp, exp, GetVectorOf<64, 0x000007FF'00000000ull>(code));
+                code.vpor(vtmp, exp, GetVectorOf<64, 0x00000000'00000001ull>(code));
+                code.vmovdqa(xmm0, GetVectorOf<32, 1>(code));
+                code.vpcmpgtd(xmm0, xmm0, vtmp);
+                code.vpcmpgtd(vtmp, vtmp, GetVectorOf<32, 2044>(code));
+                code.vpor(vtmp, vtmp, xmm0);
+                code.vptest(vtmp, vtmp);
+                code.jnz(*bad_values, code.T_NEAR);
+
+                code.vmovdqa(result, GetVectorOf<64, 0x000007FD'00000000ull>(code));
+                code.vpsubd(result, result, exp);
+                code.vpslld(result, result, 20);
+                code.vpand(vtmp, operand, GetNegativeZeroVector<64>(code));
+                code.vpor(result, result, vtmp);
+
+                code.vpsrlq(vtmp, operand, 44);
+                code.vpshufb(vtmp, vtmp, code.Const(xword, 0x8080808080800800ull, 0x8080808080808080ull));
+                code.vmovd(idx.cvt32(), vtmp);
+                code.mov(lut, reinterpret_cast<u64>(recip_estimate_lut.data()));
+
+                code.mov(byte_tmp.cvt32(), idx.cvt32());
+                code.shr(byte_tmp.cvt32(), 8);
+                code.movzx(out.cvt32(), byte[lut + byte_tmp]);
+
+                code.and_(idx.cvt32(), 0xFF);
+                code.movzx(byte_tmp.cvt32(), byte[lut + idx]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), byte_tmp.cvt32());
+
+                code.vmovd(vtmp, out.cvt32());
+                code.vpmovzxbq(vtmp, vtmp);
+                code.vpsllq(vtmp, vtmp, 44);
+                code.vpor(result, result, vtmp);
+            }
+
+            code.L(*end);
+
+            ColdDeferredEmits(code, ctx).emplace_back([=, &code, &ctx] {
+                code.L(*bad_values);
+                code.lea(rsp, ptr[rsp - 8]);
+                ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
+                EmitTwoOpFallbackWithoutRegAlloc(code, ctx, result, operand, fallback_fn, fpcr_controlled);
+                ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
+                code.add(rsp, 8);
+                code.jmp(*end, code.T_NEAR);
+            });
+
+            ctx.reg_alloc.DefineValue(code, inst, result);
+            return;
+        }
     }
 
-    EmitTwoOpFallback(code, ctx, inst, [](VectorArray<FPT>& result, const VectorArray<FPT>& operand, FP::FPCR fpcr, FP::FPSR& fpsr) {
-        for (size_t i = 0; i < result.size(); i++) {
-            result[i] = FP::FPRecipEstimate<FPT>(operand[i], fpcr, fpsr);
-        }
-    });
+    EmitTwoOpFallback(code, ctx, inst, fallback_fn);
 }
 
 void EmitX64::EmitFPVectorRecipEstimate16(EmitContext& ctx, IR::Inst* inst) {
@@ -1799,13 +1926,34 @@ void EmitX64::EmitFPVectorRecipEstimate64(EmitContext& ctx, IR::Inst* inst) {
     EmitRecipEstimate<64>(code, ctx, inst);
 }
 
-template<size_t fsize>
+template<bool a32, typename FPT, typename Step>
+static FPT ReciprocalStep(Step step, FPT lhs, FPT rhs, FP::FPCR fpcr, FP::FPSR& fpsr) {
+    if constexpr (a32) {
+        if (!FP::IsInf(lhs) && !FP::IsInf(rhs)) {
+            lhs = FP::FPMulAdd<FPT>(0, lhs, rhs, fpcr, fpsr);
+            rhs = FP::FPValue<FPT, false, 0, 1>();
+        }
+    }
+    return step(lhs, rhs, fpcr, fpsr);
+}
+
+template<size_t fsize, bool a32>
+static void EmitStepSubtract(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm lhs, Xbyak::Xmm rhs) {
+    if constexpr (a32) {
+        code.vmulps(xmm0, lhs, rhs);
+        code.vsubps(result, result, xmm0);
+    } else {
+        FCODE(vfnmadd231p)(result, lhs, rhs);
+    }
+}
+
+template<size_t fsize, bool a32 = false>
 static void EmitRecipStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
 
     const auto fallback_fn = [](VectorArray<FPT>& result, const VectorArray<FPT>& op1, const VectorArray<FPT>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
         for (size_t i = 0; i < result.size(); i++) {
-            result[i] = FP::FPRecipStepFused<FPT>(op1[i], op2[i], fpcr, fpsr);
+            result[i] = ReciprocalStep<a32>(FP::FPRecipStepFused<FPT>, op1[i], op2[i], fpcr, fpsr);
         }
     };
 
@@ -1820,7 +1968,7 @@ static void EmitRecipStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.movaps(result, GetVectorOf<fsize, false, 0, 2>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
             });
 
             ctx.reg_alloc.DefineValue(code, inst, result);
@@ -1840,7 +1988,7 @@ static void EmitRecipStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.movaps(result, GetVectorOf<fsize, false, 0, 2>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
 
                 FCODE(vcmpunordp)(tmp, result, result);
                 code.vptest(tmp, tmp);
@@ -1886,6 +2034,9 @@ void EmitX64::EmitFPVectorRecipStepFused16(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitFPVectorRecipStepFused32(EmitContext& ctx, IR::Inst* inst) {
+    if (!inst->GetArg(2).GetU1()) {
+        return EmitRecipStepFused<32, true>(code, ctx, inst);
+    }
     EmitRecipStepFused<32>(code, ctx, inst);
 }
 
@@ -1903,12 +2054,70 @@ template<size_t fsize>
 void EmitFPVectorRoundInt(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     const auto rounding = FP::RoundingMode(inst->GetArg(1).GetU8());
     const bool exact = inst->GetArg(2).GetU1();
+    const bool fpcr_controlled = inst->GetArg(3).GetU1();
 
     if constexpr (fsize != 16) {
-        if (code.HasHostFeature(HostFeature::SSE41) && rounding != FP::RoundingMode::ToNearest_TieAwayFromZero && !exact) {
-            const auto round_imm = ConvertRoundingModeToX64Immediate(rounding);
+        if (code.HasHostFeature(HostFeature::SSE41) && !exact &&
+            (rounding != FP::RoundingMode::ToNearest_TieAwayFromZero ||
+             !ctx.FPCR(fpcr_controlled).FZ())) {
+            if (rounding != FP::RoundingMode::ToNearest_TieAwayFromZero) {
+                const auto round_imm = ConvertRoundingModeToX64Immediate(rounding);
+                EmitTwoOpVectorOperation<fsize, DefaultIndexer, 3>(code, ctx, inst, [&](const Xbyak::Xmm& result, const Xbyak::Xmm& xmm_a) {
+                    FCODE(roundp)(result, xmm_a, *round_imm | 8);
+                });
+                return;
+            }
+            constexpr u64 int_threshold_hi = fsize == 32 ? 0x4b000000u : 0x43300000u; // 2^(p-1)
+            constexpr u64 below_half_hi = fsize == 32 ? 0x3effffffu : 0x3fdfffffu;    // prev(0.5)
+            constexpr u64 one_const = fsize == 32 ? 0x3f800000u : 0x3ff0000000000000ull; // 1.0
             EmitTwoOpVectorOperation<fsize, DefaultIndexer, 3>(code, ctx, inst, [&](const Xbyak::Xmm& result, const Xbyak::Xmm& xmm_a) {
-                FCODE(roundp)(result, xmm_a, *round_imm | 8);
+                const Xbyak::Xmm tmp1 = ctx.reg_alloc.ScratchXmm(code);
+                const Xbyak::Xmm tmp2 = ctx.reg_alloc.ScratchXmm(code);
+                if (code.HasHostFeature(HostFeature::AVX)) {
+                    FCODE(vroundp)(result, xmm_a, 3 | 8);
+                    code.vandps(tmp2, xmm_a, GetNonSignMaskVector<fsize>(code));
+                    code.vmovdqa(tmp1, GetVectorOf<32, int_threshold_hi>(code));
+                    code.vpcmpgtd(tmp1, tmp1, tmp2);
+                    if constexpr (fsize == 64) {
+                        code.vpshufd(tmp1, tmp1, 0xF5);
+                    }
+                    code.vandps(tmp2, xmm_a, tmp1);
+                    code.vandps(xmm0, result, tmp1);
+                    FCODE(vsubp)(xmm0, tmp2, xmm0);
+                    code.vandps(xmm0, xmm0, GetNonSignMaskVector<fsize>(code));
+                    code.vpcmpgtd(xmm0, xmm0, GetVectorOf<32, below_half_hi>(code));
+                    if constexpr (fsize == 64) {
+                        code.vpshufd(xmm0, xmm0, 0xF5);
+                    }
+                    code.vandps(xmm0, xmm0, GetVectorOf<fsize, one_const>(code));
+                    code.vandps(tmp2, tmp2, GetNegativeZeroVector<fsize>(code));
+                    code.vorps(xmm0, xmm0, tmp2);
+                    FCODE(vaddp)(result, result, xmm0);
+                } else {
+                    FCODE(roundp)(result, xmm_a, 3 | 8);
+                    code.movaps(tmp2, xmm_a);
+                    code.andps(tmp2, GetNonSignMaskVector<fsize>(code));
+                    code.movdqa(tmp1, GetVectorOf<32, int_threshold_hi>(code));
+                    code.pcmpgtd(tmp1, tmp2);
+                    if constexpr (fsize == 64) {
+                        code.pshufd(tmp1, tmp1, 0xF5);
+                    }
+                    code.movaps(tmp2, xmm_a);
+                    code.andps(tmp2, tmp1);
+                    code.movaps(xmm0, result);
+                    code.andps(xmm0, tmp1);
+                    code.movaps(tmp1, tmp2);
+                    FCODE(subp)(tmp1, xmm0);
+                    code.andps(tmp1, GetNonSignMaskVector<fsize>(code));
+                    code.pcmpgtd(tmp1, GetVectorOf<32, below_half_hi>(code));
+                    if constexpr (fsize == 64) {
+                        code.pshufd(tmp1, tmp1, 0xF5);
+                    }
+                    code.andps(tmp1, GetVectorOf<fsize, one_const>(code));
+                    code.andps(tmp2, GetNegativeZeroVector<fsize>(code));
+                    code.orps(tmp1, tmp2);
+                    FCODE(addp)(result, tmp1);
+                }
             });
             return;
         }
@@ -1992,43 +2201,119 @@ static void EmitRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* ins
         }
 
         if (code.HasHostFeature(HostFeature::AVX)) {
+            alignas(64) static const std::array<u8, 512> rsqrt_estimate_lut = [] {
+                std::array<u8, 512> lut{};
+                for (size_t key = 0; key < lut.size(); ++key) {
+                    const u64 exp_odd = (key >> 8) & 1;
+                    const u64 significand = 256 | (key & 0xFF);
+                    lut[key] = Common::RecipSqrtEstimate(significand >> exp_odd);
+                }
+                return lut;
+            }();
+
             auto args = ctx.reg_alloc.GetArgumentInfo(inst);
             const bool fpcr_controlled = args[1].GetImmediateU1();
 
             const Xbyak::Xmm operand = ctx.reg_alloc.UseXmm(code, args[0]);
             const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
-            const Xbyak::Xmm value = ctx.reg_alloc.ScratchXmm(code);
+            const Xbyak::Xmm exp = ctx.reg_alloc.ScratchXmm(code);
+            const Xbyak::Xmm vtmp = ctx.reg_alloc.ScratchXmm(code);
+            const Xbyak::Reg64 idx = ctx.reg_alloc.ScratchGpr(code);
+            const Xbyak::Reg64 lut = ctx.reg_alloc.ScratchGpr(code);
+            const Xbyak::Reg64 out = ctx.reg_alloc.ScratchGpr(code);
+            const Xbyak::Reg64 key_tmp = ctx.reg_alloc.ScratchGpr(code);
 
             SharedLabel bad_values = ctx.GenSharedLabel(), end = ctx.GenSharedLabel();
 
-            code.movaps(value, operand);
+            if constexpr (fsize == 32) {
+                code.vpsrld(exp, operand, 23);
+                code.vmovdqa(vtmp, GetVectorOf<32, 1>(code));
+                code.vpcmpgtd(vtmp, vtmp, exp);
+                code.vpcmpgtd(xmm0, exp, GetVectorOf<32, 254>(code));
+                code.vpor(vtmp, vtmp, xmm0);
+                code.vptest(vtmp, vtmp);
+                code.jnz(*bad_values, code.T_NEAR);
 
-            code.movaps(xmm0, GetVectorOf<fsize, (fsize == 32 ? 0xFFFF8000 : 0xFFFF'F000'0000'0000)>(code));
-            code.pand(value, xmm0);
-            code.por(value, GetVectorOf<fsize, (fsize == 32 ? 0x00008000 : 0x0000'1000'0000'0000)>(code));
+                code.vmovdqa(result, GetVectorOf<32, 3 * 127 - 1>(code));
+                code.vpsubd(result, result, exp);
+                code.vpsrld(result, result, 1);
+                code.vpslld(result, result, 23);
 
-            // The host operations used to form the estimate can raise flags that FRSQRTE does not.
-            code.lea(rsp, ptr[rsp - 8]);
-            code.stmxcsr(dword[rsp]);
-            // Detect NaNs, negatives, zeros, denormals and infinities
-            FCODE(vcmpnge_uqp)(result, value, GetVectorOf<fsize, (FPT(1) << FP::FPInfo<FPT>::explicit_mantissa_width)>(code));
-            code.vptest(result, result);
-            code.jnz(*bad_values, code.T_NEAR);
+                code.vpsrld(vtmp, operand, 15);
+                code.vpand(vtmp, vtmp, GetVectorOf<32, 0x1FF>(code));
+                code.vpackusdw(vtmp, vtmp, vtmp);
+                code.vmovq(idx, vtmp);
+                code.mov(lut, reinterpret_cast<u64>(rsqrt_estimate_lut.data()));
 
-            FCODE(sqrtp)(value, value);
-            code.vmovaps(result, GetVectorOf<fsize, FP::FPValue<FPT, false, 0, 1>()>(code));
-            FCODE(divp)(result, value);
-            code.ldmxcsr(dword[rsp]);
-            code.lea(rsp, ptr[rsp + 8]);
+                code.mov(key_tmp, idx);
+                code.shr(key_tmp, 48);
+                code.movzx(out.cvt32(), byte[lut + key_tmp]);
 
-            ICODE(padd)(result, GetVectorOf<fsize, (fsize == 32 ? 0x00004000 : 0x0000'0800'0000'0000)>(code));
-            code.pand(result, xmm0);
+                code.mov(key_tmp, idx);
+                code.shr(key_tmp, 32);
+                code.and_(key_tmp.cvt32(), 0x1FF);
+                code.movzx(key_tmp.cvt32(), byte[lut + key_tmp]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), key_tmp.cvt32());
+
+                code.mov(key_tmp.cvt32(), idx.cvt32());
+                code.shr(key_tmp.cvt32(), 16);
+                code.and_(key_tmp.cvt32(), 0x1FF);
+                code.movzx(key_tmp.cvt32(), byte[lut + key_tmp]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), key_tmp.cvt32());
+
+                code.and_(idx.cvt32(), 0x1FF);
+                code.movzx(key_tmp.cvt32(), byte[lut + idx]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), key_tmp.cvt32());
+
+                code.vmovd(vtmp, out.cvt32());
+                code.vpmovzxbd(vtmp, vtmp);
+                code.vpslld(vtmp, vtmp, 15);
+                code.vpor(result, result, vtmp);
+            } else {
+                code.vpsrld(exp, operand, 20);
+                code.vpand(exp, exp, GetVectorOf<64, 0x00000FFF'00000000ull>(code));
+                code.vpor(vtmp, exp, GetVectorOf<64, 0x00000000'00000001ull>(code));
+                code.vmovdqa(xmm0, GetVectorOf<32, 1>(code));
+                code.vpcmpgtd(xmm0, xmm0, vtmp);
+                code.vpcmpgtd(vtmp, vtmp, GetVectorOf<32, 2046>(code));
+                code.vpor(vtmp, vtmp, xmm0);
+                code.vptest(vtmp, vtmp);
+                code.jnz(*bad_values, code.T_NEAR);
+
+                code.vmovdqa(result, GetVectorOf<64, u64{3 * 1023 - 1} << 32>(code));
+                code.vpsubd(result, result, exp);
+                code.vpsrld(result, result, 1);
+                code.vpslld(result, result, 20);
+
+                code.vpsrlq(vtmp, operand, 44);
+                code.vpand(vtmp, vtmp, GetVectorOf<64, 0x1FF>(code));
+                code.vpshufd(vtmp, vtmp, 0x08);
+                code.vmovq(idx, vtmp);
+                code.mov(lut, reinterpret_cast<u64>(rsqrt_estimate_lut.data()));
+
+                code.mov(key_tmp, idx);
+                code.shr(key_tmp, 32);
+                code.movzx(out.cvt32(), byte[lut + key_tmp]);
+
+                code.mov(idx.cvt32(), idx.cvt32());
+                code.movzx(key_tmp.cvt32(), byte[lut + idx]);
+                code.shl(out.cvt32(), 8);
+                code.or_(out.cvt32(), key_tmp.cvt32());
+
+                code.vmovd(vtmp, out.cvt32());
+                code.vpmovzxbq(vtmp, vtmp);
+                code.vpsllq(vtmp, vtmp, 44);
+                code.vpor(result, result, vtmp);
+            }
 
             code.L(*end);
 
-            ctx.deferred_emits.emplace_back([=, &code, &ctx] {
+            ColdDeferredEmits(code, ctx).emplace_back([=, &code, &ctx] {
                 code.L(*bad_values);
-                code.ldmxcsr(dword[rsp]);
+                code.lea(rsp, ptr[rsp - 8]);
                 ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
                 EmitTwoOpFallbackWithoutRegAlloc(code, ctx, result, operand, fallback_fn, fpcr_controlled);
                 ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
@@ -2056,13 +2341,13 @@ void EmitX64::EmitFPVectorRSqrtEstimate64(EmitContext& ctx, IR::Inst* inst) {
     EmitRSqrtEstimate<64>(code, ctx, inst);
 }
 
-template<size_t fsize>
+template<size_t fsize, bool a32 = false>
 static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
 
     const auto fallback_fn = [](VectorArray<FPT>& result, const VectorArray<FPT>& op1, const VectorArray<FPT>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
         for (size_t i = 0; i < result.size(); i++) {
-            result[i] = FP::FPRSqrtStepFused<FPT>(op1[i], op2[i], fpcr, fpsr);
+            result[i] = ReciprocalStep<a32>(FP::FPRSqrtStepFused<FPT>, op1[i], op2[i], fpcr, fpsr);
         }
     };
 
@@ -2077,7 +2362,7 @@ static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.vmovaps(result, GetVectorOf<fsize, false, 0, 3>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
                 FCODE(vmulp)(result, result, GetVectorOf<fsize, false, -1, 1>(code));
             });
 
@@ -2099,7 +2384,7 @@ static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.vmovaps(result, GetVectorOf<fsize, false, 0, 3>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
 
                 // An explanation for this is given in EmitFPRSqrtStepFused.
                 code.vmovaps(mask, GetVectorOf<fsize, (fsize == 32 ? 0x7f000000 : 0x7fe0000000000000)>(code));
@@ -2151,6 +2436,9 @@ void EmitX64::EmitFPVectorRSqrtStepFused16(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitFPVectorRSqrtStepFused32(EmitContext& ctx, IR::Inst* inst) {
+    if (!inst->GetArg(2).GetU1()) {
+        return EmitRSqrtStepFused<32, true>(code, ctx, inst);
+    }
     EmitRSqrtStepFused<32>(code, ctx, inst);
 }
 

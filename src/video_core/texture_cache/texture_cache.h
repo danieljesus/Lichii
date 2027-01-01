@@ -2665,6 +2665,12 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
                                                  native_tiling);
             }
             previous = &view;
+            if (view.atomic64 && view.id != NULL_IMAGE_VIEW_ID) {
+                PrepareAtomic64(slot_image_views[view.id].image_id);
+                if (has_deleted_images) {
+                    continue;
+                }
+            }
             if (blacklist) {
                 if (view.blacklist && view.id != NULL_IMAGE_VIEW_ID) {
                     const ImageViewBase& image_view = slot_image_views[view.id];
@@ -5915,8 +5921,9 @@ void TextureCache<P>::RefreshSparseTiles(Image& image) {
             discovered_ranges = Tegra::Nx2SparseDataRanges(image.gpu_addr, image.guest_size_bytes);
             ranges = discovered_ranges;
         }
-        const std::vector<LevelRect> rects =
-            SparseTileRects(image.info, ranges, image.SparseTileWidth(), image.SparseTileHeight(),
+        const u32 tile_width = image.SparseTileWidth();
+        std::vector<LevelRect> rects =
+            SparseTileRects(image.info, ranges, tile_width, image.SparseTileHeight(),
                             image.SparseTailLevel());
         if (!rects.empty() && !BindSparseTiles(image, rects)) {
             runtime.TransitionImageLayout(image);
@@ -5926,10 +5933,36 @@ void TextureCache<P>::RefreshSparseTiles(Image& image) {
             runtime.TransitionImageLayout(image);
         } else {
             const size_t bytes = UnswizzledRectsBytes(image.info, rects);
-            auto staging = runtime.UploadStagingBuffer(bytes);
-            const std::vector<BufferImageCopy> copies = UnswizzleImageRects(
-                *gpu_memory, image.gpu_addr, image.info, rects, staging.mapped_span);
-            image.UploadMemory(staging, copies);
+            const auto upload = [&](std::span<const LevelRect> batch, const auto& staging) {
+                const auto copies = UnswizzleImageRects(*gpu_memory, image.gpu_addr, image.info,
+                                                        batch, staging.mapped_span);
+                image.UploadMemory(staging, copies);
+            };
+            if (True(image.flags & ImageFlagBits::Rescaled) ||
+                (rects.size() == 1 && rects.front().width <= tile_width)) {
+                upload(rects, runtime.UploadStagingBuffer(bytes));
+            } else if (const auto staging = runtime.TryUploadStagingBuffer(bytes)) {
+                upload(rects, *staging);
+            } else {
+                if (rects.size() == 1) {
+                    auto& left = rects.front();
+                    LevelRect right = left;
+                    left.width = (Common::DivCeil(left.width, tile_width) / 2) * tile_width;
+                    right.x += left.width;
+                    right.width -= left.width;
+                    rects.push_back(right);
+                }
+                const std::span<const LevelRect> all{rects};
+                const auto first = all.first(all.size() / 2);
+                const auto second = all.subspan(first.size());
+                const auto first_staging =
+                    runtime.UploadStagingBuffer(UnswizzledRectsBytes(image.info, first));
+                const auto second_staging =
+                    runtime.UploadStagingBuffer(UnswizzledRectsBytes(image.info, second));
+                runtime.TransitionImageLayout(image);
+                upload(first, first_staging);
+                upload(second, second_staging);
+            }
             runtime.InsertUploadMemoryBarrier();
             ++images_uploaded;
             uploaded_bytes += bytes;
@@ -7078,6 +7111,24 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
     }
     slot_image_allocs[it->second].images.push_back(image_id);
     return image_id;
+}
+
+template <class P>
+void TextureCache<P>::PrepareAtomic64(ImageId image_id) {
+    if (image_id == NULL_IMAGE_ID) {
+        return;
+    }
+    const ImageBase& image = slot_images[image_id];
+    if (image.info.format == PixelFormat::R32G32_UINT || image.info.type == ImageType::Linear ||
+        image.info.num_samples != 1 || True(image.flags & ImageFlagBits::CompactLayers) ||
+        !IsViewCompatible(image.info.format, PixelFormat::R32G32_UINT, false, true)) {
+        return;
+    }
+    // The game used this memory as another 64-bit format first. The new image takes over its
+    // contents, and views of the old format work on it.
+    ImageInfo info = image.info;
+    info.format = PixelFormat::R32G32_UINT;
+    static_cast<void>(InsertImage(info, image.gpu_addr, RelaxedOptions{}));
 }
 
 template <class P>

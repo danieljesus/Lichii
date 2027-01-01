@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 
 #include <QObject>
 #include <QPixmap>
@@ -41,6 +42,11 @@ SaveState ReadState(const QtCommon::SaveBackups::Folders& folders, QtCommon::Sav
 std::vector<SaveState> ReadSaves(const QtCommon::SaveBackups::Folders& folders,
                                  const std::filesystem::path& save_root, const std::string& owner,
                                  std::optional<u64> title_id = {});
+/// Whose place a save from elsewhere takes: the one the game has now, or else the one it would
+/// make. Lichii can have it under another id of the game that isn't a game in the library itself,
+/// as the games of a collection are.
+QtCommon::SaveBackups::SaveKey FindSaveOf(const std::filesystem::path& save_root, u64 title_id,
+                                          const std::string& owner, const std::set<u64>& library);
 
 /// Backs up saves around each game, and runs the work of the Saves page in the background.
 class SaveManager final : public QObject {
@@ -96,6 +102,7 @@ public:
     QtCommon::SaveBackups::Error SetBackupFolder(const std::filesystem::path& folder);
 
     std::function<std::optional<Game>(u64 title_id)> find_in_library;
+    std::function<std::map<u64, Game>()> list_library;
     /// Returns whether the disk has the settings.
     std::function<bool()> store_settings;
 

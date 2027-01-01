@@ -140,15 +140,24 @@ struct TestRuntime {
             return false;
         }
     }
-    TestAsyncBuffer UploadStagingBuffer(size_t size, bool deferred = false) {
+    std::function<std::optional<TestAsyncBuffer>(size_t)> request_upload;
+    std::optional<TestAsyncBuffer> TryUploadStagingBuffer(size_t size, bool deferred = false) {
         // Only the uploads' own tests stage at once, and the ones that allow CPU uploads.
         REQUIRE((deferred || immediate_staging || allow_cpu_uploads));
+        if (request_upload) {
+            return request_upload(size);
+        }
         if (staging_throws) {
-            // As staging that could not be had.
-            throw std::bad_alloc{};
+            return std::nullopt;
         }
         staging.resize(size);
-        return {staging};
+        return TestAsyncBuffer{staging};
+    }
+    TestAsyncBuffer UploadStagingBuffer(size_t size, bool deferred = false) {
+        if (const auto buffer = TryUploadStagingBuffer(size, deferred)) {
+            return *buffer;
+        }
+        throw std::bad_alloc{};
     }
     void AccelerateImageUpload(auto& image, const TestAsyncBuffer&,
                                std::span<const VideoCommon::SwizzleParameters>, u32, u32) {
@@ -1325,6 +1334,70 @@ TEST_CASE("A descriptor finds the image made over a remapped one",
     }
 }
 
+TEST_CASE("A 64-bit atomic gets an image it can work on, with the old contents",
+          "[video_core][texture_cache][image_atomic64]") {
+    using namespace VideoCommon;
+    using namespace Tegra::Texture;
+    using VideoCore::Surface::PixelFormat;
+    constexpr u32 tile = 0x10000;
+    constexpr GPUVAddr pool = 0x100000;
+    constexpr GPUVAddr base = 0x200000;
+    Fixture f{2 * tile};
+    f.runtime.allow_cpu_uploads = true;
+    f.memory->Map(base, 0x10000 + tile, tile, Tegra::PTEKind::PITCH, true);
+
+    const auto make_tic = [](TextureFormat format, ComponentType type) {
+        TICEntry tic{};
+        tic.address_low = base;
+        tic.format.Assign(format);
+        tic.r_type.Assign(type);
+        tic.g_type.Assign(type);
+        tic.b_type.Assign(type);
+        tic.a_type.Assign(type);
+        tic.texture_type.Assign(TextureType::Texture2D);
+        tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+        tic.width_minus_one.Assign(63);
+        tic.height_minus_1.Assign(63);
+        return tic;
+    };
+    const TICEntry tic = make_tic(TextureFormat::R32G32, ComponentType::UINT);
+    std::memcpy(f.bytes, &tic, sizeof(tic));
+    auto& cache = *f.cache;
+    Access::ImageTable(cache).Refresh(pool, 4);
+    const auto bind = [&](bool atomic64) {
+        std::array views{ImageViewInOut{.index = 0, .blacklist = true, .atomic64 = atomic64}};
+        cache.FillImageViews(views, false);
+        REQUIRE(views[0].id);
+        return cache.GetImageView(views[0].id).image_id;
+    };
+
+    // The game drew to the memory as RGBA16F first.
+    bool retry = false;
+    const ImageInfo target{make_tic(TextureFormat::R16G16B16A16, ComponentType::FLOAT)};
+    REQUIRE(target.format == PixelFormat::R16G16B16A16_FLOAT);
+    const ImageId drawn = Access::FindOrInsert(cache, target, base, retry);
+    REQUIRE(drawn);
+    Access::WriteGpu(cache, drawn, {});
+    // Any other use keeps that image.
+    REQUIRE(bind(false) == drawn);
+    CHECK(Access::Image(cache, drawn).info.format == PixelFormat::R16G16B16A16_FLOAT);
+
+    f.runtime.image_copies.emplace();
+    const ImageId atomic = bind(true);
+    const auto& image = Access::Image(cache, atomic);
+    CHECK(image.info.format == PixelFormat::R32G32_UINT);
+    CHECK(image.info.size == target.size);
+    CHECK(True(image.flags & ImageFlagBits::GpuModified));
+    REQUIRE(f.runtime.image_copies->size() == 1);
+    CHECK(f.runtime.image_copies->front().extent == target.size);
+
+    // The next atomic and the old format both find the new image: nothing is copied again.
+    CHECK(bind(true) == atomic);
+    CHECK(Access::FindOrInsert(cache, target, base, retry) == atomic);
+    CHECK(bind(true) == atomic);
+    CHECK(f.runtime.image_copies->size() == 1);
+}
+
 TEST_CASE("A large bound BC6H layer uploads in bounded rows without changing its mip chain",
           "[video_core][texture_cache][sparse_layer_rows]") {
     using VideoCommon::ImageFlagBits;
@@ -1523,6 +1596,111 @@ TEST_CASE("A successful sparse reload while preparing a GPU write consumes the p
     CHECK(image.tile_bind_attempts == 3);
     CHECK(f.runtime.uploaded == std::vector<GPUVAddr>{gpu_addr});
     CHECK(image.gpu_bytes.at(0) == 0x33);
+}
+
+TEST_CASE("A sparse tile upload can use two smaller staging buffers after binding",
+          "[video_core][texture_cache][sparse_tile_retry]") {
+    using VideoCommon::ImageFlagBits;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    constexpr size_t tile = 512;
+    Fixture f;
+    auto& cache = *f.cache;
+    auto info = MakeInfo();
+    info.size = {32, 16, 1};
+    f.runtime.allow_cpu_uploads = true;
+    const auto id = Access::Insert(cache, info, gpu_addr, cpu_addr);
+    auto& image = Access::Image(cache, id);
+    image.flags |= ImageFlagBits::SparseTiles | ImageFlagBits::Unbacked;
+    Tegra::Nx2SparseRegionCreated(gpu_addr, image.guest_size_bytes, tile);
+    SCOPE_EXIT { Tegra::Nx2SparseRegionDestroyed(gpu_addr); };
+    for (size_t i = 0; i < 4; ++i) {
+        Tegra::Nx2SparseBlockWritten(gpu_addr, i);
+        std::fill_n(f.bytes + i * tile, tile, static_cast<u8>(i + 1));
+    }
+    std::array<std::array<u8, 4 * tile>, 2> buffers{};
+    std::vector<size_t> requests;
+    size_t available = buffers.size();
+    size_t limit = 2 * tile;
+    f.runtime.request_upload = [&](size_t bytes) -> std::optional<TestAsyncBuffer> {
+        CHECK(image.tile_bind_attempts > 0);
+        requests.push_back(bytes);
+        if (bytes > limit || available == 0) {
+            return std::nullopt;
+        }
+        return TestAsyncBuffer{std::span{buffers[--available]}.first(bytes)};
+    };
+    SECTION("The combined request fits") {
+        limit = 4 * tile;
+        Access::PrepareRead(cache, id);
+        CHECK(requests == std::vector<size_t>{4 * tile});
+        CHECK(f.runtime.uploaded.size() == 1);
+        CHECK(f.runtime.transitions == 0);
+    }
+    SECTION("First use discovers both rows and a later GPU write survives") {
+        Access::PrepareRead(cache, id);
+        REQUIRE(requests == std::vector<size_t>{4 * tile, 2 * tile, 2 * tile});
+        CHECK(image.tile_bind_attempts == 1);
+        CHECK(f.runtime.transitions == 1);
+        std::vector<u8> expected(4 * tile);
+        for (size_t i = 0; i < expected.size(); ++i) {
+            const size_t x = (i / 4) % 32;
+            const size_t y = i / (4 * 32);
+            expected[i] = static_cast<u8>(1 + x / 16 + 2 * (y / 8));
+        }
+        REQUIRE(image.gpu_bytes == expected);
+        Access::PrepareWrite(cache, id);
+        image.gpu_bytes.front() = 0x77;
+        Access::PrepareRead(cache, id);
+        CHECK(image.gpu_bytes.front() == 0x77);
+        CHECK(requests.size() == 3);
+    }
+    SECTION("Backing a shared zero tile reloads before the GPU write, not after it") {
+        image.flags &= ~ImageFlagBits::CpuModified;
+        image.shares_zero_tile = true;
+        Access::PrepareWrite(cache, id);
+        REQUIRE_FALSE(image.shares_zero_tile);
+        REQUIRE(image.gpu_bytes.at(0) == 1);
+        REQUIRE(image.gpu_bytes.at(2 * tile) == 3);
+        image.gpu_bytes.front() = 0x77;
+        Access::PrepareRead(cache, id);
+        CHECK(image.gpu_bytes.front() == 0x77);
+        CHECK(requests == std::vector<size_t>{4 * tile, 2 * tile, 2 * tile});
+    }
+    SECTION("A dirty row spans two tiles but leaves a newer GPU row alone") {
+        image.flags &= ~ImageFlagBits::CpuModified;
+        Access::PrepareWrite(cache, id);
+        image.gpu_bytes.assign(4 * tile, 0x77);
+        cache.WriteMemory(cpu_addr, 2 * tile);
+        limit = tile;
+        Access::PrepareRead(cache, id);
+        REQUIRE(requests == std::vector<size_t>{2 * tile, tile, tile});
+        CHECK(image.gpu_bytes.at(0) == 1);
+        CHECK(image.gpu_bytes.at(16 * 4) == 2);
+        CHECK(image.gpu_bytes.at(2 * tile) == 0x77);
+        CHECK(image.dirty_ranges.empty());
+    }
+    SECTION("One tile cannot be split") {
+        image.flags &= ~ImageFlagBits::CpuModified;
+        cache.WriteMemory(cpu_addr, tile);
+        limit = 0;
+        CHECK_THROWS_AS(Access::PrepareRead(cache, id), std::bad_alloc);
+        CHECK(requests == std::vector<size_t>{tile});
+        CHECK(f.runtime.uploaded.empty());
+    }
+    SECTION("No partial copy when the second buffer is unavailable") {
+        available = 1;
+        CHECK_THROWS_AS(Access::PrepareRead(cache, id), std::bad_alloc);
+        CHECK(requests == std::vector<size_t>{4 * tile, 2 * tile, 2 * tile});
+        CHECK(f.runtime.uploaded.empty());
+        CHECK(True(image.flags & ImageFlagBits::CpuModified));
+    }
+    SECTION("A copy error is not a staging refusal") {
+        limit = 4 * tile;
+        f.runtime.inspect_upload = [](auto...) { throw std::bad_alloc{}; };
+        CHECK_THROWS_AS(Access::PrepareRead(cache, id), std::bad_alloc);
+        CHECK(requests == std::vector<size_t>{4 * tile});
+    }
 }
 
 namespace {

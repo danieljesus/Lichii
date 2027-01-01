@@ -205,14 +205,22 @@ bool Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
                           &source_image_view);
     }
 
+    VkExtent2D render_extent{scaled_width, scaled_height};
     const bool already_upscaled = texture_info && texture_info->already_upscaled;
     // FXAA or SMAA on top of NVIDIA DLSS's image only blurs it.
     const bool anti_aliased = already_upscaled || (texture_info && texture_info->anti_aliased);
     if (!anti_aliased && !hdr_output) {
+        const auto draw_aa = [&](auto& pass) {
+            const VkImage input = source_image;
+            pass.Draw(device, scheduler, image_index, &source_image, &source_image_view);
+            if (source_image != input) {
+                render_extent = pass.Extent();
+            }
+        };
         if (auto* fxaa = std::get_if<FXAA>(&anti_alias)) {
-            fxaa->Draw(device, scheduler, image_index, &source_image, &source_image_view);
+            draw_aa(*fxaa);
         } else if (auto* smaa = std::get_if<SMAA>(&anti_alias)) {
-            smaa->Draw(device, scheduler, image_index, &source_image, &source_image_view);
+            draw_aa(*smaa);
         }
     }
 
@@ -223,10 +231,6 @@ bool Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
 #endif
 
     auto crop_rect = Tegra::NormalizeCrop(framebuffer, texture_width, texture_height);
-    const VkExtent2D render_extent{
-        .width = scaled_width,
-        .height = scaled_height,
-    };
 
     const bool has_fsr =
         std::holds_alternative<FSR>(sr_filter) || std::holds_alternative<FSR3>(sr_filter);
@@ -235,7 +239,7 @@ bool Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
 
     if (reduce && !std::exchange(reduce_logged, true)) {
         LOG_INFO(Render_Vulkan, "FSR 1 left out: a {}x{} picture (crop {:.3f}x{:.3f}) shown at {}x{}",
-                 scaled_width, scaled_height, std::abs(crop_rect.right - crop_rect.left),
+                 render_extent.width, render_extent.height, std::abs(crop_rect.right - crop_rect.left),
                  std::abs(crop_rect.bottom - crop_rect.top), layout.screen.GetWidth(),
                  layout.screen.GetHeight());
     }
@@ -408,6 +412,7 @@ void Layer::ReleaseRawImages() {
     }
     raw_image_views.clear();
     raw_images.clear();
+    tiled_scratch.release();
     buffer.reset();
 }
 
@@ -467,7 +472,6 @@ void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t i
     const u64 image_offset = GetRawImageOffset(framebuffer, image_index);
 
     const DAddr framebuffer_addr = framebuffer.address + framebuffer.offset;
-    const u8* const host_ptr = device_memory.GetPointer<u8>(framebuffer_addr);
 
     // TODO(Rodrigo): Read this from HLE
     constexpr u32 block_height_log2 = 4;
@@ -477,8 +481,14 @@ void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t i
     if (image_offset > mapped_span.size() || linear_size > mapped_span.size() - image_offset) {
         return;
     }
-    const u64 tiled_size{Tegra::Texture::CalculateSize(
-        true, bytes_per_pixel, framebuffer.stride, framebuffer.height, 1, block_height_log2, 0)};
+    const size_t tiled_size{Tegra::Texture::CalculateSize(
+        true, bytes_per_pixel, framebuffer.width, framebuffer.height, 1, block_height_log2, 0)};
+    const u8* host_ptr = device_memory.GetSpan(framebuffer_addr, tiled_size);
+    if (!host_ptr && device_memory.GetPointer<u8>(framebuffer_addr)) {
+        tiled_scratch.resize_destructive(tiled_size);
+        device_memory.ReadBlockUnsafe(framebuffer_addr, tiled_scratch.data(), tiled_size);
+        host_ptr = tiled_scratch.data();
+    }
     if (host_ptr) {
         Tegra::Texture::UnswizzleTexture(
             mapped_span.subspan(image_offset, linear_size), std::span(host_ptr, tiled_size),

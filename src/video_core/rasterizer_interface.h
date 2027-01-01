@@ -279,9 +279,16 @@ public:
         }
     }
 
+    /// OnCacheInvalidation for a guest write that faulted. The guest gets its pages back, so the
+    /// caches have to stop watching them: otherwise the next upload wouldn't protect them again.
+    virtual void OnFaultedWrite(DAddr addr, u64 size) {
+        OnCacheInvalidation(addr, size);
+    }
+
+    /// OnFaultedWrite from the thread that faulted, unless the GPU thread has to do it
     virtual bool TryCacheInvalidation(DAddr addr, u64 size) {
         if (MustFlushRegion(addr, size, VideoCommon::CacheType::BufferCache)) return false;
-        OnCacheInvalidation(addr, size);
+        OnFaultedWrite(addr, size);
         return true;
     }
 
@@ -372,6 +379,12 @@ public:
     /// State of the Ocarina of Time anti-aliasing network bypass (oot_network.h), or null when
     /// this backend cannot bypass it or NVIDIA DLSS replaces the same output pass.
     [[nodiscard]] virtual VideoCommon::OotNetwork::BypassState* OotNetworkBypass() {
+        return nullptr;
+    }
+
+    /// Thread-safe subset of OotNetworkBypass() callable from GPUBack without touching render-owned
+    /// frame counters: returns null whenever temporal upscaling may run so GPURender decides.
+    [[nodiscard]] virtual VideoCommon::OotNetwork::BypassState* OotNetworkBypassBack() {
         return nullptr;
     }
 

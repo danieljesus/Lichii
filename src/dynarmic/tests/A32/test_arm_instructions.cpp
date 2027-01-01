@@ -658,6 +658,42 @@ TEST_CASE("arm: sdiv maximally", "[arm][A32]") {
     REQUIRE(jit.Regs()[2] == 0x80000000);
 }
 
+#if defined(ARCHITECTURE_x86_64) && !defined(_M_ARM64EC)
+TEST_CASE("arm: VRECPS and VRSQRTS round the product before subtracting", "[arm][A32]") {
+    for (const bool inaccurate_nan : {false, true}) {
+        CAPTURE(inaccurate_nan);
+        ArmTestEnv test_env;
+        auto config = GetUserConfig(&test_env);
+        if (inaccurate_nan) {
+            config.unsafe_optimizations = true;
+            config.optimizations |= OptimizationFlag::Unsafe_InaccurateNaN;
+        }
+        A32::Jit jit{config};
+        test_env.code_mem = {0xf2020f54, 0xf2226f54, 0xeafffffe};
+        jit.SetCpsr(0x10);
+        jit.ExtRegs()[4] = 0x3f800001;
+        jit.ExtRegs()[8] = 0x3ffffffe;
+        jit.ExtRegs()[5] = 0x7f7fffff;
+        jit.ExtRegs()[9] = 0x3fc00000;
+        jit.ExtRegs()[10] = 0x7f800000;
+        jit.ExtRegs()[7] = 0x7fc01234;
+
+        test_env.ticks_left = 3;
+        CheckedRun([&]() { jit.Run(); });
+
+        CHECK(jit.ExtRegs()[0] == 0);
+        CHECK(jit.ExtRegs()[13] == 0xff800000);
+        CHECK((jit.Fpscr() & 0x14) == 0x14);
+        if (!inaccurate_nan) {
+            CHECK(jit.ExtRegs()[2] == 0x40000000);
+            CHECK(jit.ExtRegs()[14] == 0x3fc00000);
+            CHECK(jit.ExtRegs()[3] == 0x7fc00000);
+            CHECK(jit.ExtRegs()[15] == 0x7fc00000);
+        }
+    }
+}
+#endif
+
 TEST_CASE("arm: tbl", "[arm][A32]") {
     ArmTestEnv test_env;
     A32::Jit jit{GetUserConfig(&test_env)};

@@ -1258,6 +1258,18 @@ private slots:
         QCOMPARE(Files::OwnerOf({0x8899AABBCCDDEEFF, 0x0011223344556677}), Mila);
     }
 
+    // A game's two ids can each have a save, and folders come in any order.
+    void findsTheSavesOfBothIdsOfAGame() {
+        const auto legacy = world->saves / "user" / "save" / "0000000000000000" / Mila;
+        constexpr u64 Games = 16;
+        for (u64 game = 1; game <= Games; ++game) {
+            const u64 title = 0x0400000000000000 + game * 0x2000;
+            WriteFile(legacy / fmt::format("{:016X}", title) / "a", "x");
+            WriteFile(legacy / fmt::format("{:016X}", title | 1) / "a", "x");
+        }
+        QCOMPARE(Files::FindSaves(world->saves).size(), std::size_t{Games * 2});
+    }
+
     void findsBackupsOfSavesThatAreGone() {
         const auto shared = world->SaveOf(Everyone, 0x0100000000020000);
         WriteOldSave(save.path);

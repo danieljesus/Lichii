@@ -46,8 +46,8 @@ public:
     }
 
 protected:
-    ReadOnlyFspService(Core::System& system, const char* service_name, u64 owner)
-        : ServiceFramework<Derived>{system, service_name}, owner_process_id{owner} {}
+    ReadOnlyFspService(Core::System& system_, const char* service_name_, u64 owner)
+        : ServiceFramework<Derived>{system_, service_name_}, owner_process_id{owner} {}
 
     const u64 owner_process_id;
 };

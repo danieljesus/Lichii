@@ -83,6 +83,7 @@
 #include "lichii/spotlight/quick_settings.h"
 #include "lichii/spotlight/settings_get_started.h"
 #include "lichii/save_manager.h"
+#include "lichii/save_sync_page.h"
 #include "lichii/saves_page.h"
 #include "lichii/spotlight/settings_page.h"
 #include "lichii/spotlight/theme.h"
@@ -647,6 +648,11 @@ void ConfigureDialog::BuildSaves() {
             });
     settings_page->AddToTab(saves_category, tr("Games"), list);
 
+    auto* const sync = new SaveSyncPage;
+    sync->setProperty("searchText", SaveSyncPage::SearchText());
+    settings_page->AddToTab(saves_category, tr("Sync"), sync);
+    connect(this, &ConfigureDialog::CurrentUserChanged, sync, &SaveSyncPage::ShowProfile);
+
     auto* const filesystem = filesystem_tab.get();
     auto* const source =
         filesystem->findChild<QAbstractButton*>(QStringLiteral("save_directory_button"));
@@ -762,6 +768,7 @@ void ConfigureDialog::BuildSettings() {
     settings_page->SetAdvancedSections(
         saves_category,
         {Spotlight::AdvancedSection{{}, {}, {QStringLiteral("saves")}, tr("Games")},
+         Spotlight::AdvancedSection{{}, {}, {QStringLiteral("save_sync")}, tr("Sync")},
          Spotlight::AdvancedSection{
              {}, {}, {QStringLiteral("save_backups")}, tr("Backups and folder")}});
     settings_page->SetAdvancedBuilder(saves_category, [this] { BuildSaves(); });

@@ -1216,8 +1216,8 @@ void Launcher::UpdateNoGames() {
                          !games->IsCarouselMode() && !games->IsPopulating());
 }
 
-void Launcher::SetSaveLine(const QString& text, const QString& icon, const QColor& tint) {
-    hero->SetSave(text, icon, tint);
+void Launcher::SetSaveLine(const QString& text, const QString& icon, const QColor& color) {
+    hero->SetSave(text, icon, color);
 }
 
 void Launcher::UpdateSelection(const QModelIndex& game, int count) {

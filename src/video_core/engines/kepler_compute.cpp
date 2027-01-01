@@ -1420,35 +1420,97 @@ bool KeplerCompute::BypassOotBaseNetwork() {
         }
         if (host_ptr != nullptr) {
             std::memcpy(&first_word, host_ptr, sizeof(first_word));
-            cached = {program, host_serial, host_ptr};
+            cached = OotBypassCacheEntry{
+                .program = program,
+                .host_serial = host_serial,
+                .host_ptr = host_ptr,
+            };
         } else {
             first_word = memory_manager.Read<u32>(program);
         }
     }
     static_assert([] {
         for (const auto& candidate : BaseOutputPrograms) {
-            if ((candidate.first_word & 0xffffU) != 0x7919U) {
+            if (candidate.first_word != 0x006b7919U && candidate.first_word != 0x00397919U &&
+                candidate.first_word != 0x003c7919U && candidate.first_word != 0x00017919U) {
                 return false;
             }
         }
         return true;
     }());
-    if ((first_word & 0xffffU) != 0x7919U) [[likely]] {
+    if (first_word != 0x006b7919U && first_word != 0x00397919U && first_word != 0x003c7919U &&
+        first_word != 0x00017919U) [[likely]] {
         return false;
     }
-    // Several output programs start with the same instruction; always validate the full program
-    // bytes so in-place shader rewrites cannot reuse a stale bypass decision.
+    // Validate the full program bytes from guest memory on the rare first-word match so a
+    // concurrent CPU overwrite can never hit a stale cached verdict.
+    u32 max_mapped_size = 0;
     for (const auto& candidate : BaseOutputPrograms) {
-        if (candidate.first_word != first_word ||
-            !memory_manager.IsFullyMappedRange(program, candidate.size)) {
+        if (candidate.first_word != first_word) {
             continue;
         }
-        std::vector<Shader::Ampere::Instruction> code(candidate.size /
-                                                     sizeof(Shader::Ampere::Instruction));
-        memory_manager.ReadBlock(program, code.data(), candidate.size);
-        if (Shader::Ampere::NativeProgramKey(code) == candidate.key) {
-            return BypassOotNetwork(program_id, candidate.key);
+        if (candidate.size > max_mapped_size &&
+            memory_manager.IsFullyMappedRange(program, candidate.size)) {
+            max_mapped_size = candidate.size;
         }
+    }
+    if (max_mapped_size == 0) {
+        return false;
+    }
+    const size_t qwords = max_mapped_size / sizeof(u64);
+    if (oot_bypass_scratch.size() < qwords) {
+        oot_bypass_scratch.resize(qwords);
+    }
+    memory_manager.ReadBlock(program, oot_bypass_scratch.data(), max_mapped_size);
+    u64 matched_key = 0;
+    for (const auto& candidate : BaseOutputPrograms) {
+        if (candidate.first_word != first_word || candidate.size > max_mapped_size) {
+            continue;
+        }
+        const std::span<const Shader::Ampere::Instruction> code{
+            reinterpret_cast<const Shader::Ampere::Instruction*>(oot_bypass_scratch.data()),
+            candidate.size / sizeof(Shader::Ampere::Instruction)};
+        if (Shader::Ampere::NativeProgramKey(code) == candidate.key) {
+            matched_key = candidate.key;
+            break;
+        }
+    }
+    return matched_key != 0 ? BypassOotNetwork(program_id, matched_key) : false;
+}
+
+bool KeplerCompute::BypassOotNetworkBack(u64 program_id, u64 native_key) {
+    using namespace VideoCommon::OotNetwork;
+    if (!BypassEnabled(program_id)) {
+        return false;
+    }
+    auto* const bypass = rasterizer->OotNetworkBypassBack();
+    if (!bypass) {
+        return false;
+    }
+    if (!bypass->output_replaced.load(std::memory_order_acquire)) {
+        return false;
+    }
+    if (native_key == PrepassProgramKey) {
+        if (bypass->output_pending.load(std::memory_order_acquire)) {
+            // A previous prepass was not followed by a replaced output pass; lend to GPURender
+            // so the canonical BypassOotNetwork logs and disables skipping cleanly.
+            return false;
+        }
+        bypass->output_pending.store(true, std::memory_order_release);
+        return true;
+    }
+    if (ShouldSkipUnusedDispatch(native_key, true,
+                                 bypass->output_pending.load(std::memory_order_acquire))) {
+        static bool logged = false;
+        if (!std::exchange(logged, true)) {
+            LOG_INFO(HW_GPU, "Skipping unused AA dispatch {:016x} after output replacement",
+                     native_key);
+        }
+        return true;
+    }
+    if (native_key == NetworkProgramKey) {
+        bypass->after_network.store(0, std::memory_order_relaxed);
+        return true;
     }
     return false;
 }

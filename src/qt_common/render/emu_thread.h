@@ -10,6 +10,7 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/thread.h"
+#include "qt_common/render/ncz_cache_notice.h"
 
 namespace Core {
 class System;
@@ -25,6 +26,8 @@ class EmuThread final : public QThread {
 public:
     explicit EmuThread();
     ~EmuThread() override;
+
+    NczCacheNotice ncz_cache_notice;
 
     /**
      * Start emulation (on new thread)
@@ -46,20 +49,17 @@ public:
     /**
      * Sets whether the emulation thread should run or not
      * @param should_run Boolean value, set the emulation thread to running if true
+     * @return False if stopping prevented the transition
      */
-    void SetRunning(bool should_run) {
-        // TODO: Prevent other threads from modifying the state until we finish.
-        {
-            // Notify the running thread to change state.
-            std::unique_lock run_lk{m_should_run_mutex};
-            m_should_run = should_run;
-            m_should_run_cv.notify_one();
+    bool SetRunning(bool should_run) {
+        std::unique_lock lk{m_should_run_mutex};
+        if (m_stop_source.stop_requested()) {
+            return false;
         }
-
-        // Wait until paused, if pausing.
-        if (!should_run) {
-            m_stopped.Wait();
-        }
+        m_should_run = should_run;
+        m_should_run_cv.notify_all();
+        return should_run || m_should_run_cv.wait(lk, m_stop_source.get_token(),
+                                                 [&] { return m_paused; });
     }
 
     /**
@@ -96,8 +96,8 @@ private:
     std::stop_source m_stop_source;
     std::mutex m_should_run_mutex;
     std::condition_variable_any m_should_run_cv;
-    Common::Event m_stopped;
     bool m_should_run{true};
+    bool m_paused{};
     std::optional<u64> m_pending_shader_cache_title;
     std::function<void(std::stop_token)> before_game;
 
