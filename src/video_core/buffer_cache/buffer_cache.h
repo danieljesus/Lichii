@@ -2511,13 +2511,28 @@ void BufferCache<P>::BeginGraphicsUniforms(const Nx2FastDraw::Delta* delta) {
             keep.verified_tracked[stage] = verified;
             continue;
         }
+        const u64 uncache_gen = !sync_unchanged ? device_memory.UncacheGeneration() : 0;
         for (u32 mask = clean; mask != 0; mask &= mask - 1) {
             const u32 index = static_cast<u32>(std::countr_zero(mask));
             const u32 bit = 1u << index;
             const auto [begin, size] = keep.ranges[stage][index];
             if (!sync_unchanged && (verified & bit) == 0) {
-                if (!memory_tracker.IsRegionTrackedClean(begin, size) ||
-                    !device_memory.IsRangeCached(begin, size)) {
+                const DAddr pg = begin & ~Core::DEVICE_PAGEMASK;
+                const bool single_page = (begin & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE;
+                auto& memo_slot = ubo_fast_memo.At(pg);
+                const bool cached = [&] {
+                    if (single_page && uncache_gen != 0 && memo_slot.cached_page == pg &&
+                        memo_slot.cached_uncache_gen == uncache_gen) [[likely]] {
+                        return true;
+                    }
+                    const bool ok = device_memory.IsRangeCached(begin, size);
+                    if (ok && single_page && uncache_gen != 0) {
+                        memo_slot.cached_page = pg;
+                        memo_slot.cached_uncache_gen = uncache_gen;
+                    }
+                    return ok;
+                }();
+                if (!memory_tracker.IsRegionTrackedClean(begin, size) || !cached) {
                     clean &= ~bit;
                     continue;
                 }
@@ -3628,6 +3643,20 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
             const bool ampere = Tegra::g_nx2_ampere.load(std::memory_order_relaxed);
             const u64 gpu_written_gen = ampere ? Tegra::Nx2GpuWrittenGeneration() : 0;
             const u64 remap_host_serial = gpu_memory != nullptr ? gpu_memory->RemapHostSerial() : 0;
+            const u64 uncache_gen = device_memory.UncacheGeneration();
+            const auto is_range_cached = [&](DAddr addr, u32 sz, DAddr pg, bool is_single,
+                                             auto& memo_slot) {
+                if (is_single && uncache_gen != 0 && memo_slot.cached_page == pg &&
+                    memo_slot.cached_uncache_gen == uncache_gen) [[likely]] {
+                    return true;
+                }
+                const bool cached = device_memory.IsRangeCached(addr, sz);
+                if (cached && is_single && uncache_gen != 0) {
+                    memo_slot.cached_page = pg;
+                    memo_slot.cached_uncache_gen = uncache_gen;
+                }
+                return cached;
+            };
             constexpr u32 MaxStream =
                 VideoCommon::UniformStreamReuse<typename Runtime::StreamUniformRef>::MaxBytes;
             constexpr u32 MaxDeferredLarge = 16384;
@@ -3660,10 +3689,20 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
                         (size <= skip_limit || (shader_size == 0x10000 && native_tiling) ||
                          memory_tracker.IsRegionCpuModified(device_addr, size)) &&
                         (!has_owed || !Nx2Owes(device_addr, size))) [[likely]] {
+                        const DAddr page = device_addr & ~Core::DEVICE_PAGEMASK;
+                        const u64 page_off = device_addr & Core::DEVICE_PAGEMASK;
+                        const bool single_page = page_off + size <= Core::DEVICE_PAGESIZE;
+                        auto& memo_slot = ubo_fast_memo.At(page);
                         const bool is_native_bank = shader_size == 0x10000 && native_tiling;
-                        const bool can_keep =
-                            reuse_enabled && size <= MaxDeferredLarge &&
-                            (!is_native_bank || device_memory.IsRangeCached(device_addr, size));
+                        bool range_cached_known = false;
+                        bool range_cached = false;
+                        bool can_keep = reuse_enabled && size <= MaxDeferredLarge;
+                        if (can_keep && is_native_bank) {
+                            range_cached =
+                                is_range_cached(device_addr, size, page, single_page, memo_slot);
+                            range_cached_known = true;
+                            can_keep = range_cached;
+                        }
                         const bool range_kept =
                             can_keep && ((uniform_keep.deferred[stage] >> index) & 1) != 0 &&
                             UniformRangeKept(stage, index, device_addr, size);
@@ -3685,20 +3724,17 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
                             });
                             continue;
                         }
-                        const DAddr page = device_addr & ~Core::DEVICE_PAGEMASK;
-                        const u64 page_off = device_addr & Core::DEVICE_PAGEMASK;
-                        const bool single_page = page_off + size <= Core::DEVICE_PAGESIZE;
                         bool may_be_gpu_mod;
                         if (!ampere) {
                             may_be_gpu_mod = true;
-                        } else if (single_page && ubo_fast_memo.clean_gpu_page == page &&
-                                   ubo_fast_memo.clean_gpu_gen == gpu_written_gen) [[likely]] {
+                        } else if (single_page && memo_slot.clean_gpu_page == page &&
+                                   memo_slot.clean_gpu_gen == gpu_written_gen) [[likely]] {
                             may_be_gpu_mod = false;
                         } else {
                             may_be_gpu_mod = Tegra::Nx2MayBeGpuWritten(device_addr, size);
                             if (!may_be_gpu_mod && single_page) {
-                                ubo_fast_memo.clean_gpu_page = page;
-                                ubo_fast_memo.clean_gpu_gen = gpu_written_gen;
+                                memo_slot.clean_gpu_page = page;
+                                memo_slot.clean_gpu_gen = gpu_written_gen;
                             }
                         }
                         if (!may_be_gpu_mod ||
@@ -3710,24 +3746,27 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
                                     const bool was_tracked_clean =
                                         can_keep &&
                                         memory_tracker.IsRegionTrackedClean(device_addr, size) &&
-                                        device_memory.IsRangeCached(device_addr, size);
+                                        (range_cached_known
+                                             ? range_cached
+                                             : is_range_cached(device_addr, size, page,
+                                                               single_page, memo_slot));
                                     const u8* direct = nullptr;
                                     if (single_page && gpu_memory != nullptr &&
-                                        ubo_fast_memo.host_mem == gpu_memory &&
-                                        ubo_fast_memo.host_serial == remap_host_serial &&
-                                        ubo_fast_memo.host_page == page &&
-                                        ubo_fast_memo.host_ptr != nullptr) [[likely]] {
-                                        direct = ubo_fast_memo.host_ptr + page_off;
+                                        memo_slot.host_mem == gpu_memory &&
+                                        memo_slot.host_serial == remap_host_serial &&
+                                        memo_slot.host_page == page &&
+                                        memo_slot.host_ptr != nullptr) [[likely]] {
+                                        direct = memo_slot.host_ptr + page_off;
                                     } else {
                                         direct =
                                             VideoCommon::uniform_reuse_detail::DirectUniformPointer(
                                                 device_memory, device_addr, size);
                                         if (single_page && direct != nullptr &&
                                             gpu_memory != nullptr) {
-                                            ubo_fast_memo.host_mem = gpu_memory;
-                                            ubo_fast_memo.host_serial = remap_host_serial;
-                                            ubo_fast_memo.host_page = page;
-                                            ubo_fast_memo.host_ptr = direct - page_off;
+                                            memo_slot.host_mem = gpu_memory;
+                                            memo_slot.host_serial = remap_host_serial;
+                                            memo_slot.host_page = page;
+                                            memo_slot.host_ptr = direct - page_off;
                                         }
                                     }
                                     if (direct != nullptr) [[likely]] {
@@ -4611,17 +4650,18 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
         const DAddr page = binding.device_addr & ~Core::DEVICE_PAGEMASK;
         const u64 page_off = binding.device_addr & Core::DEVICE_PAGEMASK;
         const bool single_page = page_off + size <= Core::DEVICE_PAGESIZE;
+        auto& memo_slot = ubo_fast_memo.At(page);
         bool may_be_gpu_modified;
         if (!ampere) {
             may_be_gpu_modified = true;
-        } else if (single_page && ubo_fast_memo.clean_gpu_page == page &&
-                   ubo_fast_memo.clean_gpu_gen == gpu_written_gen) [[likely]] {
+        } else if (single_page && memo_slot.clean_gpu_page == page &&
+                   memo_slot.clean_gpu_gen == gpu_written_gen) [[likely]] {
             may_be_gpu_modified = false;
         } else {
             may_be_gpu_modified = Tegra::Nx2MayBeGpuWritten(binding.device_addr, size);
             if (!may_be_gpu_modified && single_page) {
-                ubo_fast_memo.clean_gpu_page = page;
-                ubo_fast_memo.clean_gpu_gen = gpu_written_gen;
+                memo_slot.clean_gpu_page = page;
+                memo_slot.clean_gpu_gen = gpu_written_gen;
             }
         }
         const bool gpu_mod =
@@ -4664,25 +4704,38 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
                     }
                     const auto [dst, ring_off] = runtime.AllocRenderInline(size);
                     if (dst != nullptr) [[likely]] {
-                        const bool was_tracked_clean =
-                            can_keep &&
-                            memory_tracker.IsRegionTrackedClean(binding.device_addr, size) &&
-                            device_memory.IsRangeCached(binding.device_addr, size);
+                        const u64 uncache_gen = device_memory.UncacheGeneration();
+                        bool range_cached = false;
+                        if (can_keep &&
+                            memory_tracker.IsRegionTrackedClean(binding.device_addr, size)) {
+                            if (single_page && uncache_gen != 0 && memo_slot.cached_page == page &&
+                                memo_slot.cached_uncache_gen == uncache_gen) [[likely]] {
+                                range_cached = true;
+                            } else {
+                                range_cached =
+                                    device_memory.IsRangeCached(binding.device_addr, size);
+                                if (range_cached && single_page && uncache_gen != 0) {
+                                    memo_slot.cached_page = page;
+                                    memo_slot.cached_uncache_gen = uncache_gen;
+                                }
+                            }
+                        }
+                        const bool was_tracked_clean = range_cached;
                         const u8* direct = nullptr;
                         if (single_page && gpu_memory != nullptr &&
-                            ubo_fast_memo.host_mem == gpu_memory &&
-                            ubo_fast_memo.host_serial == host_serial &&
-                            ubo_fast_memo.host_page == page &&
-                            ubo_fast_memo.host_ptr != nullptr) [[likely]] {
-                            direct = ubo_fast_memo.host_ptr + page_off;
+                            memo_slot.host_mem == gpu_memory &&
+                            memo_slot.host_serial == host_serial &&
+                            memo_slot.host_page == page &&
+                            memo_slot.host_ptr != nullptr) [[likely]] {
+                            direct = memo_slot.host_ptr + page_off;
                         } else {
                             direct = VideoCommon::uniform_reuse_detail::DirectUniformPointer(
                                 device_memory, binding.device_addr, size);
                             if (single_page && direct != nullptr && gpu_memory != nullptr) {
-                                ubo_fast_memo.host_mem = gpu_memory;
-                                ubo_fast_memo.host_serial = host_serial;
-                                ubo_fast_memo.host_page = page;
-                                ubo_fast_memo.host_ptr = direct - page_off;
+                                memo_slot.host_mem = gpu_memory;
+                                memo_slot.host_serial = host_serial;
+                                memo_slot.host_page = page;
+                                memo_slot.host_ptr = direct - page_off;
                             }
                         }
                         if (direct != nullptr) [[likely]] {

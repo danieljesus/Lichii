@@ -69,7 +69,7 @@ public:
     ~Launcher() override;
 
     void SetLibraryAvailable(bool available);
-    void SetSaveLine(const QString& text, const QString& icon, const QColor& tint);
+    void SetSaveLine(const QString& text, const QString& icon, const QColor& color);
     void SetGameWindow(QWidget* game);
     void SetInlineEmulation(bool running);
     void SetInlineFullscreen(bool fullscreen);

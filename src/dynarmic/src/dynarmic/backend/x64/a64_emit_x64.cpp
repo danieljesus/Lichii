@@ -753,10 +753,10 @@ void A64EmitX64::GenTerminalHandlers() {
     const auto calculate_location_descriptor = [this] {
         // This calculation has to match up with A64::LocationDescriptor::UniqueHash
         // TODO: Optimization is available here based on known state of fpcr.
-        code.mov(rdi, qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)]);
+        code.mov(rdi, qword[code.JIT_STATE + offsetof(A64JitState, pc)]);
         code.mov(rcx, A64::LocationDescriptor::pc_mask);
         code.and_(rcx, rdi);
-        code.mov(ebx, dword[code.ABI_JIT_PTR + offsetof(A64JitState, fpcr)]);
+        code.mov(ebx, dword[code.JIT_STATE + offsetof(A64JitState, fpcr)]);
         code.and_(ebx, A64::LocationDescriptor::fpcr_mask);
         code.shl(rbx, A64::LocationDescriptor::fpcr_shift);
         code.or_(rbx, rcx);
@@ -766,7 +766,7 @@ void A64EmitX64::GenTerminalHandlers() {
     // (the PC is already stored) take it.
     const auto check_halt = [this] {
         if (conf.halt_check_on_back_edges && !conf.enable_cycle_counting) {
-            code.cmp(dword[code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)], 0);
+            code.cmp(dword[code.JIT_STATE + offsetof(A64JitState, halt_reason)], 0);
             code.jne(code.GetForceReturnFromRunCodeAddress());
         }
     };
@@ -778,17 +778,17 @@ void A64EmitX64::GenTerminalHandlers() {
     terminal_handler_pop_rsb_hint = code.getCurr<const void*>();
     check_halt();
     calculate_location_descriptor();
-    code.mov(eax, dword[code.ABI_JIT_PTR + offsetof(A64JitState, rsb_ptr)]);
+    code.mov(eax, dword[code.JIT_STATE + offsetof(A64JitState, rsb_ptr)]);
     code.sub(eax, 1);
     code.and_(eax, u32(code.GetJitStateInfo().rsb_ptr_mask));
-    code.mov(dword[code.ABI_JIT_PTR + offsetof(A64JitState, rsb_ptr)], eax);
-    code.cmp(rbx, qword[code.ABI_JIT_PTR + offsetof(A64JitState, rsb_location_descriptors) + rax * sizeof(u64)]);
+    code.mov(dword[code.JIT_STATE + offsetof(A64JitState, rsb_ptr)], eax);
+    code.cmp(rbx, qword[code.JIT_STATE + offsetof(A64JitState, rsb_location_descriptors) + rax * sizeof(u64)]);
     if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
         code.jne(rsb_cache_miss, code.T_NEAR);
     } else {
         code.jne(code.GetReturnFromRunCodeAddress());
     }
-    code.mov(rax, qword[code.ABI_JIT_PTR + offsetof(A64JitState, rsb_codeptrs) + rax * sizeof(u64)]);
+    code.mov(rax, qword[code.JIT_STATE + offsetof(A64JitState, rsb_codeptrs) + rax * sizeof(u64)]);
     code.jmp(rax);
     PerfMapRegister(terminal_handler_pop_rsb_hint, code.getCurr(), "a64_terminal_handler_pop_rsb_hint");
 
@@ -798,8 +798,8 @@ void A64EmitX64::GenTerminalHandlers() {
         check_halt();
         calculate_location_descriptor();
         code.L(rsb_cache_miss);
-        code.mov(r8, qword[code.ABI_JIT_PTR + offsetof(A64JitState, fast_dispatch_table)]);
-        //code.mov(r12, qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)]);
+        code.mov(r8, qword[code.JIT_STATE + offsetof(A64JitState, fast_dispatch_table)]);
+        //code.mov(r12, qword[code.JIT_STATE + offsetof(A64JitState, pc)]);
         code.mov(r12, rbx);
         if (code.HasHostFeature(HostFeature::SSE42)) {
             code.crc32(r12, r8);
@@ -828,7 +828,7 @@ void A64EmitX64::GenTerminalHandlers() {
         if (HostCallReturn(conf)) {
             // Compiling can clear the whole code cache, and the guest call frames hold return
             // addresses into it: drop them first (as the dispatcher does).
-            code.mov(rsp, qword[code.ABI_JIT_PTR + offsetof(A64JitState, host_stack_base)]);
+            code.mov(rsp, qword[code.JIT_STATE + offsetof(A64JitState, host_stack_base)]);
         }
         code.LookupBlock();
         code.mov(ptr[r12 + offsetof(FastDispatchEntry, code_ptr)], rax);
@@ -875,7 +875,7 @@ void A64EmitX64::EmitA64SetCheckBit(A64EmitContext& ctx, IR::Inst* inst) {
 
 Xbyak::Address A64EmitX64::CheckBitAddress() const {
     if (HostCallReturn(conf)) {
-        return code.byte[code.ABI_JIT_PTR + offsetof(A64JitState, check_bit)];
+        return code.byte[code.JIT_STATE + offsetof(A64JitState, check_bit)];
     }
     return code.byte[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, check_bit)];
 }
@@ -888,8 +888,8 @@ Xbyak::Address A64EmitX64::CheckBitAddress() const {
 void A64EmitX64::EmitHostCall(const IR::LocationDescriptor& return_target) {
     static_assert(HostCallFrameSize == 16 + ABI_SHADOW_SPACE);
     // Too deep (or frames left by returns that did not match): start again from no frames.
-    code.cmp(rsp, qword[code.ABI_JIT_PTR + offsetof(A64JitState, host_stack_limit)]);
-    code.cmovb(rsp, qword[code.ABI_JIT_PTR + offsetof(A64JitState, host_stack_base)]);
+    code.cmp(rsp, qword[code.JIT_STATE + offsetof(A64JitState, host_stack_limit)]);
+    code.cmovb(rsp, qword[code.JIT_STATE + offsetof(A64JitState, host_stack_base)]);
     Xbyak::Label frame;
     code.mov(rax, return_target.Value());
     code.call(frame);
@@ -908,7 +908,7 @@ void A64EmitX64::EmitHostCall(const IR::LocationDescriptor& return_target) {
 
 void A64EmitX64::EmitA64GetCFlag(A64EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 result = ctx.reg_alloc.ScratchGpr(code).cvt32();
-    code.mov(result, dword[code.ABI_JIT_PTR + offsetof(A64JitState, cpsr_nzcv)]);
+    code.mov(result, dword[code.JIT_STATE + offsetof(A64JitState, cpsr_nzcv)]);
     code.shr(result, NZCV::x64_c_flag_bit);
     code.and_(result, 1);
     ctx.reg_alloc.DefineValue(code, inst, result);
@@ -917,7 +917,7 @@ void A64EmitX64::EmitA64GetCFlag(A64EmitContext& ctx, IR::Inst* inst) {
 void A64EmitX64::EmitA64GetNZCVRaw(A64EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 nzcv_raw = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-    code.mov(nzcv_raw, dword[code.ABI_JIT_PTR + offsetof(A64JitState, cpsr_nzcv)]);
+    code.mov(nzcv_raw, dword[code.JIT_STATE + offsetof(A64JitState, cpsr_nzcv)]);
 
     if (code.HasHostFeature(HostFeature::FastBMI2)) {
         const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr(code).cvt32();
@@ -946,7 +946,7 @@ void A64EmitX64::EmitA64SetNZCVRaw(A64EmitContext& ctx, IR::Inst* inst) {
         code.imul(nzcv_raw, nzcv_raw, NZCV::to_x64_multiplier);
         code.and_(nzcv_raw, NZCV::x64_mask);
     }
-    code.mov(dword[code.ABI_JIT_PTR + offsetof(A64JitState, cpsr_nzcv)], nzcv_raw);
+    code.mov(dword[code.JIT_STATE + offsetof(A64JitState, cpsr_nzcv)], nzcv_raw);
 }
 
 void A64EmitX64::EmitA64SetNZCV(A64EmitContext& ctx, IR::Inst* inst) {
@@ -956,7 +956,7 @@ void A64EmitX64::EmitA64SetNZCV(A64EmitContext& ctx, IR::Inst* inst) {
                             !inst->GetArg(0).IsImmediate() && code.nzcv_flags_inst == static_cast<const void*>(inst->GetArg(0).GetInst());
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const Xbyak::Reg32 to_store = ctx.reg_alloc.UseScratchGpr(code, args[0]).cvt32();
-    code.mov(dword[code.ABI_JIT_PTR + offsetof(A64JitState, cpsr_nzcv)], to_store);
+    code.mov(dword[code.JIT_STATE + offsetof(A64JitState, cpsr_nzcv)], to_store);
     code.nzcv_live_pos = flags_live ? code.getCurr() : nullptr;
 }
 
@@ -964,7 +964,7 @@ void A64EmitX64::EmitA64GetW(A64EmitContext& ctx, IR::Inst* inst) {
     const A64::Reg reg = inst->GetArg(0).GetA64RegRef();
     const Xbyak::Reg32 result = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-    code.mov(result, dword[code.ABI_JIT_PTR + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)]);
+    code.mov(result, dword[code.JIT_STATE + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)]);
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
@@ -972,13 +972,13 @@ void A64EmitX64::EmitA64GetX(A64EmitContext& ctx, IR::Inst* inst) {
     const A64::Reg reg = inst->GetArg(0).GetA64RegRef();
     const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
 
-    code.mov(result, qword[code.ABI_JIT_PTR + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)]);
+    code.mov(result, qword[code.JIT_STATE + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)]);
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
 void A64EmitX64::EmitA64GetS(A64EmitContext& ctx, IR::Inst* inst) {
     const A64::Vec vec = inst->GetArg(0).GetA64VecRef();
-    const auto addr = qword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
+    const auto addr = qword[code.JIT_STATE + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     code.movd(result, addr);
@@ -987,7 +987,7 @@ void A64EmitX64::EmitA64GetS(A64EmitContext& ctx, IR::Inst* inst) {
 
 void A64EmitX64::EmitA64GetD(A64EmitContext& ctx, IR::Inst* inst) {
     const A64::Vec vec = inst->GetArg(0).GetA64VecRef();
-    const auto addr = qword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
+    const auto addr = qword[code.JIT_STATE + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     code.movq(result, addr);
@@ -996,7 +996,7 @@ void A64EmitX64::EmitA64GetD(A64EmitContext& ctx, IR::Inst* inst) {
 
 void A64EmitX64::EmitA64GetQ(A64EmitContext& ctx, IR::Inst* inst) {
     const A64::Vec vec = inst->GetArg(0).GetA64VecRef();
-    const auto addr = xword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
+    const auto addr = xword[code.JIT_STATE + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
     code.movaps(result, addr);
@@ -1005,13 +1005,13 @@ void A64EmitX64::EmitA64GetQ(A64EmitContext& ctx, IR::Inst* inst) {
 
 void A64EmitX64::EmitA64GetSP(A64EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
-    code.mov(result, qword[code.ABI_JIT_PTR + offsetof(A64JitState, sp)]);
+    code.mov(result, qword[code.JIT_STATE + offsetof(A64JitState, sp)]);
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
 void A64EmitX64::EmitA64GetFPCR(A64EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 result = ctx.reg_alloc.ScratchGpr(code).cvt32();
-    code.mov(result, dword[code.ABI_JIT_PTR + offsetof(A64JitState, fpcr)]);
+    code.mov(result, dword[code.JIT_STATE + offsetof(A64JitState, fpcr)]);
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
@@ -1021,8 +1021,8 @@ static u32 GetFPSRImpl(A64JitState* jit_state) {
 
 void A64EmitX64::EmitA64GetFPSR(A64EmitContext& ctx, IR::Inst* inst) {
     ctx.reg_alloc.HostCall(code, inst);
-    code.mov(code.ABI_PARAM1, code.ABI_JIT_PTR);
-    code.stmxcsr(code.dword[code.ABI_JIT_PTR + offsetof(A64JitState, guest_MXCSR)]);
+    code.lea(code.ABI_PARAM1, code.ptr[code.JIT_STATE]);
+    code.stmxcsr(code.dword[code.JIT_STATE + offsetof(A64JitState, guest_MXCSR)]);
     code.CallFunction(GetFPSRImpl);
 }
 
@@ -1031,7 +1031,7 @@ void A64EmitX64::EmitA64SetW(A64EmitContext& ctx, IR::Inst* inst) {
     const bool flags_live = code.nzcv_live_pos != nullptr && code.nzcv_live_pos == code.getCurr();
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const A64::Reg reg = inst->GetArg(0).GetA64RegRef();
-    const auto addr = qword[code.ABI_JIT_PTR + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)];
+    const auto addr = qword[code.JIT_STATE + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)];
     if (args[1].FitsInImmediateS32()) {
         code.mov(addr, args[1].GetImmediateS32());
     } else if (conf.integer_codegen && args[1].IsImmediate()) {
@@ -1059,7 +1059,7 @@ void A64EmitX64::EmitA64SetX(A64EmitContext& ctx, IR::Inst* inst) {
     const bool flags_live = code.nzcv_live_pos != nullptr && code.nzcv_live_pos == code.getCurr();
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const A64::Reg reg = inst->GetArg(0).GetA64RegRef();
-    const auto addr = qword[code.ABI_JIT_PTR + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)];
+    const auto addr = qword[code.JIT_STATE + offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(reg)];
     if (args[1].FitsInImmediateS32()) {
         code.mov(addr, args[1].GetImmediateS32());
     } else if (args[1].IsInXmm(ctx.reg_alloc)) {
@@ -1076,7 +1076,7 @@ void A64EmitX64::EmitA64SetX(A64EmitContext& ctx, IR::Inst* inst) {
 void A64EmitX64::EmitA64SetS(A64EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const A64::Vec vec = inst->GetArg(0).GetA64VecRef();
-    const auto addr = xword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
+    const auto addr = xword[code.JIT_STATE + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     if (conf.fp_codegen) {
         if (!args[1].IsImmediate() && args[1].IsInXmm(ctx.reg_alloc) &&
@@ -1105,7 +1105,7 @@ void A64EmitX64::EmitA64SetS(A64EmitContext& ctx, IR::Inst* inst) {
 void A64EmitX64::EmitA64SetD(A64EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const A64::Vec vec = inst->GetArg(0).GetA64VecRef();
-    const auto addr = xword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
+    const auto addr = xword[code.JIT_STATE + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     if (conf.fp_codegen) {
         if (!args[1].IsImmediate() && args[1].IsInXmm(ctx.reg_alloc) &&
@@ -1131,7 +1131,7 @@ void A64EmitX64::EmitA64SetD(A64EmitContext& ctx, IR::Inst* inst) {
 void A64EmitX64::EmitA64SetQ(A64EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const A64::Vec vec = inst->GetArg(0).GetA64VecRef();
-    const auto addr = xword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
+    const auto addr = xword[code.JIT_STATE + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     const Xbyak::Xmm to_store = ctx.reg_alloc.UseXmm(code, args[1]);
     code.movaps(addr, to_store);
@@ -1139,7 +1139,7 @@ void A64EmitX64::EmitA64SetQ(A64EmitContext& ctx, IR::Inst* inst) {
 
 void A64EmitX64::EmitA64SetSP(A64EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-    const auto addr = qword[code.ABI_JIT_PTR + offsetof(A64JitState, sp)];
+    const auto addr = qword[code.JIT_STATE + offsetof(A64JitState, sp)];
     if (args[0].FitsInImmediateS32()) {
         code.mov(addr, args[0].GetImmediateS32());
     } else if (args[0].IsInXmm(ctx.reg_alloc)) {
@@ -1158,9 +1158,9 @@ static void SetFPCRImpl(A64JitState* jit_state, u32 value) {
 void A64EmitX64::EmitA64SetFPCR(A64EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     ctx.reg_alloc.HostCall(code, nullptr, {}, args[0]);
-    code.mov(code.ABI_PARAM1, code.ABI_JIT_PTR);
+    code.lea(code.ABI_PARAM1, code.ptr[code.JIT_STATE]);
     code.CallFunction(SetFPCRImpl);
-    code.ldmxcsr(code.dword[code.ABI_JIT_PTR + offsetof(A64JitState, guest_MXCSR)]);
+    code.ldmxcsr(code.dword[code.JIT_STATE + offsetof(A64JitState, guest_MXCSR)]);
 }
 
 static void SetFPSRImpl(A64JitState* jit_state, u32 value) {
@@ -1170,14 +1170,14 @@ static void SetFPSRImpl(A64JitState* jit_state, u32 value) {
 void A64EmitX64::EmitA64SetFPSR(A64EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     ctx.reg_alloc.HostCall(code, nullptr, {}, args[0]);
-    code.mov(code.ABI_PARAM1, code.ABI_JIT_PTR);
+    code.lea(code.ABI_PARAM1, code.ptr[code.JIT_STATE]);
     code.CallFunction(SetFPSRImpl);
-    code.ldmxcsr(code.dword[code.ABI_JIT_PTR + offsetof(A64JitState, guest_MXCSR)]);
+    code.ldmxcsr(code.dword[code.JIT_STATE + offsetof(A64JitState, guest_MXCSR)]);
 }
 
 void A64EmitX64::EmitA64SetPC(A64EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-    const auto addr = qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)];
+    const auto addr = qword[code.JIT_STATE + offsetof(A64JitState, pc)];
     if (args[0].FitsInImmediateS32()) {
         code.mov(addr, args[0].GetImmediateS32());
     } else if (args[0].IsInXmm(ctx.reg_alloc)) {
@@ -1202,7 +1202,7 @@ void A64EmitX64::EmitA64CallSupervisor(A64EmitContext& ctx, IR::Inst* inst) {
         code.mov(param[0], imm);
     });
     // The kernel would have to execute ERET to get here, which would clear exclusive state.
-    code.mov(code.byte[code.ABI_JIT_PTR + offsetof(A64JitState, exclusive_state)], u8(0));
+    code.mov(code.byte[code.JIT_STATE + offsetof(A64JitState, exclusive_state)], u8(0));
 }
 
 void A64EmitX64::EmitA64ExceptionRaised(A64EmitContext& ctx, IR::Inst* inst) {
@@ -1328,7 +1328,7 @@ void A64EmitX64::EmitA64GetDCZID(A64EmitContext& ctx, IR::Inst* inst) {
 void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
     if (conf.tpidr_el0) {
-        code.mov(result, qword[code.ABI_JIT_PTR + offsetof(A64JitState, tpidr_el0)]);
+        code.mov(result, qword[code.JIT_STATE + offsetof(A64JitState, tpidr_el0)]);
         code.mov(result, qword[result]);
     } else {
         code.xor_(result.cvt32(), result.cvt32());
@@ -1339,7 +1339,7 @@ void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
 void A64EmitX64::EmitA64GetTPIDRRO(A64EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
     if (conf.tpidrro_el0) {
-        code.mov(result, qword[code.ABI_JIT_PTR + offsetof(A64JitState, tpidrro_el0)]);
+        code.mov(result, qword[code.JIT_STATE + offsetof(A64JitState, tpidrro_el0)]);
         code.mov(result, qword[result]);
     } else {
         code.xor_(result.cvt32(), result.cvt32());
@@ -1352,7 +1352,7 @@ void A64EmitX64::EmitA64SetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(code, args[0]);
     const Xbyak::Reg64 addr = ctx.reg_alloc.ScratchGpr(code);
     if (conf.tpidr_el0) {
-        code.mov(addr, qword[code.ABI_JIT_PTR + offsetof(A64JitState, tpidr_el0)]);
+        code.mov(addr, qword[code.JIT_STATE + offsetof(A64JitState, tpidr_el0)]);
         code.mov(qword[addr], value);
     }
 }
@@ -1378,7 +1378,7 @@ bool IsForwardLink(const A64EmitX64& e, const IR::LocationDescriptor& next, cons
 }
 
 void EmitHaltCheckedLink(A64EmitX64& e, const IR::LocationDescriptor& next) {
-    e.code.cmp(dword[e.code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)], 0);
+    e.code.cmp(dword[e.code.JIT_STATE + offsetof(A64JitState, halt_reason)], 0);
     e.AddPatchLocation(next, EmitX64::PatchKind::Jz);
     if (const auto next_bb = e.GetBasicBlock(next)) {
         e.EmitPatchJz(next, next_bb->entrypoint);
@@ -1413,7 +1413,7 @@ bool EmitTerminalImpl(A64EmitX64& e, IR::Term::LinkBlock terminal, IR::LocationD
                 e.EmitPatchJg(terminal.next);
             }
         } else {
-            e.code.cmp(dword[e.code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)], 0);
+            e.code.cmp(dword[e.code.JIT_STATE + offsetof(A64JitState, halt_reason)], 0);
             e.AddPatchLocation(terminal.next, EmitX64::PatchKind::Jz);
             if (const auto next_bb = e.GetBasicBlock(terminal.next)) {
                 e.EmitPatchJz(terminal.next, next_bb->entrypoint);
@@ -1424,7 +1424,7 @@ bool EmitTerminalImpl(A64EmitX64& e, IR::Term::LinkBlock terminal, IR::LocationD
         e.EmitUnlinkedExit(terminal.next);
     } else {
         e.code.mov(rax, A64::LocationDescriptor{terminal.next}.PC());
-        e.code.mov(qword[e.code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+        e.code.mov(qword[e.code.JIT_STATE + offsetof(A64JitState, pc)], rax);
         e.code.ReturnFromRunCode();
     }
     return true;
@@ -1439,7 +1439,7 @@ bool EmitTerminalImpl(A64EmitX64& e, IR::Term::LinkBlockFast terminal, IR::Locat
         }
     } else {
         e.code.mov(rax, A64::LocationDescriptor{terminal.next}.PC());
-        e.code.mov(qword[e.code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+        e.code.mov(qword[e.code.JIT_STATE + offsetof(A64JitState, pc)], rax);
         e.code.ReturnFromRunCode();
     }
     return true;
@@ -1452,14 +1452,14 @@ bool EmitTerminalImpl(A64EmitX64& e, IR::Term::PopRSBHint, IR::LocationDescripto
         // RET does not change the FPCR). Else the frame stays and the fast dispatcher runs.
         const bool pc_live = e.conf.branch_codegen && e.ret_pc_pos != nullptr && e.ret_pc_pos == e.code.getCurr();
         e.ret_pc_pos = nullptr;
-        e.code.cmp(dword[e.code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)], 0);
+        e.code.cmp(dword[e.code.JIT_STATE + offsetof(A64JitState, halt_reason)], 0);
         e.code.jne(e.code.GetForceReturnFromRunCodeAddress());
         if (pc_live) {
             if (e.ret_pc_reg != rax) {
                 e.code.mov(rax, e.ret_pc_reg);
             }
         } else {
-            e.code.mov(rax, qword[e.code.ABI_JIT_PTR + offsetof(A64JitState, pc)]);
+            e.code.mov(rax, qword[e.code.JIT_STATE + offsetof(A64JitState, pc)]);
         }
         static_assert(A64::LocationDescriptor::pc_mask == (u64(1) << 56) - 1);
         const u64 fpcr_bits = A64::LocationDescriptor{initial_location}.SetPC(0).UniqueHash();
@@ -1531,7 +1531,7 @@ void PrepareFlagsForCond(BlockOfCode& code, IR::Cond cond) {
         }
         code.nzcv_live_pos = nullptr;
     } else {
-        code.mov(eax, dword[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
+        code.mov(eax, dword[code.JIT_STATE + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
         code.LoadRequiredFlagsForCondFromRax(cond);
     }
 }
@@ -1639,7 +1639,7 @@ bool EmitTerminalImpl(A64EmitX64& e, IR::Term::CheckBit terminal, IR::LocationDe
 }
 
 bool EmitTerminalImpl(A64EmitX64& e, IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
-    e.code.cmp(dword[e.code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)], 0);
+    e.code.cmp(dword[e.code.JIT_STATE + offsetof(A64JitState, halt_reason)], 0);
     e.code.jne(e.code.GetForceReturnFromRunCodeAddress());
     e.EmitLeafTerminal(terminal.else_, initial_location, is_single_step);
     return true;
@@ -1695,7 +1695,7 @@ void A64EmitX64::FlushPendingExitStubs() {
         code.L(*label);
         exit_stubs[value] = code.getCurr<CodePtr>();
         code.mov(rax, A64::LocationDescriptor{IR::LocationDescriptor{value}}.PC());
-        code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+        code.mov(qword[code.JIT_STATE + offsetof(A64JitState, pc)], rax);
         code.ReturnFromRunCode();
     }
     pending_exit_stubs.clear();
@@ -1713,7 +1713,7 @@ void A64EmitX64::EmitUnlinkedExit(const IR::LocationDescriptor& target) {
         return;
     }
     code.mov(rax, A64::LocationDescriptor{target}.PC());
-    code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+    code.mov(qword[code.JIT_STATE + offsetof(A64JitState, pc)], rax);
     code.ForceReturnFromRunCode();
 }
 
@@ -1794,7 +1794,7 @@ void A64EmitX64::EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr 
         code.jg(target_code_ptr);
     } else {
         code.mov(rax, A64::LocationDescriptor{target_desc}.PC());
-        code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+        code.mov(qword[code.JIT_STATE + offsetof(A64JitState, pc)], rax);
         code.jg(code.GetReturnFromRunCodeAddress());
     }
     code.EnsurePatchLocationSize(patch_location, 23);
@@ -1807,7 +1807,7 @@ void A64EmitX64::EmitPatchJz(const IR::LocationDescriptor& target_desc, CodePtr 
         code.jz(target_code_ptr);
     } else {
         code.mov(rax, A64::LocationDescriptor{target_desc}.PC());
-        code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+        code.mov(qword[code.JIT_STATE + offsetof(A64JitState, pc)], rax);
         code.jz(code.GetReturnFromRunCodeAddress());
     }
     code.EnsurePatchLocationSize(patch_location, 23);
@@ -1820,7 +1820,7 @@ void A64EmitX64::EmitPatchJmp(const IR::LocationDescriptor& target_desc, CodePtr
         code.jmp(target_code_ptr);
     } else {
         code.mov(rax, A64::LocationDescriptor{target_desc}.PC());
-        code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+        code.mov(qword[code.JIT_STATE + offsetof(A64JitState, pc)], rax);
         code.jmp(code.GetReturnFromRunCodeAddress());
     }
     code.EnsurePatchLocationSize(patch_location, 22);

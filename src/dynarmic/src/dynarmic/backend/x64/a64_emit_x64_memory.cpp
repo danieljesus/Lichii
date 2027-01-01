@@ -348,15 +348,15 @@ ArgCallback A64EmitX64::JitCallback(const ArgCallback& cb) const {
 }
 
 void A64EmitX64::EmitUserConfigPointer(Xbyak::Reg64 reg) {
-    code.mov(reg, qword[code.ABI_JIT_PTR + offsetof(A64JitState, user_config)]);
+    code.mov(reg, qword[code.JIT_STATE + offsetof(A64JitState, user_config)]);
 }
 
 void A64EmitX64::EmitExclusiveAddressPointer(Xbyak::Reg64 reg) {
-    code.mov(reg, qword[code.ABI_JIT_PTR + offsetof(A64JitState, exclusive_address)]);
+    code.mov(reg, qword[code.JIT_STATE + offsetof(A64JitState, exclusive_address)]);
 }
 
 void A64EmitX64::EmitExclusiveValuePointer(Xbyak::Reg64 reg) {
-    code.mov(reg, qword[code.ABI_JIT_PTR + offsetof(A64JitState, exclusive_value)]);
+    code.mov(reg, qword[code.JIT_STATE + offsetof(A64JitState, exclusive_value)]);
 }
 
 #define Axx A64
@@ -404,7 +404,7 @@ void A64EmitX64::EmitA64WriteMemory128(A64EmitContext& ctx, IR::Inst* inst) {
 }
 
 void A64EmitX64::EmitA64ClearExclusive(A64EmitContext&, IR::Inst*) {
-    code.mov(code.byte[code.ABI_JIT_PTR + offsetof(A64JitState, exclusive_state)], u8(0));
+    code.mov(code.byte[code.JIT_STATE + offsetof(A64JitState, exclusive_state)], u8(0));
 }
 
 void A64EmitX64::EmitA64ExclusiveReadMemory8(A64EmitContext& ctx, IR::Inst* inst) {
@@ -572,7 +572,7 @@ bool AtomicCasFallback(const A64::UserConfig* conf, u64 vaddr, u64* pair, const 
 void A64EmitX64::EmitAtomicNotRetired(IR::Inst* inst) {
     const A64::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
     code.mov(rax, current_location.PC());
-    code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+    code.mov(qword[code.JIT_STATE + offsetof(A64JitState, pc)], rax);
     code.ForceReturnFromRunCode();
 }
 
@@ -580,7 +580,7 @@ void A64EmitX64::EmitAtomicNotRetired(IR::Inst* inst) {
 // instruction does not retire, the stub leaves the block instead of returning to it.
 void A64EmitX64::EmitAtomicStubCall(IR::Inst* inst, Xbyak::Reg64 result, AtomicFallbackFn fallback) {
     code.lea(code.ABI_PARAM3, code.ptr[rsp + ABI_SHADOW_SPACE]);
-    code.lea(code.ABI_PARAM4, code.ptr[code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)]);
+    code.lea(code.ABI_PARAM4, code.ptr[code.JIT_STATE + offsetof(A64JitState, halt_reason)]);
     code.CallFunction(fallback);
     Xbyak::Label not_retired;
     code.test(al, al);
@@ -600,7 +600,7 @@ void A64EmitX64::EmitAtomicStubCall(IR::Inst* inst, Xbyak::Reg64 result, AtomicF
 void A64EmitX64::EmitAtomicHostCall(A64EmitContext& ctx, IR::Inst* inst, AtomicFallbackFn fallback) {
     EmitUserConfigPointer(code.ABI_PARAM1);
     code.lea(code.ABI_PARAM3, code.ptr[rsp + ABI_SHADOW_SPACE]);
-    code.lea(code.ABI_PARAM4, code.ptr[code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)]);
+    code.lea(code.ABI_PARAM4, code.ptr[code.JIT_STATE + offsetof(A64JitState, halt_reason)]);
     code.CallFunction(fallback);
     code.movzx(code.ABI_PARAM1.cvt32(), al);
     code.mov(rax, qword[rsp + ABI_SHADOW_SPACE]);
@@ -824,14 +824,14 @@ void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::La
 
     const A64::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
 
-    code.test(dword[code.ABI_JIT_PTR + offsetof(A64JitState, halt_reason)], static_cast<u32>(HaltReason::MemoryAbort));
+    code.test(dword[code.JIT_STATE + offsetof(A64JitState, halt_reason)], static_cast<u32>(HaltReason::MemoryAbort));
     if (end) {
         code.jz(*end, code.T_NEAR);
     } else {
         code.jz(skip, code.T_NEAR);
     }
     code.mov(rax, current_location.PC());
-    code.mov(qword[code.ABI_JIT_PTR + offsetof(A64JitState, pc)], rax);
+    code.mov(qword[code.JIT_STATE + offsetof(A64JitState, pc)], rax);
     code.ForceReturnFromRunCode();
     code.L(skip);
 }

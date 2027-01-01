@@ -1,12 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <limits>
+#include <span>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <spirv/unified1/spirv.hpp11>
 #include "video_core/dlss_contract.h"
 #include "video_core/dlss_evaluation.h"
+#include "video_core/host_shaders/temporal_upscale_frag_spv.h"
 
 namespace DC = VideoCommon::DlssContract;
+
+TEST_CASE("Temporal upscale uses explicit LOD with unnormalized blit samplers",
+          "[dlss_contract][spirv]") {
+    const std::span code{TEMPORAL_UPSCALE_FRAG_SPV};
+    bool sampled = false;
+    for (size_t offset = 5; offset < code.size();) {
+        const u32 count = code[offset] >> 16;
+        if (count == 0 || count > code.size() - offset) {
+            FAIL("Invalid SPIR-V instruction length");
+        }
+        const auto op = static_cast<spv::Op>(code[offset] & 0xffff);
+        if (op == spv::Op::OpImageSampleImplicitLod) {
+            FAIL("VUID-vkCmdDraw-None-08610: unnormalized samplers forbid implicit LOD");
+        }
+        sampled |= op == spv::Op::OpImageSampleExplicitLod;
+        offset += count;
+    }
+    REQUIRE(sampled);
+}
 
 TEST_CASE("Spatial cutscene replacement decodes sRGB into float without temporal history",
           "[dlss_contract]") {
@@ -87,8 +109,9 @@ TEST_CASE("Scarlet keeps native color when delayed DLSS recording fails", "[dlss
         CHECK(native_color == (failure == EvaluationResult::Succeeded ? 99 : 42));
     }
     bool drew = false;
-    CHECK(VideoCommon::CommitDlssOutput(false, [] { FAIL("unexpected wait"); },
-                                        [] { return true; }, [&] { drew = true; }));
+    const bool committed = VideoCommon::CommitDlssOutput(
+        false, [] { FAIL("unexpected wait"); }, [] { return true; }, [&] { drew = true; });
+    CHECK(committed);
     CHECK(drew);
 }
 

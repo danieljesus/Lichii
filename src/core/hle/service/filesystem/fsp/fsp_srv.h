@@ -54,8 +54,8 @@ private:
     Result OpenFileSystemWithPatch(OutInterface<IFileSystem> out_interface,
                                    FileSystemProxyType type, u64 open_program_id);
     Result OpenSdCardFileSystem(OutInterface<IFileSystem> out_interface);
-    Result CreateSaveDataFileSystem(FileSys::SaveDataCreationInfo save_create_struct,
-                                    FileSys::SaveDataAttribute save_struct, u128 uid);
+    Result CreateSaveDataFileSystem(FileSys::SaveDataAttribute save_struct,
+                                    FileSys::SaveDataCreationInfo save_create_struct);
     Result CreateSaveDataFileSystemBySystemSaveDataId(
         FileSys::SaveDataAttribute save_struct, FileSys::SaveDataCreationInfo save_create_struct);
     Result CreateSaveDataFileSystemWithCreationInfo2(

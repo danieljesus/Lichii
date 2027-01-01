@@ -86,6 +86,31 @@ public:
         return false;
     }
 
+    /// Whether every page of [address, address + size) has been registered in the cache.
+    [[nodiscard]] bool All(u64 address, u64 size) const {
+        if (size == 0) {
+            return true;
+        }
+        const u64 first = address >> PageBits;
+        const u64 last = (address + size - 1) >> PageBits;
+        if (last >= NumWords * 64) {
+            return false;
+        }
+        if (generation.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        for (u64 page = first; page <= last;) {
+            const u64 bit = page % 64;
+            const u64 count = (std::min<u64>)(64 - bit, last - page + 1);
+            const u64 mask = (count == 64 ? ~u64{0} : (u64{1} << count) - 1) << bit;
+            if ((words[page / 64].load(std::memory_order_acquire) & mask) != mask) {
+                return false;
+            }
+            page += count;
+        }
+        return true;
+    }
+
 private:
     static constexpr u64 PageBits = 12;
     static constexpr u64 NumWords = (u64{1} << (36 - PageBits)) / 64; // 2 MiB of bits

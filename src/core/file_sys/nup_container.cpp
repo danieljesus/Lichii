@@ -1484,10 +1484,13 @@ std::optional<NupContainer::ProgramSelection> NupContainer::SelectProgram(
             return select_base();
         }
         if (update_metadata.IsSwitch2()) {
+            // A Switch 2 Edition program keeps the base's slot (index 0) or uses program index 1.
+            const u64 switch1_executable = GetSwitch1ApplicationID(executable_id);
             const bool matching_edition =
                 (!have_base_metadata || !base_metadata.IsSwitch2()) && (base_id >> 56) == 0x01 &&
-                base_id == GetBaseTitleID(base_id) && (executable_id >> 56) == 0x04 &&
-                GetSwitch1ApplicationID(executable_id) == base_id + 1;
+                IsApplicationTitleID(base_id) && base_id == GetBaseTitleID(base_id) &&
+                (executable_id >> 56) == 0x04 &&
+                (switch1_executable == base_id || switch1_executable == base_id + 1);
             // A base packed without an ExeFS or NPDM has title ID 0 and claims no program.
             const bool base_claims_no_program = !base_exefs && base_id == 0;
             if (base && !base_claims_no_program && executable_id != base_id && !matching_edition) {

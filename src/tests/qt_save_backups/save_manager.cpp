@@ -9,6 +9,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <fmt/format.h>
 
 #include "common/fs/path_util.h"
 #include "common/scope_exit.h"
@@ -218,6 +219,50 @@ private slots:
         states = ReadSaves(folders, root / "nand", owner);
         QCOMPARE(states.size(), std::size_t{2});
         QVERIFY(states[0].exists && states[1].exists);
+    }
+
+    void findsTheSaveThatABackupBelongsTo() {
+        QTemporaryDir directory;
+        const fs::path root{directory.path().toStdU16String()};
+        const std::string owner{"00112233445566778899AABBCCDDEEFF"};
+        const std::string other{"FFEEDDCCBBAA99887766554433221100"};
+        constexpr u64 Base = 0x0400F2C0115B6000;
+        const auto find = [&](bool in_library = true) {
+            return FindSaveOf(root, Base, owner,
+                              in_library ? std::set<u64>{Base | 1} : std::set<u64>{});
+        };
+        const auto make = [&root](u64 title, const std::string& whose, bool used) {
+            const auto save =
+                root / "user" / "save" / "0000000000000000" / whose / fmt::format("{:016X}", title);
+            fs::create_directories(save);
+            if (used) {
+                std::ofstream(save / "a.sav") << "progress";
+            }
+        };
+        // Without a save, it goes where the game looks for it.
+        QCOMPARE(find().title_id, Base | 1);
+        QCOMPARE(find(false).title_id, Base);
+
+        make(Base, other, true);
+        make(Base + 0x1000, owner, true);
+        QCOMPARE(find().title_id, Base | 1);
+        QCOMPARE(find().owner, owner);
+        // An empty one under the other id isn't where the game looks.
+        make(Base, owner, false);
+        QCOMPARE(find().title_id, Base | 1);
+
+        // The one with progress counts, whatever its id.
+        make(Base | 1, owner, false);
+        make(Base, owner, true);
+        QCOMPARE(find().title_id, Base);
+        QCOMPARE(FindSaveOf(root, Base | 1, owner, {Base | 1}).title_id, Base);
+        make(Base | 1, owner, true);
+        QCOMPARE(find().title_id, Base | 1);
+
+        // The games of a collection have such ids too, and each has its own save.
+        const std::set<u64> collection{Base, Base | 1, Base | 2};
+        QCOMPARE(FindSaveOf(root, Base | 2, owner, collection).title_id, Base | 2);
+        QCOMPARE(FindSaveOf(root, Base, owner, collection).title_id, Base);
     }
 };
 

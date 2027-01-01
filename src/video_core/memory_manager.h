@@ -200,6 +200,11 @@ public:
         return memory.IsRangeCached(device_addr, size);
     }
 
+    /// Bumped whenever any device page's cached count is decremented.
+    [[nodiscard]] u64 DeviceUncacheGeneration() const noexcept {
+        return memory.UncacheGeneration();
+    }
+
     /// Whether [gpu_addr, gpu_addr + size) maps only to unbacked-zero device pages or unmapped
     /// GMMU gaps (so reading the whole range is guaranteed to yield all zeros without faulting).
     [[nodiscard]] bool IsRangeUnbackedZero(GPUVAddr gpu_addr, std::size_t size) const;

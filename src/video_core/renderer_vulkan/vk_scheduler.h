@@ -953,6 +953,7 @@ private:
     std::mutex queue_mutex;
     std::condition_variable_any work_cv;
     std::condition_variable empty_cv;
+    std::atomic<u32> queued_chunks{0}; ///< Approximate work_queue depth for WorkerThread pre-spin
     bool worker_waiting{}; ///< The worker is waiting for work (guarded by queue_mutex)
     u32 empty_waiters{};   ///< Threads waiting for work_queue.empty() (guarded by queue_mutex)
     /// Ahead of the worker thread, which ends before it goes.

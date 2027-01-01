@@ -379,7 +379,6 @@ private:
                                                 start - request.first_asked)) {
             return;
         }
-        auto& kernel = system.Kernel();
         Nx2FrameWaitLimit limit{true, start, start, Nx2GpuActivity(system)};
         Kernel::KSynchronizationObject* object = &event.GetReadableEvent();
         while (request.pending && system.IsPoweredOn() &&
@@ -693,12 +692,11 @@ private:
     // console's graphics server completes unmap jobs behind the submitted work.
     void SignalAfterGpu(u32 slot) {
         // The session may be closed before the GPU thread gets there: the job keeps the event.
-        auto& kernel = system.Kernel();
         auto* const event = EventFor(slot);
         event->Open(kernel);
         const std::shared_ptr<Kernel::KEvent> kept{
-            event, [&kernel](Kernel::KEvent* e) { e->Close(kernel); }};
-        system.GPU().RunInOrder([&kernel, kept] { kept->Signal(kernel); });
+            event, [&kernel = kernel](Kernel::KEvent* e) { e->Close(kernel); }};
+        system.GPU().RunInOrder([&kernel = kernel, kept] { kept->Signal(kernel); });
     }
 
     // Sub 102: word 2 is the memory handle 101 returned, word 3 the job slot. The game frees the
@@ -5051,8 +5049,9 @@ public:
             Nx2NativeImageDirectory::Get().Remove(this);
         }
 #endif
-        if (m_syncpt_memory != nullptr) {
-            system.Host1x().GetSyncpointManager().SetGuestMirror({});
+        if (m_syncpt_mirror_id != 0) {
+            system.Host1x().GetSyncpointManager().RemoveGuestMirror(m_syncpt_mirror_id);
+            m_syncpt_mirror_id = 0;
         }
         if (m_syncpt_poll) {
             system.CoreTiming().UnscheduleEvent(m_syncpt_poll);
@@ -5207,6 +5206,10 @@ private:
         auto rw = ctx.GetObjectFromHandle<Kernel::KTransferMemory>(ctx.GetCopyHandle(0));
         auto ro = ctx.GetObjectFromHandle<Kernel::KTransferMemory>(ctx.GetCopyHandle(1));
         if (rw.IsNotNull() && ro.IsNotNull() && ro->GetSize() >= 0x2000) {
+            if (m_syncpt_poll) {
+                system.CoreTiming().UnscheduleEvent(m_syncpt_poll,
+                                                    Core::Timing::UnscheduleEventType::Wait);
+            }
             m_syncpt_memory = &ro->GetOwner()->GetMemory();
             m_syncpt_rw = GetInteger(rw->GetSourceAddress());
             m_syncpt_ro = GetInteger(ro->GetSourceAddress());
@@ -5220,18 +5223,31 @@ private:
             memory.Write32(m_syncpt_ro + 0x14, SyncptRoSummaryOffset);
             memory.Write32(m_syncpt_ro + 0x18, SyncptRwBitsOffset);
             memory.Write32(m_syncpt_ro + 0x1c, SyncptRoBitsOffset);
-            UpdateSyncptValues();
+            m_syncpt_mirror = std::make_shared<SyncptMirrorState>();
             // Mirror each guest increment as it happens, before the waits it meets are answered:
             // the client's TryWaitNativeSync reads this page, and a client woken by an answered
             // wait (nx2:syncpt 201) before the next poll read the old value. Yoshi and the
             // Mysterious Book's movie player then aborted on purpose (2162-0001) a few minutes in.
-            system.Host1x().GetSyncpointManager().SetGuestMirror(
+            if (m_syncpt_mirror_id != 0) {
+                system.Host1x().GetSyncpointManager().RemoveGuestMirror(m_syncpt_mirror_id);
+                m_syncpt_mirror_id = 0;
+            }
+            m_syncpt_mirror_id = system.Host1x().GetSyncpointManager().AddGuestMirror(
                 [memory = m_syncpt_memory, values = m_syncpt_ro + SyncptValuesOffset,
-                 count = std::min(m_syncpt_count, HostSyncpoints)](u32 id, u32 value) {
+                 count = std::min(m_syncpt_count, HostSyncpoints),
+                 mirror = m_syncpt_mirror](u32 id, u32 value) {
                     if (id < count) {
                         memory->Write64(values + u64{id} * 8, value);
+                        mirror->dirty_bits[id / 64].fetch_or(u64{1} << (id % 64),
+                                                             std::memory_order_release);
                     }
                 });
+            UpdateSyncptValues();
+            const u32 words = std::min<u32>((m_syncpt_count + 63) / 64, 0x40);
+            m_syncpt_ro_bits = {};
+            m_syncpt_memory->ReadBlockUnsafe(m_syncpt_ro + SyncptRoBitsOffset,
+                                             m_syncpt_ro_bits.data(), words * sizeof(u64));
+            m_syncpt_ro_summary = m_syncpt_memory->Read64(m_syncpt_ro + SyncptRoSummaryOffset);
             if (!m_syncpt_poll) {
                 m_syncpt_poll = Core::Timing::CreateEvent(
                     "nx2:gsv:SyncptPoll",
@@ -5239,9 +5255,9 @@ private:
                         PollSyncpts();
                         return std::nullopt;
                     });
-                system.CoreTiming().ScheduleLoopingEvent(SyncptPollInterval, SyncptPollInterval,
-                                                         m_syncpt_poll);
             }
+            system.CoreTiming().ScheduleLoopingEvent(SyncptPollInterval, SyncptPollInterval,
+                                                     m_syncpt_poll);
         } else {
             LOG_ERROR(Service, "nx2:gsv TIPC 204: missing syncpt transfer memory");
         }
@@ -5282,29 +5298,35 @@ private:
     // and rearms if it still has to wait. Acknowledging without a value change costs the client a
     // wakeup per poll, which keeps waits whose syncpoint we never see from hanging.
     void PollSyncpts() {
-        if (m_syncpt_memory == nullptr) {
+        if (m_syncpt_memory == nullptr || !m_syncpt_mirror) {
             return;
         }
-        const u32 words = (m_syncpt_count + 63) / 64;
+        const u32 words = std::min<u32>((m_syncpt_count + 63) / 64, 0x40);
         std::array<u64, 0x40> armed{};
-        for (u32 w = 0; w < words; ++w) {
-            armed[w] = m_syncpt_memory->Read64(m_syncpt_rw + SyncptRwBitsOffset + w * 8);
+        m_syncpt_memory->ReadBlockUnsafe(m_syncpt_rw + SyncptRwBitsOffset, armed.data(),
+                                         words * sizeof(u64));
+        const u64 rw_summary = m_syncpt_memory->Read64(m_syncpt_rw + SyncptRwSummaryOffset);
+        // SetGuestMirror already writes every guest increment into the RO value page and sets
+        // its bit here, avoiding a SyncpointManager lock and 192 guest reads on every 500 us tick.
+        std::array<u64, SyncptDirtyWords> changed_ids{};
+        for (size_t i = 0; i < changed_ids.size(); ++i) {
+            changed_ids[i] = m_syncpt_mirror->dirty_bits[i].exchange(0, std::memory_order_acquire);
         }
-        std::array<u64, 0x40> changed_ids{};
-        UpdateSyncptValues(&changed_ids);
         bool acked = false;
         for (u32 w = 0; w < words; ++w) {
-            const u64 ro_address = m_syncpt_ro + SyncptRoBitsOffset + w * 8;
-            if (m_syncpt_memory->Read64(ro_address) != armed[w]) {
-                m_syncpt_memory->Write64(ro_address, armed[w]);
+            if (m_syncpt_ro_bits[w] != armed[w]) {
+                m_syncpt_memory->Write64(m_syncpt_ro + SyncptRoBitsOffset + w * 8, armed[w]);
+                m_syncpt_ro_bits[w] = armed[w];
                 acked = true;
             }
             if (w < changed_ids.size() && (armed[w] & changed_ids[w]) != 0) {
                 acked = true;
             }
         }
-        m_syncpt_memory->Write64(m_syncpt_ro + SyncptRoSummaryOffset,
-                                 m_syncpt_memory->Read64(m_syncpt_rw + SyncptRwSummaryOffset));
+        if (rw_summary != m_syncpt_ro_summary) {
+            m_syncpt_memory->Write64(m_syncpt_ro + SyncptRoSummaryOffset, rw_summary);
+            m_syncpt_ro_summary = rw_summary;
+        }
         if (acked) {
             m_syncpt_events[1]->Signal(system.Kernel());
         }
@@ -6007,6 +6029,14 @@ private:
     u64 m_syncpt_rw{};
     u64 m_syncpt_ro{};
     u32 m_syncpt_count{};
+    static constexpr size_t SyncptDirtyWords = (HostSyncpoints + 63) / 64;
+    struct SyncptMirrorState {
+        std::array<std::atomic<u64>, SyncptDirtyWords> dirty_bits{};
+    };
+    std::shared_ptr<SyncptMirrorState> m_syncpt_mirror;
+    u64 m_syncpt_mirror_id{};
+    std::array<u64, 0x40> m_syncpt_ro_bits{};
+    u64 m_syncpt_ro_summary{};
     std::array<u32, HostSyncpoints> m_syncpt_polled_values{};
     std::shared_ptr<Core::Timing::EventType> m_syncpt_poll;
 };

@@ -17,7 +17,10 @@ namespace Core {
 
 class GPUDirtyMemoryManager {
 public:
-    GPUDirtyMemoryManager() : current{default_transform} {
+    GPUDirtyMemoryManager() {
+        for (auto& slot : current) {
+            slot.store(default_transform, std::memory_order_relaxed);
+        }
         back_buffer.reserve(256);
         front_buffer.reserve(256);
     }
@@ -28,15 +31,12 @@ public:
     static inline bool count_collects{};
 
     void Collect(PAddr address, size_t size) {
-        // A transform covers one page: a write past its page goes in a page at a time. Its mask
-        // was otherwise built with shifts of 32 or more, which could leave it empty and lose the
-        // write (with an older one left in back_buffer and `current` showing nothing).
-        while (size != 0) {
-            const size_t in_page = (std::min<size_t>)(size, page_size - (address & page_mask));
-            CollectInPage(address, in_page);
-            address += in_page;
-            size -= in_page;
+        // Fast path for the common case: write stays within a single 2 KiB tracking page.
+        if (size != 0 && (address & page_mask) + size <= page_size) [[likely]] {
+            CollectInPage(address, size);
+            return;
         }
+        CollectMultiPage(address, size);
     }
 
     /// Writes collected that added bits, ever (only while count_collects is set).
@@ -56,9 +56,11 @@ public:
             std::scoped_lock lk(guard);
             pending.assign(back_buffer.begin(), back_buffer.end());
             pending.insert(pending.end(), front_buffer.begin(), front_buffer.end());
-            const TransformAddress t = current.load(std::memory_order_seq_cst);
-            if (IsValid(t.address)) {
-                pending.push_back(t);
+            for (const auto& slot : current) {
+                const TransformAddress t = slot.load(std::memory_order_seq_cst);
+                if (IsPopulated(t)) {
+                    pending.push_back(t);
+                }
             }
         }
         for (const auto& transform : pending) {
@@ -74,10 +76,16 @@ public:
         in_gather.store(true, std::memory_order_release);
         {
             std::scoped_lock lk(guard);
-            TransformAddress t = current.exchange(default_transform, std::memory_order_acq_rel);
             front_buffer.swap(back_buffer);
-            if (IsValid(t.address)) {
-                front_buffer.emplace_back(t);
+            for (auto& slot : current) {
+                if (!IsPopulated(slot.load(std::memory_order_acquire))) {
+                    continue;
+                }
+                const TransformAddress t =
+                    slot.exchange(default_transform, std::memory_order_acq_rel);
+                if (IsPopulated(t)) {
+                    front_buffer.emplace_back(t);
+                }
             }
         }
         for (auto& transform : front_buffer) {
@@ -88,12 +96,16 @@ public:
     }
 
     /// False when Gather would find nothing. Every Collect that adds a write leaves its transform
-    /// in `current` (by compare-exchange, or by exchange after pushing the one before to
-    /// back_buffer under `guard`), and only Gather, which takes back_buffer too, empties `current`
-    /// again. An empty transform has no mask bits. Without the locks: a Collect it misses is one
-    /// the caller may order after itself.
+    /// in one of `current`'s slots (by compare-exchange, or by exchange while pushing the evicted
+    /// slot to back_buffer under `guard`), and only Gather, which takes back_buffer too, empties
+    /// `current` again. An empty transform has no mask bits. Without the locks: a Collect it misses
+    /// is one the caller may order after itself.
     [[nodiscard]] bool MayHavePending() const {
-        return current.load(std::memory_order_acquire).mask != 0;
+        u32 combined = 0;
+        for (const auto& slot : current) {
+            combined |= slot.load(std::memory_order_acquire).mask;
+        }
+        return combined != 0;
     }
 
     [[nodiscard]] bool InGather() const {
@@ -104,7 +116,7 @@ public:
     bool Overlaps(PAddr address, size_t size) {
         const PAddr end = address + size;
         const auto overlaps = [&](TransformAddress t) {
-            if (!IsValid(t.address)) {
+            if (!IsPopulated(t)) {
                 return false;
             }
             const PAddr begin = static_cast<PAddr>(t.address) << page_bits;
@@ -116,8 +128,10 @@ public:
             return (t.mask & CreateMask<u32>(top_bit, minor_bit)) != 0;
         };
         std::scoped_lock lk(guard);
-        if (overlaps(current.load(std::memory_order_acquire))) {
-            return true;
+        for (const auto& slot : current) {
+            if (overlaps(slot.load(std::memory_order_acquire))) {
+                return true;
+            }
         }
         for (const TransformAddress& t : back_buffer) {
             if (overlaps(t)) {
@@ -133,36 +147,62 @@ private:
         u32 mask;
     };
 
+    static constexpr size_t NumCurrentSlots = 32;
+
+    void CollectMultiPage(PAddr address, size_t size) {
+        // A transform covers one page: a write past its page goes in a page at a time. Its mask
+        // was otherwise built with shifts of 32 or more, which could leave it empty and lose the
+        // write (with an older one left in back_buffer and `current` showing nothing).
+        while (size != 0) {
+            const size_t in_page = (std::min<size_t>)(size, page_size - (address & page_mask));
+            CollectInPage(address, in_page);
+            address += in_page;
+            size -= in_page;
+        }
+    }
+
+    void EvictAndStore(std::atomic<TransformAddress>& slot, TransformAddress t) {
+        std::scoped_lock lk(guard);
+        const TransformAddress prev = slot.exchange(t, std::memory_order_seq_cst);
+        if (IsPopulated(prev)) {
+            back_buffer.emplace_back(prev);
+        }
+        CountCollect();
+    }
+
     /// [address, address + size) lies in one page and size is not 0, so the mask has bits.
     void CollectInPage(PAddr address, size_t size) {
-        TransformAddress t = BuildTransform(address, size);
-        TransformAddress tmp, original;
-        do {
-            tmp = current.load(std::memory_order_acquire);
-            original = tmp;
-            if (tmp.address != t.address) {
-                if (IsValid(tmp.address)) {
-                    std::scoped_lock lk(guard);
-                    back_buffer.emplace_back(tmp);
-                    current.exchange(t, std::memory_order_seq_cst);
+        const TransformAddress t = BuildTransform(address, size);
+        auto& slot = current[t.address & (NumCurrentSlots - 1)];
+        TransformAddress original = slot.load(std::memory_order_acquire);
+        for (;;) {
+            if (original.address == t.address) [[likely]] {
+                if ((original.mask | t.mask) == original.mask) [[likely]] {
+                    return;
+                }
+                const TransformAddress updated{original.address, original.mask | t.mask};
+                if (slot.compare_exchange_weak(original, updated, std::memory_order_seq_cst,
+                                               std::memory_order_acquire)) [[likely]] {
                     CountCollect();
                     return;
                 }
-                tmp.address = t.address;
-                tmp.mask = 0;
+                continue;
             }
-            if ((tmp.mask | t.mask) == tmp.mask) {
+            if (IsPopulated(original)) {
+                EvictAndStore(slot, t);
                 return;
             }
-            tmp.mask |= t.mask;
-        } while (!current.compare_exchange_weak(original, tmp, std::memory_order_seq_cst,
-                                                std::memory_order_relaxed));
-        CountCollect();
+            if (slot.compare_exchange_weak(original, t, std::memory_order_seq_cst,
+                                           std::memory_order_acquire)) [[likely]] {
+                CountCollect();
+                return;
+            }
+        }
     }
 
     /// After the write is in `current`: a reader that sees the count sees the write.
     void CountCollect() {
-        if (count_collects) {
+        if (count_collects) [[unlikely]] {
             collects.fetch_add(1, std::memory_order_release);
         }
     }
@@ -192,8 +232,8 @@ private:
     constexpr static size_t align_mask = align_size - 1;
     constexpr static TransformAddress default_transform = {.address = ~0U, .mask = 0U};
 
-    bool IsValid(PAddr address) {
-        return address < (1ULL << 39);
+    static constexpr bool IsPopulated(TransformAddress t) noexcept {
+        return t.address != default_transform.address && t.mask != 0;
     }
 
     template <typename T>
@@ -209,14 +249,18 @@ private:
     TransformAddress BuildTransform(PAddr address, size_t size) {
         const size_t minor_address = address & page_mask;
         const size_t minor_bit = minor_address >> align_bits;
-        const size_t top_bit = (minor_address + size + align_mask) >> align_bits;
         TransformAddress result{};
         result.address = static_cast<u32>(address >> page_bits);
-        result.mask = CreateMask<u32>(top_bit, minor_bit);
+        if ((minor_address & align_mask) + size <= align_size) [[likely]] {
+            result.mask = u32{1} << minor_bit;
+        } else {
+            const size_t top_bit = (minor_address + size + align_mask) >> align_bits;
+            result.mask = CreateMask<u32>(top_bit, minor_bit);
+        }
         return result;
     }
 
-    std::atomic<TransformAddress> current{};
+    alignas(64) std::array<std::atomic<TransformAddress>, NumCurrentSlots> current{};
     std::atomic<u64> collects{};
     std::atomic<bool> in_gather{false};
     std::mutex guard;

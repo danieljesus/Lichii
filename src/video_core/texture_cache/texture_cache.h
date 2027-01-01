@@ -5915,8 +5915,9 @@ void TextureCache<P>::RefreshSparseTiles(Image& image) {
             discovered_ranges = Tegra::Nx2SparseDataRanges(image.gpu_addr, image.guest_size_bytes);
             ranges = discovered_ranges;
         }
-        const std::vector<LevelRect> rects =
-            SparseTileRects(image.info, ranges, image.SparseTileWidth(), image.SparseTileHeight(),
+        const u32 tile_width = image.SparseTileWidth();
+        std::vector<LevelRect> rects =
+            SparseTileRects(image.info, ranges, tile_width, image.SparseTileHeight(),
                             image.SparseTailLevel());
         if (!rects.empty() && !BindSparseTiles(image, rects)) {
             runtime.TransitionImageLayout(image);
@@ -5926,10 +5927,36 @@ void TextureCache<P>::RefreshSparseTiles(Image& image) {
             runtime.TransitionImageLayout(image);
         } else {
             const size_t bytes = UnswizzledRectsBytes(image.info, rects);
-            auto staging = runtime.UploadStagingBuffer(bytes);
-            const std::vector<BufferImageCopy> copies = UnswizzleImageRects(
-                *gpu_memory, image.gpu_addr, image.info, rects, staging.mapped_span);
-            image.UploadMemory(staging, copies);
+            const auto upload = [&](std::span<const LevelRect> batch, const auto& staging) {
+                const auto copies = UnswizzleImageRects(*gpu_memory, image.gpu_addr, image.info,
+                                                        batch, staging.mapped_span);
+                image.UploadMemory(staging, copies);
+            };
+            if (True(image.flags & ImageFlagBits::Rescaled) ||
+                (rects.size() == 1 && rects.front().width <= tile_width)) {
+                upload(rects, runtime.UploadStagingBuffer(bytes));
+            } else if (const auto staging = runtime.TryUploadStagingBuffer(bytes)) {
+                upload(rects, *staging);
+            } else {
+                if (rects.size() == 1) {
+                    auto& left = rects.front();
+                    LevelRect right = left;
+                    left.width = (Common::DivCeil(left.width, tile_width) / 2) * tile_width;
+                    right.x += left.width;
+                    right.width -= left.width;
+                    rects.push_back(right);
+                }
+                const std::span<const LevelRect> all{rects};
+                const auto first = all.first(all.size() / 2);
+                const auto second = all.subspan(first.size());
+                const auto first_staging =
+                    runtime.UploadStagingBuffer(UnswizzledRectsBytes(image.info, first));
+                const auto second_staging =
+                    runtime.UploadStagingBuffer(UnswizzledRectsBytes(image.info, second));
+                runtime.TransitionImageLayout(image);
+                upload(first, first_staging);
+                upload(second, second_staging);
+            }
             runtime.InsertUploadMemoryBarrier();
             ++images_uploaded;
             uploaded_bytes += bytes;

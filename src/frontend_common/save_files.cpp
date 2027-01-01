@@ -194,9 +194,9 @@ std::optional<Journal> ReadJournal(const fs::path& path) {
     try {
         checked = json.at("checked");
         current.folders = json.at("current").at("folders");
-        for (const auto& file : json.at("current").at("files")) {
+        for (const auto& entry : json.at("current").at("files")) {
             current.files.push_back(
-                {file.at(0).get<std::string>(), file.at(1).get<u64>(), file.at(2).get<s64>()});
+                {entry.at(0).get<std::string>(), entry.at(1).get<u64>(), entry.at(2).get<s64>()});
         }
     } catch (...) {
         LOG_WARNING(Frontend, "Incomplete save change record '{}'", Text(path));
@@ -373,6 +373,7 @@ std::vector<Save> FindSaves(const fs::path& save_root) {
     ForEachFolder(root / "device", [&](const fs::path& title) {
         future_title(title, std::string(OwnerDigits, '0'));
     });
+    const auto newer = found;
     ForEachFolder(root / "0000000000000000", [&](const fs::path& profile) {
         const auto owner = HexName(profile, OwnerDigits);
         if (owner.empty()) {
@@ -381,7 +382,7 @@ std::vector<Save> FindSaves(const fs::path& save_root) {
         ForEachFolder(profile, [&](const fs::path& title) {
             const auto id = HexName(title, 16);
             // Lichii prefers the newer layout where both exist.
-            if (!id.empty() && !found.contains({BaseTitle(ParseTitle(id)), owner})) {
+            if (!id.empty() && !newer.contains({BaseTitle(ParseTitle(id)), owner})) {
                 found.emplace(std::pair{ParseTitle(id), owner}, title);
             }
         });

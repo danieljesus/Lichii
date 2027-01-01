@@ -81,6 +81,7 @@ class QHBoxLayout;
 class WaitTreeWidget;
 class PerformanceOverlay;
 class SaveManager;
+class SaveSyncManager;
 namespace Spotlight {
 class FullscreenHint;
 class InGameBar;
@@ -714,6 +715,10 @@ private:
     Spotlight::FullscreenHint* screenshot_notice = nullptr;
     Spotlight::FullscreenHint* save_notice = nullptr;
     SaveManager* save_manager = nullptr;
+    SaveSyncManager* save_sync = nullptr;
+    bool save_sync_after_game = false;
+    /// Lichii waited long enough for the sync and closes without it.
+    bool save_sync_given_up = false;
     /// Shown when the loading screen is gone.
     QString save_warning;
     QTimer save_line_timer;

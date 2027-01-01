@@ -73,6 +73,7 @@ These start the wait again:
 
 - A step of the loading screen, a finished pipeline, or one that builds for less than 5 minutes.
 - A pause, a full-screen applet that waits for the player, a frame capture, or a hidden window.
+- A game that the GDB stub holds at its start until a debugger lets it run. The loading screen says so.
 - A reading that comes over 6 s late, since the PC slept.
 
 The log lines start with `Freeze check:`
@@ -84,7 +85,7 @@ The log lines start with `Freeze check:`
 
 The player sees a card once in a session: the game looks stuck, with a button for the Ctrl+F12 report. It is replaced when the game goes on.
 
-Not told apart yet: a debugger that holds the game, and a game that shows a still picture without presenting it again. Android has no watch.
+Not told apart yet: a debugger that stops the game later, and a game that shows a still picture without presenting it again. Android has no watch.
 
 ## Trying it
 

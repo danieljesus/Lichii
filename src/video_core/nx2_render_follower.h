@@ -508,6 +508,13 @@ private:
         if (duration.count() <= 0) {
             return ready();
         }
+        // Short spin before querying the clock: avoids steady_clock::now() on micro-gaps.
+        for (u32 i = 0; i < 16; ++i) {
+            if (ready()) {
+                return true;
+            }
+            Relax();
+        }
         const auto deadline = std::chrono::steady_clock::now() + duration;
         for (;;) {
             for (u32 i = 0; i < 64; ++i) {
