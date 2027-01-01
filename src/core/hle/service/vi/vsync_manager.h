@@ -25,11 +25,11 @@ public:
     ~VsyncManager();
 
     void SignalVsync(Kernel::KernelCore& kernel);
-    void LinkVsyncEvent(Event* event) {
-        m_vsync_events.insert(event);
+    bool LinkVsyncEvent(Event* event) {
+        return m_vsync_events.insert(event).second;
     }
-    void UnlinkVsyncEvent(Event* event) {
-        m_vsync_events.erase(event);
+    bool UnlinkVsyncEvent(Event* event) {
+        return m_vsync_events.erase(event) != 0;
     }
 
 private:

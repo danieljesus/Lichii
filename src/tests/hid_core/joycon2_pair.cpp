@@ -169,10 +169,12 @@ TEST_CASE("A Joy-Con 2 pair request keeps the JoyDual layout and two connected s
 
         const Core::Frontend::DefaultControllerApplet frontend{system.HIDCore()};
         bool accepted = false;
-        const auto complete_takeover = [&](bool success) {
-            accepted = success && npad.CompleteJoyDualPairsForTakeover(kernel, aruid);
+        using Core::Frontend::ControllerSupportResult;
+        const auto complete_takeover = [&](ControllerSupportResult result) {
+            accepted = result == ControllerSupportResult::Success &&
+                       npad.CompleteJoyDualPairsForTakeover(kernel, aruid);
         };
-        complete_takeover(false);
+        complete_takeover(ControllerSupportResult::Cancel);
         CHECK_FALSE(accepted);
         CHECK(controller->IsConnected());
         CHECK(state.style_tag.raw == NpadStyleSet::JoyDual);

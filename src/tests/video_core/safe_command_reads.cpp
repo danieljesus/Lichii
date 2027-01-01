@@ -348,6 +348,8 @@ TEST_CASE("Back reads wait for posted payload writes before reading guest memory
         memory.ReadWordsUnsafe(0x102000, &unrelated_word, 1);
         // Same hash slot 16 MiB away must not falsely collide and block.
         split.GuardPendingPayload(*payload_dev + (4096ULL << 12), sizeof(u32));
+        // Large (>128 KiB) non-overlapping range must not falsely stall on the exact range list.
+        split.GuardPendingPayload(*payload_dev + 0x100000, 0x400000);
         // Holding a watched cache lock must never wait on GPURender (avoids AB/BA deadlock).
         {
             std::scoped_lock lk{fake_cache_lock};

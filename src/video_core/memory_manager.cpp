@@ -65,7 +65,7 @@ MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& 
     big_page_table_dev.ResizeAndClear(big_page_table_size);
     big_entries.resize(big_page_table_size / 32, 0);
     big_page_continuous.resize(big_page_table_size / continuous_bits, 0);
-    entries.resize(page_table_size / 32, 0);
+    entries.ResizeAndClear(page_table_size / 32);
 }
 
 MemoryManager::MemoryManager(Core::System& system_, u64 address_space_bits_, GPUVAddr split_address_, u64 big_page_bits_, u64 page_bits_)
@@ -101,10 +101,14 @@ void MemoryManager::SetEntry(size_t position, MemoryManager::EntryType entry, bo
             (~(3ULL << sub_index * 2) & entry_mask) | (static_cast<u64>(entry) << sub_index * 2);
     } else {
         position = position >> page_bits;
-        const u64 entry_mask = entries[position / 32];
+        const size_t word = position / 32;
+        const u64 entry_mask = entries[word];
         const size_t sub_index = position % 32;
-        entries[position / 32] =
+        const u64 next =
             (~(3ULL << sub_index * 2) & entry_mask) | (static_cast<u64>(entry) << sub_index * 2);
+        if (next != entry_mask) {
+            entries.GetAndFault(word) = next;
+        }
     }
 }
 
@@ -176,8 +180,13 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t si
         page_table.ReserveRange(gpu_addr, size);
     }
     NotifyMappingChanges(gpu_addr, dev_addr, size, entry_type, false);
+    bool overwritten = entry_type != EntryType::Mapped;
     for (u64 offset{}; offset < size; offset += page_size) {
         const GPUVAddr current_gpu_addr = gpu_addr + offset;
+        if (!overwritten && (GetEntry(current_gpu_addr, false) == EntryType::Mapped ||
+                             GetEntry(current_gpu_addr, true) == EntryType::Mapped)) {
+            overwritten = true;
+        }
         SetEntry(current_gpu_addr, entry_type, false);
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
@@ -191,6 +200,9 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t si
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
     }
     UpdateContinuousRuns(gpu_addr, size);
+    if (overwritten) {
+        remap_serial.fetch_add(1, std::memory_order_release);
+    }
     map_serial.fetch_add(1, std::memory_order_release);
     return gpu_addr;
 }
@@ -205,8 +217,13 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t
         return gpu_addr;
     }
     NotifyMappingChanges(gpu_addr, dev_addr, size, entry_type, true);
+    bool overwritten = entry_type != EntryType::Mapped;
     for (u64 offset{}; offset < size; offset += big_page_size) {
         const GPUVAddr current_gpu_addr = gpu_addr + offset;
+        if (!overwritten && (GetEntry(current_gpu_addr, true) == EntryType::Mapped ||
+                             HasMappedSmallPages(current_gpu_addr))) {
+            overwritten = true;
+        }
         SetEntry(current_gpu_addr, entry_type, true);
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
@@ -237,6 +254,9 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
     }
     UpdateContinuousRuns(gpu_addr, size);
+    if (overwritten) {
+        remap_serial.fetch_add(1, std::memory_order_release);
+    }
     map_serial.fetch_add(1, std::memory_order_release);
     return gpu_addr;
 }

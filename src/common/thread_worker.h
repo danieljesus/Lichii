@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -141,6 +142,11 @@ public:
         return wait_condition.wait_for(lock, limit, [this] {
             return workers_stopped >= workers_queued || work_done >= work_scheduled;
         });
+    }
+
+    /// Requested when the destructor starts to wait for the tasks that are running.
+    [[nodiscard]] std::stop_token StopToken() const {
+        return threads.front().get_stop_token();
     }
 
 private:

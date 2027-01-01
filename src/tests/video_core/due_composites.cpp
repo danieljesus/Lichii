@@ -2,18 +2,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <latch>
+#include <memory>
 #include <mutex>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/scope_exit.h"
+#include "common/settings.h"
+#include "core/core.h"
+#include "core/frontend/emu_window.h"
+#include "core/frontend/graphics_context.h"
+#include "tests/core/system_test_context.h"
+#include "tests/video_core/null_rasterizer.h"
 #include "video_core/due_composites.h"
+#include "video_core/gpu.h"
+#include "video_core/gpu_split.h"
+#include "video_core/host1x/host1x.h"
 #include "video_core/host1x/syncpoint_manager.h"
+#include "video_core/renderer_base.h"
 
 using Tegra::Host1x::SyncpointManager;
 using VideoCommon::DueComposites;
@@ -125,7 +142,232 @@ struct Presents {
     }
 };
 
+class HeadlessWindow final : public Core::Frontend::EmuWindow {
+public:
+    HeadlessWindow() {
+        window_info.type = Core::Frontend::WindowSystemType::Headless;
+        UpdateCurrentFramebufferLayout(64, 64);
+    }
+    std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override {
+        return std::make_unique<Core::Frontend::GraphicsContext>();
+    }
+    bool IsShown() const override {
+        return false;
+    }
+};
+
+class ThrowingRenderer final : public VideoCore::RendererBase {
+public:
+    ThrowingRenderer(Core::Frontend::EmuWindow& window, unsigned& composites_)
+        : RendererBase{window, window.CreateSharedContext()}, composites{composites_} {}
+    void Composite(std::span<const Tegra::FramebufferConfig>) override {
+        ++composites;
+        throw std::runtime_error{"composite failed"};
+    }
+    std::vector<u8> GetAppletCaptureBuffer() override {
+        return {};
+    }
+    VideoCore::RasterizerInterface* ReadRasterizer() override {
+        return &rasterizer;
+    }
+    [[nodiscard]] std::string GetDeviceVendor() const override {
+        return "Test";
+    }
+
+private:
+    NullRasterizer rasterizer;
+    unsigned& composites;
+};
+
 } // Anonymous namespace
+
+TEST_CASE("A composite that throws stops the presents due without throwing",
+          "[video_core][due_composites]") {
+    for (const bool owner : {true, false}) {
+        CAPTURE(owner);
+        SyncpointManager syncpoints;
+        DueComposites due;
+        unsigned attempts{};
+        unsigned completed{};
+        unsigned posted{};
+        const auto composite = [&](const DueComposites::Layers&) {
+            ++attempts;
+            throw std::runtime_error{"VK_ERROR_FORMAT_NOT_SUPPORTED"};
+        };
+        const auto reach = [&] {
+            due.Reached({}, owner, composite, [&] { ++posted; }, [&] { ++completed; });
+        };
+        syncpoints.RegisterGuestAction(5, 1, reach);
+        syncpoints.RegisterGuestAction(5, 2, reach);
+        CHECK_NOTHROW(syncpoints.IncrementGuest(5));
+        CHECK_NOTHROW(syncpoints.IncrementGuest(5));
+        CHECK(posted == (owner ? 0 : 2));
+        for (unsigned i = 0; i < posted; ++i) {
+            CHECK_NOTHROW(due.Run(composite));
+        }
+        CHECK(attempts == 1);
+        CHECK(completed == 0);
+    }
+}
+
+TEST_CASE("A failed composite reports its reason once and drops later presents",
+          "[video_core][due_composites]") {
+    for (const bool owner : {true, false}) {
+        CAPTURE(owner);
+        SyncpointManager syncpoints;
+        std::vector<std::string> failures;
+        DueComposites due{[&](std::string_view reason) { failures.emplace_back(reason); }};
+        unsigned attempts{};
+        unsigned completed{};
+        unsigned posted{};
+        const auto composite = [&](const DueComposites::Layers&) {
+            ++attempts;
+            throw std::runtime_error{"VK_ERROR_FORMAT_NOT_SUPPORTED"};
+        };
+        const auto reach = [&] {
+            due.Reached({}, owner, composite, [&] { ++posted; }, [&] { ++completed; });
+        };
+        syncpoints.RegisterGuestAction(5, 1, reach);
+        syncpoints.RegisterGuestAction(5, 2, reach);
+        CHECK_NOTHROW(syncpoints.IncrementGuest(5));
+        CHECK_NOTHROW(syncpoints.IncrementGuest(5));
+        CHECK(posted == (owner ? 0 : 2));
+        for (unsigned i = 0; i < posted; ++i) {
+            CHECK_NOTHROW(due.Run(composite));
+        }
+        CHECK(attempts == 1);
+        CHECK(completed == 0);
+        CHECK(failures == std::vector<std::string>{"VK_ERROR_FORMAT_NOT_SUPPORTED"});
+    }
+}
+
+TEST_CASE("A composite that throws a non-standard exception reports it as unknown",
+          "[video_core][due_composites]") {
+    std::vector<std::string> failures;
+    DueComposites due{[&](std::string_view reason) { failures.emplace_back(reason); }};
+    const auto composite = [](const DueComposites::Layers&) { throw 7; };
+    CHECK_NOTHROW(due.Reached({}, true, composite, [] {}, [] {}));
+    CHECK(failures == std::vector<std::string>{"unknown exception"});
+}
+
+TEST_CASE("A failed composite keeps an active sync request's waiter until its action ends",
+          "[video_core][due_composites][gpu_sync_request]") {
+    ScopedSystemTestContext context;
+    const auto backend = Settings::values.renderer_backend.GetValue();
+    const auto async = Settings::values.use_asynchronous_gpu_emulation.GetValue();
+    SCOPE_EXIT {
+        Settings::values.renderer_backend.SetValue(backend);
+        Settings::values.use_asynchronous_gpu_emulation.SetValue(async);
+    };
+    Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Null);
+    Settings::values.use_asynchronous_gpu_emulation.SetValue(true);
+
+    HeadlessWindow window;
+    Core::System system;
+    REQUIRE(system.Initialize());
+    REQUIRE(system.InitializeForGpuReplay(window, 0) == Core::SystemResultStatus::Success);
+    SCOPE_EXIT {
+        system.ShutdownMainProcess();
+    };
+    unsigned stops{};
+    system.RegisterExitCallback([&] { ++stops; });
+    unsigned composites{};
+    system.GPU().BindRenderer(std::make_unique<ThrowingRenderer>(window, composites));
+    system.GPU().Start();
+
+    unsigned completions{};
+    system.GPU().RequestComposite({Tegra::FramebufferConfig{.address = 0x1000}},
+                                  {Service::Nvidia::NvFence{.id = 5, .value = 1}},
+                                  [&] { ++completions; });
+    REQUIRE(system.GPU().WaitForComposite());
+
+    std::latch action_started{1};
+    std::latch action_release{1};
+    std::latch thread_release{1};
+    std::atomic<bool> returned{};
+    std::atomic<bool> action_finished{};
+    bool operation_succeeded = true;
+    std::thread waiter{[&] {
+        operation_succeeded = system.GPU().RunOnGpuThreadSync([&] {
+            action_started.count_down();
+            action_release.wait();
+            action_finished.store(true);
+        });
+        returned.store(true);
+        thread_release.wait();
+    }};
+    action_started.wait();
+
+    std::thread fence_thread{[&] {
+        VideoCommon::GpuSplit::MarkGpuThread();
+        system.Host1x().GetSyncpointManager().IncrementGuest(5);
+    }};
+    fence_thread.join();
+    for (int i = 0; i < 20 && !returned.load(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    const bool early = returned.load();
+    action_release.count_down();
+    thread_release.count_down();
+    waiter.join();
+
+    CHECK_FALSE(early);
+    CHECK(action_finished.load());
+    CHECK_FALSE(operation_succeeded);
+    CHECK(composites == 1);
+    CHECK(stops == 1);
+    CHECK(completions == 0);
+    CHECK(system.GPU().HasSyncRequestFailed());
+}
+
+TEST_CASE("A composite that throws stops the GPU instead of escaping the fence callback",
+          "[video_core][due_composites][gpu_sync_request]") {
+    ScopedSystemTestContext context;
+    const auto backend = Settings::values.renderer_backend.GetValue();
+    const auto async = Settings::values.use_asynchronous_gpu_emulation.GetValue();
+    SCOPE_EXIT {
+        Settings::values.renderer_backend.SetValue(backend);
+        Settings::values.use_asynchronous_gpu_emulation.SetValue(async);
+    };
+    Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Null);
+    Settings::values.use_asynchronous_gpu_emulation.SetValue(false);
+
+    HeadlessWindow window;
+    Core::System system;
+    REQUIRE(system.Initialize());
+    REQUIRE(system.InitializeForGpuReplay(window, 0) == Core::SystemResultStatus::Success);
+    SCOPE_EXIT {
+        system.ShutdownMainProcess();
+    };
+    unsigned stops{};
+    system.RegisterExitCallback([&] { ++stops; });
+    unsigned composites{};
+    system.GPU().BindRenderer(std::make_unique<ThrowingRenderer>(window, composites));
+    system.GPU().Start();
+
+    unsigned completions{};
+    system.GPU().RequestComposite({Tegra::FramebufferConfig{.address = 0x1000}},
+                                  {Service::Nvidia::NvFence{.id = 5, .value = 1}},
+                                  [&] { ++completions; });
+
+    std::string escaped;
+    std::thread fence_thread{[&] {
+        VideoCommon::GpuSplit::MarkGpuThread();
+        try {
+            system.Host1x().GetSyncpointManager().IncrementGuest(5);
+        } catch (const std::exception& e) {
+            escaped = e.what();
+        }
+    }};
+    fence_thread.join();
+
+    CHECK(escaped.empty());
+    CHECK(composites == 1);
+    CHECK(stops == 1);
+    CHECK(completions == 0);
+    CHECK(system.GPU().HasSyncRequestFailed());
+    CHECK_FALSE(system.GPU().WaitForComposite());
+}
 
 TEST_CASE("A present fence a service thread signals composites on the owner",
           "[video_core][due_composites]") {

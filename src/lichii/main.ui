@@ -217,6 +217,8 @@
      <addaction name="action_Firmware_From_Folder"/>
      <addaction name="action_Firmware_From_ZIP"/>
     </widget>
+    <addaction name="action_Saves"/>
+    <addaction name="separator"/>
     <addaction name="action_Install_Keys"/>
     <addaction name="menuInstall_Firmware"/>
     <addaction name="action_Verify_installed_contents"/>
@@ -629,6 +631,11 @@
   <action name="action_Undo_Settings_Import">
    <property name="text">
     <string>&amp;Undo Settings Import</string>
+   </property>
+  </action>
+  <action name="action_Saves">
+   <property name="text">
+    <string>&amp;Saves</string>
    </property>
   </action>
   <action name="action_Mod_Store">

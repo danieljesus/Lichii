@@ -288,6 +288,7 @@ constexpr auto MemoryFields = std::to_array<MemoryField>({
     {"pc_limit_mib", &Common::MemoryNumbers::Numbers::pc_limit, MiB, 1024},
     {"pc_left_mib", &Common::MemoryNumbers::Numbers::pc_left, MiB},
     {"pc_lichii_mib", &Common::MemoryNumbers::Numbers::pc_lichii, MiB},
+    {"guest_memory_committed_mib", &Common::MemoryNumbers::Numbers::guest_memory_committed, MiB},
     {"graphics_used_mib", &Common::MemoryNumbers::Numbers::graphics_used, MiB},
     {"graphics_available_mib", &Common::MemoryNumbers::Numbers::graphics_available, MiB, 128},
     {"refused_pc_kib", &Common::MemoryNumbers::Numbers::refused_pc, KiB},

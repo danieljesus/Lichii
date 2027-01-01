@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
 #include <set>
@@ -701,6 +702,69 @@ TEST_CASE("Shader cache v2: an incomplete prebuild record goes while its draw's 
     REQUIRE(live.at(1) == TestPayload(10));
     REQUIRE_FALSE(live.contains(2));
     REQUIRE(live.at(3) == TestPayload(3));
+}
+
+TEST_CASE("Shader cache v2: a burst writes bounded batches in order across a lock retry",
+          "[video_core][shader_cache_v2]") {
+    TempDir temp;
+    const auto file = temp.path / "cache.bin";
+    std::optional<Common::FS::FileLock> other{VideoCommon::PipelineCacheLockPath(file)};
+    REQUIRE(other->Held());
+    std::vector<V2::WrittenRecord> written;
+    size_t largest_batch{};
+    V2::CacheWriter writer{file,
+                           {.idle = 1min, .interval = 1min, .lock_wait = 0ms, .retry = 5ms},
+                           [&](std::span<const V2::WrittenRecord> batch) {
+                               largest_batch = std::max(largest_batch, batch.size());
+                               written.insert(written.end(), batch.begin(), batch.end());
+                           }};
+    const std::vector<u8> payload(1 << 20, 7);
+    for (u64 key = 0; key < 6; ++key) {
+        writer.Append(RecordKind::Graphics, key, payload);
+    }
+    for (int tries = 0; tries < 200 && writer.Stats().busy == 0; ++tries) {
+        std::this_thread::sleep_for(5ms);
+    }
+    CHECK(writer.Stats().busy > 0);
+    writer.Append(RecordKind::Graphics, 6, payload);
+    other.reset();
+    REQUIRE(writer.Drain(5s));
+    REQUIRE(written.size() == 7);
+    CHECK(largest_batch <= 3);
+    const V2::LogFile log = V2::ReadLogFile(file);
+    REQUIRE(log.parsed.live.size() == written.size());
+    for (size_t i = 0; i < written.size(); ++i) {
+        CHECK(written[i].key == i);
+        CHECK(written[i].offset == log.parsed.live[i].offset);
+        CHECK(std::ranges::equal(log.parsed.live[i].payload, payload));
+    }
+}
+
+TEST_CASE("Shader cache v2: the writer shares a relink until it has written the last record",
+          "[video_core][shader_cache_v2]") {
+    TempDir temp;
+    const auto file = temp.path / "cache.bin";
+    std::optional<Common::FS::FileLock> other{VideoCommon::PipelineCacheLockPath(file)};
+    REQUIRE(other->Held());
+    V2::CacheWriter writer{file, {.lock_wait = 0ms, .retry = 5ms}};
+    std::vector<V2::LogAppend> appends;
+    appends.push_back({RecordKind::Graphics, 1, std::vector<u8>((4 << 20) + 1, 9)});
+    appends.push_back({RecordKind::Tombstone, 2, V2::TombstonePayload(RecordKind::Graphics)});
+    auto owner = std::make_shared<const std::vector<V2::LogAppend>>(std::move(appends));
+    std::weak_ptr weak = owner;
+    for (const auto& record : *owner) {
+        writer.Append({owner, &record});
+    }
+    owner.reset();
+    REQUIRE_FALSE(weak.expired());
+    other.reset();
+    REQUIRE(writer.Drain(5s));
+    REQUIRE(weak.expired());
+    const V2::LogFile log = V2::ReadLogFile(file);
+    REQUIRE(log.parsed.stats.records == 2);
+    REQUIRE(log.parsed.live.size() == 1);
+    CHECK(log.parsed.live[0].key == 1);
+    CHECK(log.parsed.live[0].payload.size() == (4 << 20) + 1);
 }
 
 TEST_CASE("Shader cache v2: two writers on one file lose no record",

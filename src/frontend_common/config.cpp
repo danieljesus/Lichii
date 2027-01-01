@@ -496,6 +496,28 @@ void Config::ReadCoreValues() {
     EndGroup();
 }
 
+const std::string& Config::MissingSaveDirectory() {
+    return missing_save_directory;
+}
+
+bool Config::FindSaveDirectoryAgain() {
+    std::error_code ec;
+    if (missing_save_directory.empty()) {
+        return true;
+    }
+    if (!std::filesystem::is_directory(FS::ToU8String(missing_save_directory), ec)) {
+        return false;
+    }
+    FS::SetEdenPath(FS::EdenPath::SaveDir, missing_save_directory);
+    missing_save_directory.clear();
+    return true;
+}
+
+void Config::SetSaveDirectory(const std::string& path) {
+    missing_save_directory.clear();
+    FS::SetEdenPath(FS::EdenPath::SaveDir, path);
+}
+
 void Config::ReadDataStorageValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::DataStorage));
 
@@ -518,9 +540,18 @@ void Config::ReadDataStorageValues() {
 
     const auto save_dir_setting = ReadStringSetting(std::string("save_directory"));
     if (save_dir_setting.empty()) {
+        missing_save_directory.clear();
         SetEdenPath(EdenPath::SaveDir, GetEdenPathString(EdenPath::NANDDir));
     } else {
-        SetEdenPath(EdenPath::SaveDir, save_dir_setting);
+        // A drive that is unplugged now must not make Lichii forget the folder.
+        std::error_code ec;
+        const bool found = std::filesystem::is_directory(FS::ToU8String(save_dir_setting), ec);
+        SetEdenPath(EdenPath::SaveDir,
+                    found ? save_dir_setting : GetEdenPathString(EdenPath::NANDDir));
+        missing_save_directory = found ? std::string{} : save_dir_setting;
+        if (!found) {
+            LOG_ERROR(Config, "The save folder '{}' can't be found", save_dir_setting);
+        }
     }
 
     ReadCategory(Settings::Category::DataStorage);
@@ -834,7 +865,10 @@ void Config::SaveDataStorageValues() {
 
     const auto save_path = FS::GetEdenPathString(EdenPath::SaveDir);
     const auto nand_path = FS::GetEdenPathString(EdenPath::NANDDir);
-    if (save_path == nand_path) {
+    if (!missing_save_directory.empty()) {
+        WriteStringSetting(std::string("save_directory"), missing_save_directory,
+                           std::make_optional(std::string("")));
+    } else if (save_path == nand_path) {
         WriteStringSetting(std::string("save_directory"), std::string(""),
                            std::make_optional(std::string("")));
     } else {

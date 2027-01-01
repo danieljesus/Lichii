@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QResizeEvent>
@@ -479,6 +480,33 @@ void ReportNews::Forget(const QString& id) {
     Reload();
 }
 
+void ReportNews::SendReply(const QString& id) {
+    const SentReport* const report = Find(id);
+    Reply& reply = replies[id];
+    if (!report || reply.sending) {
+        return;
+    }
+    reply.sending = true;
+    reply.result.reset();
+    reply.answer = report->Tell(Player()).answer;
+    auto* const watcher = new QFutureWatcher<BugReports::ReplyResult>(this);
+    connect(watcher, &QFutureWatcher<BugReports::ReplyResult>::finished, this,
+            [this, watcher, id, &reply] {
+                watcher->deleteLater();
+                reply.sending = false;
+                reply.result = watcher->result();
+                if (reply.result == BugReports::ReplyResult::Sent) {
+                    reply.text.clear();
+                } else if (reply.result == BugReports::ReplyResult::Gone) {
+                    Reload();
+                }
+                emit ReplyChanged(id);
+            });
+    watcher->setFuture(QtConcurrent::run(BugReports::SendReply, server, directory, id.toStdString(),
+                                         reply.text.trimmed().toStdString()));
+    emit ReplyChanged(id);
+}
+
 std::vector<SentReport> ReportNews::Fixed() const {
     return BugReports::FixedReports(directory, Player());
 }
@@ -584,9 +612,15 @@ QString What(const SentReport& report) {
         return text.isEmpty() ? ReportNews::tr("You reported a bug") : Quote(text);
     }
     const std::string kind = AutomaticKind(report);
+    if (kind == "device_lost") {
+        const auto failure = report.automatic.find("failure");
+        const bool missing = failure != report.automatic.end() && failure->contains("code") &&
+                             (*failure)["code"] == "queries_missing";
+        return missing ? ReportNews::tr("Graphics query timed out")
+                       : ReportNews::tr("Graphics driver stopped");
+    }
     return kind == "launch_failed"   ? ReportNews::tr("Didn’t start")
-           : kind == "device_lost"   ? ReportNews::tr("Graphics driver stopped")
-           : kind == "out_of_memory" ? ReportNews::tr("Out of graphics memory")
+           : kind == "out_of_memory" ? AutomaticReportView::MemoryProblem(report.automatic)
                                      : ReportNews::tr("Crashed");
 }
 
@@ -1088,7 +1122,13 @@ SentReportDialog::SentReportDialog(ReportNews& news_, const QString& id_, QWidge
     SetCloseVisible(Spotlight::IsBigPictureActive());
     auto* const root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
+    MakeReply();
     connect(&news, &ReportNews::Changed, this, &SentReportDialog::Refresh);
+    connect(&news, &ReportNews::ReplyChanged, this, [this](const QString& changed) {
+        if (changed == id) {
+            RefreshReply();
+        }
+    });
     Refresh();
 }
 
@@ -1096,6 +1136,94 @@ void SentReportDialog::showEvent(QShowEvent* event) {
     Spotlight::Dialog::showEvent(event);
     // A controller's focus ring is there from the start.
     setAttribute(Qt::WA_KeyboardFocusChange, Spotlight::IsBigPictureActive());
+}
+
+void SentReportDialog::MakeReply() {
+    const qreal scale = DialogScale(this);
+    const auto px = [scale](int size) { return qRound(size * scale); };
+    reply = Plain(new QWidget(this));
+    auto* const column = new QVBoxLayout(reply);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(px(5));
+    column->addWidget(MakeText(tr("Your reply"), Spotlight::Font(px(13)), Color::TextSecondary()));
+    reply_text = new QPlainTextEdit;
+    reply_text->setFont(Spotlight::Font(px(14), 400));
+    reply_text->setFixedHeight(reply_text->fontMetrics().lineSpacing() * 3 + px(20));
+    reply_text->setTabChangesFocus(true);
+    reply_text->setPlaceholderText(tr("Write back to us"));
+    reply_text->setAccessibleName(tr("Your reply"));
+    connect(reply_text, &QPlainTextEdit::textChanged, this, [this] {
+        ReportNews::Reply& state = news.ReplyTo(id);
+        const QString text = reply_text->toPlainText();
+        if (state.text != text) {
+            state.text = text;
+            state.result.reset();
+            RefreshReply();
+        }
+    });
+    column->addWidget(reply_text);
+    column->addSpacing(px(5));
+    auto* const row = new QHBoxLayout;
+    row->setSpacing(px(12));
+    reply_message = MakeText({}, Spotlight::Font(px(13), 400), Color::TextSoft(), true);
+    row->addWidget(reply_message, 1);
+    reply_send = MakeButton(tr("Send reply"), QStringLiteral("paper-plane-tilt"),
+                            PillButton::Kind::Accent, 36, scale);
+    connect(reply_send, &QAbstractButton::clicked, this, [this] { news.SendReply(id); });
+    row->addWidget(reply_send, 0, Qt::AlignTop);
+    column->addLayout(row);
+    reply->hide();
+}
+
+void SentReportDialog::RefreshReply() {
+    const SentReport* const report = news.Find(id);
+    if (!report) {
+        return;
+    }
+    using Result = BugReports::ReplyResult;
+    const BugReports::News told = report->Tell(news.Player());
+    const ReportNews::Reply& state = news.ReplyTo(id);
+    if (reply_text->toPlainText() != state.text) {
+        reply_text->setPlainText(state.text);
+    }
+    const auto length = static_cast<qsizetype>(state.text.trimmed().toUcs4().size());
+    constexpr auto Limit = static_cast<qsizetype>(BugReports::MaxReply);
+    const bool gone = IsGone(told.kind);
+    const bool can_send = !state.sending && !gone && length > 0 && length <= Limit;
+    if (!can_send && focusWidget() == reply_send) {
+        // Otherwise the focus goes to the next button, which can be the one that deletes.
+        reply_text->setFocus(Qt::OtherFocusReason);
+    }
+    reply_text->setReadOnly(state.sending || gone);
+    reply_send->setEnabled(can_send);
+    reply_send->setText(state.sending ? tr("Sending…") : tr("Send reply"));
+
+    QString message;
+    QColor color = Color::Warning();
+    if (gone) {
+        message = tr("Not sent. This report is no longer on our server.");
+    } else if (length > Limit) {
+        message = tr("That’s %1 characters. A reply can have %2.")
+                      .arg(QLocale().toString(length), QLocale().toString(Limit));
+    } else if (state.result == Result::Sent) {
+        if (state.answer == told.answer) {
+            message = tr("Thanks, we got your reply.");
+            color = Color::Success();
+        }
+    } else if (state.result == Result::Later) {
+        message = tr("You sent a lot of replies. Try again later.");
+    } else if (state.result == Result::Full) {
+        message = tr("This report can’t take more replies.");
+    } else if (state.result == Result::Refused) {
+        message = tr("Our server can’t read this text. Try other words.");
+    } else if (state.result == Result::Unsupported) {
+        message = tr("Our server can’t take replies yet. Try again later.");
+    } else if (state.result) {
+        message = tr("We can’t reach the report server. Try again when you’re online.");
+    }
+    reply_message->setText(message);
+    Spotlight::SetTextColor(reply_message, color);
+    Fit();
 }
 
 void SentReportDialog::Refresh() {
@@ -1118,7 +1246,10 @@ void SentReportDialog::Refresh() {
     const QString game = ReportText::Game(*report);
     setWindowTitle(game);
 
-    const bool focused = content && content->isAncestorOf(focusWidget());
+    const bool typing = focusWidget() == reply_text;
+    const bool focused = !typing && content && content->isAncestorOf(focusWidget());
+    reply->hide();
+    reply->setParent(this);
     delete std::exchange(content, new QWidget);
     Plain(content);
     layout()->addWidget(content);
@@ -1163,7 +1294,7 @@ void SentReportDialog::Refresh() {
             SentReport before = *report;
             before.gone = false;
             before.still_happens.reset();
-            status.detail = last == Kind::Sent || last == Kind::Received
+            status.detail = last == Kind::Sent || last == Kind::Received || last == Kind::Answered
                                 ? tr("If it still happens, please send a new report.")
                                 : tr("The last we told you: %1.")
                                       .arg(ReportText::StatusOf(before, player, false).title);
@@ -1211,6 +1342,11 @@ void SentReportDialog::Refresh() {
     }
     if (!told.answer.empty()) {
         block(tr("Answer from Lichii"), QString::fromStdString(told.answer));
+    }
+    // What the player typed stays, even when there is nothing to reply to anymore.
+    if ((!told.answer.empty() && !IsGone(told.kind)) || !news.ReplyTo(id).text.isEmpty()) {
+        column->addWidget(reply);
+        reply->show();
     }
     if (told.kind == Kind::StillHappens) {
         block(tr("Want to help more?"),
@@ -1268,12 +1404,19 @@ void SentReportDialog::Refresh() {
     connect(close, &QAbstractButton::clicked, this, &QDialog::accept);
     actions->addWidget(close);
     column->addLayout(actions);
-    if (focused) {
+    RefreshReply();
+    if (typing && reply->isVisibleTo(this)) {
+        reply_text->setFocus(Qt::OtherFocusReason);
+    } else if (typing || focused) {
         close->setFocus(Qt::TabFocusReason);
     }
+}
+
+void SentReportDialog::Fit() {
     if (!Spotlight::IsBigPictureActive()) {
         // The size hints of labels that wrap ask for more height than they need.
-        content->setFixedHeight(column->heightForWidth(ReportCardWidth - 2 * CardPadding));
+        content->setFixedHeight(
+            content->layout()->heightForWidth(ReportCardWidth - 2 * CardPadding));
     }
     if (isVisible()) {
         content->show();

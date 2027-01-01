@@ -202,7 +202,7 @@ struct ExceptionHandler::Impl final {
         code.CallLambda([](const FastmemCallbackType& cb_, PCONTEXT ctx,
                            PEXCEPTION_RECORD record, u64 offset) -> EXCEPTION_DISPOSITION {
             if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-                if (const auto fc = cb_(ctx->Rip, ctx->R15)) {
+                if (const auto fc = cb_(ctx->Rip, ctx->R15 - X64::BlockOfCode::JIT_STATE_BIAS)) {
                     ctx->Rsp -= sizeof(u64);
                     *std::bit_cast<u64*>(ctx->Rsp) = fc->ret_rip;
                     ctx->Rip = fc->call_rip;

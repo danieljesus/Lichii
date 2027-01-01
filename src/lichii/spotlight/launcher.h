@@ -52,6 +52,7 @@ struct LauncherActions {
     QAction* grid;
     QAction* list;
     QMenu* artwork_size;
+    QAction* saves;
     QMenu* tools;
     QMenu* multiplayer;
     QMenu* help;
@@ -68,6 +69,7 @@ public:
     ~Launcher() override;
 
     void SetLibraryAvailable(bool available);
+    void SetSaveLine(const QString& text, const QString& icon, const QColor& color);
     void SetGameWindow(QWidget* game);
     void SetInlineEmulation(bool running);
     void SetInlineFullscreen(bool fullscreen);
@@ -99,6 +101,7 @@ public:
 
 signals:
     void RescanRequested();
+    void SavesRequested();
     void BigPictureBootFinished();
     void BigPictureMenuDismissed();
     void ExitBigPictureRequested();

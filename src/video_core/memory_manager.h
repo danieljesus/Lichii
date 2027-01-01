@@ -200,6 +200,11 @@ public:
         return memory.IsRangeCached(device_addr, size);
     }
 
+    /// Bumped whenever any device page's cached count is decremented.
+    [[nodiscard]] u64 DeviceUncacheGeneration() const noexcept {
+        return memory.UncacheGeneration();
+    }
+
     /// Whether [gpu_addr, gpu_addr + size) maps only to unbacked-zero device pages or unmapped
     /// GMMU gaps (so reading the whole range is guaranteed to yield all zeros without faulting).
     [[nodiscard]] bool IsRangeUnbackedZero(GPUVAddr gpu_addr, std::size_t size) const;
@@ -256,6 +261,17 @@ public:
 
     [[nodiscard]] u64 MapSerial() const {
         return map_serial.load(std::memory_order_acquire);
+    }
+
+    /// Changes only when an existing GPU mapping is unmapped, reserved, or overwritten (not when
+    /// fresh unmapped GPU virtual addresses are mapped for the first time).
+    [[nodiscard]] u64 RemapSerial() const {
+        return remap_serial.load(std::memory_order_acquire);
+    }
+
+    /// Changes whenever an existing GPU mapping is changed or host device memory translations move.
+    [[nodiscard]] u64 RemapHostSerial() const {
+        return RemapSerial() + memory.TranslationGeneration();
     }
 
     /// Changes whenever this address space or the device memory behind it is mapped or unmapped:
@@ -390,7 +406,7 @@ private:
         Mapped = 2,
     };
 
-    std::vector<u64> entries;
+    Common::SparseLargeVector<u64> entries;
     std::vector<u64> big_entries;
 
     void NotifyMappingChanges(GPUVAddr gpu_addr, DAddr dev_addr, size_t size, EntryType entry_type,
@@ -419,6 +435,7 @@ private:
     mutable std::mutex guard;
     /// Bumped after each page table change; readers keep their MappingSnapshot until then.
     alignas(64) std::atomic<u64> map_serial{};
+    std::atomic<u64> remap_serial{};
 
     struct ContinuousRun {
         GPUVAddr end;
