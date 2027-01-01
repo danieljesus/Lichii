@@ -126,7 +126,7 @@ void main() {
     // moving object has just uncovered has no motion of its own but a history of that object.
     const vec2 history_position = previous * vec2(textureSize(history, 0));
     const float moved = smoothstep(0.02, 0.25, length(motion * motion_scale * vec2(textureSize(history, 0))));
-    const float moving = max(moved, texture(history, history_position).a);
+    const float moving = max(moved, textureLod(history, history_position, 0.0).a);
     const float kernel = mix(kernel_scale, kernel_motion, moving);
     const float clip = mix(clip_width, clip_motion, moving);
 

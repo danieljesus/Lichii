@@ -237,6 +237,9 @@ QString PathName(const ST::PathChange& change) {
     if (has("save_directory")) {
         return D::tr("Save data folder");
     }
+    if (has("save_backup_folder")) {
+        return D::tr("Save backup folder");
+    }
     if (has("load_directory")) {
         return D::tr("Mod folder");
     }

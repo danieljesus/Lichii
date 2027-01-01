@@ -495,7 +495,7 @@ static void ReplaceUsesWith(IR::Inst& inst, bool is_32_bit, u64 value) {
     }
 }
 
-static void A64GetSetElimination(IR::Block& block) {
+static void A64GetSetElimination(IR::Block& block, bool forward_set_w_to_get_x) {
     using Iterator = IR::Block::iterator;
 
     enum class TrackingType {
@@ -533,7 +533,7 @@ static void A64GetSetElimination(IR::Block& block) {
         info.set_instruction_present = true;
         info.last_set_instruction = set_inst;
     };
-    const auto do_get = [&block](RegisterInfo& info, bool is_valid, Iterator get_inst, TrackingType tracking_type) {
+    const auto do_get = [&block, forward_set_w_to_get_x](RegisterInfo& info, bool is_valid, Iterator get_inst, TrackingType tracking_type) {
         if (is_valid && !info.register_value.IsEmpty() && info.tracking_type == tracking_type) {
             get_inst->ReplaceUsesWith(info.register_value);
         } else if (is_valid && info.set_instruction_present && info.tracking_type == TrackingType::D &&
@@ -552,6 +552,18 @@ static void A64GetSetElimination(IR::Block& block) {
                 A64::IREmitter ir{block};
                 ir.SetInsertionPointBefore(&*get_inst);
                 get_inst->ReplaceUsesWith(ir.LeastSignificantWord(IR::U64{info.register_value}));
+            }
+        } else if (forward_set_w_to_get_x && is_valid && info.set_instruction_present
+            && !info.register_value.IsEmpty()
+            && tracking_type == TrackingType::X
+            && info.tracking_type == TrackingType::W) {
+            // Writing W zero-extends the full 64-bit X register.
+            if (info.register_value.IsImmediate()) {
+                ReplaceUsesWith(*get_inst, false, u64(info.register_value.GetU32()));
+            } else {
+                A64::IREmitter ir{block};
+                ir.SetInsertionPointBefore(&*get_inst);
+                get_inst->ReplaceUsesWith(ir.ZeroExtendWordToLong(IR::U32{info.register_value}));
             }
         } else if (is_valid && !info.register_value.IsEmpty()
             && tracking_type == TrackingType::D
@@ -903,13 +915,17 @@ static void FoldLeastSignificantHalf(IR::Inst& inst) {
     inst.ReplaceUsesWith(IR::Value{static_cast<u16>(operand.GetImmediateAsU64())});
 }
 
-static void FoldLeastSignificantWord(IR::Inst& inst) {
-    if (!inst.AreAllArgsImmediates()) {
-        return;
-    }
-
+static bool FoldLeastSignificantWord(IR::Inst& inst, bool integer_codegen) {
     const auto operand = inst.GetArg(0);
-    inst.ReplaceUsesWith(IR::Value{static_cast<u32>(operand.GetImmediateAsU64())});
+    if (operand.IsImmediate()) {
+        inst.ReplaceUsesWith(IR::Value{static_cast<u32>(operand.GetImmediateAsU64())});
+        return true;
+    }
+    if (integer_codegen && operand.GetInstRecursive()->GetOpcode() == Op::ZeroExtendWordToLong) {
+        inst.ReplaceUsesWith(operand.GetInstRecursive()->GetArg(0));
+        return true;
+    }
+    return false;
 }
 
 static void FoldMostSignificantBit(IR::Inst& inst) {
@@ -1067,7 +1083,7 @@ static void FoldZeroExtendXToLong(IR::Inst& inst) {
     inst.ReplaceUsesWith(IR::Value{value});
 }
 
-static bool ConstantPropagation(IR::Block& block) {
+static bool ConstantPropagation(IR::Block& block, bool integer_codegen = false) {
     bool modified = false;
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
@@ -1078,7 +1094,9 @@ static bool ConstantPropagation(IR::Block& block) {
             continue;
         switch (opcode) {
         case Op::LeastSignificantWord:
-            FoldLeastSignificantWord(inst);
+            if (FoldLeastSignificantWord(inst, integer_codegen)) {
+                modified = true;
+            }
             break;
         case Op::MostSignificantWord:
             FoldMostSignificantWord(inst);
@@ -1510,14 +1528,31 @@ static void VerificationPass(const IR::Block& block) {
             ASSERT(IR::AreTypesCompatible(t1, t2));
         }
     }
-    ::Common::unordered_map<IR::Inst*, size_t> actual_uses;
+    struct Uses {
+        IR::Inst* inst;
+        size_t count;
+    };
+    size_t num_uses = 0;
     for (auto const& inst : block.instructions) {
-        for (size_t i = 0; i < inst.NumArgs(); i++)
-            if (IR::Value const arg = inst.GetArg(i); !arg.IsImmediate())
-                actual_uses[arg.GetInst()]++;
+        num_uses += inst.NumArgs();
     }
-    for (auto const& pair : actual_uses)
-        ASSERT(pair.first->UseCount() == pair.second);
+    boost::container::small_vector<Uses, 256> actual_uses(std::bit_ceil(num_uses * 2 + 1), Uses{});
+    const size_t mask = actual_uses.size() - 1;
+    for (auto const& inst : block.instructions) {
+        for (size_t i = 0; i < inst.NumArgs(); i++) {
+            if (IR::Value const arg = inst.GetArg(i); !arg.IsImmediate()) {
+                size_t slot = (std::bit_cast<uintptr_t>(arg.GetInst()) / sizeof(IR::Inst)) & mask;
+                while (actual_uses[slot].inst && actual_uses[slot].inst != arg.GetInst()) {
+                    slot = (slot + 1) & mask;
+                }
+                actual_uses[slot].inst = arg.GetInst();
+                actual_uses[slot].count++;
+            }
+        }
+    }
+    for (auto const& uses : actual_uses) {
+        ASSERT(!uses.inst || uses.inst->UseCount() == uses.count);
+    }
 }
 
 void Optimize(IR::Block& block, const A32::UserConfig& conf, const Optimization::PolyfillOptions& polyfill_options) {
@@ -1545,12 +1580,12 @@ void Optimize(IR::Block& block, const A64::UserConfig& conf, const Optimization:
     Optimization::NamingPass(block);
     bool ran_dce = false;
     if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
-        Optimization::A64GetSetElimination(block);
+        Optimization::A64GetSetElimination(block, conf.integer_codegen);
         Optimization::DeadCodeElimination(block);
         ran_dce = true;
     }
     if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
-        const bool folded = Optimization::ConstantPropagation(block);
+        const bool folded = Optimization::ConstantPropagation(block, conf.integer_codegen);
         if (folded || !ran_dce) {
             Optimization::DeadCodeElimination(block);
         }

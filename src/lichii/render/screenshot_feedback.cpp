@@ -17,7 +17,7 @@
 #include "audio_core/sink/sdl3_sink.h"
 #include "common/logging.h"
 #include "common/settings.h"
-#include "lichii/spotlight/big_picture.h"
+#include "lichii/spotlight/fullscreen_hint.h"
 
 namespace Screenshot {
 namespace {
@@ -78,10 +78,9 @@ void PlayShutter() {
 }
 
 void Flash(QWidget* area) {
-    const auto type = Spotlight::IsBigPictureActive() ? Qt::ToolTip : Qt::Tool;
-    auto* flash = new QWidget(area->window(),
-                              type | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint |
-                                  Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
+    using Spotlight::FullscreenHint;
+    auto* flash =
+        new QWidget(area->window(), FullscreenHint::Flags(FullscreenHint::Kind::Screenshot));
     flash->setAttribute(Qt::WA_TransparentForMouseEvents);
     flash->setAttribute(Qt::WA_ShowWithoutActivating);
     flash->setStyleSheet(QStringLiteral("background-color: white;"));

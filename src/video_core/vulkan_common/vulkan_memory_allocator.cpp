@@ -567,6 +567,64 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
     return VK_SUCCESS;
 }
 
+vk::Image MemoryAllocator::TryCreateDeviceLocalImage(const VkImageCreateInfo& ci,
+                                                     bool dedicated) const {
+    const u64 texels = u64{ci.extent.width} * ci.extent.height * ci.extent.depth * ci.arrayLayers;
+    u64 bytes = 0;
+    if (texels > MaxBackedImageTexels) {
+        const auto& dld = device.GetDispatchLoader();
+        VkImage probe{};
+        bytes = ~u64{0};
+        if (dld.vkCreateImage(*device.GetLogical(), &ci, nullptr, &probe) == VK_SUCCESS) {
+            bytes = device.GetLogical().GetImageMemoryRequirements(probe).size;
+            dld.vkDestroyImage(*device.GetLogical(), probe, nullptr);
+        }
+    }
+    LargeImageAdmission admission{};
+    if (IsTooLargeToBack(texels, bytes)) {
+        admission = MakeLargeImageAdmission(device, texels, bytes);
+        admission.admitted_bytes = admitted_image_bytes.load(std::memory_order_relaxed);
+    } else {
+        admission.texels = texels;
+        admission.bytes = bytes;
+    }
+    const LargeImagePlan plan = AdmitLargeImage(admission);
+    if (plan == LargeImagePlan::Reject) {
+        return {};
+    }
+    const VmaAllocationCreateInfo alloc_ci{
+        .flags = static_cast<VmaAllocationCreateFlags>(VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT |
+                                                       VMA_ALLOCATION_CREATE_STRATEGY_MIN_MEMORY_BIT) |
+                 (dedicated ? VmaAllocationCreateFlags{VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT}
+                            : VmaAllocationCreateFlags{0}),
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+        .requiredFlags = device.IsIntegrated()
+                             ? VkMemoryPropertyFlags{0}
+                             : VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT},
+        .preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        .memoryTypeBits = 0,
+        .pool = VK_NULL_HANDLE,
+        .pUserData = plan == LargeImagePlan::Admit ? AdmittedImageMarker() : nullptr,
+        .priority = 0.f,
+    };
+    VkImage handle{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo alloc_info{};
+    const VkResult result =
+        vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
+    if (result != VK_SUCCESS) {
+        if (!vk::IsMemoryError(result) && result != VK_ERROR_FEATURE_NOT_PRESENT) {
+            vk::Check(result);
+        }
+        return {};
+    }
+    if (plan == LargeImagePlan::Admit) {
+        NoteAdmittedImage(allocator, allocation);
+    }
+    return vk::Image(handle, ci.usage, *device.GetLogical(), allocator, allocation,
+                     device.GetDispatchLoader());
+}
+
 void MemoryAllocator::NoteHostPlacement(VmaAllocation allocation, VkDeviceSize size,
                                         bool is_image) const {
     // With the device heap over its budget, VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE does not fail:

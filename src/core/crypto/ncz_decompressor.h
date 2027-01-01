@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -44,6 +45,29 @@ private:
     const u64 bytes;
     u64 refused{};
     SolidDecodeLimit* const previous;
+};
+
+/**
+ * Reports the solid NCZ decoding that the calling thread waits for while it lives. `callback` runs
+ * before each chunk of up to 1 MiB, with the bytes decoded and the bytes the read needs. Once it
+ * returns false, reads that need more decoding return nothing; the readers stay usable.
+ * The reader is locked during the callback, which must not read from it.
+ */
+class SolidDecodeProgress {
+public:
+    using Callback = std::function<bool(u64 decoded, u64 needed)>;
+
+    explicit SolidDecodeProgress(Callback callback);
+    ~SolidDecodeProgress();
+    SolidDecodeProgress(const SolidDecodeProgress&) = delete;
+    SolidDecodeProgress& operator=(const SolidDecodeProgress&) = delete;
+
+    bool Continue(u64 decoded, u64 needed);
+
+private:
+    const Callback callback;
+    bool stopped{};
+    SolidDecodeProgress* const previous;
 };
 
 /**

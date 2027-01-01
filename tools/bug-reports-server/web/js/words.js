@@ -70,11 +70,12 @@ export function playerWords({ status, answer, nightly, stable, reopened_in: back
       : words(`Should be fixed in the next ${onNightly ? "nightly" : "release"}`, "Not out yet", "clock", "success");
   }
   if (status === "not_fixed") return words("Not fixed yet", `It came back in ${back && back.tag.startsWith("nightly-") === onNightly ? name(back) : "a newer version"}`, "warning-circle", "warning");
-  if (status === "closed") return answer ? words("Answered", "", "chat-circle", "info") : words("Closed", "We looked at it and don’t plan a change", "minus", "soft");
+  if (answer) return words("Answered", "", "chat-circle", "info");
+  if (status === "closed") return words("Closed", "We looked at it and don’t plan a change", "minus", "soft");
   return words("Received", "Nobody has looked at it yet", "paper-plane-tilt", "soft");
 }
 
-const PLAYERS_READ = { new: "Received", investigating: "In progress", fixed: "Should be fixed in…", ignored: "Closed. With an answer: Answered" };
+const PLAYERS_READ = { new: "Received. With an answer: Answered", investigating: "In progress", fixed: "Should be fixed in…", ignored: "Closed. With an answer: Answered" };
 export const playersRead = (status) => `Players read: ${PLAYERS_READ[status]}`;
 
 /** The label and colour in the Status column. */

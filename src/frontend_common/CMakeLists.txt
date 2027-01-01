@@ -14,6 +14,8 @@ add_library(frontend_common STATIC
     config.h
     profile_import.cpp
     profile_import.h
+    save_files.cpp
+    save_files.h
     save_recovery.cpp
     save_recovery.h
     recommended_settings.cpp

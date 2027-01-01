@@ -22,8 +22,12 @@ public:
 
     void Draw(const Device& device, Scheduler& scheduler, size_t image_index, VkImage* inout_image, VkImageView* inout_image_view) override;
 
+    [[nodiscard]] VkExtent2D Extent() const {
+        return m_extent;
+    }
+
 private:
-    void CreateImages(const Device& device, MemoryAllocator& allocator);
+    bool CreateImages(const Device& device, MemoryAllocator& allocator);
     void CreateRenderPasses(const Device& device);
     void CreateSampler(const Device& device);
     void CreateShaders(const Device& device);

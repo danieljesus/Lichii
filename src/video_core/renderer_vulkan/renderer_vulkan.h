@@ -16,6 +16,7 @@
 #include "common/dynamic_library.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/renderer_base.h"
+#include "video_core/renderer_vulkan/present/filters.h"
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/frame_gen.h"
 #endif
@@ -162,6 +163,10 @@ private:
     Scheduler scheduler;
     Swapchain swapchain;
     PresentManager present_manager;
+    // Shared by the swapchain and capture blit screens; the applet keeps its own because it is
+    // always Bilinear and must not clear a display refusal.
+    ScalingFilterFallback display_filter_fallback{};
+    ScalingFilterFallback applet_filter_fallback{};
     BlitScreen blit_swapchain;
     BlitScreen blit_capture;
     BlitScreen blit_applet;

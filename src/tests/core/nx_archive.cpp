@@ -17,6 +17,7 @@
 #include "core/core_timing.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
+#include "core/file_sys/decrypted_nca.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs_factory.h"
 #include "core/file_sys/patch_manager.h"
@@ -342,6 +343,19 @@ TEST_CASE("NX: a native base loads in a System nobody gave a content provider", 
                                                     FileSys::ContentRecordType::Program));
     FileSys::VirtualFile romfs;
     CHECK(loader.ReadRomFS(romfs) == Loader::ResultStatus::Success);
+}
+
+TEST_CASE("NX: a snapshot package without a directory is not a loose ExeFS", "[core][nx]") {
+    // A snapshot package starts with a header part that has no containing directory. Probing
+    // the package as a loose ExeFS directory must report an error, not call into a null directory.
+    const auto package = FileSys::BuildPartitionFile(
+        "snapshot.nsp",
+        {std::make_shared<FileSys::VectorVfsFile>(std::vector<u8>{1, 2, 3}, "a.bin")});
+    REQUIRE(package != nullptr);
+    CHECK(package->GetContainingDirectory() == nullptr);
+    CHECK(Loader::IdentifyFile(package) == Loader::FileType::Unknown);
+    FileSys::ManualContentProvider provider;
+    CHECK_FALSE(provider.AddEntriesFromContainer(package));
 }
 
 TEST_CASE("NX: a native base supports external updates and version disabling",

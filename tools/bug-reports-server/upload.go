@@ -42,6 +42,7 @@ func (s *server) uploadHandler() http.Handler {
 	mux.Handle("PUT /v1/reports/{id}/parts/{n}", endpoint(drained(s.putPart)))
 	mux.Handle("POST /v1/reports/{id}/complete", endpoint(s.complete))
 	mux.Handle("POST /v1/reports/{id}/still-happens", endpoint(s.stillHappens))
+	mux.Handle("POST /v1/reports/{id}/reply", endpoint(s.takeReply))
 	mux.Handle("DELETE /v1/reports/{id}", endpoint(s.cancel))
 	mux.Handle("/", endpoint(notFound))
 	return guard("sandbox; default-src 'none'", mux)
