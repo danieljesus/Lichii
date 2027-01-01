@@ -60,13 +60,13 @@ func (l *limiter) check(sender uint64, now time.Time) error {
 			continue
 		}
 		if wait := times[len(times)-rule.count].Add(rule.window).Sub(now); wait > 0 {
-			return &failure{status: 429, code: "rate_limited", message: "too many reports, try again later", retry: wait}
+			return &failure{status: 429, code: "rate_limited", message: "too many requests, try again later", retry: wait}
 		}
 	}
 	return nil
 }
 
-// add counts a new report. An id is an upload that stays open until finish; an automatic report arrives whole and has none.
+// add counts a new report or reply. An id is an upload that stays open until finish; an automatic report or a reply arrives whole and has none.
 func (l *limiter) add(sender uint64, id string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

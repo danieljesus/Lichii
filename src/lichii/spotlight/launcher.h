@@ -37,6 +37,7 @@ namespace Spotlight {
 class BigPictureCueBar;
 class BigPictureMenuOverlay;
 class CircleButton;
+class FrameEdges;
 class Hero;
 class LibraryHeader;
 class RunningTitleBar;
@@ -51,6 +52,7 @@ struct LauncherActions {
     QAction* grid;
     QAction* list;
     QMenu* artwork_size;
+    QAction* saves;
     QMenu* tools;
     QMenu* multiplayer;
     QMenu* help;
@@ -67,6 +69,8 @@ public:
     ~Launcher() override;
 
     void SetLibraryAvailable(bool available);
+    void SetSaveLine(const QString& text, const QString& icon, const QColor& color);
+    void SetGameWindow(QWidget* game);
     void SetInlineEmulation(bool running);
     void SetInlineFullscreen(bool fullscreen);
     void UpdateBannerVisibility();
@@ -97,6 +101,7 @@ public:
 
 signals:
     void RescanRequested();
+    void SavesRequested();
     void BigPictureBootFinished();
     void BigPictureMenuDismissed();
     void ExitBigPictureRequested();
@@ -149,7 +154,7 @@ private:
     CircleButton* bp_menu_trigger = nullptr;
     QWidget* bp_search_pill = nullptr;
     QLineEdit* bp_search_input = nullptr;
-    QWidget* edges = nullptr;
+    FrameEdges* edges = nullptr;
     QAction* pin_menu;
     QAction* bp_exit_separator = nullptr;
     QAction* bp_exit_action = nullptr;

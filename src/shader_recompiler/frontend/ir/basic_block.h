@@ -11,6 +11,7 @@
 #include <vector>
 #include <bit>
 #include <numeric>
+#include <boost/container/small_vector.hpp>
 #include <boost/intrusive/list.hpp>
 
 #include "common/common_types.h"
@@ -192,9 +193,9 @@ private:
     InstructionList instructions;
 
     /// Block immediate predecessors
-    std::vector<Block*> imm_predecessors;
+    boost::container::small_vector<Block*, 2> imm_predecessors;
     /// Block immediate successors
-    std::vector<Block*> imm_successors;
+    boost::container::small_vector<Block*, 2> imm_successors;
 
     /// Intrusively store the value of a register in the block.
     std::array<Value, NUM_REGS> ssa_reg_values;

@@ -26,6 +26,13 @@ add_library(qt_common STATIC
     util/applet.h util/applet.cpp
     util/compress.h util/compress.cpp
     util/fs.h util/fs.cpp
+    util/save_backups.h util/save_backups.cpp util/save_archive.h
+    util/console_saves.h util/console_saves.cpp
+    util/save_remote.h util/save_remote.cpp
+    util/save_sync.h util/save_sync.cpp
+    util/save_webdav.h util/save_webdav.cpp
+    util/save_rclone.h util/save_rclone.cpp
+    util/password_store.h util/password_store.cpp
     util/mod.h util/mod.cpp
     util/vk.h util/vk.cpp
 
@@ -99,7 +106,14 @@ if (USE_DISCORD_PRESENCE)
 endif()
 
 # TODO(crueter)
-target_link_libraries(qt_common PRIVATE Qt6::Widgets)
+target_link_libraries(qt_common PRIVATE Qt6::Widgets Qt6::Network)
+if (WIN32)
+    target_link_libraries(qt_common PRIVATE advapi32)
+elseif (APPLE)
+    target_link_libraries(qt_common PRIVATE "-framework CoreFoundation" "-framework Security")
+else()
+    target_link_libraries(qt_common PRIVATE Qt6::DBus)
+endif()
 
 target_compile_definitions(qt_common PUBLIC
     # Use QStringBuilder for string concatenation to reduce
@@ -120,7 +134,8 @@ target_compile_definitions(qt_common PUBLIC
     QT_NO_URL_CAST_FROM_STRING
 )
 
-target_link_libraries(qt_common PRIVATE core Qt6::Core Qt6::Concurrent SimpleIni::SimpleIni QuaZip::QuaZip)
+target_link_libraries(qt_common PRIVATE core Qt6::Core Qt6::Concurrent SimpleIni::SimpleIni QuaZip::QuaZip
+    OpenSSL::Crypto)
 target_link_libraries(qt_common PUBLIC frozen::frozen-headers Vulkan::Headers)
 target_link_libraries(qt_common PRIVATE gamemode::headers frontend_common)
 

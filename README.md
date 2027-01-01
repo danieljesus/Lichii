@@ -84,7 +84,7 @@ Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://ex
 <td align="center" width="96"><a href="https://capy.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/capy-dark.svg"><img src=".github/sponsors/capy-light.svg" alt="Capy.ai logo" width="64" height="64"></picture></a></td>
 <td>
 
-Sponsored by **Capy.ai**, agent swarms for engineering teams. [Try&nbsp;Capy.ai&nbsp;→](https://capy.ai/)
+Sponsored by **Capy.ai**, agent swarms for engineering teams. [Try&nbsp;Capy.ai&nbsp;→](https://capy.ai/?ref=01M396BN40QAHYGX2VBRTY5RXN)
 
 </td>
 </tr>
@@ -94,7 +94,7 @@ Sponsored by **Capy.ai**, agent swarms for engineering teams. [Try&nbsp;Capy.ai&
 <td align="center" width="96"><a href="https://instabox.sh/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/instabox-dark.svg"><img src=".github/sponsors/instabox-light.svg" alt="InstaBox logo" width="64" height="64"></picture></a></td>
 <td>
 
-Sponsored by **InstaBox**, cloud computers and GPU sandboxes for AI agents. [Try&nbsp;InstaBox&nbsp;→](https://instabox.sh/)
+Sponsored by **InstaBox**, cloud computers and GPU sandboxes for AI agents. [Try&nbsp;InstaBox&nbsp;→](https://go.instabox.sh/zortos)
 
 </td>
 </tr>

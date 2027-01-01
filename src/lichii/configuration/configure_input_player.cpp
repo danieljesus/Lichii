@@ -31,6 +31,7 @@
 #include "input_common/drivers/mouse.h"
 #include "input_common/main.h"
 #include "lichii/bootmanager.h"
+#include "lichii/configuration/configure_input_advanced.h"
 #include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_input_player_widget.h"
 #include "lichii/configuration/configure_mouse_panning.h"
@@ -435,21 +436,23 @@ protected:
         QPainter painter(this);
         const bool big_picture = IsBigPictureActive();
         const bool waiting = big_picture && binding->IsWaiting();
-        if (big_picture) {
-            QPainterPath card;
-            card.addRoundedRect(parentWidget()->rect().translated(-pos()), 16, 16);
-            painter.setRenderHint(QPainter::Antialiasing);
-            painter.setClipPath(card);
+        // Every row paints its part of one rounded card.
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(waiting        ? Color::AccentSoft()
+                         : underMouse() ? Color::RowHover()
+                         : big_picture  ? Color::Fill()
+                                        : Color::FillFaint());
+        painter.drawRoundedRect(parentWidget()->rect().translated(-pos()), Radius::Panel,
+                                Radius::Panel);
+        if (y() > 0) {
+            painter.fillRect(QRect{0, 0, width(), 1}, Color::Divider());
         }
-        painter.fillRect(rect(), waiting ? Color::AccentSoft()
-                                         : underMouse() ? Color::RowHover() : Color::Fill());
-        painter.setPen(Color::Divider());
-        painter.drawLine(rect().bottomLeft(), rect().bottomRight());
         if (HasKeyboardFocus(this) || (big_picture && hasFocus())) {
             painter.setPen(QPen(Color::Accent(), 2));
             painter.drawRect(rect().adjusted(1, 1, -1, -1));
         }
-        const int inset = big_picture ? font().pixelSize() - 1 : 20;
+        const int inset = big_picture ? font().pixelSize() - 1 : 22;
         const QRect field = rect().adjusted(inset, 0, -inset, 0);
         const int label =
             std::min(field.width() * 2 / 3, fontMetrics().horizontalAdvance(text()) + 4);
@@ -1137,18 +1140,7 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
         });
     }
 
-    if (player_index_ == 0) {
-        connect(ui->mousePanningButton, &QPushButton::clicked, [this, input_subsystem_] {
-            const auto right_stick_param =
-                emulated_controller->GetStickParam(Settings::NativeAnalog::RStick);
-            ConfigureMousePanning dialog(this, input_subsystem_,
-                                         right_stick_param.Get("deadzone", 0.0f),
-                                         right_stick_param.Get("range", 1.0f));
-            if (dialog.exec() == QDialog::Accepted) {
-                dialog.ApplyConfiguration();
-            }
-        });
-    } else {
+    if (player_index_ != 0) {
         ui->mousePanningWidget->hide();
     }
 
@@ -1311,6 +1303,15 @@ void ConfigureInputPlayer::RestoreConfiguration() {
     emulated_controller->RestoreConfig();
 }
 
+void ConfigureInputPlayer::BindMousePanning(const ConfigureInputAdvanced& advanced) {
+    connect(ui->mousePanningButton, &QPushButton::clicked, &advanced, [this, &advanced] {
+        const auto stick = emulated_controller->GetStickParam(Settings::NativeAnalog::RStick);
+        ConfigureMousePanning dialog(this, advanced.IsMouseEnabled(), stick.Get("deadzone", 0.0f),
+                                     stick.Get("range", 1.0f));
+        dialog.exec();
+    });
+}
+
 void ConfigureInputPlayer::SetBindingListVisible(bool visible) {
     ui->header->setVisible(!visible && !Spotlight::IsBigPictureActive());
     ui->body->setVisible(!visible);
@@ -1379,6 +1380,11 @@ void ConfigureInputPlayer::SetBindingListVisible(bool visible) {
         add(tr("Press right stick"), ui->buttonRStick);
         add(tr("Home"), ui->buttonHome);
         add(tr("Capture"), ui->buttonScreenshot);
+        if (index % 2 != 0) {
+            auto* last = grid->itemAt(index - 1)->widget();
+            grid->removeWidget(last);
+            grid->addWidget(last, index / 2, 0, 1, 2);
+        }
         ui->main->addWidget(binding_list);
         if (Spotlight::IsBigPictureActive()) {
             ArrangeBindings();
@@ -1411,7 +1417,8 @@ void ConfigureInputPlayer::ArrangeBindings() {
         auto* row = grid->itemAt(reflow ? 0 : i)->widget();
         if (reflow) {
             grid->removeWidget(row);
-            grid->addWidget(row, i / columns, i % columns);
+            const bool alone = i % columns == 0 && i == grid->count();
+            grid->addWidget(row, i / columns, i % columns, 1, alone ? columns : 1);
         }
         row->setFont(font);
         row->setFixedHeight(height);

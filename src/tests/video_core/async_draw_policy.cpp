@@ -21,16 +21,19 @@ TEST_CASE("Translation and driver waits share the remaining native frame budget"
     BudgetClock::current = {};
     s64 remaining = 8000;
     s64 used = 0;
-    CHECK(Vulkan::WaitWithinBudget<BudgetClock>(remaining, used, [&](auto timeout) {
+    const bool in_time = Vulkan::WaitWithinBudget<BudgetClock>(remaining, used, [&](auto timeout) {
         CHECK(timeout == 8ms);
         BudgetClock::current += 3ms;
         return true;
-    }));
-    CHECK_FALSE(Vulkan::WaitWithinBudget<BudgetClock>(remaining, used, [&](auto timeout) {
-        CHECK(timeout == 5ms);
-        BudgetClock::current += 6ms;
-        return false;
-    }));
+    });
+    CHECK(in_time);
+    const bool over_budget =
+        Vulkan::WaitWithinBudget<BudgetClock>(remaining, used, [&](auto timeout) {
+            CHECK(timeout == 5ms);
+            BudgetClock::current += 6ms;
+            return false;
+        });
+    CHECK_FALSE(over_budget);
     CHECK(remaining == -1000);
     CHECK(used == 9000);
     bool called = false;
@@ -54,11 +57,12 @@ TEST_CASE("A pending translation uses a renewed frame budget and rounds partial 
     remaining = 8000; // TickFrame renews the budget while the same translation remains pending.
     CHECK(Vulkan::DecideNativePending(Vulkan::NativePendingMode::Bounded, true, remaining) ==
           Vulkan::NativeDrawAction::WaitTimed);
-    CHECK_FALSE(Vulkan::WaitWithinBudget<BudgetClock>(remaining, used, [&](auto timeout) {
+    const bool ready = Vulkan::WaitWithinBudget<BudgetClock>(remaining, used, [&](auto timeout) {
         CHECK(timeout == 8ms);
         BudgetClock::current += 2500ns;
         return false;
-    }));
+    });
+    CHECK_FALSE(ready);
     CHECK(remaining == 7997);
     CHECK(used == 103);
 }
@@ -145,4 +149,33 @@ TEST_CASE("Kirby Air Riders always waits for the program that empties a particle
     CHECK_FALSE(Vulkan::DispatchMustRun(KirbyAirRidersProgramId, Return));
     CHECK_FALSE(Vulkan::DispatchMustRun(MarioKartWorldProgramId, Reset));
     CHECK_FALSE(Vulkan::DispatchMustRun(0, Reset));
+}
+
+TEST_CASE("WaitWithinCappedBudget caps a single pipeline wait below the remaining frame budget",
+          "[video_core][async_draw][native_pending]") {
+    using namespace std::chrono_literals;
+    BudgetClock::current = {};
+    s64 remaining = 8000;
+    s64 used = 0;
+    const bool capped_wait = Vulkan::WaitWithinCappedBudget<BudgetClock>(
+        remaining, used, Vulkan::MaxSinglePipelineWaitUs, [&](auto timeout) {
+            CHECK(timeout == 500us);
+            BudgetClock::current += 500us;
+            return false;
+        });
+    CHECK_FALSE(capped_wait);
+    CHECK(remaining == 7500);
+    CHECK(used == 500);
+
+    // When remaining budget is smaller than the per-pipeline cap, use remaining budget.
+    remaining = 300;
+    const bool short_wait = Vulkan::WaitWithinCappedBudget<BudgetClock>(
+        remaining, used, Vulkan::MaxSinglePipelineWaitUs, [&](auto timeout) {
+            CHECK(timeout == 300us);
+            BudgetClock::current += 200us;
+            return true;
+        });
+    CHECK(short_wait);
+    CHECK(remaining == 100);
+    CHECK(used == 700);
 }

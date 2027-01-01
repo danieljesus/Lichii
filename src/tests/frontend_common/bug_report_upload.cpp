@@ -112,6 +112,13 @@ public:
                             Show(*report, response);
                         }
                     }));
+        server.Post(R"(/v1/reports/([^/]+)/reply)",
+                    route([this](const auto& request, auto& response) {
+                        if (Report* const report = Find(request, response)) {
+                            replies.push_back(request.body);
+                            Show(*report, response);
+                        }
+                    }));
         server.Delete(R"(/v1/reports/([^/]+))", route([this](const auto& request, auto& response) {
                           if (Find(request, response)) {
                               reports.erase(request.get_header_value("Authorization"));
@@ -174,6 +181,7 @@ public:
     std::function<bool(const httplib::Request&, httplib::Response&)> fail;
     json last_summary;
     std::string last_build;
+    std::vector<std::string> replies;
 
 private:
     Report* Find(const httplib::Request& request, httplib::Response& response) {
@@ -1005,6 +1013,11 @@ TEST_CASE("The player's channel and build decide what a report says",
     REQUIRE(tell({{"status", "closed"}}, OnStable).kind == Kind::Closed);
     REQUIRE(tell({{"status", "closed"}, {"answer", "Turn off the mod"}}, OnStable) ==
             BugReports::News{Kind::Answered, {}, "Turn off the mod"});
+    REQUIRE(tell({{"status", "received"}}, OnStable).kind == Kind::Received);
+    REQUIRE(tell({{"status", "received"}, {"answer", "Which mod?"}}, OnStable) ==
+            BugReports::News{Kind::Answered, {}, "Which mod?"});
+    REQUIRE(tell({{"status", "in_progress"}, {"answer", "Which mod?"}}, OnStable).kind ==
+            Kind::InProgress);
     REQUIRE(tell({{"status", "something new"}}, OnStable).kind == Kind::Received);
     REQUIRE_FALSE(BugReports::ReadOutcome(nullptr));
     REQUIRE_FALSE(BugReports::ReadOutcome(json::array()));
@@ -1106,6 +1119,61 @@ TEST_CASE("Still happens is told once the server answers", "[frontend_common][re
     REQUIRE_FALSE(report.CanStillHappen(player));
     // The player knows this one.
     REQUIRE_FALSE(report.unseen);
+}
+
+TEST_CASE("A reply holds what the player typed and nothing else",
+          "[frontend_common][report_outcome]") {
+    News news{2};
+    const std::string id = news.Reports().front().id;
+    const std::string text = "Yes, \"only\" on the TV.\nNot in handheld \u00e9";
+    REQUIRE(BugReports::SendReply(news.server.Url(), news.directory, id, text) ==
+            BugReports::ReplyResult::Sent);
+    REQUIRE(news.server.replies == std::vector{json{{"text", text}}.dump()});
+    REQUIRE(news.server.Count("POST /v1/reports/" + id + "/reply") == 1);
+}
+
+TEST_CASE("The player learns why a reply was not sent", "[frontend_common][report_outcome]") {
+    using Result = BugReports::ReplyResult;
+    News news{1};
+    const std::string id = news.Reports().front().id;
+    const auto send = [&] {
+        return BugReports::SendReply(news.server.Url(), news.directory, id, "Yes");
+    };
+    int status{};
+    std::string code;
+    news.SetFail([&](const httplib::Request& request, httplib::Response& response) {
+        if (!request.path.ends_with("/reply")) {
+            return false;
+        }
+        FakeServer::Refuse(response, status, code);
+        return true;
+    });
+    for (const auto& [answer, name, result] :
+         {std::tuple{400, "invalid_request", Result::Refused},
+          std::tuple{404, "not_found", Result::Unsupported},
+          std::tuple{409, "too_many_replies", Result::Full},
+          std::tuple{429, "rate_limited", Result::Later}, std::tuple{502, "", Result::Offline},
+          std::tuple{503, "not_accepting", Result::Offline}}) {
+        status = answer;
+        code = name;
+        INFO(status);
+        REQUIRE(send() == result);
+        REQUIRE_FALSE(news.Reports().front().gone);
+    }
+    // Neither call gets a usable answer.
+    news.SetFail(Refuse);
+    REQUIRE(send() == Result::Offline);
+    news.SetFail(nullptr);
+    REQUIRE(news.server.replies.empty());
+    {
+        std::scoped_lock lock{news.server.mutex};
+        news.server.reports.clear();
+    }
+    REQUIRE(send() == Result::Gone);
+    REQUIRE(news.Reports().front().gone);
+    REQUIRE_FALSE(news.Reports().front().unseen);
+    BugReports::ForgetSentReport(news.directory, id);
+    REQUIRE(send() == Result::Gone);
 }
 
 TEST_CASE("A sent report can change while the list is read", "[frontend_common][report_outcome]") {

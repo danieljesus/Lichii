@@ -557,6 +557,7 @@ Launcher::Launcher(QMainWindow* window, GameList* games_, GameListPlaceholder* p
 
     auto* more = new Menu(this);
     more->setTitle(tr("Tools & help"));
+    more->addAction(actions.saves);
     more->AddSharedMenu(actions.tools, Icon(u"wrench", Color::MenuInk, 16));
     more->AddSharedMenu(actions.help, Icon(u"question", Color::MenuInk, 16));
     if constexpr (HiddenMenuBar) {
@@ -690,6 +691,7 @@ Launcher::Launcher(QMainWindow* window, GameList* games_, GameListPlaceholder* p
 
     connect(top, &TopBar::PlatformChanged, games, &GameList::SetPlatform);
     connect(hero, &Hero::PlayRequested, games, &GameList::PlaySelected);
+    connect(hero, &Hero::SavesRequested, this, &Launcher::SavesRequested);
     connect(hero, &Hero::MenuRequested, games, &GameList::ShowSelectedGameMenu);
     connect(hero, &Hero::AddDirectoryRequested, games, &GameList::AddDirectory);
     connect(hero, &Hero::HeightDragged, this, &Launcher::SetBannerHeight);
@@ -749,6 +751,12 @@ void Launcher::SetLibraryAvailable(bool available) {
     }
     if (!available) {
         UpdateSelection({}, 0);
+    }
+}
+
+void Launcher::SetGameWindow(QWidget* game) {
+    if (edges) {
+        edges->SetGameWindow(game);
     }
 }
 
@@ -1208,6 +1216,10 @@ void Launcher::UpdateNoGames() {
                          !games->IsCarouselMode() && !games->IsPopulating());
 }
 
+void Launcher::SetSaveLine(const QString& text, const QString& icon, const QColor& color) {
+    hero->SetSave(text, icon, color);
+}
+
 void Launcher::UpdateSelection(const QModelIndex& game, int count) {
     if (!game.isValid() && showing_game && games->IsPopulating()) {
         return;
@@ -1260,6 +1272,7 @@ void Launcher::ShowArt(const QImage& image, const QColor& color, const QPixmap& 
     art = image;
     tint = color;
     fallback_art = icon;
+    hero->SetBoxArt(art.isNull() && !fallback_art.isNull());
     ++scene;
     // A hidden launcher renders when it paints again, with the hero laid out.
     if (!backdrop.isNull() && isVisible()) {
@@ -1285,13 +1298,9 @@ Launcher::BackdropScene Launcher::Scene(QSize pixels, qreal ratio) const {
         .window_bottom = Color::WindowBottom(),
         .scrim = Color::Scrim(),
     };
-    const qreal width = pixels.width() / ratio;
-    if (show_banner && !out.hero.isNull() && art.isNull() && !fallback_art.isNull() &&
-        width >= 720) {
-        const qreal side = std::min(out.hero.height() * 0.76, width * 0.27);
-        out.icon = fallback_art.toImage();
-        out.icon_target =
-            QRectF(width * 0.94 - side, out.hero.y() + (out.hero.height() - side) / 2, side, side);
+    if (show_banner && !out.hero.isNull() && art.isNull() && !fallback_art.isNull()) {
+        out.icon_target = hero->BoxArtRect().translated(out.hero.topLeft());
+        out.icon = out.icon_target.isNull() ? QImage{} : fallback_art.toImage();
     }
     return out;
 }

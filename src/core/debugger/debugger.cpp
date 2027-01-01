@@ -19,6 +19,7 @@
 #endif
 
 #include "common/logging.h"
+#include "common/nx2_activity.h"
 #include "common/polyfill_thread.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -334,6 +335,7 @@ private:
     void MarkResumed(Callback&& cb) {
         stopped = false;
         cb();
+        Common::Nx2Activity::EndDebuggerWait(debug_process->GetProcessId());
     }
 
     void UpdateActiveThread() {
