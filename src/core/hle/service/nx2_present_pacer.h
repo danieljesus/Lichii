@@ -60,6 +60,22 @@ inline constexpr std::uint64_t Nx2DisplayCapability120Hz = 1ULL << 1;
     return actual_frame_us > 0 ? requested_us * 100 / actual_frame_us : 0;
 }
 
+struct Nx2PresentIntervals {
+    void Add(std::int64_t elapsed_us) {
+        total_us += elapsed_us;
+        max_us = (std::max)(max_us, elapsed_us);
+        hitches += elapsed_us > 100'000;
+        ++count;
+    }
+
+    [[nodiscard]] std::int64_t MeanUs() const {
+        return count == 0 ? 0 : total_us / count;
+    }
+
+    std::int64_t total_us{}, max_us{};
+    std::uint32_t hitches{}, count{};
+};
+
 /**
  * Returns the interval between paced presents: the vblank the game asked for, lengthened when an
  * explicit FPS limit is below the rate that vblank allows.

@@ -6,6 +6,7 @@
 #include <functional>
 #include <mutex>
 #include <span>
+#include <string>
 #include <thread>
 
 #include "common/threadsafe_queue.h"
@@ -23,6 +24,14 @@ class NfcProtocol;
 class JoyconPoller;
 class RingConProtocol;
 class RumbleProtocol;
+
+/// Tells a controller that hidapi lists apart from the others of its type.
+struct HandleId {
+    std::wstring serial_number; // Empty if the controller has none
+    std::string path;           // Only without a serial number: it can change on each connection
+
+    bool operator==(const HandleId&) const = default;
+};
 
 class JoyconDriver final {
 public:
@@ -43,7 +52,7 @@ public:
     ControllerType GetDeviceType() const;
     ControllerType GetHandleDeviceType() const;
     SerialNumber GetSerialNumber() const;
-    SerialNumber GetHandleSerialNumber() const;
+    HandleId GetHandleId() const;
 
     Common::Input::DriverResult SetVibration(const VibrationValue& vibration);
     Common::Input::DriverResult SetLedConfig(u8 led_pattern);
@@ -65,9 +74,9 @@ public:
     static Common::Input::DriverResult GetDeviceType(SDL_hid_device_info* device_info,
                                                      ControllerType& controller_type);
 
-    // Returns serial number from hidapi handle
-    static Common::Input::DriverResult GetSerialNumber(SDL_hid_device_info* device_info,
-                                                       SerialNumber& serial_number);
+    // Returns the id of a controller from hidapi's list. It fails if there is no way to open it
+    static Common::Input::DriverResult GetHandleId(const SDL_hid_device_info* device_info,
+                                                   HandleId& handle_id);
 
 private:
     struct SupportedFeatures {
@@ -81,6 +90,9 @@ private:
 
     /// Main thread, actively request new data from the handle
     void InputThread(std::stop_token stop_token);
+
+    /// Closes the controller if it is open. The mutex must be held, and nobody can be reading
+    void CloseDevice();
 
     /// Called every time a valid package arrives
     void OnNewData(std::span<u8> buffer);
@@ -147,7 +159,7 @@ private:
     ControllerType device_type{};        // Device type reported by controller
     ControllerType handle_device_type{}; // Device type reported by hidapi
     SerialNumber serial_number{};        // Serial number reported by controller
-    SerialNumber handle_serial_number{}; // Serial number type reported by hidapi
+    HandleId handle_id{};                // Which controller of hidapi's list it is
     SupportedFeatures supported_features{};
 
     /// Queue of vibration request to controllers

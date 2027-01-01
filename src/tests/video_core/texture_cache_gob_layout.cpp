@@ -2,18 +2,22 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
 #include <functional>
+#include <future>
 #include <latch>
 #include <limits>
 #include <memory>
 #include <new>
 #include <stdexcept>
 #include <optional>
+#include <semaphore>
 #include <set>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -842,6 +846,23 @@ struct TextureCacheTestAccess {
     static void BlockDecoder(C& cache, std::latch& release) {
         cache.texture_decode_worker.QueueWork([&release] { release.wait(); });
     }
+    /// Returns once a job for `decode` runs. It ends only when the cache's destructor waits for it.
+    template <class C>
+    static void HoldDecode(C& cache, std::unique_ptr<AsyncDecodeContext> decode,
+                           std::atomic<bool>& done) {
+        auto& worker = cache.texture_decode_worker;
+        std::promise<void> started;
+        auto running = started.get_future();
+        cache.async_decodes.push_back(std::move(decode));
+        worker.QueueWork([started = std::move(started), stop = worker.StopToken(), &done]() mutable {
+            started.set_value();
+            std::binary_semaphore stopping{0};
+            std::stop_callback release{stop, [&stopping] { stopping.release(); }};
+            stopping.acquire();
+            done = true;
+        });
+        running.wait();
+    }
     template <class C>
     static void WaitForDecodes(C& cache) {
         cache.texture_decode_worker.WaitForRequests();
@@ -1332,6 +1353,70 @@ TEST_CASE("A descriptor finds the image made over a remapped one",
         REQUIRE(Access::FindOrInsert(cache, target, base, retry) != old_image);
         CHECK(Access::Sample(cache, 0) == old_image);
     }
+}
+
+TEST_CASE("A 64-bit atomic gets an image it can work on, with the old contents",
+          "[video_core][texture_cache][image_atomic64]") {
+    using namespace VideoCommon;
+    using namespace Tegra::Texture;
+    using VideoCore::Surface::PixelFormat;
+    constexpr u32 tile = 0x10000;
+    constexpr GPUVAddr pool = 0x100000;
+    constexpr GPUVAddr base = 0x200000;
+    Fixture f{2 * tile};
+    f.runtime.allow_cpu_uploads = true;
+    f.memory->Map(base, 0x10000 + tile, tile, Tegra::PTEKind::PITCH, true);
+
+    const auto make_tic = [](TextureFormat format, ComponentType type) {
+        TICEntry tic{};
+        tic.address_low = base;
+        tic.format.Assign(format);
+        tic.r_type.Assign(type);
+        tic.g_type.Assign(type);
+        tic.b_type.Assign(type);
+        tic.a_type.Assign(type);
+        tic.texture_type.Assign(TextureType::Texture2D);
+        tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+        tic.width_minus_one.Assign(63);
+        tic.height_minus_1.Assign(63);
+        return tic;
+    };
+    const TICEntry tic = make_tic(TextureFormat::R32G32, ComponentType::UINT);
+    std::memcpy(f.bytes, &tic, sizeof(tic));
+    auto& cache = *f.cache;
+    Access::ImageTable(cache).Refresh(pool, 4);
+    const auto bind = [&](bool atomic64) {
+        std::array views{ImageViewInOut{.index = 0, .blacklist = true, .atomic64 = atomic64}};
+        cache.FillImageViews(views, false);
+        REQUIRE(views[0].id);
+        return cache.GetImageView(views[0].id).image_id;
+    };
+
+    // The game drew to the memory as RGBA16F first.
+    bool retry = false;
+    const ImageInfo target{make_tic(TextureFormat::R16G16B16A16, ComponentType::FLOAT)};
+    REQUIRE(target.format == PixelFormat::R16G16B16A16_FLOAT);
+    const ImageId drawn = Access::FindOrInsert(cache, target, base, retry);
+    REQUIRE(drawn);
+    Access::WriteGpu(cache, drawn, {});
+    // Any other use keeps that image.
+    REQUIRE(bind(false) == drawn);
+    CHECK(Access::Image(cache, drawn).info.format == PixelFormat::R16G16B16A16_FLOAT);
+
+    f.runtime.image_copies.emplace();
+    const ImageId atomic = bind(true);
+    const auto& image = Access::Image(cache, atomic);
+    CHECK(image.info.format == PixelFormat::R32G32_UINT);
+    CHECK(image.info.size == target.size);
+    CHECK(True(image.flags & ImageFlagBits::GpuModified));
+    REQUIRE(f.runtime.image_copies->size() == 1);
+    CHECK(f.runtime.image_copies->front().extent == target.size);
+
+    // The next atomic and the old format both find the new image: nothing is copied again.
+    CHECK(bind(true) == atomic);
+    CHECK(Access::FindOrInsert(cache, target, base, retry) == atomic);
+    CHECK(bind(true) == atomic);
+    CHECK(f.runtime.image_copies->size() == 1);
 }
 
 TEST_CASE("A large bound BC6H layer uploads in bounded rows without changing its mip chain",
@@ -1894,6 +1979,31 @@ TEST_CASE("Async texture allocation failure retires without uploading",
     CHECK_FALSE(True(Access::Image(cache, id).flags & ImageFlagBits::IsDecoding));
     const bool retry = target != id && Access::Image(cache, id).gpu_addr == 0x100000;
     CHECK(True(Access::Image(cache, id).flags & ImageFlagBits::CpuModified) == retry);
+}
+
+namespace {
+/// Notes whether its job was done when it was freed.
+struct WatchedDecode final : VideoCommon::AsyncDecodeContext {
+    WatchedDecode(const std::atomic<bool>& job_done_, std::optional<bool>& done_when_freed_)
+        : job_done{job_done_}, done_when_freed{done_when_freed_} {}
+    ~WatchedDecode() override {
+        done_when_freed = job_done.load();
+    }
+    const std::atomic<bool>& job_done;
+    std::optional<bool>& done_when_freed;
+};
+} // namespace
+
+// Freed before its job was done, the decode's buffer was still being written to.
+TEST_CASE("Destroying the texture cache waits for the decode that is running",
+          "[video_core][texture_cache][async_decode_teardown]") {
+    std::atomic<bool> job_done{false};
+    std::optional<bool> done_when_freed;
+    Fixture f;
+    Access::HoldDecode(*f.cache, std::make_unique<WatchedDecode>(job_done, done_when_freed),
+                       job_done);
+    f.cache.reset();
+    CHECK(done_when_freed == true);
 }
 
 TEST_CASE("A plain texture array uploads only the layers that are dirty",

@@ -81,13 +81,6 @@ Rounded Run(u32 instruction, u64 input, u32 fpcr) {
 
 } // Anonymous namespace
 
-// The arm64 backend has no half-precision FRINT yet: those cases run where it is the x64 backend's.
-#if defined(__x86_64__) || defined(_M_X64)
-constexpr bool RunHalves = true;
-#else
-constexpr bool RunHalves = false;
-#endif
-
 TEST_CASE("JIT: FRINT rounds with the mode the instruction names", "[jit][round_int]") {
     // FRINTA S and D: ties round away from zero whatever FPCR says. Only FRINTX reports Inexact.
     for (const auto& [instruction, input, expected] : std::array<std::array<u64, 3>, 4>{{
@@ -101,18 +94,16 @@ TEST_CASE("JIT: FRINT rounds with the mode the instruction names", "[jit][round_
         CHECK(rounded.value == expected);
         CHECK(rounded.fpsr == 0);
     }
-    if (RunHalves) {
-        // FRINTM H under FPCR's round up: 20.796875 goes down to 20.
-        const Rounded down = Run(0x1EE54000, 0x4D33, FpcrRoundUp);
-        CHECK(down.value == 0x4D00);
-        CHECK(down.fpsr == 0);
-        // FRINTA H: -2.5 to -3.
-        CHECK(Run(0x1EE64000, 0xC100, FpcrRoundDown).value == 0xC200);
-        // FRINTI H takes FPCR's mode: 2.5 down to 2, not inexact.
-        const Rounded current = Run(0x1EE7C000, 0x4100, FpcrRoundDown);
-        CHECK(current.value == 0x4000);
-        CHECK(current.fpsr == 0);
-    }
+    // FRINTM H under FPCR's round up: 20.796875 goes down to 20.
+    const Rounded down = Run(0x1EE54000, 0x4D33, FpcrRoundUp);
+    CHECK(down.value == 0x4D00);
+    CHECK(down.fpsr == 0);
+    // FRINTA H: -2.5 to -3.
+    CHECK(Run(0x1EE64000, 0xC100, FpcrRoundDown).value == 0xC200);
+    // FRINTI H takes FPCR's mode: 2.5 down to 2, not inexact.
+    const Rounded current = Run(0x1EE7C000, 0x4100, FpcrRoundDown);
+    CHECK(current.value == 0x4000);
+    CHECK(current.fpsr == 0);
 }
 
 TEST_CASE("JIT: FRINTX rounds with FPCR's mode and reports inexact", "[jit][round_int]") {
@@ -123,12 +114,10 @@ TEST_CASE("JIT: FRINTX rounds with FPCR's mode and reports inexact", "[jit][roun
     const Rounded twice = Run(0x1E674000, 0x4004'0000'0000'0000, FpcrRoundDown);
     CHECK(twice.value == 0x4000'0000'0000'0000);
     CHECK(twice.fpsr == Ixc);
-    if (RunHalves) {
-        // FRINTX H under round down: 2.5 to 2, inexact.
-        const Rounded half = Run(0x1EE74000, 0x4100, FpcrRoundDown);
-        CHECK(half.value == 0x4000);
-        CHECK(half.fpsr == Ixc);
-    }
+    // FRINTX H under round down: 2.5 to 2, inexact.
+    const Rounded half = Run(0x1EE74000, 0x4100, FpcrRoundDown);
+    CHECK(half.value == 0x4000);
+    CHECK(half.fpsr == Ixc);
     // An integer stays exact.
     CHECK(Run(0x1E674000, 0x4000'0000'0000'0000, FpcrRoundDown).fpsr == 0);
 }

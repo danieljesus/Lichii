@@ -60,7 +60,7 @@ void SessionUse::WaitForAll() {
     auto& holds = State();
     std::unique_lock lock{holds.mutex};
     if (holds.count != 0) {
-        LOG_INFO(Debug, "Waiting for {} parts of a bug report", holds.count);
+        LOG_INFO(Debug, "Waiting for {} users of the game's state", holds.count);
         holds.changed.wait(lock, [&holds] { return holds.count == 0; });
     }
 }

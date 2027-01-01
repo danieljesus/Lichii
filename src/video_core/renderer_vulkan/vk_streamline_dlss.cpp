@@ -407,7 +407,10 @@ StreamlineDlssUpscaler::StreamlineDlssUpscaler(const Device& device_, Scheduler&
 StreamlineDlssUpscaler::~StreamlineDlssUpscaler() {
     // Not scheduler.Finish(): this runs when the renderer goes away, after the game's channels are
     // released, and a submit would touch their state. Nothing more gets recorded by then.
-    void(device.GetLogical().WaitIdle());
+    {
+        std::scoped_lock lock{scheduler.submit_mutex};
+        void(device.GetLogical().WaitIdle());
+    }
     if (Streamline::IsDlssAvailable()) {
         Streamline::GetApi().free_resources(sl::kFeatureDLSS, sl::ViewportHandle{0u});
     }

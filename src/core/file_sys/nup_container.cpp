@@ -1741,6 +1741,45 @@ VirtualDir NupContainer::GetRomFSDir(std::size_t package_index) {
     return romfs_dir_cache[package_index];
 }
 
+bool NupContainer::HoldsChangesOnly(std::size_t update_index, std::size_t base_index) const {
+    const auto list = [this](std::size_t package_index) {
+        std::map<std::string, std::size_t> out;
+        if (package_index >= packages.size() || packages[package_index].romfs_dir == NoDir) {
+            return out;
+        }
+        std::vector<std::pair<u32, std::string>> stack{{packages[package_index].romfs_dir, ""}};
+        while (!stack.empty()) {
+            const auto [dir, prefix] = std::move(stack.back());
+            stack.pop_back();
+            for (const u32 child :
+                 std::span{children}.subspan(dirs[dir].first_child, dirs[dir].child_count)) {
+                if (child < dirs.size()) {
+                    stack.emplace_back(child, prefix + dirs[child].name + '/');
+                } else {
+                    const std::size_t index = child - dirs.size();
+                    out.emplace(prefix + files[index].name, index);
+                }
+            }
+        }
+        return out;
+    };
+    const auto base_files = list(base_index);
+    const auto update_files = list(update_index);
+    return update_files.size() < base_files.size() &&
+           std::ranges::none_of(
+               update_files,
+               [&](const auto& entry) {
+                   const auto it = base_files.find(entry.first);
+                   if (it == base_files.end()) {
+                       return false;
+                   }
+                   const FileNode& ours = files[entry.second];
+                   const FileNode& theirs = files[it->second];
+                   return ours.size == theirs.size &&
+                          (ours.size == 0 || ours.sha256 == theirs.sha256);
+               });
+}
+
 VirtualDir NupContainer::GetPackageDir(std::size_t package_index) {
     if (package_index >= packages.size()) {
         return nullptr;

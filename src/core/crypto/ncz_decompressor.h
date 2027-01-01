@@ -15,6 +15,22 @@ namespace Core::Crypto {
 
 class NczCache;
 
+class NczCacheErrorScope {
+public:
+    NczCacheErrorScope();
+    ~NczCacheErrorScope();
+    NczCacheErrorScope(const NczCacheErrorScope&) = delete;
+    NczCacheErrorScope& operator=(const NczCacheErrorScope&) = delete;
+
+    u64 FailedCacheSize() const {
+        return size;
+    }
+
+private:
+    mutable u64 size{};
+    u64* const previous;
+};
+
 /**
  * Bounds solid NCZ decoding on the calling thread while it lives. A read that needs more than
  * `bytes` of new decoding, or any decoding once `cancel` is set, returns nothing; the reader

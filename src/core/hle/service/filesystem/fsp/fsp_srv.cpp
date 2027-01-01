@@ -17,6 +17,7 @@
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/core.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/errors.h"
 #include "core/file_sys/fs_directory.h"
@@ -214,21 +215,46 @@ Result FSP_SRV::SetCurrentProcess(ClientProcessId pid) {
 
 Result FSP_SRV::OpenFileSystemWithPatch(OutInterface<IFileSystem> out_interface,
                                         FileSystemProxyType type, u64 open_program_id) {
-    LOG_ERROR(Service_FS, "(STUBBED) called with type={}, program_id={:016X}", type,
-              open_program_id);
+    LOG_INFO(Service_FS, "called with type={}, program_id={:016X}", type, open_program_id);
 
     // FIXME: many issues with this
     ASSERT(type == FileSystemProxyType::Manual);
     R_TRY(RequireController(romfs_controller));
-    const auto manual_romfs = romfs_controller->OpenPatchedRomFS(
-        open_program_id, FileSys::ContentRecordType::HtmlDocument);
+    constexpr auto manual_type = FileSys::ContentRecordType::HtmlDocument;
+    // The first source with a manual that can be read. ExtractRomFS gives an empty directory for
+    // no file at all.
+    const auto extract = [](const FileSys::VirtualFile& file) {
+        return file != nullptr ? FileSys::ExtractRomFS(file) : nullptr;
+    };
+    auto extracted_romfs = extract(romfs_controller->OpenPatchedRomFS(open_program_id, manual_type));
+    const bool is_add_on = (open_program_id & FileSys::AOC_TITLE_ID_OFFSET) != 0;
+    if (extracted_romfs == nullptr && !is_add_on &&
+        FileSys::GetBaseTitleID(open_program_id) ==
+            FileSys::GetBaseTitleID(system.GetApplicationProcessProgramID())) {
+        // The application's own container, when the content provider does not list it. Mods apply
+        // to its manual as they do to a listed one's.
+        if (FileSys::VirtualFile manual_romfs;
+            system.GetAppLoader().ReadManualRomFS(manual_romfs) == Loader::ResultStatus::Success) {
+            const FileSys::PatchManager pm{system.GetApplicationProcessProgramID(), fsc,
+                                           content_provider};
+            extracted_romfs = extract(pm.PatchRomFS(nullptr, std::move(manual_romfs), manual_type));
+        }
+    }
+    if (const u64 switch1_id = FileSys::GetSwitch1ApplicationID(open_program_id);
+        extracted_romfs == nullptr && switch1_id != open_program_id) {
+        // A NUP carries no manual. A Switch 2 Edition's is the Switch 1 application's, if the
+        // user has that one too.
+        extracted_romfs = extract(romfs_controller->OpenPatchedRomFS(switch1_id, manual_type));
+        if (extracted_romfs != nullptr) {
+            LOG_INFO(Service_FS, "Using the manual of the Switch 1 application {:016X}",
+                     switch1_id);
+        }
+    }
 
-    ASSERT(manual_romfs != nullptr);
-
-    const auto extracted_romfs = FileSys::ExtractRomFS(manual_romfs);
-    ASSERT(extracted_romfs != nullptr);
-    // ExtractRomFS returns nullptr for a RomFS with a bad header; the ASSERT above only logs.
-    R_UNLESS(extracted_romfs != nullptr, FileSys::ResultTargetNotFound);
+    if (extracted_romfs == nullptr) {
+        LOG_ERROR(Service_FS, "No manual found for {:016X}", open_program_id);
+        R_THROW(FileSys::ResultTargetNotFound);
+    }
 
     *out_interface = std::make_shared<IFileSystem>(
         system, extracted_romfs, SizeGetter::FromStorageId(fsc, FileSys::StorageId::NandUser));

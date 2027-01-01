@@ -12,7 +12,6 @@
 #include "lichii/spotlight/dialog.h"
 
 class ControllerNavigation;
-class MainWindow;
 class QDialogButtonBox;
 class QGraphicsScene;
 class QLabel;
@@ -72,19 +71,20 @@ class QtProfileSelector final : public QObject, public Core::Frontend::ProfileSe
     Q_OBJECT
 
 public:
-    explicit QtProfileSelector(MainWindow& parent);
+    QtProfileSelector(QWidget& parent, Core::System& system);
     ~QtProfileSelector() override;
 
+    void Stop();
     void Close() const override;
-    void SelectProfile(SelectProfileCallback callback_,
+    void SelectProfile(SelectProfileCallback callback,
                        const Core::Frontend::ProfileSelectParameters& parameters) const override;
 
 signals:
-    void MainWindowSelectProfile(const Core::Frontend::ProfileSelectParameters& parameters) const;
-    void MainWindowRequestExit() const;
+    void SelectRequested(const Core::Frontend::ProfileSelectParameters& parameters,
+                         SelectProfileCallback callback) const;
+    void ExitRequested() const;
+    void Dismiss();
 
 private:
-    void MainWindowFinishedSelection(std::optional<Common::UUID> uuid);
-
-    mutable SelectProfileCallback callback;
+    bool stopped = false;
 };
