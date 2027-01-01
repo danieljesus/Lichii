@@ -386,24 +386,22 @@ struct Storage : std::enable_shared_from_this<Storage> {
     void NoteDrawnDepth(Rescale::DrawnSize size, u64 frame) {
         depth_drawn = size;
         depth_drawn_frame = frame;
+        depth_changed_frame = (std::max)(depth_changed_frame, frame);
     }
     /// Its content has to be drawn at the guest's size, also where it was copied from.
     void NoteUnscaledShading(u64 frame) {
-        unscaled_shading_frame = frame;
-        std::vector<std::shared_ptr<Storage>> sources;
-        const auto add = [&sources](const Storage& copy) {
-            for (const std::weak_ptr<Storage>& from : copy.depth_copied_from) {
-                std::shared_ptr<Storage> source = from.lock();
-                if (source && std::ranges::find(sources, source) == sources.end()) {
-                    sources.push_back(std::move(source));
-                }
-            }
+        NoteUnscaledShading(frame, frame);
+    }
+    void NoteUnscaledShading(u64 shading_frame, u64 frame) {
+        const auto note = [shading_frame](Storage& depth) {
+            depth.unscaled_shading_frame = (std::max)(depth.unscaled_shading_frame, shading_frame);
         };
-        add(*this);
-        for (size_t i = 0; i < sources.size(); ++i) {
-            const std::shared_ptr<Storage> source = sources[i];
-            source->unscaled_shading_frame = frame;
-            add(*source);
+        note(*this);
+        for (const DepthSource& from : depth_copied_from) {
+            if (const std::shared_ptr<Storage> source = from.depth.lock();
+                source && from.Counts(*source, frame)) {
+                note(*source);
+            }
         }
     }
     /// The size of a copy of a depth: that of what it copies, or of what else this frame left here
@@ -414,7 +412,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
         return keeps ? depth_drawn : source.depth_drawn;
     }
     /// One of a part leaves the rest as it is.
-    void NoteDepthCopy(Storage& source, bool whole, bool scaled_copy) {
+    void NoteDepthCopy(Storage& source, bool whole, bool scaled_copy, u64 frame) {
         const bool uniform = source.depth_drawn == Rescale::DrawnSize::None &&
                              (whole || depth_drawn == Rescale::DrawnSize::None);
         // What an earlier frame drew isn't of this one for being copied.
@@ -427,20 +425,42 @@ struct Storage : std::enable_shared_from_this<Storage> {
         unscalable_depth_frame =
             whole ? source.unscalable_depth_frame
                   : (std::max)(unscalable_depth_frame, source.unscalable_depth_frame);
-        // If one of them is still drawn at the guest's size, so is the other, or they don't mix.
+        depth_changed_frame = frame;
         unscaled_shading_frame = (std::max)(unscaled_shading_frame, source.unscaled_shading_frame);
-        if (!whole) {
-            source.unscaled_shading_frame = unscaled_shading_frame;
+        // Where the source has it from is noted here too: it may have something else by the time
+        // that this one is shaded.
+        std::vector<DepthSource> sources = source.depth_copied_from;
+        sources.push_back({source.weak_from_this(), frame});
+        if (whole) {
+            depth_copied_from.clear();
         }
-        const std::shared_ptr<Storage> from = source.shared_from_this();
-        std::erase_if(depth_copied_from, [&](const std::weak_ptr<Storage>& other) {
-            return whole || other.expired() || other.lock() == from;
+        for (DepthSource& added : sources) {
+            const std::shared_ptr<Storage> depth = added.depth.lock();
+            std::erase_if(depth_copied_from, [&](const DepthSource& other) {
+                const std::shared_ptr<Storage> noted = other.depth.lock();
+                if (noted && noted == depth) {
+                    added.frame = (std::max)(added.frame, other.frame);
+                }
+                return !noted || noted == depth;
+            });
+            depth_copied_from.push_back(std::move(added));
+        }
+        std::erase_if(depth_copied_from, [&](const DepthSource& noted) {
+            const std::shared_ptr<Storage> depth = noted.depth.lock();
+            return !depth || depth.get() == this || !noted.Counts(*depth, frame);
         });
-        // Without the oldest one what's left of it can be missing, as if it hadn't been noted.
-        if (depth_copied_from.size() == MAX_DEPTH_SOURCES) {
-            depth_copied_from.erase(depth_copied_from.begin());
+        // Those that were taken over can be older than its own.
+        std::ranges::stable_sort(depth_copied_from, {}, &DepthSource::frame);
+        // Without the oldest ones what's left of them can be missing, as if it hadn't been noted.
+        if (depth_copied_from.size() > MAX_DEPTH_SOURCES) {
+            depth_copied_from.erase(depth_copied_from.begin(),
+                                    depth_copied_from.end() - MAX_DEPTH_SOURCES);
         }
-        depth_copied_from.push_back(from);
+        if (!whole && unscaled_shading_frame != 0) {
+            // If one of them is still drawn at the guest's size, so is all that this one has parts
+            // of, or they don't mix.
+            NoteUnscaledShading(unscaled_shading_frame, frame);
+        }
     }
     [[nodiscard]] bool HasNewerTwin() const {
         return Rescale::NativeIsStale(scale_state) && scaled && scaled->image;
@@ -490,8 +510,19 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 depth_drawn_frame{0};
     u64 unscalable_depth_frame{0}; ///< The last time that it was drawn with a target of that kind
     u64 unscaled_shading_frame{0}; ///< The last time that it had to be drawn at the guest's size
-    static constexpr size_t MAX_DEPTH_SOURCES = 8;
-    std::vector<std::weak_ptr<Storage>> depth_copied_from; ///< Since the last whole copy
+    static constexpr size_t MAX_DEPTH_SOURCES = 16;
+    u64 depth_changed_frame{0}; ///< The last draw, whole clear or copy
+    /// What a depth has contents of, not counting itself: these may have come through others.
+    struct DepthSource {
+        /// Not once the source has something else, or it would lose the higher resolution for
+        /// what's long gone.
+        [[nodiscard]] bool Counts(const Storage& source, u64 now) const {
+            return Rescale::IsRecent(frame, now) || source.depth_changed_frame <= frame;
+        }
+        std::weak_ptr<Storage> depth;
+        u64 frame{}; ///< Of the copy
+    };
+    std::vector<DepthSource> depth_copied_from; ///< Since the last whole copy
     u64 trim_checked_gen{~u64{0}};
     u64 superseded_gen{~u64{0}};
     u64 superseded_seq{0};

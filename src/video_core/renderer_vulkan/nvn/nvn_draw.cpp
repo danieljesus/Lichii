@@ -1265,6 +1265,7 @@ void DrawContext::NoteDepthRewritten(Storage& depth) {
 }
 
 void DrawContext::NoteDepthClear(Storage& depth) {
+    depth.depth_changed_frame = impl.recorded_frame;
     // The smallest target says what the clear reaches.
     u32 layers = depth.layers;
     const auto reach = [&layers](const TargetBinding& target) {

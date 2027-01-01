@@ -6765,12 +6765,12 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
                            static_cast<s32>(dy), width, height},
                           dst_covered)) {
         if (drawn_depth) {
-            dst->NoteDepthCopy(*src, dst_covered, true);
+            dst->NoteDepthCopy(*src, dst_covered, true, impl.recorded_frame);
         }
         return;
     }
     if (drawn_depth) {
-        dst->NoteDepthCopy(*src, dst_covered, false);
+        dst->NoteDepthCopy(*src, dst_covered, false, impl.recorded_frame);
     }
     EnsureContentsAs("CopyTextureToTexture", *src, false);
     if (scaled_compute) {

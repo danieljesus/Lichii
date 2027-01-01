@@ -1559,7 +1559,7 @@ public:
     static constexpr u64 MASKED = 17;  ///< With a stencil
     static constexpr u64 FIRST_PART = 30;
     static constexpr u64 SECOND = 29; ///< Another colour
-    static constexpr u64 PARTS = 9;   ///< One more than the sources that a depth remembers
+    static constexpr u64 PARTS = 9;
     static constexpr u64 FIRST_NEW = FIRST_PART + PARTS; ///< More colours
     static constexpr u64 NEW = 8;
     static constexpr s32 WIDTH = RefusingVulkan::WIDTH;
@@ -1575,6 +1575,7 @@ public:
     explicit DepthScene(HeadlessVulkan& vulkan)
         : context{*vulkan.device, vulkan.submit_mutex, nullptr, {}} {
         memory.Add(TEXTURE_POOL_VA, 48_MiB);
+        memory.Add(BRIEF_POOL_VA, 1_MiB);
         buffer = memory.Add(BUFFER_POOL_VA, 4_MiB);
         context.SetGuestMemory(&memory);
         context.CreatePool({.serial = 2,
@@ -1612,9 +1613,34 @@ public:
         for (const u64 serial : textures) {
             context.Destroy(serial);
         }
+        if (brief != 0) {
+            context.Destroy(brief);
+        }
         context.Destroy(pool);
         ++pool;
         CreateTextures();
+    }
+
+    /// A new depth in memory of its own. The one before is destroyed with its pool.
+    u64 BriefDepth() {
+        if (brief != 0) {
+            context.Destroy(brief + 1);
+            context.Destroy(brief);
+            std::erase(textures, brief + 1);
+        }
+        brief = next_brief;
+        next_brief += 2;
+        context.CreatePool({.serial = brief,
+                            .guest_address = BRIEF_POOL_VA,
+                            .size = 1_MiB,
+                            .flags = POOL_CPU_NO_ACCESS});
+        VC::TextureDesc desc = MakeTexture(brief + 1, 0x34, 0);
+        desc.width = WIDTH;
+        desc.height = HEIGHT;
+        desc.pool_serial = brief;
+        context.CreateTexture(desc);
+        textures.push_back(brief + 1);
+        return brief + 1;
     }
 
     /// Runs a frame, and returns how many pixels were coloured.
@@ -1793,12 +1819,14 @@ private:
     static constexpr u64 SAMPLER = 19;
     static constexpr u64 VERTEX = 20;
     static constexpr u64 FRAGMENT = 21;
+    static constexpr u64 BRIEF_POOL_VA = TEXTURE_POOL_VA + 64_MiB;
     static constexpr u64 CORNERS = 3_MiB;
     static constexpr u64 CONDITION = CORNERS + 1024;
     static constexpr u64 EVENT = CORNERS + 2048;
 
     void CreateTextures() {
         textures.clear();
+        brief = 0;
         first_frame = true;
         context.CreatePool({.serial = pool,
                             .guest_address = TEXTURE_POOL_VA,
@@ -1864,6 +1892,8 @@ private:
     u64 seq{};
     u64 presents{};
     bool first_frame{};
+    u64 brief{}; ///< The pool of that depth
+    u64 next_brief = 0x10000;
     bool waits{};
 };
 
@@ -2253,7 +2283,7 @@ TEST_CASE("NVN scaled draws find the depth that an earlier pass left", "[nvn][de
              s.ShadeEqual({COLOR, LEVELS}, COPY);
          },
          1, FIRST},
-        {"a copy of parts of nine depths takes a frame more",
+        {"a copy of parts of nine depths",
          [](Scene& s, u32) {
              constexpr s32 ROWS = 40;
              for (u64 part = 0; part < Scene::PARTS; ++part) {
@@ -2266,7 +2296,7 @@ TEST_CASE("NVN scaled draws find the depth that an earlier pass left", "[nvn][de
              }
              s.ShadeEqual({COLOR, LEVELS}, COPY);
          },
-         1, 0, 4, Scene::WIDTH * HEIGHT, true, ANY, 2},
+         1, FIRST, 4},
         {"a half, copied from a depth that was shaded with that target in the first frames",
          [](Scene& s, u32 frame) {
              s.DrawDepth({}, DEPTH);
@@ -2304,6 +2334,166 @@ TEST_CASE("NVN scaled draws find the depth that an earlier pass left", "[nvn][de
              s.ShadeEqual({COLOR}, COPY);
          },
          1, FIRST},
+        {"a half, copied from another depth over one that was shaded with that target",
+         [](Scene& s, u32) {
+             s.DrawDepth({}, DEPTH);
+             s.Targets({COLOR, LEVELS}, DEPTH);
+             s.Draw(Scene::EQUAL, false);
+             s.DrawDepth({}, DEPTH);
+             s.DrawDepth({}, OTHER);
+             s.Copy(OTHER, DEPTH, 0, HALF);
+             s.ShadeEqual({COLOR}, DEPTH);
+         },
+         1, FIRST, 5},
+        {"the same through a whole copy",
+         [](Scene& s, u32) {
+             s.DrawDepth({}, DEPTH);
+             s.Targets({COLOR, LEVELS}, DEPTH);
+             s.Draw(Scene::EQUAL, false);
+             s.DrawDepth({}, DEPTH);
+             s.DrawDepth({}, OTHER);
+             s.Copy(OTHER, COPY);
+             s.Copy(COPY, DEPTH, 0, HALF);
+             s.ShadeEqual({COLOR}, DEPTH);
+         },
+         1, FIRST, 5},
+        {"the same through two",
+         [](Scene& s, u32) {
+             s.DrawDepth({}, DEPTH);
+             s.Targets({COLOR, LEVELS}, DEPTH);
+             s.Draw(Scene::EQUAL, false);
+             s.DrawDepth({}, DEPTH);
+             s.DrawDepth({}, OTHER);
+             s.Copy(OTHER, COPY);
+             s.Copy(COPY, THIRD);
+             s.Copy(THIRD, DEPTH, 0, HALF);
+             s.ShadeEqual({COLOR}, DEPTH);
+         },
+         1, FIRST, 5},
+        {"the same, and the other depth has a half of that one",
+         [](Scene& s, u32) {
+             s.DrawDepth({}, DEPTH);
+             s.Targets({COLOR, LEVELS}, DEPTH);
+             s.Draw(Scene::EQUAL, false);
+             s.DrawDepth({}, DEPTH);
+             s.DrawDepth({}, OTHER);
+             s.Copy(DEPTH, OTHER, HALF, HALF);
+             s.Copy(OTHER, COPY);
+             s.Copy(COPY, DEPTH, 0, HALF);
+             s.ShadeEqual({COLOR}, DEPTH);
+         },
+         1, FIRST, 5},
+        {"a half of one that was shaded with that target, copied over a copy of another depth",
+         [](Scene& s, u32) {
+             s.DrawDepth({}, DEPTH);
+             s.Targets({COLOR, LEVELS}, DEPTH);
+             s.Draw(Scene::EQUAL, false);
+             s.DrawDepth({}, DEPTH);
+             s.DrawDepth({}, OTHER);
+             s.Copy(OTHER, COPY);
+             s.Copy(DEPTH, COPY, 0, HALF);
+             s.ShadeEqual({COLOR}, COPY);
+         },
+         1, FIRST, 5},
+        {"a copy of a copy that's cleared before the shading",
+         [](Scene& s, u32) {
+             s.DrawDepth({}, DEPTH);
+             s.Copy(DEPTH, COPY);
+             s.Copy(COPY, OTHER);
+             s.Targets({}, COPY);
+             s.ClearDepth();
+             s.ShadeEqual({COLOR, LEVELS}, OTHER);
+         },
+         ANY, FIRST, 5},
+        {"a copy of a copy that has another depth before the shading",
+         [](Scene& s, u32) {
+             s.DrawDepth({}, DEPTH);
+             s.DrawDepth({}, THIRD);
+             s.Copy(DEPTH, COPY);
+             s.Copy(COPY, OTHER);
+             s.Copy(THIRD, COPY);
+             s.ShadeEqual({COLOR, LEVELS}, OTHER);
+         },
+         2, FIRST, 5},
+        {"a copy of a copy that's destroyed before the shading",
+         [](Scene& s, u32 frame) {
+             const u64 brief = s.BriefDepth();
+             if (frame != 0) {
+                 s.ShadeEqual({COLOR, LEVELS}, OTHER);
+             }
+             s.DrawDepth({}, DEPTH);
+             s.Copy(DEPTH, brief);
+             s.Copy(brief, OTHER);
+             if (frame == 0) {
+                 s.ShadeEqual({COLOR, LEVELS}, OTHER);
+             }
+         },
+         1, 0, 6, Scene::WIDTH * HEIGHT, true, ANY, 2},
+        {"a depth stays scaled if only the first frame copied it over one that's shaded so",
+         [](Scene& s, u32 frame) {
+             s.DrawDepth({}, DEPTH);
+             if (frame == 0) {
+                 s.Copy(DEPTH, COPY, 0, HALF);
+             }
+             s.DrawDepth({}, OTHER);
+             s.Targets({COLOR, LEVELS}, OTHER);
+             s.Draw(Scene::EQUAL, false);
+             s.Copy(OTHER, COPY, HALF, HALF);
+             s.Targets({COLOR, LEVELS}, COPY);
+             s.Draw(Scene::EQUAL, false);
+             s.ShadeEqual({COLOR}, DEPTH);
+         },
+         3, 0, 10},
+        {"the same through a copy that's copied on in every frame",
+         [](Scene& s, u32 frame) {
+             s.DrawDepth({}, DEPTH);
+             if (frame == 0) {
+                 s.Copy(DEPTH, COPY);
+             }
+             s.DrawDepth({}, OTHER);
+             s.Copy(COPY, OTHER, 0, HALF);
+             s.Targets({COLOR, LEVELS}, OTHER);
+             s.Draw(Scene::EQUAL, false);
+             s.ShadeEqual({COLOR}, DEPTH);
+         },
+         3, 0, 10},
+        {"a depth that's drawn and copied in every twelfth frame, and the copy shaded in all",
+         [](Scene& s, u32 frame) {
+             if (frame % 12 == 0) {
+                 s.DrawDepth({}, DEPTH);
+                 s.Copy(DEPTH, COPY);
+             }
+             s.ShadeEqual({COLOR, LEVELS}, COPY);
+         },
+         ANY, 0, 30, Scene::WIDTH * HEIGHT, true, ANY, 12},
+        {"a copy that's shaded after its depth is drawn again, and before that's copied",
+         [](Scene& s, u32 frame) {
+             s.DrawDepth({}, DEPTH);
+             if (frame == 0) {
+                 s.Copy(DEPTH, COPY);
+             }
+             s.ShadeEqual({COLOR, LEVELS}, COPY);
+             s.Copy(DEPTH, COPY);
+         },
+         ANY, 0, 12, Scene::WIDTH * HEIGHT, true, ANY, 2},
+        {"a depth that's drawn again after a clear, and a copy of what it had was shaded between",
+         [](Scene& s, u32 frame) {
+             if (frame == 0) {
+                 s.DrawDepth({}, DEPTH);
+                 s.Copy(DEPTH, COPY);
+             }
+             if (frame < 9) {
+                 s.ShadeEqual({COLOR}, COPY);
+             } else if (frame == 9) {
+                 s.Targets({}, DEPTH);
+                 s.ClearDepth();
+                 s.ShadeEqual({COLOR, LEVELS}, COPY);
+             } else {
+                 s.DrawDepth({}, DEPTH);
+                 s.ShadeEqual({COLOR}, DEPTH);
+             }
+         },
+         3, 0, 11, Scene::WIDTH * HEIGHT, true, ANY, 10},
         {"a copy of what the first frame drew, cleared in halves, is drawn and shaded",
          [](Scene& s, u32 frame) {
              s.Targets({}, DEPTH);
@@ -2525,11 +2715,11 @@ TEST_CASE("NVN: a depth knows the last ones that parts of it were copied from",
     }
     // Hours of copies of the same ones
     for (u32 i = 0; i < 1000; ++i) {
-        target->NoteDepthCopy(*sources[i % 2], false, true);
+        target->NoteDepthCopy(*sources[i % 2], false, true, 1);
     }
     CHECK(target->depth_copied_from.size() == 2);
     for (const auto& source : sources) {
-        target->NoteDepthCopy(*source, false, true);
+        target->NoteDepthCopy(*source, false, true, 1);
     }
     CHECK(target->depth_copied_from.size() == Storage::MAX_DEPTH_SOURCES);
     target->NoteUnscaledShading(5);
@@ -2540,18 +2730,170 @@ TEST_CASE("NVN: a depth knows the last ones that parts of it were copied from",
     // What was destroyed makes room, also when its memory is used again.
     sources.clear();
     const std::shared_ptr<Storage> last = make();
-    target->NoteDepthCopy(*last, false, true);
+    target->NoteDepthCopy(*last, false, true, 1);
     CHECK(target->depth_copied_from.size() == 1);
     // Two that are copied to each other
-    last->NoteDepthCopy(*target, false, true);
+    last->NoteDepthCopy(*target, false, true, 1);
     target->NoteUnscaledShading(6);
     CHECK(last->unscaled_shading_frame == 6);
     // A whole copy replaces what was there.
     const std::shared_ptr<Storage> whole = make();
-    target->NoteDepthCopy(*whole, true, true);
+    target->NoteDepthCopy(*whole, true, true, 1);
     target->NoteUnscaledShading(7);
     CHECK(whole->unscaled_shading_frame == 7);
     CHECK(last->unscaled_shading_frame == 6);
+}
+
+TEST_CASE("NVN: a depth keeps the newest copies when it takes over those of another",
+          "[nvn][depth_size]") {
+    using Vulkan::Nvn::Storage;
+    using Vulkan::Nvn::Rescale::DrawnSize;
+    constexpr size_t LIMIT = Storage::MAX_DEPTH_SOURCES;
+    const auto target = std::make_shared<Storage>();
+    const auto between = std::make_shared<Storage>();
+    // The target has parts of the first ones from frame 20, and the other depth has parts of the
+    // rest from frame 10.
+    std::vector<std::shared_ptr<Storage>> sources;
+    for (size_t i = 0; i < LIMIT + 4; ++i) {
+        sources.push_back(std::make_shared<Storage>());
+        const bool own = i < LIMIT - 2;
+        (own ? target : between)->NoteDepthCopy(*sources[i], false, true, own ? 20 : 10);
+    }
+    const auto marked = [&](u64 frame) {
+        std::vector<size_t> result;
+        for (size_t i = 0; i < sources.size(); ++i) {
+            if (sources[i]->unscaled_shading_frame == frame) {
+                result.push_back(i);
+            }
+        }
+        return result;
+    };
+    const auto range = [](size_t first, size_t last) {
+        std::vector<size_t> result;
+        for (size_t i = first; i < last; ++i) {
+            result.push_back(i);
+        }
+        return result;
+    };
+    SECTION("The oldest go, though they came last") {
+        target->NoteDepthCopy(*between, false, true, 21);
+        CHECK(target->depth_copied_from.size() == LIMIT);
+        target->NoteUnscaledShading(21);
+        CHECK(between->unscaled_shading_frame == 21);
+        // One place is left for the newest of the older ones.
+        std::vector<size_t> expected = range(0, LIMIT - 2);
+        expected.push_back(LIMIT + 3);
+        CHECK(marked(21) == expected);
+    }
+    SECTION("Those that have something else by now take up no place") {
+        for (size_t i = 0; i < LIMIT - 2; ++i) {
+            sources[i]->NoteDrawnDepth(DrawnSize::Scaled, 30);
+        }
+        target->NoteDepthCopy(*between, false, true, 30);
+        CHECK(target->depth_copied_from.size() == 7);
+        target->NoteUnscaledShading(30);
+        CHECK(between->unscaled_shading_frame == 30);
+        CHECK(marked(30) == range(LIMIT - 2, LIMIT + 4));
+    }
+}
+
+TEST_CASE("NVN: a depth that was copied follows the copy while that's recent or all it has",
+          "[nvn][depth_size]") {
+    using Vulkan::Nvn::Storage;
+    using Vulkan::Nvn::Rescale::DrawnSize;
+    const bool whole = GENERATE(true, false);
+    CAPTURE(whole);
+    const auto source = std::make_shared<Storage>();
+    const auto copy = std::make_shared<Storage>();
+    source->NoteDrawnDepth(DrawnSize::Scaled, 1);
+    copy->NoteDepthCopy(*source, whole, true, 10);
+    copy->NoteUnscaledShading(20);
+    CHECK(source->unscaled_shading_frame == 20);
+    SECTION("It's drawn again") {
+        source->NoteDrawnDepth(DrawnSize::Scaled, 21);
+        copy->NoteUnscaledShading(21);
+        CHECK(source->unscaled_shading_frame == 20);
+        // The next copy will have what's drawn now.
+        copy->NoteDepthCopy(*source, whole, true, 21);
+        source->NoteDrawnDepth(DrawnSize::Scaled, 22);
+        copy->NoteUnscaledShading(22);
+        CHECK(source->unscaled_shading_frame == 22);
+    }
+    SECTION("Another is copied to it, which was drawn before") {
+        const auto other = std::make_shared<Storage>();
+        other->NoteDrawnDepth(DrawnSize::Scaled, 1);
+        source->NoteDepthCopy(*other, whole, true, 21);
+        copy->NoteUnscaledShading(22);
+        CHECK(source->unscaled_shading_frame == 20);
+        CHECK(other->unscaled_shading_frame <= 20);
+    }
+}
+
+TEST_CASE("NVN: a depth with a part of another is drawn at its size, like all that they came from",
+          "[nvn][depth_size]") {
+    using Vulkan::Nvn::Storage;
+    using Vulkan::Nvn::Rescale::DrawnSize;
+    std::array<std::shared_ptr<Storage>, 5> depths;
+    for (auto& depth : depths) {
+        depth = std::make_shared<Storage>();
+    }
+    const auto copy = [&](size_t from, size_t to, bool whole, u64 frame) {
+        depths[to]->NoteDepthCopy(*depths[from], whole, true, frame);
+    };
+    const auto frames = [&] {
+        std::array<u64, 5> result{};
+        std::ranges::transform(depths, result.begin(), &Storage::unscaled_shading_frame);
+        return result;
+    };
+    // The first one is whole in the second, and that in the third.
+    copy(0, 1, true, 9);
+    copy(1, 2, true, 9);
+    CHECK(frames() == std::array<u64, 5>{0, 0, 0, 0, 0});
+    SECTION("Parts") {
+        // A part of the third goes over one that was shaded at the guest's size.
+        depths[3]->NoteUnscaledShading(9);
+        copy(2, 3, false, 9);
+        CHECK(frames() == std::array<u64, 5>{9, 9, 9, 9, 0});
+        // What was found later stays.
+        depths[3]->NoteUnscaledShading(8);
+        CHECK(frames() == std::array<u64, 5>{9, 9, 9, 9, 0});
+        // Back to the first one, and a part of another one over the third
+        copy(3, 0, false, 9);
+        copy(4, 2, false, 9);
+        CHECK(frames() == std::array<u64, 5>{9, 9, 9, 9, 9});
+        // The second one has nothing of what came to the first after its own copy.
+        depths[1]->NoteUnscaledShading(12);
+        CHECK(frames() == std::array<u64, 5>{12, 12, 9, 9, 9});
+        // Nothing is left of the old one under a whole copy.
+        depths[4] = std::make_shared<Storage>();
+        copy(4, 3, true, 12);
+        CHECK(frames() == std::array<u64, 5>{12, 12, 9, 9, 0});
+    }
+    SECTION("The one in between has something else") {
+        copy(4, 1, true, 9);
+        depths[2]->NoteUnscaledShading(9);
+        CHECK(frames() == std::array<u64, 5>{9, 9, 9, 0, 0});
+    }
+    SECTION("It's gone") {
+        depths[1] = std::make_shared<Storage>();
+        depths[2]->NoteUnscaledShading(9);
+        CHECK(frames() == std::array<u64, 5>{9, 0, 9, 0, 0});
+    }
+    SECTION("Long ago") {
+        // Only the second one still has what was copied.
+        depths[0]->NoteDrawnDepth(DrawnSize::Scaled, 100);
+        depths[2]->NoteUnscaledShading(100);
+        CHECK(frames() == std::array<u64, 5>{0, 100, 100, 0, 0});
+        // It doesn't get any newer for being copied on.
+        copy(1, 3, true, 100);
+        depths[3]->NoteUnscaledShading(100);
+        CHECK(frames() == std::array<u64, 5>{0, 100, 100, 100, 0});
+        // That's of the last copy, also if what comes through another one is older.
+        copy(0, 2, false, 100);
+        copy(1, 2, false, 100);
+        depths[2]->NoteUnscaledShading(101);
+        CHECK(frames() == std::array<u64, 5>{101, 101, 101, 100, 0});
+    }
 }
 
 TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][depth_size]") {
@@ -2589,7 +2931,9 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
     constexpr u64 FRAGMENT = 15;
     constexpr u64 COPY = 16;
     constexpr u64 SOURCES = 17;
+    constexpr u64 SECOND_COPY = 30;
     constexpr u32 SLOPES = 4;
+    constexpr std::array DEPTHS{DEPTH, COPY, SECOND_COPY};
     constexpr s32 WIDTH = 256;
     constexpr s32 HEIGHT = 384;
     const auto create = [&](u64 serial, s32 format, s32 width, s32 height, u64 offset, s32 levels) {
@@ -2603,7 +2947,8 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
     create(DEPTH, 0x34, WIDTH, HEIGHT, 4_MiB, 1);
     create(COPY, 0x34, WIDTH, HEIGHT, 6_MiB, 1);
     create(LEVELS, 0x25, WIDTH, HEIGHT, 10_MiB, 3);
-    std::vector<u64> kept{2, COLOR, DEPTH, COPY, LEVELS, SAMPLER, VERTEX, FRAGMENT};
+    create(SECOND_COPY, 0x34, WIDTH, HEIGHT, 12_MiB, 1);
+    std::vector<u64> kept{2, COLOR, DEPTH, COPY, SECOND_COPY, LEVELS, SAMPLER, VERTEX, FRAGMENT};
     std::vector<u64> ids{0};
     for (u32 i = 0; i < SLOPES; ++i) {
         create(SOURCES + i, 0x25, 64, 64, 8_MiB + i * 256_KiB, 1);
@@ -2626,8 +2971,8 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
         std::memcpy(buffer + CORNERS + i * 256, words.data(), sizeof(words));
     }
     struct Pass {
-        bool copy;     ///< Of the depth to the other one, instead of a draw
-        bool other;    ///< Over that one, which is never cleared
+        bool copy;     ///< Of one of the depths to another, instead of a draw
+        u32 over;      ///< Which depth. Only the first one is cleared at the start.
         bool colors;   ///< Or only the depth
         bool unscaled; ///< With another target that isn't scaled
         u32 slope;
@@ -2636,6 +2981,8 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
         u32 part;      ///< All, or one of the halves
         u32 clear;     ///< The same, of the depth after the draw. From 3 on: nothing
         u32 condition; ///< Of that clear: none, or whether it's done
+        u32 from{};    ///< Of a copy
+        u32 to{};
     };
     constexpr u32 LESS = 2;
     constexpr u32 EQUAL = 3;
@@ -2658,12 +3005,14 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
                 !colors ? LESS : std::array{LESS, EQUAL, EQUAL, LESS_OR_EQUAL}[pick(4)];
             // Often what was drawn last, so that a depth has something to be found
             const u32 slope = func == EQUAL && pick(3) != 0 ? last_slope : pick(SLOPES);
-            passes.push_back({pick(4) == 0, pick(2) == 0, colors, pick(3) == 0, slope, func,
+            passes.push_back({pick(4) == 0, pick(3), colors, pick(3) == 0, slope, func,
                               !colors || (func != EQUAL && pick(2) == 0), pick(3), pick(9),
                               pick(3)});
             if (passes.back().write) {
                 last_slope = slope;
             }
+            passes.back().from = pick(3);
+            passes.back().to = (passes.back().from + 1 + pick(2)) % 3;
         }
         if (seed % 4 == 0) {
             // All of the depth is drawn at the guest's size, a clear of it is left out, and a half
@@ -2672,12 +3021,34 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
             passes.back().clear = 0;
             passes.back().condition = 0;
             passes.push_back(
-                {false, passes.back().other, false, true, slope, LESS, true, 0, 0, LEFT_OUT});
+                {false, passes.back().over, false, true, slope, LESS, true, 0, 0, LEFT_OUT});
             passes.push_back(
-                {false, passes.back().other, true, false, slope, EQUAL, false, 1 + pick(2), 3, 0});
+                {false, passes.back().over, true, false, slope, EQUAL, false, 1 + pick(2), 3, 0});
+        }
+        if (seed % 4 == 1) {
+            // One is drawn and copied to another, and that to the third, which is shaded once the
+            // one in between has something else or was cleared.
+            if (pick(2) == 0) {
+                passes.clear(); // Those before can mark the first one, which hides a missing mark.
+            }
+            const u32 first = pick(3);
+            const u32 second = (first + 1 + pick(2)) % 3;
+            const u32 third = 3 - first - second;
+            const u32 slope = 1 + pick(SLOPES - 1);
+            const u32 part = pick(2) * (1 + pick(2));
+            passes.push_back({false, first, false, false, 0, LESS, true, 0, 0, 0});
+            passes.push_back({false, first, false, false, slope, LESS, true, 0, 3, 0});
+            passes.push_back({true, 0, false, false, 0, 0, false, part, 3, 0, first, second});
+            passes.push_back({true, 0, false, false, 0, 0, false, part, 3, 0, second, third});
+            if (pick(2) != 0) {
+                passes.push_back(
+                    {false, second, false, false, SLOPES - 1, LESS, true, 0, pick(2) * 3, 0});
+            }
+            passes.push_back({false, third, true, pick(3) != 0, slope, EQUAL, false, part, 3, 0});
         }
         // What each quarter has: the slope in front, and the colour
-        std::array<std::array<s32, 4>, 2> fronts{{{-1, -1, -1, -1}, {-1, -1, -1, -1}}};
+        std::array<std::array<s32, 4>, 3> fronts;
+        fronts.fill({-1, -1, -1, -1});
         std::array<s32, 4> shown{-1, -1, -1, -1};
         const auto covers = [](u32 part, u32 quarter) {
             return part == 0 || (part == 1 ? quarter % 2 == 0 : quarter < 2);
@@ -2687,12 +3058,12 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
             if (pass.copy) {
                 for (u32 quarter = 0; quarter < 4; ++quarter) {
                     if (covers(pass.part, quarter)) {
-                        fronts[1][quarter] = fronts[0][quarter];
+                        fronts[pass.to][quarter] = fronts[pass.from][quarter];
                     }
                 }
                 return false;
             }
-            std::array<s32, 4>& front = fronts[pass.other];
+            std::array<s32, 4>& front = fronts[pass.over];
             const s32 slope = static_cast<s32>(pass.slope);
             for (u32 quarter = 0; quarter < 4; ++quarter) {
                 // Rounding decides whether something is in front of itself.
@@ -2723,11 +3094,10 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
         });
         for (const Pass& pass : passes) {
             if (pass.copy) {
-                trace += fmt::format("copy part {}; ", pass.part);
+                trace += fmt::format("copy {} to {} part {}; ", pass.from, pass.to, pass.part);
                 continue;
             }
-            trace += pass.other ? "over the copy: " : "";
-            trace += fmt::format("{}{} slope {} func {}{} part {}; ",
+            trace += fmt::format("over {}: {}{} slope {} func {}{} part {}; ", pass.over,
                                  pass.colors ? "colour" : "depth", pass.unscaled ? " unscaled" : "",
                                  pass.slope, pass.func, pass.write ? " write" : "", pass.part);
             if (pass.clear < 3) {
@@ -2754,10 +3124,10 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
             Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{0, 1},
                  Bytes(VC::ViewportRect{0, 0, static_cast<f32>(WIDTH), static_cast<f32>(HEIGHT)}));
             Push(list, VC::Op::BindProgram, VC::BindProgramPayload{VERTEX, 1});
-            const auto copy_depth = [&](u32 part) {
+            const auto copy_depth = [&](u32 from, u32 to, u32 part) {
                 VC::CopyTextureToTexturePayload copy{};
-                copy.src = {.serial = DEPTH, .level = 0, .layer = 0};
-                copy.dst = {.serial = COPY, .level = 0, .layer = 0};
+                copy.src = {.serial = DEPTHS[from], .level = 0, .layer = 0};
+                copy.dst = {.serial = DEPTHS[to], .level = 0, .layer = 0};
                 copy.src_region = copy.dst_region = {
                     0, 0, 0, part == 1 ? WIDTH / 2 : WIDTH, part == 2 ? HEIGHT / 2 : HEIGHT, 1};
                 Push(list, VC::Op::CopyTextureToTexture, copy);
@@ -2770,10 +3140,11 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
                      Bytes(VC::ScissorRect{WIDTH / 2, 0, WIDTH / 2, HEIGHT}));
             }
             Push(list, VC::Op::ClearDepthStencil, VC::ClearDepthStencilPayload{1.0f, 1, 0, 0});
-            copy_depth(0);
+            copy_depth(0, 1, 0);
+            copy_depth(0, 2, 0);
             for (const Pass& pass : passes) {
                 if (pass.copy) {
-                    copy_depth(pass.part);
+                    copy_depth(pass.from, pass.to, pass.part);
                     continue;
                 }
                 std::vector<VC::RenderTargetRef> colors;
@@ -2783,7 +3154,7 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
                 if (pass.unscaled) {
                     colors.push_back(Target(LEVELS));
                 }
-                SetTargets(list, colors, Target(pass.other ? COPY : DEPTH));
+                SetTargets(list, colors, Target(DEPTHS[pass.over]));
                 rect(pass.part == 1 ? WIDTH / 2 : WIDTH, pass.part == 2 ? HEIGHT / 2 : HEIGHT);
                 using DepthStencil = VideoCommon::Nvn::DepthStencilState;
                 u64 state = DepthStencil::WithDepthTestEnable(DepthStencil::Defaults(), true);
@@ -2827,6 +3198,10 @@ TEST_CASE("NVN scaled draws find the depth in passes picked at random", "[nvn][d
             context.Submit(std::move(submission));
             context.Present({.seq = ++seq});
             REQUIRE(context.Wait(seq, 20s));
+        }
+        // The marks of this scene run out, or they'd hide what the next one misses.
+        for (u32 frame = 0; frame < 6; ++frame) {
+            context.Present({.seq = ++seq});
         }
         u32 wrong = 0;
         for (s32 y = 0; y < HEIGHT; ++y) {
