@@ -1231,9 +1231,11 @@ static void EmitFPRoundTieAway(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
     constexpr u64 half_const = fsize == 32 ? 0x3f000000u : 0x3fe0000000000000ull;     // 0.5
     constexpr u64 one_const = fsize == 32 ? 0x3f800000u : 0x3ff0000000000000ull;      // 1.0
 
+    // Before FPTwoOp's branch for a NaN: this may spill another value, which both paths have to do.
+    const Xbyak::Xmm tmp1 = ctx.reg_alloc.ScratchXmm(code);
+    const Xbyak::Xmm tmp2 = ctx.reg_alloc.ScratchXmm(code);
+
     FPTwoOp<fsize>(code, ctx, inst, [&](Xbyak::Xmm result) {
-        const Xbyak::Xmm tmp1 = ctx.reg_alloc.ScratchXmm(code);
-        const Xbyak::Xmm tmp2 = ctx.reg_alloc.ScratchXmm(code);
         Xbyak::Label skip_round;
 
         // If |x| >= 2^(p-1) or x is NaN/Inf, x is already an exact integer (or NaN/Inf): skip.
