@@ -178,6 +178,9 @@ void JoyconDriver::InputThread(std::stop_token stop_token) {
 
         std::this_thread::yield();
     }
+    if (is_connected) {
+        joycon_poller->OnDisconnect();
+    }
 
     is_connected = false;
     LOG_INFO(Input, "Joycon Adapter input thread stopped");

@@ -158,8 +158,8 @@ AutomaticReportsQuestion::AutomaticReportsQuestion(QWidget* window)
              {u"sliders-horizontal", tr("The Lichii settings that affect games")},
              {u"graphics-card",
               tr("Your processor, memory size, graphics card, driver and system type")},
-             {u"memory", tr("How much PC and graphics memory was used and left, and how much more "
-                            "was refused")},
+             {u"memory", tr("How much PC and graphics memory was used and left, how much of it was "
+                            "the game's, and how much more was refused")},
              {u"info", tr("If graphics can’t start: the error’s name and the number of graphics "
                           "cards")}}) {
         auto* const row = new QHBoxLayout;
@@ -271,10 +271,10 @@ QString AutomaticReportsNotice::Heading() {
 }
 
 QString AutomaticReportsNotice::Body() {
-    return tr("When something goes wrong, they now also say how much memory was used and left, and "
-              "the size of a request for more that was refused. If graphics can’t start, they also "
-              "say the name of the error and the number of graphics cards. They are still "
-              "anonymous.");
+    return tr("When something goes wrong, they now also say how much memory was used and left, how "
+              "much of it was the game’s, and the size of a request for more that was refused. If "
+              "graphics can’t start, they also say the name of the error and the number of graphics "
+              "cards. They are still anonymous.");
 }
 
 QString AutomaticReportsNotice::SettingsLabel() {

@@ -14,6 +14,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -27,6 +28,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRawFont>
 #include <QScrollArea>
@@ -36,6 +38,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolTip>
@@ -48,6 +51,8 @@
 #include <QTextLayout>
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/crypto/ncz_decompressor.h"
+#include "core/file_sys/vfs/vfs_vector.h"
 #include "core/internal_network/network_interface.h"
 #include "frontend_common/profile_import.h"
 #include "hid_core/frontend/emulated_controller.h"
@@ -63,8 +68,10 @@
 #include "lichii/multiplayer/host_room.h"
 #include "lichii/multiplayer/state.h"
 #include "lichii/sent_reports.h"
+#include "lichii/unpack_progress.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/configure_filesystem.h"
 #include "lichii/configuration/configure_input_advanced.h"
 #include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_touch_from_button.h"
@@ -107,6 +114,47 @@ QAbstractButton* FindButton(QWidget& parent, const QString& text) {
     }
     return nullptr;
 }
+
+/// A solid NCZ on a slow disk: reading all of it takes at least 1.28 s.
+class SlowNcz final : public FileSys::VectorVfsFile {
+public:
+    static constexpr std::size_t Header = 0x4000;
+    static constexpr std::size_t Size = 64 << 20;
+
+    SlowNcz() : FileSys::VectorVfsFile(Make(), "synthetic.ncz") {}
+
+    std::size_t Read(u8* out, std::size_t length, std::size_t offset) const override {
+        if (length == 1 << 20) {
+            QThread::msleep(20);
+        }
+        return FileSys::VectorVfsFile::Read(out, length, offset);
+    }
+
+private:
+    static std::vector<u8> Make() {
+        std::vector<u8> out(Header);
+        const auto put = [&out](u64 value) {
+            for (int i = 0; i < 8; ++i) {
+                out.push_back(static_cast<u8>(value >> (i * 8)));
+            }
+        };
+        out.insert(out.end(), {'N', 'C', 'Z', 'S', 'E', 'C', 'T', 'N'});
+        for (const u64 value : {u64{1}, u64{Header}, u64{Size}, u64{1}, u64{0}}) {
+            put(value);
+        }
+        out.resize(out.size() + 32);
+        // One Zstandard frame of raw blocks, with a 1 MiB window.
+        out.insert(out.end(), {0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x50});
+        constexpr std::size_t Block = 128 << 10;
+        for (std::size_t at = 0; at < Size; at += Block) {
+            const u32 head = static_cast<u32>(Block << 3) | (at + Block == Size ? 1 : 0);
+            out.insert(out.end(), {static_cast<u8>(head), static_cast<u8>(head >> 8),
+                                   static_cast<u8>(head >> 16)});
+            out.resize(out.size() + Block, static_cast<u8>(at / Block));
+        }
+        return out;
+    }
+};
 
 constexpr const char* ReplyReport = "LR-7K3M-0001";
 
@@ -187,6 +235,53 @@ class SettingsTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void UnpackingKeepsTheWindowAnswering() {
+        QWidget window;
+        window.show();
+        constexpr std::size_t Last = SlowNcz::Header + SlowNcz::Size - 1;
+        const auto open = [] {
+            return Core::Crypto::DecompressNCZ(std::make_shared<SlowNcz>(), "synthetic.nca");
+        };
+        u8 byte = 0;
+        {
+            // Desktops ask the window for an answer, and offer to end Lichii without one.
+            QElapsedTimer since_answer;
+            qint64 longest = 0;
+            QTimer desktop;
+            connect(&desktop, &QTimer::timeout, &window,
+                    [&] { longest = qMax(longest, since_answer.restart()); });
+            const auto file = open();
+            QVERIFY(file != nullptr);
+            const UnpackProgress unpacking{&window};
+            desktop.start(10);
+            since_answer.start();
+            QCOMPARE(file->Read(&byte, 1, Last), std::size_t{1});
+            longest = qMax(longest, since_answer.elapsed());
+            QCOMPARE(byte, static_cast<u8>(SlowNcz::Size / (128 << 10) - 1));
+            QVERIFY(!unpacking.Cancelled());
+            QVERIFY2(longest < 1000, qPrintable(QString::number(longest)));
+        }
+        QVERIFY(QApplication::activeModalWidget() == nullptr);
+        {
+            const auto file = open();
+            const UnpackProgress unpacking{&window};
+            QTimer::singleShot(600, &window, [] {
+                auto* const dialog =
+                    qobject_cast<QProgressDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog != nullptr);
+                QVERIFY(dialog->value() > 0 && dialog->value() < 100);
+                dialog->cancel();
+            });
+            QCOMPARE(file->Read(&byte, 1, Last), std::size_t{0});
+            QVERIFY(unpacking.Cancelled());
+            QVERIFY(QApplication::activeModalWidget() == nullptr);
+        }
+        const auto file = open();
+        const UnpackProgress unpacking{&window, [] { return true; }};
+        QCOMPARE(file->Read(&byte, 1, Last), std::size_t{0});
+        QVERIFY(unpacking.Cancelled());
+    }
+
     void GamepadNavigation() {
         using namespace Common::FS;
         QTemporaryDir temp;
@@ -1111,6 +1206,39 @@ private slots:
     }
 #endif
 
+    void ConfiguringGlobalScopesRestorePrevious() {
+        const bool original = Settings::IsConfiguringGlobal();
+        SCOPE_EXIT {
+            Settings::SetConfiguringGlobal(original);
+        };
+        Settings::SetConfiguringGlobal(true);
+        {
+            Settings::ConfiguringGlobalScope global_scope{true};
+            QVERIFY(Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+                {
+                    Settings::ConfiguringGlobalScope nested_global_scope{true};
+                    QVERIFY(Settings::IsConfiguringGlobal());
+                }
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+        {
+            Settings::ConfiguringGlobalScope per_game_scope{false};
+            QVERIFY(!Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope nested_per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(!Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+    }
+
     void PresetsAndInheritance() {
         Settings::SetConfiguringGlobal(false);
         QWidget source;
@@ -1448,6 +1576,138 @@ private slots:
             QtConfig reloaded_true{"qt-config", Config::ConfigType::GlobalConfig};
             QCOMPARE(UISettings::values.show_library_banner.GetValue(), true);
         }
+    }
+
+    void SaveFoldersPersistence() {
+        using namespace Common::FS;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const std::filesystem::path root{temp.path().toStdU16String()};
+        const auto eden = GetEdenPath(EdenPath::EdenDir);
+        const auto config_dir = GetEdenPath(EdenPath::ConfigDir);
+        const auto nand = GetEdenPath(EdenPath::NANDDir);
+        const auto saves = GetEdenPath(EdenPath::SaveDir);
+        auto& backups = UISettings::values.save_backup_folder;
+        SCOPE_EXIT {
+            backups.SetValue({});
+            Config::SetSaveDirectory(PathToUTF8String(saves));
+            SetEdenPath(EdenPath::EdenDir, eden);
+            SetEdenPath(EdenPath::ConfigDir, config_dir);
+            SetEdenPath(EdenPath::NANDDir, nand);
+        };
+        for (const auto* const folder : {"config", "drive", "nand"}) {
+            QVERIFY(std::filesystem::create_directories(root / folder));
+        }
+        SetEdenPath(EdenPath::EdenDir, root);
+        SetEdenPath(EdenPath::ConfigDir, root / "config");
+        SetEdenPath(EdenPath::NANDDir, root / "nand");
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        const auto drive = temp.path().toStdString() + "/drive";
+        const auto file = root / "config" / "qt-config.ini";
+        const auto stored = root / "stored.ini";
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            Config::SetSaveDirectory(drive);
+            backups.SetValue(drive + "/backups");
+            QVERIFY(config.SaveFolders());
+            // What a crash right after this leaves.
+            QVERIFY(std::filesystem::copy_file(file, stored));
+            // A folder in the place of the file can't be replaced.
+            std::filesystem::remove(file);
+            std::filesystem::create_directories(file / "folder");
+            QVERIFY(!config.SaveFolders());
+            std::filesystem::remove_all(file);
+        }
+        const auto load_stored = [&] {
+            std::filesystem::copy_file(stored, file,
+                                       std::filesystem::copy_options::overwrite_existing);
+            backups.SetValue({});
+        };
+        load_stored();
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(backups.GetValue(), drive + "/backups");
+            QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "drive");
+            QVERIFY(Config::MissingSaveDirectory().empty());
+        }
+
+        // Without the drive Lichii uses its own folder, and the choice survives storing.
+        std::filesystem::rename(root / "drive", root / "unplugged");
+        for (int start = 0; start < 2; ++start) {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(Config::MissingSaveDirectory(), drive);
+            QVERIFY(GetEdenPath(EdenPath::SaveDir) == GetEdenPath(EdenPath::NANDDir));
+            QVERIFY(!Config::FindSaveDirectoryAgain());
+        }
+        std::filesystem::rename(root / "unplugged", root / "drive");
+        QVERIFY(Config::FindSaveDirectoryAgain());
+        QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "drive");
+        QVERIFY(Config::MissingSaveDirectory().empty());
+
+        // Resetting the settings forgets the missing folder too.
+        std::filesystem::rename(root / "drive", root / "unplugged");
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(Config::MissingSaveDirectory(), drive);
+        }
+        std::filesystem::remove(file);
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QVERIFY(Config::MissingSaveDirectory().empty());
+        }
+    }
+
+    void TypedSaveFolder() {
+        using Common::FS::EdenPath;
+        using Common::FS::GetEdenPath;
+        using Common::FS::SetEdenPath;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const std::filesystem::path root{temp.path().toStdU16String()};
+        const auto save_dir = GetEdenPath(EdenPath::SaveDir);
+        const auto eden_dir = GetEdenPath(EdenPath::EdenDir);
+        const auto config_dir = GetEdenPath(EdenPath::ConfigDir);
+        const auto nand = GetEdenPath(EdenPath::NANDDir);
+        SCOPE_EXIT {
+            Config::SetSaveDirectory(Common::FS::PathToUTF8String(save_dir));
+            SetEdenPath(EdenPath::EdenDir, eden_dir);
+            SetEdenPath(EdenPath::ConfigDir, config_dir);
+            SetEdenPath(EdenPath::NANDDir, nand);
+        };
+        for (const auto* const folder : {"config", "drive", "nand", "typed"}) {
+            QVERIFY(std::filesystem::create_directories(root / folder));
+        }
+        SetEdenPath(EdenPath::EdenDir, root);
+        SetEdenPath(EdenPath::ConfigDir, root / "config");
+        SetEdenPath(EdenPath::NANDDir, root / "nand");
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        const auto drive = temp.path().toStdString() + "/drive";
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            Config::SetSaveDirectory(drive);
+            QVERIFY(config.SaveFolders());
+        }
+        std::filesystem::remove(root / "drive");
+        QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+        QCOMPARE(Config::MissingSaveDirectory(), drive);
+
+        ConfigureFilesystem page;
+        QSignalSpy changed(&page, &ConfigureFilesystem::SaveDirectoryChanged);
+        auto* const edit = page.findChild<QLineEdit*>(QStringLiteral("save_directory_edit"));
+        QVERIFY(edit);
+        // Other changes, or a folder that isn't there, don't forget the player's choice.
+        page.ApplyConfiguration();
+        edit->setText(temp.path() + QStringLiteral("/nowhere"));
+        page.ApplyConfiguration();
+        QCOMPARE(Config::MissingSaveDirectory(), drive);
+        QCOMPARE(changed.size(), 0);
+
+        edit->setText(temp.path() + QStringLiteral("/typed"));
+        page.ApplyConfiguration();
+        page.ApplyConfiguration();
+        QVERIFY(Config::MissingSaveDirectory().empty());
+        QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "typed");
+        QCOMPARE(changed.size(), 1);
     }
 
     void ShowConsoleBadgesPersistence() {

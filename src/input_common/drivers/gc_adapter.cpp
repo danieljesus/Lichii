@@ -72,6 +72,8 @@ private:
     libusb_device_handle* handle{};
 };
 
+GCAdapter::GCAdapter() : InputEngine{"gcpad"} {}
+
 GCAdapter::GCAdapter(std::string input_engine_) : InputEngine(std::move(input_engine_)) {
     if (usb_adapter_handle) {
         return;
@@ -111,6 +113,9 @@ void GCAdapter::AdapterInputThread(std::stop_token stop_token) {
     }
 
     if (restart_scan_thread) {
+        for (std::size_t port = 0; port < pads.size(); ++port) {
+            UpdatePadType(port, ControllerTypes::None);
+        }
         adapter_scan_thread =
             std::jthread([this](std::stop_token token) { AdapterScanThread(token); });
         restart_scan_thread = false;
@@ -151,6 +156,9 @@ void GCAdapter::UpdateControllers(const AdapterPayload& adapter_payload) {
 void GCAdapter::UpdatePadType(std::size_t port, ControllerTypes pad_type) {
     if (pads[port].type == pad_type) {
         return;
+    }
+    if (pad_type == ControllerTypes::None) {
+        ResetControllerInput(pads[port].identifier);
     }
     // Device changed reset device and set new type
     pads[port].axis_origin = {};

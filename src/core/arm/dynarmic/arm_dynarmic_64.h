@@ -60,7 +60,13 @@ public:
     void AddTicks(u64 ticks) override;
     u64 GetTicksRemaining() override;
     u64 GetCNTPCT() override;
-    bool CheckMemoryAccess(u64 addr, u64 size, Kernel::DebugWatchpointType type);
+    bool CheckMemoryAccess(u64 addr, u64 size, Kernel::DebugWatchpointType type) {
+        if (!m_check_memory_access) [[likely]] {
+            return true;
+        }
+        return CheckMemoryAccessSlow(addr, size, type);
+    }
+    bool CheckMemoryAccessSlow(u64 addr, u64 size, Kernel::DebugWatchpointType type);
     void ReturnException(u64 pc, Dynarmic::HaltReason hr);
 
     static constexpr size_t CodePageCacheSize = 64;

@@ -97,6 +97,7 @@
 #include "lichii/game/artwork_image.h"
 #include "lichii/mod_store/mod_store_install.h"
 #include "lichii/nup_dialogs.h"
+#include "lichii/saves_page.h"
 #include "lichii/spotlight/dialog.h"
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/menu.h"
@@ -658,6 +659,10 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     ui->footer->setVisible(system.IsPoweredOn());
 }
 
+void ConfigurePerGame::ShowSaves() {
+    settings_page->SetCategory(saves_category);
+}
+
 void ConfigurePerGame::BuildSettings() {
     using Spotlight::AdvancedSection;
     using Spotlight::SettingsPage;
@@ -700,6 +705,28 @@ void ConfigurePerGame::BuildSettings() {
     const int applets = settings_page->AddCategory(
         tr("Applets"), global_subtitle, QStringLiteral("squares-four"), Tints::Lavender());
 
+    settings_page->AddDivider();
+    if (title_id != 0) {
+        saves_category = settings_page->AddCategory(
+            tr("Saves"), {}, QStringLiteral("floppy-disk"), Tints::Green());
+        settings_page->SetBuilder(saves_category, [this] {
+            auto* const saves =
+                new GameSaves(title_id, game_title, [this] { emit OpenSaveDataRequested(); });
+            connect(saves, &GameSaves::FoldersRequested, this, [this] {
+                accept();
+                if (result() == QDialog::Accepted) {
+                    emit SaveFoldersRequested();
+                }
+            });
+            connect(saves, &GameSaves::PlayRequested, this, [this](quint64 played) {
+                accept();
+                if (result() == QDialog::Accepted) {
+                    emit PlayRequested(played);
+                }
+            });
+            settings_page->AddBlock(saves_category, saves, tr("Backup"));
+        });
+    }
     const int info =
         settings_page->AddCategory(tr("Info"), tr("What Lichii knows about this game and its file"),
                                    QStringLiteral("info"), Tints::Lavender());

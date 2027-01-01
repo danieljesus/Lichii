@@ -5,7 +5,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -13,7 +12,6 @@
 #include <memory>
 #include <optional>
 #include <thread>
-#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -24,8 +22,6 @@
 #include "core/core.h"
 #include "core/cpu_manager.h"
 #include "core/device_memory.h"
-#include "core/frontend/emu_window.h"
-#include "core/frontend/graphics_context.h"
 #include "core/hle/kernel/k_light_lock.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_resource_limit.h"
@@ -42,43 +38,15 @@
 #include "core/hle/service/sm/sm.h"
 #include "tests/common/host_memory_test_access.h"
 #include "tests/common/restore_eden_path.h"
+#include "tests/core/sleeping_nro.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/gpu.h"
 #include "video_core/renderer_base.h"
 
+using Tests::HeadlessWindow;
+using Tests::SleepingNro;
+
 namespace {
-
-class HeadlessWindow final : public Core::Frontend::EmuWindow {
-public:
-    HeadlessWindow() {
-        UpdateCurrentFramebufferLayout(1280, 720);
-    }
-    std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override {
-        return std::make_unique<Core::Frontend::GraphicsContext>();
-    }
-    bool IsShown() const override {
-        return true;
-    }
-};
-
-/// An NRO that sleeps in a loop.
-std::vector<u8> SleepingNro() {
-    std::vector<u8> nro(0x3000);
-    const auto put = [&nro](size_t offset, u32 value) {
-        std::memcpy(nro.data() + offset, &value, sizeof(value));
-    };
-    put(0x00, 0x14000020); // b #0x80
-    std::memcpy(nro.data() + 0x10, "NRO0", 4);
-    put(0x18, 0x3000);
-    for (u32 segment = 0; segment < 3; ++segment) {
-        put(0x20 + segment * 8, segment * 0x1000);
-        put(0x24 + segment * 8, 0x1000);
-    }
-    put(0x80, 0xD2807D00); // mov x0, #1000
-    put(0x84, 0xD4000161); // svc #0xb (SleepThread)
-    put(0x88, 0x17FFFFFE); // b #0x80
-    return nro;
-}
 
 /// Reaches a private member without changing its class: access isn't checked in an explicit
 /// instantiation.

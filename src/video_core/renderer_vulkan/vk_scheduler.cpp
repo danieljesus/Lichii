@@ -15,6 +15,10 @@
 #include <thread>
 #include <utility>
 
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
+
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
@@ -475,6 +479,7 @@ void Scheduler::DispatchWork() {
         {
             std::scoped_lock ql{queue_mutex};
             work_queue.push(std::move(chunk));
+            queued_chunks.fetch_add(1, std::memory_order_release);
             chunk = std::move(next_chunk);
             wake = worker_waiting;
         }
@@ -767,6 +772,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
         work = std::move(work_queue.front());
         work_queue.pop();
+        queued_chunks.fetch_sub(1, std::memory_order_relaxed);
         if (empty_waiters != 0 && work_queue.empty()) {
             empty_cv.notify_all();
         }
@@ -775,6 +781,27 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
     while (!stop_token.stop_requested()) {
         std::unique_ptr<CommandChunk> work;
+
+        // Briefly spin for the next chunk while GPURender is actively feeding draws, avoiding
+        // futex sleep/wake syscalls on every 8-draw batch while still sleeping cleanly when idle.
+        if (queued_chunks.load(std::memory_order_acquire) == 0 && !stop_token.stop_requested()) {
+            constexpr u32 MaxSpinIters = 1024;
+            for (u32 i = 0; i < MaxSpinIters; ++i) {
+                if (queued_chunks.load(std::memory_order_acquire) != 0 ||
+                    stop_token.stop_requested()) {
+                    break;
+                }
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+                _mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#elif defined(__aarch64__)
+                asm volatile("yield");
+#else
+                std::this_thread::yield();
+#endif
+            }
+        }
 
         {
             std::unique_lock lk{queue_mutex};

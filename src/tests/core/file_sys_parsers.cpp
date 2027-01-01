@@ -1439,15 +1439,16 @@ PlaintextNca MakeIndirectNca(s64 end) {
 }
 
 TEST_CASE("NCA with a valid indirect table opens", "[core][file_sys]") {
-    CHECK(
-        RefusalWarnings([] { REQUIRE(MakeIndirectNca(0x8000).Open() == ResultSuccess); }).empty());
+    const auto warnings =
+        RefusalWarnings([] { REQUIRE(MakeIndirectNca(0x8000).Open() == ResultSuccess); });
+    CHECK(warnings.empty());
 }
 
 TEST_CASE("NCA with a valid indirect table opens in a container that claims more than it holds",
           "[core][file_sys]") {
-    CHECK(RefusalWarnings([] {
-              REQUIRE(MakeIndirectNca(0x8000).Open(size_t{1} << 41) == ResultSuccess);
-          }).empty());
+    const auto warnings = RefusalWarnings(
+        [] { REQUIRE(MakeIndirectNca(0x8000).Open(size_t{1} << 41) == ResultSuccess); });
+    CHECK(warnings.empty());
 }
 
 TEST_CASE("NCA that follows filler in a concatenation opens its indirect table through a range, "
@@ -1533,10 +1534,11 @@ PlaintextNca MakeAesCtrExNca() {
 TEST_CASE("NCA with a valid AES-CTR-EX table opens in a container that claims more than it holds",
           "[core][file_sys]") {
     const auto nca = MakeAesCtrExNca();
-    CHECK(RefusalWarnings([&] {
-              REQUIRE(nca.Open() == ResultSuccess);
-              REQUIRE(nca.Open(size_t{1} << 41) == ResultSuccess);
-          }).empty());
+    const auto warnings = RefusalWarnings([&] {
+        REQUIRE(nca.Open() == ResultSuccess);
+        REQUIRE(nca.Open(size_t{1} << 41) == ResultSuccess);
+    });
+    CHECK(warnings.empty());
 }
 
 TEST_CASE("NCA in a patch layout that a container claims but the file does not hold is rejected "
@@ -1609,10 +1611,11 @@ PlaintextNca MakeSparseNca(s64 table_size = 0x8000, s64 virtual_size = 0x8000) {
 TEST_CASE("NCA with a valid sparse table opens in a container that claims more than it holds",
           "[core][file_sys]") {
     const auto nca = MakeSparseNca();
-    CHECK(RefusalWarnings([&] {
-              REQUIRE(nca.Open() == ResultSuccess);
-              REQUIRE(nca.Open(size_t{1} << 41) == ResultSuccess);
-          }).empty());
+    const auto warnings = RefusalWarnings([&] {
+        REQUIRE(nca.Open() == ResultSuccess);
+        REQUIRE(nca.Open(size_t{1} << 41) == ResultSuccess);
+    });
+    CHECK(warnings.empty());
 }
 
 TEST_CASE("NCA with a sparse table whose size ends inside a block opens", "[core][file_sys]") {
@@ -1737,9 +1740,9 @@ TEST_CASE("Decrypting an NCA refuses an AES-CTR-EX table of a negative size", "[
     nca.fs.encryption_type = NcaFsHeader::EncryptionType::AesCtrEx;
     nca.fs.patch_info.aes_ctr_ex_size = -0x200;
     std::string error;
-    CHECK(RefusalWarnings([&] {
-              REQUIRE(OpenDecryptedNca(MakeFile(nca.Bytes()), error) == nullptr);
-          }).empty());
+    const auto warnings = RefusalWarnings(
+        [&] { REQUIRE(OpenDecryptedNca(MakeFile(nca.Bytes()), error) == nullptr); });
+    CHECK(warnings.empty());
     UNSCOPED_INFO(error);
     REQUIRE(error.find("invalid AES-CTR-EX table") != std::string::npos);
 }
@@ -1750,9 +1753,9 @@ TEST_CASE("Decrypting an NCA refuses an AES-CTR-EX table whose aligned size wrap
     nca.fs.encryption_type = NcaFsHeader::EncryptionType::AesCtrEx;
     nca.fs.patch_info.aes_ctr_ex_size = std::numeric_limits<s64>::max();
     std::string error;
-    CHECK(RefusalWarnings([&] {
-              REQUIRE(OpenDecryptedNca(MakeFile(nca.Bytes()), error) == nullptr);
-          }).empty());
+    const auto warnings = RefusalWarnings(
+        [&] { REQUIRE(OpenDecryptedNca(MakeFile(nca.Bytes()), error) == nullptr); });
+    CHECK(warnings.empty());
     UNSCOPED_INFO(error);
     REQUIRE(error.find("AES-CTR-EX table out of range") != std::string::npos);
 }
@@ -1762,7 +1765,9 @@ TEST_CASE("Decrypting an NCA refuses a sparse section of an NCA claimed larger t
     const auto nca = MakeSparseNca();
     const auto claimed = std::make_shared<OffsetVfsFile>(MakeFile(nca.Bytes()), size_t{1} << 63, 0);
     std::string error;
-    CHECK(RefusalWarnings([&] { REQUIRE(OpenDecryptedNca(claimed, error) == nullptr); }).empty());
+    const auto warnings =
+        RefusalWarnings([&] { REQUIRE(OpenDecryptedNca(claimed, error) == nullptr); });
+    CHECK(warnings.empty());
     UNSCOPED_INFO(error);
     REQUIRE(error.find("sparse data is out of range") != std::string::npos);
 }

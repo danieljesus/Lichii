@@ -305,7 +305,9 @@ public:
     }
 
     void SetEnteredKernel() {
-        m_entered_kernel.store(true, std::memory_order_release);
+        if (!m_entered_kernel.load(std::memory_order_relaxed)) [[unlikely]] {
+            m_entered_kernel.store(true, std::memory_order_release);
+        }
     }
 
     void AddCpuTime(s32 core_id, s64 amount) {

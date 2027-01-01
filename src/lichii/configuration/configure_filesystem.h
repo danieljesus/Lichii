@@ -23,6 +23,9 @@ public:
 
     void ApplyConfiguration();
 
+signals:
+    void SaveDirectoryChanged();
+
 private:
     void changeEvent(QEvent* event) override;
 
@@ -40,6 +43,7 @@ private:
 
     void SetDirectory(DirectoryTarget target, QLineEdit* edit);
     void SetSaveDirectory();
+    void ChangeSaveDirectory(const QString& path);
     void PromptSaveMigration(const QString& from_path, const QString& to_path);
     void ResetMetadata();
     void UpdateEnabledControls();

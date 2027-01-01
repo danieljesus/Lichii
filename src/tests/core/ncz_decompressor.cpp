@@ -1022,3 +1022,38 @@ TEST_CASE("A solid NCZ read refuses to decode past its limit and keeps the reade
     CHECK(file->IsReadable());
     CheckRead(file, fixture.expected, Header + 0x300000, 7);
 }
+
+TEST_CASE("A solid NCZ read reports its decoding and stops when told to", "[ncz][progress]") {
+    constexpr u64 Chunk = 0x100000;
+    auto fixture = MakeSolid(0x400007, 3);
+    auto file = Core::Crypto::DecompressNCZ(fixture.source, "synthetic.nca");
+    REQUIRE(file);
+    std::vector<std::pair<u64, u64>> steps;
+    bool go_on = true;
+    std::array<u8, 7> out{};
+    {
+        const Core::Crypto::SolidDecodeProgress progress{[&](u64 decoded, u64 needed) {
+            steps.emplace_back(decoded, needed);
+            return go_on;
+        }};
+        CheckRead(file, fixture.expected, Header + 2 * Chunk, 7);
+        constexpr u64 Needed = Header + 2 * Chunk + 7;
+        CHECK(steps == std::vector<std::pair<u64, u64>>{{Header, Needed},
+                                                        {Header + Chunk, Needed},
+                                                        {Header + 2 * Chunk, Needed}});
+        // What is decoded already needs no waiting.
+        CheckRead(file, fixture.expected, Header + 3, 7);
+        CHECK(steps.size() == 3);
+
+        go_on = false;
+        CHECK(file->Read(out.data(), out.size(), Header + 4 * Chunk) == 0);
+        CHECK(steps.size() == 4);
+        go_on = true;
+        CHECK(file->Read(out.data(), out.size(), Header + 4 * Chunk) == 0);
+        CHECK(steps.size() == 4);
+        CheckRead(file, fixture.expected, Header + 3, 7);
+    }
+    CHECK(file->IsReadable());
+    CheckRead(file, fixture.expected, 0, fixture.expected.size());
+    CHECK(steps.size() == 4);
+}
