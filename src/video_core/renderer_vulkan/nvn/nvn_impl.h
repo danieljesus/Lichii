@@ -386,7 +386,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     void NoteDrawnDepth(Rescale::DrawnSize size, u64 frame) {
         depth_drawn = size;
         depth_drawn_frame = frame;
-        depth_changed_frame = (std::max)(depth_changed_frame, frame);
+        ++depth_changes;
     }
     /// Its content has to be drawn at the guest's size, also where it was copied from.
     void NoteUnscaledShading(u64 frame) {
@@ -425,12 +425,11 @@ struct Storage : std::enable_shared_from_this<Storage> {
         unscalable_depth_frame =
             whole ? source.unscalable_depth_frame
                   : (std::max)(unscalable_depth_frame, source.unscalable_depth_frame);
-        depth_changed_frame = frame;
         unscaled_shading_frame = (std::max)(unscaled_shading_frame, source.unscaled_shading_frame);
         // Where the source has it from is noted here too: it may have something else by the time
         // that this one is shaded.
         std::vector<DepthSource> sources = source.depth_copied_from;
-        sources.push_back({source.weak_from_this(), frame});
+        sources.push_back({source.weak_from_this(), frame, source.depth_changes});
         if (whole) {
             depth_copied_from.clear();
         }
@@ -440,6 +439,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
                 const std::shared_ptr<Storage> noted = other.depth.lock();
                 if (noted && noted == depth) {
                     added.frame = (std::max)(added.frame, other.frame);
+                    added.changes = (std::max)(added.changes, other.changes);
                 }
                 return !noted || noted == depth;
             });
@@ -511,16 +511,17 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 unscalable_depth_frame{0}; ///< The last time that it was drawn with a target of that kind
     u64 unscaled_shading_frame{0}; ///< The last time that it had to be drawn at the guest's size
     static constexpr size_t MAX_DEPTH_SOURCES = 16;
-    u64 depth_changed_frame{0}; ///< The last draw, whole clear or copy
+    u64 depth_changes{0}; ///< Goes up with each draw that writes it, whole clear and copy
     /// What a depth has contents of, not counting itself: these may have come through others.
     struct DepthSource {
         /// Not once the source has something else, or it would lose the higher resolution for
         /// what's long gone.
         [[nodiscard]] bool Counts(const Storage& source, u64 now) const {
-            return Rescale::IsRecent(frame, now) || source.depth_changed_frame <= frame;
+            return Rescale::IsRecent(frame, now) || source.depth_changes == changes;
         }
         std::weak_ptr<Storage> depth;
-        u64 frame{}; ///< Of the copy
+        u64 frame{};   ///< Of the copy
+        u64 changes{}; ///< Those of the source when what's here was copied from it
     };
     std::vector<DepthSource> depth_copied_from; ///< Since the last whole copy
     u64 trim_checked_gen{~u64{0}};

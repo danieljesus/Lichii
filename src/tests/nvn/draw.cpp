@@ -2730,7 +2730,7 @@ TEST_CASE("NVN: a depth knows the last ones that parts of it were copied from",
     // What was destroyed makes room, also when its memory is used again.
     sources.clear();
     const std::shared_ptr<Storage> last = make();
-    target->NoteDepthCopy(*last, false, true, 1);
+    target->NoteDepthCopy(*last, false, true, 2);
     CHECK(target->depth_copied_from.size() == 1);
     // Two that are copied to each other
     last->NoteDepthCopy(*target, false, true, 1);
@@ -2827,6 +2827,40 @@ TEST_CASE("NVN: a depth that was copied follows the copy while that's recent or 
         CHECK(source->unscaled_shading_frame == 20);
         CHECK(other->unscaled_shading_frame <= 20);
     }
+}
+
+TEST_CASE("NVN: a depth doesn't follow a copy for what it got after that, also in the same frame",
+          "[nvn][depth_size]") {
+    using Vulkan::Nvn::Storage;
+    using Vulkan::Nvn::Rescale::DrawnSize;
+    const bool whole = GENERATE(true, false);
+    const bool through_another = GENERATE(false, true);
+    const bool drawn_again = GENERATE(false, true);
+    CAPTURE(whole, through_another, drawn_again);
+    const auto source = std::make_shared<Storage>();
+    const auto between = std::make_shared<Storage>();
+    const auto copy = std::make_shared<Storage>();
+    source->NoteDrawnDepth(DrawnSize::Scaled, 10);
+    if (through_another) {
+        between->NoteDepthCopy(*source, whole, true, 10);
+    } else {
+        copy->NoteDepthCopy(*source, whole, true, 10);
+    }
+    if (drawn_again) {
+        source->NoteDrawnDepth(DrawnSize::Scaled, 10);
+    }
+    if (through_another) {
+        // This has what the source had at first.
+        copy->NoteDepthCopy(*between, whole, true, 10);
+    }
+    copy->NoteUnscaledShading(11);
+    CHECK(source->unscaled_shading_frame == 11);
+    copy->NoteUnscaledShading(15);
+    CHECK(source->unscaled_shading_frame == (drawn_again ? 11 : 15));
+    // The same copy once more has what was drawn last.
+    copy->NoteDepthCopy(*source, whole, true, 15);
+    copy->NoteUnscaledShading(30);
+    CHECK(source->unscaled_shading_frame == 30);
 }
 
 TEST_CASE("NVN: a depth with a part of another is drawn at its size, like all that they came from",
