@@ -65,9 +65,9 @@ static std::function<void(BlockOfCode&)> GenRCP(const A64::UserConfig& conf) {
             // frame that is the first StackLayout word (the spills live in the JIT state), which
             // holds a value no location descriptor has (bits 57-58 are never set in one).
             code.mov(code.qword[code.rsp + ABI_SHADOW_SPACE], -1);
-            code.mov(code.qword[code.ABI_JIT_PTR + offsetof(A64JitState, host_stack_base)], code.rsp);
+            code.mov(code.qword[code.JIT_STATE + offsetof(A64JitState, host_stack_base)], code.rsp);
             code.lea(code.rax, code.ptr[code.rsp - HostCallFrameSize * HostCallMaxDepth]);
-            code.mov(code.qword[code.ABI_JIT_PTR + offsetof(A64JitState, host_stack_limit)], code.rax);
+            code.mov(code.qword[code.JIT_STATE + offsetof(A64JitState, host_stack_limit)], code.rax);
         }
     };
 }
@@ -129,7 +129,10 @@ struct SharedCodeCache final {
             ASSERT(jit_conf.inline_cntpct_mode == conf->inline_cntpct_mode &&
                    jit_conf.inline_cntpct_factor == conf->inline_cntpct_factor &&
                    bool(jit_conf.inline_cntpct_last) == bool(conf->inline_cntpct_last) &&
-                   jit_conf.inline_cntpct_spin_ticks == conf->inline_cntpct_spin_ticks);
+                   jit_conf.inline_cntpct_spin_ticks == conf->inline_cntpct_spin_ticks &&
+                   jit_conf.integer_codegen == conf->integer_codegen &&
+                   jit_conf.fp_codegen == conf->fp_codegen &&
+                   jit_conf.branch_codegen == conf->branch_codegen);
         }
         jit_states.push_back(&jit_state);
         running_flags.push_back(&running);
@@ -611,6 +614,14 @@ public:
         jit_state.reg = value;
     }
 
+    void GetFirstRegisters(std::span<u64, 8> out) const {
+        std::memcpy(out.data(), jit_state.reg.data(), out.size_bytes());
+    }
+
+    void SetFirstRegisters(std::span<const u64, 8> in) {
+        std::memcpy(jit_state.reg.data(), in.data(), in.size_bytes());
+    }
+
     Vector GetVector(size_t index) const {
         return {jit_state.vec.at(index * 2), jit_state.vec.at(index * 2 + 1)};
     }
@@ -959,6 +970,14 @@ std::array<u64, 31> Jit::GetRegisters() const {
 
 void Jit::SetRegisters(const std::array<u64, 31>& value) {
     impl->SetRegisters(value);
+}
+
+void Jit::GetFirstRegisters(std::span<std::uint64_t, 8> out) const {
+    impl->GetFirstRegisters(out);
+}
+
+void Jit::SetFirstRegisters(std::span<const std::uint64_t, 8> in) {
+    impl->SetFirstRegisters(in);
 }
 
 Vector Jit::GetVector(size_t index) const {

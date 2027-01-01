@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 
 #include <QThread>
@@ -30,6 +31,17 @@ public:
      * @warning Only call when not running!
      */
     void run() override;
+
+    std::stop_token StopToken() const {
+        return m_stop_source.get_token();
+    }
+
+    /**
+     * Sets what has to finish before the first instruction of the game. Call this before start().
+     */
+    void SetBeforeGame(std::function<void(std::stop_token)> callback) {
+        before_game = std::move(callback);
+    }
 
     /**
      * Sets whether the emulation thread should run or not
@@ -87,6 +99,7 @@ private:
     Common::Event m_stopped;
     bool m_should_run{true};
     std::optional<u64> m_pending_shader_cache_title;
+    std::function<void(std::stop_token)> before_game;
 
 signals:
     /**

@@ -36,10 +36,11 @@
 
 HostRoomWindow::HostRoomWindow(QWidget* parent, QStandardItemModel* list,
                                std::shared_ptr<Core::AnnounceMultiplayerSession> session,
-                               Core::System& system_)
+                               Core::System& system_, const Multiplayer::RoomJoin& room_join_)
     : Spotlight::Dialog(parent,
                         Qt::WindowTitleHint | Qt::WindowCloseButtonHint | Qt::WindowSystemMenuHint),
-      ui(std::make_unique<Ui::HostRoom>()), announce_multiplayer_session(session), system{system_} {
+      ui(std::make_unique<Ui::HostRoom>()), announce_multiplayer_session(session), system{system_},
+      room_join{room_join_} {
     ui->setupUi(this);
     SetIcon(u"plus", Spotlight::Color::Success());
     setFixedWidth(712);
@@ -181,6 +182,9 @@ std::unique_ptr<Network::VerifyUser::Backend> HostRoomWindow::CreateVerifyBacken
 }
 
 void HostRoomWindow::Host() {
+    if (room_join.Busy()) {
+        return;
+    }
     if (!Network::GetSelectedNetworkInterface()) {
         NetworkMessage::ErrorManager::ShowError(
             NetworkMessage::ErrorManager::NO_INTERFACE_SELECTED);

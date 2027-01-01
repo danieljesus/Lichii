@@ -367,9 +367,15 @@ bool SupportedSolidFrame(const FileSys::VirtualFile& source, u64 offset, u64 nca
 }
 
 thread_local SolidDecodeLimit* decode_limit{};
+thread_local SolidDecodeProgress* decode_progress{};
 
 bool DecodeCancelled() {
     return decode_limit != nullptr && decode_limit->Cancelled();
+}
+
+bool ContinueDecoding(u64 decoded, u64 needed) {
+    return !DecodeCancelled() &&
+           (decode_progress == nullptr || decode_progress->Continue(decoded, needed));
 }
 
 class SolidNczFile;
@@ -659,10 +665,10 @@ private:
     }
 
     // The payload is one frame, so a new decoder restarts it and skips what the cache holds.
-    bool Resume() const {
+    bool Resume(u64 needed) const {
         read_pos = payload_start;
         for (u64 skipped = HeaderSize; skipped < frontier;) {
-            if (DecodeCancelled()) {
+            if (!ContinueDecoding(skipped, needed)) {
                 ReleaseDecoder();
                 return false;
             }
@@ -694,11 +700,11 @@ private:
                     ZSTD_DCtx_setParameter(stream, ZSTD_d_windowLogMax, SolidWindowLogMax))) {
                 return Fail("decoder memory budget exhausted");
             }
-            if (!Resume())
+            if (!Resume(needed))
                 return false;
         }
         while (frontier < needed) {
-            if (DecodeCancelled())
+            if (!ContinueDecoding(frontier, needed))
                 return false;
             while (section_index < sections.size() &&
                    static_cast<u64>(sections[section_index].offset) +
@@ -840,6 +846,18 @@ bool SolidDecodeLimit::Allows(u64 needed) {
         return true;
     ++refused;
     return false;
+}
+
+SolidDecodeProgress::SolidDecodeProgress(Callback callback_)
+    : callback{std::move(callback_)}, previous{std::exchange(decode_progress, this)} {}
+
+SolidDecodeProgress::~SolidDecodeProgress() {
+    decode_progress = previous;
+}
+
+bool SolidDecodeProgress::Continue(u64 decoded, u64 needed) {
+    stopped = stopped || !callback(decoded, needed);
+    return !stopped;
 }
 
 bool IsBlockCompressedNCZ(const FileSys::VirtualFile& f) {

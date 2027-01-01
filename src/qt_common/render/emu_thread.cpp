@@ -65,6 +65,10 @@ void EmuThread::run() {
     gpu.ReleaseContext();
     gpu.Start();
 
+    if (before_game) {
+        before_game(stop_token);
+    }
+
     // After a close during the shader cache load, the guest cores never start: starting them
     // then started the services just as they were closed, and a service left halfway (AM, with
     // its applet manager locked) blocked the next boot. Stopped, the core threads just leave.

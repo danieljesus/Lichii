@@ -676,7 +676,8 @@ using ImagePool = VideoCommon::ImagePool<vk::Image, ImagePoolKey>;
                                   std::optional<VkFormat> format_override = {},
                                   bool unbacked = false, bool aliased = false,
                                   bool may_fail = false, ImagePoolKey* pool_key = nullptr,
-                                  bool* taken = nullptr, bool may_take = true) {
+                                  bool* taken = nullptr, bool may_take = true,
+                                  bool device_only = false) {
     if (taken != nullptr) {
         // Each make says whether its own image came from the pool.
         *taken = false;
@@ -764,6 +765,9 @@ using ImagePool = VideoCommon::ImagePool<vk::Image, ImagePoolKey>;
             }
             return image;
         }
+    }
+    if (device_only) {
+        return allocator.TryCreateDeviceLocalImage(image_ci);
     }
     return may_fail ? allocator.TryCreateImage(image_ci) : allocator.CreateImage(image_ci);
 }
@@ -4261,14 +4265,15 @@ void TextureCacheRuntime::TickFrame() {
 }
 
 Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu_addr_,
-             VAddr cpu_addr_)
+             VAddr cpu_addr_, bool device_only)
     : VideoCommon::ImageBase(info_, gpu_addr_, cpu_addr_), scheduler{&runtime_.scheduler},
       runtime{&runtime_},
       aspect_mask(ImageAspectMask(info.format)) {
     const Device& device = runtime_.device;
-    const bool layered = UsesSparseLayers(device, info, gpu_addr_);
-    const bool sparse_tiles = UsesSparseTiles(device, info, gpu_addr_);
-    const bool unwritten = !layered && !sparse_tiles && IsUnwrittenSparse(device, info, gpu_addr_);
+    const bool layered = !device_only && UsesSparseLayers(device, info, gpu_addr_);
+    const bool sparse_tiles = !device_only && UsesSparseTiles(device, info, gpu_addr_);
+    const bool unwritten =
+        !device_only && !layered && !sparse_tiles && IsUnwrittenSparse(device, info, gpu_addr_);
     const auto view_formats = IsHugeAstcArray(device, info) || IsUnevenMipRgba8Astc(device, info)
                                   ? std::span<const VkFormat>{HugeAstcViewFormats}
                               : IsOpaqueBc1Astc(device, info)
@@ -4283,7 +4288,7 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
         // that the pool declines and counts it when it is destroyed.
         return MakeImage(device, runtime_.memory_allocator, host, view_formats, format_override,
                          sparse, aliased, true, &pool_key, &recycled,
-                         ImagePool::KeepsGuestSize(guest_size_bytes));
+                         ImagePool::KeepsGuestSize(guest_size_bytes), device_only);
     };
     const ImageInfo host = TrimmedHostInfo(device, info, host_level_offset);
     if (!layered && !sparse_tiles && !unwritten) {
@@ -4315,7 +4320,7 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
             original_image = make(host);
         }
     }
-    if (OutOfMemory() && CanCompactLayers(device, info, gpu_addr_)) {
+    if (!device_only && OutOfMemory() && CanCompactLayers(device, info, gpu_addr_)) {
         const u32 host_levels = HostMipCount(info);
         const u32 first_level =
             CompactFirstMip(info.size.width, info.size.height, host_levels, info.resources.layers,
@@ -4425,7 +4430,7 @@ Image::~Image() {
         }
     }
     if (pool_allowed && pool_key.valid && original_image && !original_image.IsUnbacked() &&
-        ImagePoolEnabled()) {
+        !InHostMemory(original_image) && ImagePoolEnabled()) {
         // Put does not throw (an image it cannot keep is destroyed). The pool exists: the key is
         // valid only if it did when this image was made, and it is kept for good once made.
         const u64 size = original_image.GetMemoryBlock().size;
@@ -4435,15 +4440,54 @@ Image::~Image() {
     }
 }
 
+bool Image::InHostMemory(const vk::Image& image) const noexcept {
+    return !runtime->device.IsIntegrated() && image && !image.IsUnbacked() &&
+           !image.IsDeviceLocal();
+}
+
+Image Image::MoveToDeviceMemory() {
+    Image moved{*runtime, info, gpu_addr, cpu_addr, true};
+    moved.allocation_tick = allocation_tick;
+    if (!moved.original_image || !moved.original_image.IsDeviceLocal() ||
+        moved.host_level_offset != host_level_offset) {
+        return moved;
+    }
+    const auto copy_contents = [&](const ImageInfo& host_info) {
+        runtime->CopyImage(moved, *this,
+                           VideoCommon::MakeShrinkImageCopies(host_info, host_info, {}));
+    };
+    const bool rescaled = ScaleDown(true);
+    runtime->TransitionImageLayout(moved);
+    copy_contents(info);
+    if (rescaled) {
+        ScaleUp(true);
+        if (!moved.ScaleUp(false, true) || !moved.scaled_image.IsDeviceLocal()) {
+            return moved;
+        }
+        const auto& resolution = runtime->resolution;
+        ImageInfo scaled_info = info;
+        scaled_info.size.width = resolution.ScaleUp(info.size.width);
+        if (info.type == ImageType::e2D) {
+            scaled_info.size.height = resolution.ScaleUp(info.size.height);
+        }
+        copy_contents(scaled_info);
+    }
+    has_scaled = rescaled;
+    // This image keeps its place in the cache: only the host images change hands.
+    std::swap(static_cast<ImageBase&>(*this), static_cast<ImageBase&>(moved));
+    std::swap(*this, moved);
+    return moved;
+}
+
 void Image::RecycleDepthImage(VideoCommon::DepthImageReusePool<vk::Image>& pool) {
     const auto key = DepthImageKey(info);
     if (!key || host_level_offset != 0 ||
         True(flags & (VideoCommon::ImageFlagBits::Remapped | VideoCommon::ImageFlagBits::Sparse))) {
         return;
     }
-    if (!original_image || original_image.IsUnbacked() || sparse_layers.allocator != nullptr ||
-        scaled_image || compute_unswizzle_buffer || scale_framebuffer || normal_framebuffer ||
-        scale_view || normal_view) {
+    if (!original_image || original_image.IsUnbacked() || InHostMemory(original_image) ||
+        sparse_layers.allocator != nullptr || scaled_image || compute_unswizzle_buffer ||
+        scale_framebuffer || normal_framebuffer || scale_view || normal_view) {
         return;
     }
     const auto has_view = [](const vk::ImageView& view) { return static_cast<bool>(view); };
@@ -4467,10 +4511,10 @@ void Image::RecycleTransientImages(VideoCommon::TransientImageReusePool<vk::Imag
         sparse_layers.allocator != nullptr || compute_unswizzle_buffer) {
         return;
     }
-    const bool can_original =
-        original_image && !original_image.IsUnbacked() && original_reuse_key.IsValid();
-    const bool can_scaled =
-        scaled_image && !scaled_image.IsUnbacked() && scaled_reuse_key.IsValid();
+    const bool can_original = original_image && !original_image.IsUnbacked() &&
+                              original_reuse_key.IsValid() && !InHostMemory(original_image);
+    const bool can_scaled = scaled_image && !scaled_image.IsUnbacked() &&
+                            scaled_reuse_key.IsValid() && !InHostMemory(scaled_image);
     if (!can_original && !can_scaled) {
         return;
     }
@@ -5969,7 +6013,7 @@ bool Image::IsRescaled() const noexcept {
     return True(flags & ImageFlagBits::Rescaled);
 }
 
-bool Image::ScaleUp(bool ignore) {
+bool Image::ScaleUp(bool ignore, bool device_only) {
     const auto& resolution = runtime->resolution;
     if (!resolution.active || True(flags & ImageFlagBits::CompactLayers)) {
         return false;
@@ -6011,10 +6055,13 @@ bool Image::ScaleUp(bool ignore) {
         }
         if (!scaled_image) {
             scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
-                                     view_formats, {}, false, false, true);
+                                     view_formats, {}, false, false, true, nullptr, nullptr, true,
+                                     device_only);
         }
         if (!scaled_image) {
-            scale_refused = true;
+            if (!device_only) {
+                scale_refused = true;
+            }
             return false;
         }
         ignore = false;

@@ -76,11 +76,11 @@ public:
                         std::make_shared<FileSys::VectorVfsDirectory>()},
           fails{std::move(fails_)} {}
 
-    std::size_t Read(u8* data, std::size_t length, std::size_t offset) const override {
+    std::size_t Read(u8* dest, std::size_t length, std::size_t offset) const override {
         if (fails()) {
             throw std::bad_alloc{};
         }
-        return VectorVfsFile::Read(data, length, offset);
+        return VectorVfsFile::Read(dest, length, offset);
     }
 
 private:

@@ -147,6 +147,30 @@ bool DeleteSentReport(const std::string& server, const std::filesystem::path& di
 /// Forgets a report that the server no longer has.
 void ForgetSentReport(const std::filesystem::path& directory, const std::string& id);
 
+/// The most characters in a reply
+constexpr size_t MaxReply = 1000;
+
+enum class ReplyResult {
+    Sent,
+    /// The server gave no usable answer.
+    Offline,
+    /// The server takes no more replies from this address for now.
+    Later,
+    /// The server takes no more replies to this report.
+    Full,
+    /// The server doesn't take this text.
+    Refused,
+    /// The server is from before replies.
+    Unsupported,
+    /// The report is no longer on the server.
+    Gone,
+};
+
+/// Sends what the player wrote back to the answer to a sent report. The server saves the same text
+/// once, so it can be sent again after a failure. Blocks for at most 20 seconds.
+ReplyResult SendReply(const std::string& server, const std::filesystem::path& directory,
+                      const std::string& id, const std::string& text);
+
 /// Asks the server what happened to the sent reports, from a low-priority thread. Each report is
 /// asked about on its own, in random order and some time apart, so that the questions don't show
 /// that the reports come from one PC.

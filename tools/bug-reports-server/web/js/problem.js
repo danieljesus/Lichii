@@ -5,7 +5,7 @@ import { clean, h, icon } from "./dom.js";
 import { ago, count, dayTime, plural } from "./format.js";
 import { logLine } from "./log.js";
 import { numberRows } from "./numbers.js";
-import { button, buttonLink, happened, iconButton, meter, outside, sectionHead, tile, time } from "./parts.js";
+import { button, buttonLink, happened, iconButton, meter, outside, replies, sectionHead, tile, time } from "./parts.js";
 import { reportRow } from "./reports.js";
 import { buildDetail, buildName, fixedIn, gameName, gpuName, HAPPENED_KIND, inText, issueName, onlyVendor, playerWords, quote, STATUS } from "./words.js";
 
@@ -153,6 +153,7 @@ export async function problemPage(ctx, id) {
   const playersRead = h("span", { class: "quiet" }, `Players read “${[words.title, words.detail && `${words.detail}.`].filter(Boolean).join(". ")}”`);
   const answer = answerCard(ctx, problem, reports.find((r) => r.state !== "uploading"));
   const note = noteCard(ctx, problem);
+  const written = replies(problem.replies, { count: problem.reply_count, link: true });
   const common = { title: clean(problem.title), page: "problem", refresh: 60e3, data: [problem, reports, at] };
 
   if (ctx.phone) {
@@ -161,7 +162,7 @@ export async function problemPage(ctx, id) {
       h("div", { class: "problem-head" }, h("div", { class: "phone-game" }, tile(problem.game, 44), h("div", { class: "two" }, h("span", { class: "strong untrusted" }, gameName(problem.game)), h("span", { class: "small" }, kind))), title,
         h("div", { class: "tags" }, statusButton(ctx, problem), playersRead)),
       h("dl", { class: "numbers" }, number(count(problem.reports), "reports"), number(count(problem.reports_today), "today"), number(count(problem.builds.count), problem.builds.count === 1 ? "build" : "builds"), number(ago(problem.last_seen).replace(/ ago$/, ""), "since last")),
-      h("div", { class: "stack phone-stack" }, answer, note, failureSection(problem), numbers(problem), builds(problem), screenshot(problem), whereItHappens(ctx, problem), reportList(ctx, problem, reports), issueCard(ctx, problem)),
+      h("div", { class: "stack phone-stack" }, answer, written, note, failureSection(problem), numbers(problem), builds(problem), screenshot(problem), whereItHappens(ctx, problem), reportList(ctx, problem, reports), issueCard(ctx, problem)),
       h("div", { class: "bottom-bar" },
         problem.status === "fixed" ? button("Mark as new", { kind: "primary large stretch", icon: "arrow-counter-clockwise", on: { click: quickly(() => setStatus(ctx, problem, "new")) } })
           : button("Mark fixed in build", { kind: "primary large stretch", icon: "check-circle", on: { click: () => markFixed(ctx, problem) } }),
@@ -188,7 +189,7 @@ export async function problemPage(ctx, id) {
       dots, h("span", { class: "grow" }), h("span", { class: "quiet" }, "The brief for Capy has the failure, the builds and the newest report summaries")),
     h("dl", { class: "numbers" }, number(count(problem.reports), problem.reports === 1 ? "report" : "reports"), number(count(problem.reports_today), "of them today"),
       number(count(problem.builds.count), problem.builds.count === 1 ? "build affected" : "builds affected"), number(dayTime(problem.first_seen), "first seen"), number(time(problem.last_seen), "last seen")),
-    h("div", { class: "columns" }, h("div", { class: "stack" }, answer, failureSection(problem), numbers(problem), builds(problem), reportList(ctx, problem, reports)),
+    h("div", { class: "columns" }, h("div", { class: "stack" }, answer, written, failureSection(problem), numbers(problem), builds(problem), reportList(ctx, problem, reports)),
       h("div", { class: "stack" }, note, issueCard(ctx, problem), screenshot(problem), whereItHappens(ctx, problem))),
   ] };
 }

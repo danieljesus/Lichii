@@ -87,8 +87,9 @@ TEST_CASE("Scarlet keeps native color when delayed DLSS recording fails", "[dlss
         CHECK(native_color == (failure == EvaluationResult::Succeeded ? 99 : 42));
     }
     bool drew = false;
-    CHECK(VideoCommon::CommitDlssOutput(false, [] { FAIL("unexpected wait"); },
-                                        [] { return true; }, [&] { drew = true; }));
+    const bool committed = VideoCommon::CommitDlssOutput(
+        false, [] { FAIL("unexpected wait"); }, [] { return true; }, [&] { drew = true; });
+    CHECK(committed);
     CHECK(drew);
 }
 

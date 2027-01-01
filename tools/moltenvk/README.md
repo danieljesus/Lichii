@@ -18,12 +18,13 @@ No MoltenVK release pins it yet: the fork's last release is that same November 2
 KhronosGroup/MoltenVK 1.4.2 pins SPIRV-Cross `6c09849f` (July 2026). So the pin points at a release
 asset this repository builds: the pinned MoltenVK tag, rebuilt with only
 `ExternalRevisions/SPIRV-Cross_repo_revision` moved to `95fe5ad403`, the deployment target at
-12.0, which Xcode 27 requires, and the patches under `patches/` (below): two pipeline cache fixes
-and `VK_KHR_cooperative_matrix`. Nothing else is patched.
+12.0, which Xcode 27 requires, and patches `0001` to `0007` below: two pipeline cache fixes
+and `VK_KHR_cooperative_matrix`. Recipe `651bae27` predates `0008`. The eight-set limit takes
+effect only in a rebuilt dylib, not by changing the recipe under an existing pin.
 
-Move on once a MoltenVK release pins SPIRV-Cross at or after that commit: point `cpmfile.json` back at
-that release. Leave this pre-release asset in place, because a pinned archive is what an older commit
-or branch downloads, and deleting it breaks those builds.
+Before moving to a MoltenVK release with that SPIRV-Cross fix, check the patches below, including
+the tessellation slot budget. Leave the pre-release asset in place: older commits and branches
+still download it.
 
 ## Patches
 
@@ -83,6 +84,22 @@ also stops one bad library from failing the load. When the pinned MoltenVK has t
 - change `0001` before keeping it. Under #2901, a library read from cache data and not used in that
   session has no `MTLLibrary` either, so `0001`'s test would leave good libraries out of the saved
   data. It has to test for a compile that failed.
+
+### Tessellated vertex output
+
+`0008` keeps MoltenVK's `maxBoundDescriptorSets` at 8. [SPIRV-Cross #2669](https://github.com/KhronosGroup/SPIRV-Cross/pull/2669)
+raised the translator's limit to 16. With argument buffers enabled, even one ordinary descriptor
+set makes `MVKPipelineLayout` reserve that entire limit at the bottom of Metal's 31 buffer slots.
+Lichii's push constant range takes the next slot. At the top, Lichii declares 16 vertex bindings.
+With no translated offsets, the fork assigns tessellated vertex output to slot 11
+(`30 - 16 - 3`). MoltenVK rejects it when the first free slot is 17, but not when it is 9.
+Push-only layouts do not make this reservation.
+
+Keep the reservation fixed across layouts. [MoltenVK #2463](https://github.com/KhronosGroup/MoltenVK/pull/2463)
+reverted sizing it by the number of sets because that moved push constants between compatible
+layouts. Lichii uses at most two sets. Recheck the slot budget before dropping this patch or
+changing the renderer: stock 1.4.2 still reserves the translator's limit, but pins a translator
+with an eight-set limit and puts the same output at slot 10.
 
 ## Build it against an SDK with Metal 4
 

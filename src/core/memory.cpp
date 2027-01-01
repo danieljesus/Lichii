@@ -54,11 +54,6 @@
 #endif
 namespace Core::Memory {
 
-u32& UnmappedReadFlag() {
-    thread_local u32 flag{};
-    return flag;
-}
-
 static inline bool AddressSpaceContains(const Common::PageTable& table, const Common::ProcessAddress addr, const std::size_t size) {
     const Common::ProcessAddress max_addr = 1ULL << table.GetAddressSpaceBits();
     return addr + size >= addr && addr + size <= max_addr;
@@ -277,23 +272,21 @@ struct Memory::Impl {
     }
 
     u16 Read16(const Common::ProcessAddress addr) {
-        if ((addr & 1) == 0) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u16)) [[likely]] {
             return Read<u16_le>(addr);
-        } else {
-            const u32 a{Read<u8>(addr)};
-            const u32 b{Read<u8>(addr + sizeof(u8))};
-            return static_cast<u16>((b << 8) | a);
         }
+        const u32 a{Read<u8>(addr)};
+        const u32 b{Read<u8>(addr + sizeof(u8))};
+        return static_cast<u16>((b << 8) | a);
     }
 
     u32 Read32(const Common::ProcessAddress addr) {
-        if ((addr & 3) == 0) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u32)) [[likely]] {
             return Read<u32_le>(addr);
-        } else {
-            const u32 a{Read16(addr)};
-            const u32 b{Read16(addr + sizeof(u16))};
-            return (b << 16) | a;
         }
+        const u32 a{Read16(addr)};
+        const u32 b{Read16(addr + sizeof(u16))};
+        return (b << 16) | a;
     }
 
     bool Read32Acquire(const Common::ProcessAddress addr, u32& value) {
@@ -315,13 +308,20 @@ struct Memory::Impl {
     }
 
     u64 Read64(const Common::ProcessAddress addr) {
-        if ((addr & 7) == 0) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u64)) [[likely]] {
             return Read<u64_le>(addr);
-        } else {
-            const u32 a{Read32(addr)};
-            const u32 b{Read32(addr + sizeof(u32))};
-            return (static_cast<u64>(b) << 32) | a;
         }
+        const u32 a{Read32(addr)};
+        const u32 b{Read32(addr + sizeof(u32))};
+        return (static_cast<u64>(b) << 32) | a;
+    }
+
+    u128 Read128(const Common::ProcessAddress addr) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u128)) [[likely]] {
+            const auto raw = Read<std::array<u64_le, 2>>(addr);
+            return {static_cast<u64>(raw[0]), static_cast<u64>(raw[1])};
+        }
+        return {Read64(addr), Read64(addr + sizeof(u64))};
     }
 
     void Write8(const Common::ProcessAddress addr, const u8 data) {
@@ -329,7 +329,7 @@ struct Memory::Impl {
     }
 
     void Write16(const Common::ProcessAddress addr, const u16 data) {
-        if ((addr & 1) == 0) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u16)) [[likely]] {
             Write<u16_le>(addr, data);
         } else {
             Write<u8>(addr, static_cast<u8>(data));
@@ -338,7 +338,7 @@ struct Memory::Impl {
     }
 
     void Write32(const Common::ProcessAddress addr, const u32 data) {
-        if ((addr & 3) == 0) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u32)) [[likely]] {
             Write<u32_le>(addr, data);
         } else {
             Write16(addr, static_cast<u16>(data));
@@ -347,11 +347,71 @@ struct Memory::Impl {
     }
 
     void Write64(const Common::ProcessAddress addr, const u64 data) {
-        if ((addr & 7) == 0) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u64)) [[likely]] {
             Write<u64_le>(addr, data);
         } else {
             Write32(addr, static_cast<u32>(data));
             Write32(addr + sizeof(u32), static_cast<u32>(data >> 32));
+        }
+    }
+
+    void Write128(const Common::ProcessAddress addr, const u128 data) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u128)) [[likely]] {
+            const std::array<u64_le, 2> raw{data[0], data[1]};
+            Write<std::array<u64_le, 2>>(addr, raw);
+        } else {
+            Write64(addr, data[0]);
+            Write64(addr + sizeof(u64), data[1]);
+        }
+    }
+
+    void WriteCore(const Common::ProcessAddress addr, const u64 data, const std::size_t size,
+                   const std::size_t core) {
+        const u64 page_off = GetInteger(addr) & LICHII_PAGEMASK;
+        switch (size) {
+        case sizeof(u64):
+            if (page_off <= LICHII_PAGESIZE - sizeof(u64)) [[likely]] {
+                WriteForCore<u64_le>(addr, data, core);
+            } else {
+                WriteCore(addr, static_cast<u32>(data), sizeof(u32), core);
+                WriteCore(addr + sizeof(u32), static_cast<u32>(data >> 32), sizeof(u32), core);
+            }
+            return;
+        case sizeof(u32):
+            if (page_off <= LICHII_PAGESIZE - sizeof(u32)) [[likely]] {
+                WriteForCore<u32_le>(addr, static_cast<u32>(data), core);
+            } else {
+                Write16Core(addr, static_cast<u16>(data), core);
+                Write16Core(addr + sizeof(u16), static_cast<u16>(data >> 16), core);
+            }
+            return;
+        case sizeof(u16):
+            Write16Core(addr, static_cast<u16>(data), core);
+            return;
+        case sizeof(u8):
+            WriteForCore<u8>(addr, static_cast<u8>(data), core);
+            return;
+        default:
+            UNREACHABLE();
+        }
+    }
+
+    void Write16Core(const Common::ProcessAddress addr, const u16 data, const std::size_t core) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u16)) [[likely]] {
+            WriteForCore<u16_le>(addr, data, core);
+        } else {
+            WriteForCore<u8>(addr, static_cast<u8>(data), core);
+            WriteForCore<u8>(addr + sizeof(u8), static_cast<u8>(data >> 8), core);
+        }
+    }
+
+    void Write128Core(const Common::ProcessAddress addr, const u128 data, const std::size_t core) {
+        if ((GetInteger(addr) & LICHII_PAGEMASK) <= LICHII_PAGESIZE - sizeof(u128)) [[likely]] {
+            const std::array<u64_le, 2> raw{data[0], data[1]};
+            WriteForCore<std::array<u64_le, 2>>(addr, raw, core);
+        } else {
+            WriteCore(addr, data[0], sizeof(u64), core);
+            WriteCore(addr + sizeof(u64), data[1], sizeof(u64), core);
         }
     }
 
@@ -398,7 +458,8 @@ struct Memory::Impl {
         std::size_t page_offset = addr & LICHII_PAGEMASK;
         bool user_accessible = true;
 
-        current_page_table->entries.CommitRegion(page_index, page_index + (size >> LICHII_PAGEBITS) + 1);
+        const std::size_t num_pages = (page_offset + size + LICHII_PAGEMASK) >> LICHII_PAGEBITS;
+        current_page_table->entries.CommitRegion(page_index, page_index + num_pages);
         while (remaining_size != 0) {
             const std::size_t copy_amount = (std::min)(std::size_t(LICHII_PAGESIZE) - page_offset, remaining_size);
             const auto current_vaddr = u64((page_index << LICHII_PAGEBITS) + page_offset);
@@ -1509,24 +1570,43 @@ struct Memory::Impl {
         return T{};
     }
 
+    static void LogUnmappedWrite(u64 addr, size_t bits, u64 lo, u64 hi = 0, bool is_128 = false) {
+        // As with unmapped reads, a guest spinning on a bad pointer writes unmapped memory
+        // tens of thousands of times a second (#1340's fill loop): keep the first ones and
+        // then a sample.
+        static std::atomic<u64> unmapped_writes{};
+        if (const u64 count = unmapped_writes.fetch_add(1); count < 1000 || count % 100000 == 0) {
+            if (is_128) {
+                LOG_ERROR(HW_Memory, "Unmapped Write128 @ {:#016x} = {:#016x}{:016x} (#{})", addr,
+                          hi, lo, count);
+            } else {
+                LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x}", bits, addr, lo);
+            }
+        }
+    }
+
     /// @brief Writes a particular data type to memory at the given virtual address.
     /// @param vaddr The virtual address to write the data type to.
     /// @tparam T The data type to write to memory.
-    template <typename T>
-    inline void Write(Common::ProcessAddress vaddr, const T data) noexcept requires(std::is_trivially_copyable_v<T>) {
+    template <typename T, bool HasKnownCore = false>
+    inline void WriteImpl(Common::ProcessAddress vaddr, const T data,
+                          size_t known_core = 0) noexcept requires(std::is_trivially_copyable_v<T>) {
         const u64 addr = GetInteger(vaddr);
         bool rasterizer_write = false;
         bool mem_change = false;
-        if (auto const ptr = GetPointerImpl(addr, [addr, data]() {
-            // As with unmapped reads, a guest spinning on a bad pointer writes unmapped memory
-            // tens of thousands of times a second (#1340's fill loop): keep the first ones and
-            // then a sample.
-            static std::atomic<u64> unmapped_writes{};
-            if (const u64 count = unmapped_writes.fetch_add(1); count < 1000 || count % 100000 == 0) {
-                LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x}", sizeof(T) * 8, addr, u64(data));
+        if (auto const ptr = GetPointerImpl(addr, [addr, &data]() {
+            if constexpr (std::is_same_v<T, std::array<u64_le, 2>>) {
+                LogUnmappedWrite(addr, 128, static_cast<u64>(data[0]), static_cast<u64>(data[1]),
+                                 true);
+            } else {
+                LogUnmappedWrite(addr, sizeof(T) * 8, static_cast<u64>(data));
             }
         }, [&](u8* host_ptr) {
-            mem_change = HandleRasterizerWrite(host_ptr, addr, sizeof(T));
+            if constexpr (HasKnownCore) {
+                mem_change = HandleRasterizerWriteForCore(host_ptr, addr, sizeof(T), known_core);
+            } else {
+                mem_change = HandleRasterizerWrite(host_ptr, addr, sizeof(T));
+            }
             rasterizer_write = true;
         }); ptr) [[likely]] {
             std::memcpy(ptr, &data, sizeof(T));
@@ -1540,6 +1620,18 @@ struct Memory::Impl {
         if (mem_change) [[unlikely]] {
             EndRasterizerWrite(true);
         }
+    }
+
+    template <typename T>
+    inline void Write(Common::ProcessAddress vaddr, const T data) noexcept
+        requires(std::is_trivially_copyable_v<T>) {
+        WriteImpl<T, false>(vaddr, data);
+    }
+
+    template <typename T>
+    inline void WriteForCore(Common::ProcessAddress vaddr, const T data, size_t core) noexcept
+        requires(std::is_trivially_copyable_v<T>) {
+        WriteImpl<T, true>(vaddr, data, core);
     }
 
     template <typename T>
@@ -1761,23 +1853,32 @@ struct Memory::Impl {
     }
 
     /// Callers store the bytes after this and call EndRasterizerWrite once they landed.
-    [[nodiscard]] bool HandleRasterizerWrite(const u8* p, VAddr v_address, size_t size) {
+    [[nodiscard]] bool HandleRasterizerWriteForCore(const u8* p, VAddr v_address, size_t size,
+                                                    size_t core) {
 #ifdef LICHII_ENABLE_VTX_HLE
         if (!page_tracker_state.Empty() && !TrackerAccess(v_address, size)) {
             return false;
         }
 #endif
         const bool mem_change = VideoCommon::Nx2FastDraw::TryBeginMemoryChange();
-        if (!Kernel::Nx2ThreadStats::g_enabled) {
-            WriteToRasterizer(p, v_address, size);
+        if (!Kernel::Nx2ThreadStats::g_enabled) [[likely]] {
+            WriteToRasterizerForCore(p, v_address, size, core);
             return mem_change;
         }
+        WriteToRasterizerTimed(p, v_address, size, core);
+        return mem_change;
+    }
+
+    [[nodiscard]] bool HandleRasterizerWrite(const u8* p, VAddr v_address, size_t size) {
+        return HandleRasterizerWriteForCore(p, v_address, size, system.GetCurrentHostThreadID());
+    }
+
+    void WriteToRasterizerTimed(const u8* p, VAddr v_address, size_t size, size_t core) {
         auto& timing = system.CoreTiming();
         const u64 start = timing.GetClockTicks();
-        WriteToRasterizer(p, v_address, size);
+        WriteToRasterizerForCore(p, v_address, size, core);
         Kernel::Nx2ThreadStats::CountMemory(Kernel::Nx2ThreadStats::t_run,
                                             timing.GetClockTicks() - start, false);
-        return mem_change;
     }
 
     void EndRasterizerWrite(bool mem_change) {
@@ -1786,51 +1887,129 @@ struct Memory::Impl {
         }
     }
 
-    void WriteToRasterizer(const u8* p, VAddr v_address, size_t size) {
-        constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
-        const size_t core = (std::min)(system.GetCurrentHostThreadID(),
-                                     sys_core); // any other calls threads go to syscore.
-        if (!gpu_device_memory) [[unlikely]] {
+    bool HandleWriteAreaMiss(DAddr address, size_t size, PAddr subaddress, PAddr& slot) {
+        const bool do_collection =
+            (address != 0 && size != 0) && system.GPU().OnCPUWrite(address, size);
+        if (do_collection) {
+            slot = subaddress;
+        }
+        return do_collection;
+    }
+
+    void WriteToRasterizerSlow(const u8* p, VAddr v_address, size_t size, size_t core) {
+        const size_t sys_core = gpu_dirty_managers.size() - 1;
+        const size_t clamped_core = (std::min)(core, sys_core);
+        if (!gpu_device_memory) {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
-        if (!gpu_device_memory->IsPhysicalPointer(p)) [[unlikely]] {
+        if (!gpu_device_memory->IsPhysicalPointer(p)) {
             ReportForeignPointer(v_address, p);
             return;
         }
-        // Guard on sys_core;
-        if (core == sys_core) [[unlikely]] {
-            sys_core_guard.lock();
+        std::unique_lock lock{sys_core_guard, std::defer_lock};
+        if (clamped_core == sys_core) {
+            lock.lock();
         }
-        SCOPE_EXIT {
-            if (core == sys_core) [[unlikely]] {
-                sys_core_guard.unlock();
-            }
-        };
-        auto& state = core_memory_states[core];
+        auto& state = core_memory_states[clamped_core];
         if (const u64 generation = write_area_generation.load(std::memory_order_acquire);
             state.write_area_generation != generation) {
             state.write_area.Clear();
+            state.write_pages.Clear();
             state.write_area_generation = generation;
         }
         gpu_device_memory->ApplyOpOnPointer(p, state.scratch_buffer, [&](DAddr address) {
             auto& current_area = state.write_area;
             const PAddr subaddress = address >> LICHII_PAGEBITS;
             auto& slot = current_area.pages[subaddress & (GPUDirtyState::CacheSize - 1)];
-            if (slot != subaddress) {
-                auto const do_collection =
-                    (address != 0 && size != 0) && system.GPU().OnCPUWrite(address, size);
-                if (do_collection) {
-                    slot = subaddress;
-                } else {
+            if (slot != subaddress && !HandleWriteAreaMiss(address, size, subaddress, slot)) {
+                return;
+            }
+            gpu_dirty_managers[clamped_core].Collect(address, size);
+            VideoCore::DownloadLanding::Await(address, size);
+        });
+    }
+
+    void WriteToRasterizerForCore(const u8* p, VAddr v_address, size_t size, size_t core) {
+        const size_t sys_core = gpu_dirty_managers.size() - 1;
+        if (core >= sys_core || !gpu_device_memory) [[unlikely]] {
+            WriteToRasterizerSlow(p, v_address, size, core);
+            return;
+        }
+        auto& state = core_memory_states[core];
+        const u64 wgen = write_area_generation.load(std::memory_order_acquire);
+        const u64 tgen = gpu_device_memory->TranslationGeneration();
+        if (state.write_area_generation != wgen) [[unlikely]] {
+            state.write_area.Clear();
+            state.write_pages.Clear();
+            state.write_area_generation = wgen;
+            state.translation_generation = tgen;
+        } else if (state.translation_generation != tgen) [[unlikely]] {
+            state.write_pages.Clear();
+            state.translation_generation = tgen;
+        }
+        const uintptr_t p_int = reinterpret_cast<uintptr_t>(p);
+        const uintptr_t page_off = p_int & LICHII_PAGEMASK;
+        const uintptr_t host_page = p_int - page_off;
+        const size_t page_idx =
+            ((host_page >> LICHII_PAGEBITS) ^ (host_page >> (LICHII_PAGEBITS + 8))) &
+            (WritePageCache::CacheSize - 1);
+        if ((tgen & 1ULL) == 0 && page_off + size <= LICHII_PAGESIZE) [[likely]] {
+            const auto& cached = state.write_pages.slots[page_idx];
+            if (cached.host_page == host_page) [[likely]] {
+                const DAddr address = cached.device_page | page_off;
+                gpu_dirty_managers[core].Collect(address, size);
+                VideoCore::DownloadLanding::Await(address, size);
+                return;
+            }
+        }
+        if (!gpu_device_memory->IsPhysicalPointer(p)) [[unlikely]] {
+            WriteToRasterizerSlow(p, v_address, size, core);
+            return;
+        }
+        size_t hits = 0;
+        bool all_collected = true;
+        DAddr single_device_page = 0;
+        gpu_device_memory->ApplyOpOnPointer(p, state.scratch_buffer, [&](DAddr address) {
+            ++hits;
+            auto& current_area = state.write_area;
+            const PAddr subaddress = address >> LICHII_PAGEBITS;
+            auto& slot = current_area.pages[subaddress & (GPUDirtyState::CacheSize - 1)];
+            if (slot != subaddress) [[unlikely]] {
+                if (!HandleWriteAreaMiss(address, size, subaddress, slot)) {
+                    all_collected = false;
                     return;
                 }
             }
+            single_device_page = address & ~DAddr{LICHII_PAGEMASK};
             gpu_dirty_managers[core].Collect(address, size);
             // A download writing to guest memory here may have looked at the collected writes
             // before this one: its bytes would land over the ones stored after this returns.
             VideoCore::DownloadLanding::Await(address, size);
         });
+        if (hits == 1 && all_collected && single_device_page != 0 && (tgen & 1ULL) == 0 &&
+            page_off + size <= LICHII_PAGESIZE &&
+            gpu_device_memory->TranslationGeneration() == tgen &&
+            write_area_generation.load(std::memory_order_acquire) == wgen) {
+            state.write_pages.slots[page_idx] = {host_page, single_device_page};
+        }
     }
+
+    void WriteToRasterizer(const u8* p, VAddr v_address, size_t size) {
+        WriteToRasterizerForCore(p, v_address, size, system.GetCurrentHostThreadID());
+    }
+
+    struct WritePageCache {
+        static constexpr size_t CacheSize = 256;
+        static constexpr uintptr_t InvalidHostPage = ~uintptr_t{0};
+        struct Slot {
+            uintptr_t host_page{InvalidHostPage};
+            DAddr device_page{};
+        };
+        std::array<Slot, CacheSize> slots{};
+        void Clear() {
+            slots.fill({});
+        }
+    };
 
     struct GPUDirtyState {
         static constexpr size_t CacheSize = 64;
@@ -1851,7 +2030,7 @@ struct Memory::Impl {
         if (VideoCommon::Nx2FastDraw::TryBeginMemoryChange()) {
             VideoCommon::Nx2FastDraw::EndMemoryChange();
         }
-        constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
+        constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES;
         const size_t core = (std::min)(system.GetCurrentHostThreadID(),
                                      sys_core); // any other calls threads go to syscore.
         if (!gpu_device_memory) [[unlikely]] {
@@ -2042,11 +2221,13 @@ struct Memory::Impl {
     struct alignas(64) CoreMemoryState {
         VideoCore::RasterizerDownloadArea read_area{};
         u64 read_area_generation{};
+        WritePageCache write_pages{};
         GPUDirtyState write_area{};
         u64 write_area_generation{};
+        u64 translation_generation{};
         Common::ScratchBuffer<u32> scratch_buffer{};
     };
-    std::array<CoreMemoryState, Core::Hardware::NUM_CPU_CORES> core_memory_states{};
+    std::array<CoreMemoryState, Core::Hardware::NUM_CPU_CORES + 1> core_memory_states{};
     std::atomic<u64> read_trap_generation{};
     struct SwTrapBlock {
         std::array<std::atomic<u64>, 512> words{};
@@ -2220,6 +2401,10 @@ u64 Memory::Read64(const Common::ProcessAddress addr) {
     return impl->Read64(addr);
 }
 
+u128 Memory::Read128(const Common::ProcessAddress addr) {
+    return impl->Read128(addr);
+}
+
 void Memory::Write8(Common::ProcessAddress addr, u8 data) {
     impl->Write8(addr, data);
 }
@@ -2234,6 +2419,18 @@ void Memory::Write32(Common::ProcessAddress addr, u32 data) {
 
 void Memory::Write64(Common::ProcessAddress addr, u64 data) {
     impl->Write64(addr, data);
+}
+
+void Memory::Write128(Common::ProcessAddress addr, u128 data) {
+    impl->Write128(addr, data);
+}
+
+void Memory::WriteCore(Common::ProcessAddress addr, u64 data, std::size_t size, std::size_t core) {
+    impl->WriteCore(addr, data, size, core);
+}
+
+void Memory::Write128Core(Common::ProcessAddress addr, u128 data, std::size_t core) {
+    impl->Write128Core(addr, data, core);
 }
 
 bool Memory::WriteExclusive8(Common::ProcessAddress addr, u8 data, u8 expected) {

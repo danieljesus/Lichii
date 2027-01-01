@@ -53,7 +53,11 @@ Conductor::Conductor(Core::System& system, Container& container, DisplayList& di
 }
 
 Conductor::~Conductor() {
-    m_system.CoreTiming().UnscheduleEvent(m_event);
+    {
+        std::scoped_lock lk{m_activity_mutex};
+        m_destroyed = true;
+        m_system.CoreTiming().UnscheduleEvent(m_event);
+    }
 
     if (m_system.IsMulticore()) {
         m_thread.request_stop();
@@ -63,14 +67,29 @@ Conductor::~Conductor() {
 
 void Conductor::LinkVsyncEvent(u64 display_id, Event* event) {
     if (auto it = m_vsync_managers.find(display_id); it != m_vsync_managers.end()) {
-        it->second.LinkVsyncEvent(event);
+        if (it->second.LinkVsyncEvent(event) &&
+            m_linked_vsync_events.fetch_add(1, std::memory_order_release) == 0) {
+            OnActivityChanged();
+        }
     }
 }
 
 void Conductor::UnlinkVsyncEvent(u64 display_id, Event* event) {
     if (auto it = m_vsync_managers.find(display_id); it != m_vsync_managers.end()) {
-        it->second.UnlinkVsyncEvent(event);
+        if (it->second.UnlinkVsyncEvent(event)) {
+            m_linked_vsync_events.fetch_sub(1, std::memory_order_release);
+        }
     }
+}
+
+void Conductor::OnActivityChanged() {
+    std::scoped_lock lk{m_activity_mutex};
+    if (m_destroyed || !m_event) {
+        return;
+    }
+    const auto next = std::chrono::nanoseconds{this->GetNextTicks()};
+    m_system.CoreTiming().UnscheduleEvent(m_event, Core::Timing::UnscheduleEventType::NoWait);
+    m_system.CoreTiming().ScheduleLoopingEvent(next, next, m_event);
 }
 
 void Conductor::ProcessVsync() {
@@ -100,6 +119,13 @@ void Conductor::VsyncThread(std::stop_token token) {
 }
 
 s64 Conductor::GetNextTicks() const {
+    // Switch 2 titles present through vi2 without opening VI::Container layers or linking
+    // VI::VsyncManager events; avoid spinning CoreTiming and VSyncThread at 6 kHz when idle.
+    if (!m_container.HasOpenLayers() &&
+        m_linked_vsync_events.load(std::memory_order_acquire) == 0) {
+        return FrameNs.count();
+    }
+
     const auto& settings = Settings::values;
     auto speed_scale = 1.f;
     if (settings.use_multi_core.GetValue()) {
