@@ -25,6 +25,7 @@ namespace VideoCommon {
     case Shader::ImageFormat::R32_UINT:
         return 4;
     case Shader::ImageFormat::R32G32_UINT:
+    case Shader::ImageFormat::R64_UINT:
         return 8;
     case Shader::ImageFormat::R32G32B32A32_UINT:
         return 16;

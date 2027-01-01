@@ -76,8 +76,10 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/nx2_video_decoder.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_stutter_trace.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/textures/texture.h"
+#include "core/hle/service/am/applet_manager.h"
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
@@ -2318,6 +2320,11 @@ public:
         if (m_vsync_timer) {
             system.CoreTiming().UnscheduleEvent(m_vsync_timer);
         }
+        for (auto* event : m_native_events) {
+            if (event) {
+                system.GetAppletManager().SetOperationModeEvent(*event, false);
+            }
+        }
         for (auto* event : m_events) {
             m_context.CloseEvent(event);
         }
@@ -2439,7 +2446,7 @@ private:
             release = QueueRelease(pacing, !release_paced, hold_until);
         }
         if (!Composite(w[5], ~w[22], w[24], w[7], w[8],
-                       release ? release->on_composited : std::function<void()>{}) &&
+                       release ? &release->on_composited : nullptr) &&
             release) {
             // Nothing will read the image.
             release->on_composited();
@@ -2515,10 +2522,7 @@ private:
                         std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed),
                         pacing->interval);
                 }
-                const long long frame = to_us(elapsed);
-                m_stats.frame_us += frame;
-                m_stats.max_frame_us = (std::max)(m_stats.max_frame_us, frame);
-                m_stats.hitches += frame > 100'000 ? 1 : 0;
+                m_stats.intervals.Add(to_us(elapsed));
                 // Requested guest duration per present (handling mixed-rate and mid-window
                 // transitions): against actual frame time, its speed vs real time.
                 const u32 asked_vblanks = std::clamp<u32>(w[12] >> 16, 1, 4);
@@ -2534,10 +2538,11 @@ private:
                          "blocked on the GPU fence {} us (max {}), composite {} us, vblank "
                          "pacing {} us, {} ran a frame ahead, {} vblanks asked ({}% of real "
                          "time, display {} Hz)",
-                         m_stats.frame_us / 599, m_stats.max_frame_us, m_stats.hitches,
+                         m_stats.intervals.MeanUs(), m_stats.intervals.max_us,
+                         m_stats.intervals.hitches,
                          m_stats.fence_us / 600, m_stats.max_fence_us, m_stats.composite_us / 600,
                          m_stats.pace_us / 600, m_stats.ran_ahead, m_stats.vblanks,
-                         Nx2RealTimeSpeedPercent(m_stats.requested_us, m_stats.frame_us),
+                         Nx2RealTimeSpeedPercent(m_stats.requested_us, m_stats.intervals.total_us),
                          m_active_display_hz);
                 m_stats = {.last_present = entered};
             }
@@ -2622,8 +2627,9 @@ private:
     bool m_patient_waits{};
     std::chrono::steady_clock::time_point m_present_start{};
     struct PresentStats {
-        long long frame_us{}, fence_us{}, composite_us{}, pace_us{}, max_fence_us{};
-        long long max_frame_us{}, hitches{}, vblanks{}, requested_us{};
+        Nx2PresentIntervals intervals{};
+        long long fence_us{}, composite_us{}, pace_us{}, max_fence_us{};
+        long long vblanks{}, requested_us{};
         u32 presents{}, ran_ahead{};
         std::chrono::steady_clock::time_point last_present{};
     } m_stats{};
@@ -3027,6 +3033,8 @@ private:
             VideoCommon::g_nx2_render_progress.built.load(std::memory_order_relaxed);
         Nx2FrameWaitLimit limit{m_patient_waits, m_present_start, start, activity()};
         if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
+            const VideoCommon::StutterTrace::SiteScope site{
+                VideoCommon::StutterTrace::Site::GuestFenceWait};
             // Fixed waits suspend the guest service thread so its core can run other work.
             // Adaptive waits retain their semaphore escape path below.
             if (!unless_gpu_waits && EnsureFrameWaitEvent()) {
@@ -3120,10 +3128,10 @@ private:
     // surface in the console's native GOB layout at GPU address == CPU address.
     // shown_size: the present's word 7, ((height - 1) << 16) | (width - 1) of the area the game drew
     // into from the image's top-left corner (0 when it gives none). flags: word 8.
-    // on_composited runs once the renderer has composited the image. Returns whether a composite
-    // was requested.
+    // on_composited, when not null, is moved into the composite request and runs once the renderer
+    // has composited the image. Returns whether a composite was requested.
     bool Composite(u32 image_id, u32 fence_id, u32 fence_value, u32 shown_size, u32 flags,
-                   std::function<void()> on_composited) {
+                   std::function<void()>* on_composited) {
         NotifyHdrChange();
         u64 address{};
         u32 parent{};
@@ -3253,8 +3261,11 @@ private:
         if (fence_id < 192) {
             fences.push_back({static_cast<s32>(fence_id), fence_value});
         }
-        system.GPU().RequestComposite(std::move(layers), std::move(fences),
-                                      std::move(on_composited));
+        std::function<void()> callback;
+        if (on_composited != nullptr) {
+            callback = std::move(*on_composited);
+        }
+        system.GPU().RequestComposite(std::move(layers), std::move(fences), std::move(callback));
         CaptureFrame();
         DumpRanges();
         system.SpeedLimiter().DoSpeedLimiting(system.CoreTiming().GetGlobalTimeUs());
@@ -3511,14 +3522,12 @@ private:
     void GetBufferMaxResolution(HLERequestContext& ctx) {
         const auto* packet = ctx.CommandBuffer();
         const u64 name = u64{packet[2]} | (u64{packet[3]} << 32);
-        constexpr u64 DefaultDisplay = 0x00746c7561666564ULL; // "default"
         Result result = Kernel::ResultInvalidCombination;
         u64 mode{};
         if (packet[0] == 0x7a && packet[1] == 2) {
             result = Result{ErrorModule::VI, 7};
-            if (name == DefaultDisplay) {
-                static const char* forced = std::getenv("EDEN_VI2_MAX_RESOLUTION_MODE");
-                mode = forced ? std::strtoull(forced, nullptr, 0) : Settings::IsDockedMode() ? 4 : 2;
+            if (name == DefaultDisplayName) {
+                mode = m_forced_buffer_resolution.value_or(Settings::IsDockedMode() ? 4 : 2);
                 result = ResultSuccess;
             }
         }
@@ -3608,35 +3617,37 @@ private:
         ReplyNativeEvent(ctx, index);
     }
 
+    void BindNativeEventSource(u32 index, u32 command, u64 display) {
+        SetVsyncSlot(index, command == 261);
+        const u32 bit = 1U << index;
+        m_refresh_rate_slots = (m_refresh_rate_slots & ~bit) | (command == 263 ? bit : 0);
+        m_hdr_status_slots = (m_hdr_status_slots & ~bit) | (command == 265 ? bit : 0);
+        m_hdr_paper_white_slots = (m_hdr_paper_white_slots & ~bit) | (command == 267 ? bit : 0);
+        const bool follows_mode =
+            command == 269 && display == DefaultDisplayName && !m_forced_buffer_resolution;
+        system.GetAppletManager().SetOperationModeEvent(*m_native_events[index], follows_mode);
+    }
+
     // 261(u64 display name, u32 index): fire the slot on every vblank.
     void BindVsync(HLERequestContext& ctx) {
         const u32 index = ctx.CommandBuffer()[4];
         LOG_INFO(Service, "nx2:vi2 261 native event {} -> vsync", index);
         if (index < m_native_events.size() && m_native_events[index]) {
-            SetVsyncSlot(index, true);
-            m_refresh_rate_slots &= ~(1U << index);
-            m_hdr_status_slots &= ~(1U << index);
-            m_hdr_paper_white_slots &= ~(1U << index);
+            BindNativeEventSource(index, 261, 0);
         }
         TipcReplyWords(ctx, {});
     }
 
     // 263/265/267/269/271(u64 display name, u32 index): fire the slot when the display's refresh
     // rate, HDR status, HDR paper white, buffer max resolution or mode capability changes, so the
-    // game re-queries it. Fire once so the game reads the current state, then leave the slot
-    // quiet; HDR status and paper white fire again when the host monitor changes
-    // (NotifyHdrChange). Kirby Air Riders re-queried its HDR status on every present while this
-    // slot fired with vsync.
+    // game re-queries it. Fire once so the game reads the current state, then only on changes.
+    // Kirby Air Riders re-queried its HDR status on every present while this slot fired with vsync.
     void BindChange(HLERequestContext& ctx) {
         const u32 index = ctx.CommandBuffer()[4];
         LOG_INFO(Service, "nx2:vi2 {} native event {} -> change notification", ctx.GetCommand(), index);
         if (index < m_native_events.size() && m_native_events[index]) {
-            SetVsyncSlot(index, false);
-            const u32 command = ctx.GetCommand();
-            const u32 bit = 1U << index;
-            m_refresh_rate_slots = (m_refresh_rate_slots & ~bit) | (command == 263 ? bit : 0);
-            m_hdr_status_slots = (m_hdr_status_slots & ~bit) | (command == 265 ? bit : 0);
-            m_hdr_paper_white_slots = (m_hdr_paper_white_slots & ~bit) | (command == 267 ? bit : 0);
+            const auto* words = ctx.CommandBuffer();
+            BindNativeEventSource(index, ctx.GetCommand(), u64{words[2]} | (u64{words[3]} << 32));
             m_native_events[index]->Signal(system.Kernel());
         }
         TipcReplyWords(ctx, {});
@@ -3647,10 +3658,7 @@ private:
         const u32 index = ctx.CommandBuffer()[4];
         LOG_INFO(Service, "nx2:vi2 {} native event {} unbound", ctx.GetCommand(), index);
         if (index < m_native_events.size() && m_native_events[index]) {
-            SetVsyncSlot(index, false);
-            m_refresh_rate_slots &= ~(1U << index);
-            m_hdr_status_slots &= ~(1U << index);
-            m_hdr_paper_white_slots &= ~(1U << index);
+            BindNativeEventSource(index, 0, 0);
         }
         TipcReplyWords(ctx, {});
     }
@@ -3785,6 +3793,12 @@ private:
     u32 m_refresh_rate_slots{};
     u32 m_hdr_status_slots{};
     u32 m_hdr_paper_white_slots{};
+    const std::optional<u64> m_forced_buffer_resolution = []() -> std::optional<u64> {
+        if (const char* value = std::getenv("EDEN_VI2_MAX_RESOLUTION_MODE")) {
+            return std::strtoull(value, nullptr, 0);
+        }
+        return std::nullopt;
+    }();
     Nx2HdrNotifications m_hdr_notifications;
     std::shared_ptr<std::atomic<bool>> m_capture_pending = std::make_shared<std::atomic<bool>>(false);
 };

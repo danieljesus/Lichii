@@ -5,7 +5,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "tests/core/host_cpu_features.h"
 #include "tests/core/jit_codegen_test_env.h"
 
 namespace {
@@ -121,11 +120,6 @@ constexpr std::array Cases{
 } // namespace
 
 TEST_CASE("JIT: half-precision complex additions and multiplications", "[jit][fcma][fp16]") {
-#if defined(__aarch64__) || defined(_M_ARM64)
-    if (!Tests::HostHasScalarFP16()) {
-        SKIP("No FEAT_FP16: the arm64 backend's scalar half-precision emitters would assert");
-    }
-#endif
     for (const bool options : {false, true}) {
         JitTest::BlockEnv env;
         Dynarmic::A64::UserConfig config{};

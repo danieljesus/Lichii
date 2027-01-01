@@ -1963,7 +1963,8 @@ void PatchManager::ApplyLayeredFS(VirtualFile& romfs, ContentRecordType type) co
 
 VirtualFile PatchManager::PatchRomFS(const NCA* base_nca, VirtualFile base_romfs,
                                      ContentRecordType type, VirtualFile packed_update_raw,
-                                     bool apply_layeredfs) const {
+                                     bool apply_layeredfs,
+                                     std::optional<u32> packed_update_version) const {
     const auto log_string = fmt::format("Patching RomFS for title_id={:016X}, type={:02X}",
                                         title_id, static_cast<u8>(type));
     if (type == ContentRecordType::Program || type == ContentRecordType::Data) {
@@ -1975,6 +1976,10 @@ VirtualFile PatchManager::PatchRomFS(const NCA* base_nca, VirtualFile base_romfs
     auto romfs = base_romfs;
 
     const auto disabled = GetDisabledAddons();
+    const bool packed_update_disabled =
+        packed_update_version && *packed_update_version != 0
+            ? IsUpdateDisabled(disabled, *packed_update_version)
+            : std::ranges::find(disabled, "Update") != disabled.end();
     const auto update = SelectUpdate(disabled);
     if (const auto raw = update ? update->Read(type) : nullptr; raw && base_nca) {
         const NCA patched{raw, base_nca};
@@ -1983,8 +1988,7 @@ VirtualFile PatchManager::PatchRomFS(const NCA* base_nca, VirtualFile base_romfs
                      FormatTitleVersion(update->NumericVersion().value_or(0)));
             romfs = patched.GetRomFS();
         }
-    } else if (!update && packed_update_raw && base_nca &&
-               std::ranges::find(disabled, "Update") == disabled.end()) {
+    } else if (!update && packed_update_raw && base_nca && !packed_update_disabled) {
         const NCA packed{packed_update_raw, base_nca};
         if (packed.GetStatus() == Loader::ResultStatus::Success && packed.GetRomFS()) {
             LOG_INFO(Loader, "    RomFS: Update (PACKED) applied successfully");
@@ -2463,13 +2467,25 @@ std::string PatchManager::GetBaseDisplayVersion() const {
     return version.empty() && parent_title_id ? read(*parent_title_id) : version;
 }
 
+PatchManager::Metadata PatchManager::GetUpdateControlMetadata() const {
+    const auto update_id = GetUpdateTitleID(title_id);
+    if (!content_provider.HasEntry(update_id, ContentRecordType::Program)) {
+        const auto control = content_provider.GetEntry(update_id, ContentRecordType::Control);
+        return control ? ParseControlRomFS(control->GetRomFS()) : Metadata{};
+    }
+    const auto update = SelectUpdate(GetDisabledAddons());
+    const auto raw = update ? update->Read(ContentRecordType::Control) : nullptr;
+    return raw ? ParseControlRomFS(NCA{raw}.GetRomFS()) : Metadata{};
+}
+
 PatchManager::Metadata PatchManager::GetControlMetadata() const {
     const auto base_control_nca = content_provider.GetEntry(title_id, ContentRecordType::Control);
     if (base_control_nca == nullptr) {
         if (parent_title_id) {
-            const auto control_id = content_provider.HasEntry(*parent_title_id, ContentRecordType::Control) ? *parent_title_id : GetUpdateTitleID(*parent_title_id);
-            const PatchManager parent{control_id, fs_controller, content_provider};
-            return parent.GetControlMetadata();
+            const PatchManager parent{*parent_title_id, fs_controller, content_provider};
+            return content_provider.HasEntry(*parent_title_id, ContentRecordType::Control)
+                       ? parent.GetControlMetadata()
+                       : parent.GetUpdateControlMetadata();
         }
         return {};
     }
@@ -2560,8 +2576,7 @@ PatchManager::Metadata PatchManager::ParseControlRomFS(const VirtualFile& romfs)
     auto metadata = pm.GetControlMetadata();
     if (metadata.first != nullptr)
         return metadata;
-    const FileSys::PatchManager pm_update{FileSys::GetUpdateTitleID(application_id), system.GetFileSystemController(), system.GetContentProvider()};
-    return pm_update.GetControlMetadata();
+    return pm.GetUpdateControlMetadata();
 }
 
 } // namespace FileSys

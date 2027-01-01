@@ -121,9 +121,10 @@ public:
     /// marks every present; otherwise only the two presents after RequestGpuBusySample.
     [[nodiscard]] FrameMark NextFrameMark();
     void MarkFrameEnd(u64 frame, FrameMark mark);
-    /// Any thread: asks for one host GPU timestamp sample of the frame after the next present.
+    /// Any thread: request one host GPU timestamp sample unless a request is already in progress.
     void RequestGpuBusySample() {
-        gpu_busy_marks.store(2, std::memory_order_relaxed);
+        u32 idle = 0;
+        gpu_busy_marks.compare_exchange_strong(idle, 2, std::memory_order_relaxed);
     }
     /// Host GPU busy time of the last sampled frame, nullopt when none was taken in 3 s.
     [[nodiscard]] std::optional<double> GpuBusyMs() const;

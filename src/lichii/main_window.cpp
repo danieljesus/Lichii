@@ -295,6 +295,7 @@ static void KeepOnScreen(QWidget* window) {
 #include "core/perf_stats.h"
 
 #include "core/crypto/key_manager.h"
+#include "core/crypto/ncz_decompressor.h"
 
 // Input //
 #include "hid_core/frontend/emulated_controller.h"
@@ -1051,7 +1052,7 @@ void MainWindow::AmiiboSettingsRequestExit() {
 
 void MainWindow::ControllerSelectorReconfigureControllers(
     const Core::Frontend::ControllerParameters& parameters,
-    const std::function<void(bool)>& callback) {
+    const Core::Frontend::ControllerApplet::ReconfigureCallback& callback) {
     // A game that replaces the applet can open the next dialog from this one's event loop.
     auto* const dialog =
         new QtControllerSelectorDialog(this, parameters, input_subsystem.get(), *QtCommon::system);
@@ -1075,45 +1076,13 @@ void MainWindow::ControllerSelectorReconfigureControllers(
 
     UpdateStatusButtons();
 
-    callback(is_success);
+    callback(is_success ? Core::Frontend::ControllerSupportResult::Success
+                        : Core::Frontend::ControllerSupportResult::Cancel);
 }
 
 void MainWindow::ControllerSelectorRequestExit() {
     if (controller_applet) {
         controller_applet->reject();
-    }
-}
-
-void MainWindow::ProfileSelectorSelectProfile(
-    const Core::Frontend::ProfileSelectParameters& parameters) {
-    profile_select_applet = new QtProfileSelectionDialog(*QtCommon::system, this, parameters);
-    SCOPE_EXIT {
-        profile_select_applet->deleteLater();
-        profile_select_applet = nullptr;
-    };
-
-    profile_select_applet->setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint |
-                                          Qt::WindowStaysOnTopHint | Qt::WindowTitleHint |
-                                          Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint);
-    profile_select_applet->setWindowModality(Qt::WindowModal);
-    if (profile_select_applet->exec() == QDialog::Rejected) {
-        emit ProfileSelectorFinishedSelection(std::nullopt);
-        return;
-    }
-
-    const auto uuid = QtCommon::system->GetProfileManager().GetUser(
-        static_cast<std::size_t>(profile_select_applet->GetIndex()));
-    if (!uuid.has_value()) {
-        emit ProfileSelectorFinishedSelection(std::nullopt);
-        return;
-    }
-
-    emit ProfileSelectorFinishedSelection(uuid);
-}
-
-void MainWindow::ProfileSelectorRequestExit() {
-    if (profile_select_applet) {
-        profile_select_applet->reject();
     }
 }
 
@@ -3297,6 +3266,16 @@ FirmwareSource AskFirmwareSource(QWidget* parent) {
 
 } // namespace
 
+void MainWindow::ShowNczCacheError(u64 size) {
+    constexpr u64 MiB = 1ULL << 20;
+    Spotlight::StartupPrompt::Notify(
+        this, Spotlight::StartupPrompt::Tone::Error, tr("Could not unpack the game"),
+        tr("Lichii could not use temporary storage. This file may need up to %1 MiB. "
+           "Check free space and write permissions in Lichii's cache folder or the system "
+           "temporary folder (TMPDIR on Linux), then restart the game.")
+            .arg((size + MiB - 1) / MiB));
+}
+
 bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params) {
     // Shutdown previous session if the emu thread is still active...
     if (QtCommon::emu_thread != nullptr)
@@ -3310,6 +3289,8 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
     if (params.launch_type == Service::AM::LaunchType::FrontendInitiated)
         QtCommon::system->GetUserChannel().clear();
 
+    auto profile_selector = std::make_unique<QtProfileSelector>(*this, *QtCommon::system);
+    connect(this, &MainWindow::EmulationStopping, profile_selector.get(), &QtProfileSelector::Stop);
     QtCommon::system->SetFrontendAppletSet({
         std::make_unique<QtAmiiboSettings>(*this), // Amiibo Settings
         (Settings::values.controller_applet_mode.GetValue() == Settings::AppletMode::Disabled)
@@ -3319,7 +3300,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         nullptr,                                             // Mii Editor
         nullptr,                                             // Parental Controls
         nullptr,                                             // Photo Viewer
-        std::make_unique<QtProfileSelector>(*this),          // Profile Selector
+        std::move(profile_selector),                         // Profile Selector
         std::make_unique<QtSoftwareKeyboard>(*this),         // Software Keyboard
         std::make_unique<QtWebBrowser>(*this),               // Web Browser
         nullptr,                                             // Net Connect
@@ -3359,6 +3340,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
     if (!PcTrial::Check(PcTrial::Stage::BeforeLoad, filename.toStdString())) {
         return false;
     }
+    const Core::Crypto::NczCacheErrorScope cache_error;
     std::optional<UnpackProgress> unpacking{std::in_place, this, [this] { return close_pending; }};
     const Core::SystemResultStatus result{
         QtCommon::system->TryLoad(*render_window, filename.toStdString(), params)};
@@ -3371,6 +3353,10 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         QtCommon::system->ShutdownMainProcess();
     }
     if (cancelled || result != Core::SystemResultStatus::Success) {
+        const bool loader_failed = result == Core::SystemResultStatus::ErrorGetLoader ||
+                                   (result > Core::SystemResultStatus::ErrorLoader &&
+                                    result < Core::SystemResultStatus::ErrorMemoryAllocation);
+        const u64 failed_cache_size = cache_error.FailedCacheSize();
         // The failed boot may have made a surface on the render widget that never presented.
         // Destroy its window before the error dialog, whose translucent margins would show
         // whatever the desktop composes through it.
@@ -3380,6 +3366,10 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
             LOG_INFO(Frontend, "The launch was cancelled while the game was unpacked");
             Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
             QtCommon::system->HIDCore().ReloadInputDevices();
+            return false;
+        }
+        if (loader_failed && failed_cache_size) {
+            ShowNczCacheError(failed_cache_size);
             return false;
         }
         // What automatic reports call it. Empty for a game file or key that is missing or bad.
@@ -4177,6 +4167,7 @@ bool MainWindow::OnShutdownBegin() {
         status_bar_update_timer.stop();
         connect(QtCommon::emu_thread.get(), &QThread::finished, this,
                 &MainWindow::OnEmulationStopped, Qt::UniqueConnection);
+        emit EmulationStopping();
         return false;
     }
 
@@ -4327,9 +4318,12 @@ void MainWindow::OnEmulationStopped() {
     UndoSessionSpeedChanges();
     shutdown_timer.stop();
     emu_terminate_timer.stop();
+    u64 pending_cache_error{};
     if (QtCommon::emu_thread) {
         QtCommon::emu_thread->disconnect();
         QtCommon::emu_thread->wait();
+        pending_cache_error = QtCommon::emu_thread->ncz_cache_notice.TakeAfterJoin(
+            QtCommon::system->GetFileSystemController().TakeStoppedNczCacheSize());
         QtCommon::emu_thread.reset();
     }
     save_manager->EndPlay();
@@ -4427,6 +4421,9 @@ void MainWindow::OnEmulationStopped() {
     UpdateStatusButtons();
     LOG_INFO(Frontend, "Emulation cleanup completed");
     UpdateBigPictureGameplayGuard();
+    if (pending_cache_error && !close_pending) {
+        ShowNczCacheError(pending_cache_error);
+    }
     if (close_pending) {
         QTimer::singleShot(0, this, &QWidget::close);
     } else if (!boot_in_progress) {
@@ -5001,16 +4998,20 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
             return;
         }
 
+        std::optional<u32> packed_update_version;
         const FileSys::NCA update_nca{packed_update_raw, nullptr};
         if (type != FileSys::ContentRecordType::Program ||
             update_nca.GetStatus() != Loader::ResultStatus::ErrorMissingBKTRBaseRomFS ||
             update_nca.GetTitleId() != FileSys::GetUpdateTitleID(title_id)) {
             packed_update_raw = {};
+        } else {
+            packed_update_version = loader->ReadPackedUpdateVersion();
         }
 
         const FileSys::PatchManager pm{title_id, QtCommon::system->GetFileSystemController(),
                                        installed};
-        romfs = pm.PatchRomFS(base_nca.get(), base_nca->GetRomFS(), type, packed_update_raw, false);
+        romfs = pm.PatchRomFS(base_nca.get(), base_nca->GetRomFS(), type, packed_update_raw, false,
+                              packed_update_version);
     }
     if (romfs == nullptr) {
         failed();
@@ -8916,6 +8917,14 @@ void MainWindow::UpdateStatusBar() {
         return;
     }
 
+    QtCommon::emu_thread->ncz_cache_notice.Queue(
+        QtCommon::system->GetFileSystemController().FailedNczCacheSize(),
+        [this](u64 size) {
+            if (!close_pending) {
+                ShowNczCacheError(size);
+            }
+        });
+
     // Most games stop without a message when an allocation fails: say why, once per game.
     constexpr u64 Told = ~u64{0};
     if (refused_guest_memory != Told &&
@@ -9381,7 +9390,7 @@ void MainWindow::AutoAssignSingleController() {
     }
     last_controller_autodetect = now;
 
-    AutoAssignController(QtCommon::system->HIDCore(), *input_subsystem, controller_autodetect_key);
+    AutoAssignController(QtCommon::system->HIDCore(), *input_subsystem);
 }
 
 void MainWindow::HideMouseCursor() {

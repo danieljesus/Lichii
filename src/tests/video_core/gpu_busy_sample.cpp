@@ -26,3 +26,21 @@ TEST_CASE("The host GPU is timed only for a frame that was asked for", "[video_c
     CHECK(scheduler.NextFrameMark() == Mark::End);
     CHECK(scheduler.NextFrameMark() == Mark::None);
 }
+
+TEST_CASE("Repeated GPU timing requests let a slow frame finish", "[video_core][vulkan]") {
+    using Mark = Vulkan::Scheduler::FrameMark;
+    if (Common::DkbFrameTrace::Enabled()) {
+        SKIP("The frame trace times every frame");
+    }
+    VideoCore::Tests::VulkanTestDevice test;
+    Vulkan::StateTracker state_tracker;
+    Vulkan::Scheduler scheduler(*test.device, state_tracker);
+
+    for (int sample = 0; sample < 2; ++sample) {
+        scheduler.RequestGpuBusySample();
+        REQUIRE(scheduler.NextFrameMark() == Mark::Start);
+        scheduler.RequestGpuBusySample();
+        REQUIRE(scheduler.NextFrameMark() == Mark::End);
+    }
+    CHECK(scheduler.NextFrameMark() == Mark::None);
+}

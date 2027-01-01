@@ -4,6 +4,8 @@
 // Emitter regressions found by tools/jitbench/fuzz: each instruction compiled in a normal block
 // (Run) must give the result single-stepping gives, without the emitter throwing.
 
+#include <bit>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <oaknut/oaknut.hpp>
@@ -59,6 +61,49 @@ TEST_CASE("A64: SM4E table address", "[a64][emit_regressions]") {
     // 64bit disp") whenever the host image sits above 4 GiB (PIE, Windows).
     const auto gen = [](auto& code) { code.SM4E(V0.S4(), V1.S4()); };
     REQUIRE(RunV0(false, gen) == RunV0(true, gen));
+}
+
+TEST_CASE("A64: UCVTF of 64 bits to a single keeps every other register", "[a64][emit_regressions]") {
+    // Without AVX-512 the sign of the value picks one of two paths. With no free register, a value
+    // was moved to the stack on one path only, and read back from there after both.
+    constexpr int live = 20;  // More than x64 has registers
+    const u64 value = GENERATE(u64{0}, u64{0x1'2345'6789}, u64{0x7FFF'FFFF'FFFF'FFFF},
+                               u64{0x8000'0000'0000'0000}, u64{0x8000'0123'4567'89AB},
+                               ~u64{0});
+    // How the emulator's cores keep values off the stack
+    const bool spare_registers = GENERATE(false, true);
+    CAPTURE(value, spare_registers);
+
+    HaltOnSvcEnv env;
+    oaknut::VectorCodeGenerator code{env.code_mem, nullptr};
+    for (int i = 0; i < live; ++i) {
+        code.ADD(oaknut::XReg{i}, oaknut::XReg{i}, i + 1);
+    }
+    code.UCVTF(S0, X30);
+    for (int i = 0; i < live; ++i) {
+        code.ADD(oaknut::XReg{i}, oaknut::XReg{i}, 0x100);
+    }
+    code.SVC(0);
+    A64::UserConfig config{};
+    config.callbacks = &env;
+    config.enable_cycle_counting = false;
+    config.spill_to_free_gpr = spare_registers;
+    config.scratch_copy_to_free_reg = spare_registers;
+    A64::Jit jit{config};
+    env.jit = &jit;
+    jit.SetPC(0);
+    for (int i = 0; i < live; ++i) {
+        jit.SetRegister(i, u64(i) << 32);
+    }
+    jit.SetRegister(30, value);
+    jit.Run();
+
+    CHECK(jit.GetVector(0) == Vector{std::bit_cast<u32>(static_cast<float>(value)), 0});
+    CHECK(jit.GetRegister(30) == value);
+    for (int i = 0; i < live; ++i) {
+        CAPTURE(i);
+        CHECK(jit.GetRegister(i) == (u64(i) << 32) + i + 1 + 0x100);
+    }
 }
 
 TEST_CASE("A64: inline CNTPCT applies live clock changes to compiled code",

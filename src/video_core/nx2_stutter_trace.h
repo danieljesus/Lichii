@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <optional>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -46,6 +47,7 @@ enum class Thread : u8 {
     Front,  ///< The GPU thread (all of the work when the split is off)
     Back,   ///< GPUBack (gpu_split.h)
     Worker, ///< VulkanWorker
+    Render, ///< GPURender (nx2_render_follower.h)
     Count,
 };
 
@@ -97,6 +99,7 @@ enum class Site : u8 {
     SchedulerFinish, ///< Submitting and waiting for the host GPU to finish all of it
     MemoryFree,      ///< Device memory blocks given back to the driver
     MemoryAllocateBack,
+    GuestFenceWait, ///< A present waiting for the game's GPU fence
     Count,
 };
 
@@ -105,7 +108,7 @@ inline constexpr std::array<std::string_view, SiteCount> site_names{
     "memory_allocate", "staging_create", "buffer_create",    "buffer_delete",
     "buffer_collect",  "buffer_download", "image_create",    "image_delete",
     "texture_collect", "texture_download", "scheduler_finish", "memory_free",
-    "memory_allocate_back",
+    "memory_allocate_back", "guest_fence_wait",
 };
 
 [[nodiscard]] inline bool ReadEnv() {
@@ -268,6 +271,36 @@ private:
     Site site;
     u64 start{};
 };
+
+/// A wait for the host GPU made at location ran from start to end (Nx2Profile::Ticks): kept by
+/// caller, with the zone it is in, for the frame's detail.
+void AddFinish(const std::source_location& location, u64 start, u64 end);
+
+/// Times a Scheduler::Finish and its caller while the trace is enabled.
+class FinishScope {
+public:
+    explicit FinishScope(const std::source_location& location_) : location{location_} {
+        if (Enabled()) {
+            start = SiteScope::Now();
+        }
+    }
+    ~FinishScope() {
+        if (start != 0) {
+            const u64 end = SiteScope::Now();
+            AddSite(Site::SchedulerFinish, start, end);
+            AddFinish(location, start, end);
+        }
+    }
+    FinishScope(const FinishScope&) = delete;
+    FinishScope& operator=(const FinishScope&) = delete;
+
+private:
+    std::source_location location;
+    u64 start{};
+};
+
+/// The waits since the last call, by caller: "buffer_cache.h:630@texture upload:22x24.3".
+[[nodiscard]] std::string TakeFinishes(double ms_per_tick);
 
 inline void CountLookup(Lookup lookup) {
     g_totals.lookups[static_cast<size_t>(lookup)].fetch_add(1, std::memory_order_relaxed);

@@ -72,6 +72,8 @@ TEST_CASE("Without view format lists, the sizes of a decoded or substituted host
     // B10G11R11 substituted by RGBA16F where it has no storage support (8-byte texels).
     CHECK(StorageAccessSizeMatches(8, ImageFormat::R32G32_UINT));
     CHECK_FALSE(StorageAccessSizeMatches(8, ImageFormat::R32_UINT));
+    CHECK(StorageAccessSizeMatches(8, ImageFormat::R64_UINT));
+    CHECK_FALSE(StorageAccessSizeMatches(16, ImageFormat::R64_UINT));
 }
 
 TEST_CASE("A typeless storage access is always allowed, and any to an image of unknown size",
