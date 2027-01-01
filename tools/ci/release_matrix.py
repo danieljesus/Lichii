@@ -12,14 +12,15 @@ import json
 import os
 import sys
 
-# Linux x86-64 PGO builds the same programs with clang against eglantine.profdata (see docs/CI.md).
+# Linux x86-64 PGO builds the same programs with clang against lichii-linux.profdata,
+# eglantine.profdata merged with Ocarina of Time gameplay on x86-64 (see docs/CI.md).
 # Eden's profile (Eden-CI/PGO) comes from Switch 1 games: with it Mario Kart World ran at about half
 # the speed of the normal build, with eglantine.profdata at about the same speed. Both Windows builds
 # are clang-cl with ThinLTO; windows-x86_64-pgo adds lichii-windows.profdata, an MSVC-ABI profile
 # trained on Ocarina of Time (see docs/CI.md). MSVC still builds for development.
 PLATFORMS = [
     {"platform": "linux-x86_64"},
-    {"platform": "linux-x86_64-pgo", "pgo": True, "profile": "eglantine.profdata"},
+    {"platform": "linux-x86_64-pgo", "pgo": True, "profile": "lichii-linux.profdata"},
     {"platform": "windows-x86_64"},
     {"platform": "windows-x86_64-pgo", "pgo": True, "profile": "lichii-windows.profdata"},
     {"platform": "linux-aarch64"},

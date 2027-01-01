@@ -63,7 +63,7 @@ permissions:
 
 # Clang major the Linux PGO build uses, from apt.llvm.org. A profile is written by a current clang
 # and an older reader refuses it, so this has to stay at or above whatever produced
-# eglantine.profdata (LLVM 23); bump it when a refreshed profile needs
+# lichii-linux.profdata (LLVM 23); bump it when a refreshed profile needs
 # a newer LLVM.
 env:
   PGO_LLVM_VERSION: "23"
@@ -79,18 +79,15 @@ env:
   PGO_MISSING_MAX: "3000"
   PGO_MISMATCH_MAX: "100"
   # The GCC whose C++ standard library headers the Linux PGO build compiles against, and the clang
-  # build that trained the profile. A profile hashes each function's control flow with the std::
-  # code inlined into it, so training and the job must use the same headers. The runner image
-  # carries several GCCs and clang picks the newest by itself, so the job pins one with
-  # --gcc-install-dir. eglantine.profdata was trained against libstdc++ 14 or later (it holds
-  # std::vector::_M_realloc_append, which GCC 13's headers lack), so GCC 14: the newest GCC on
-  # the image, which clang picked by itself before the pin. The job installs it so that an image
-  # without it cannot stop the release. The clang build is checked against PGO_CLANG_BUILD
+  # build that trained lichii-linux.profdata. A profile hashes each function's control flow with
+  # the std:: code inlined into it, so training and the job must use the same headers: Ubuntu
+  # 24.04's default GCC 13 here, while the runner image also carries a newer GCC that clang would
+  # pick by itself, so the job pins one with --gcc-install-dir. The job installs it so that an
+  # image without it cannot stop the release. The clang build is checked against PGO_CLANG_BUILD
   # and only warned about, since apt.llvm.org keeps the newest snapshot of each major and an
-  # exact pin would fail the install once it moves. Empty: the build that trained
-  # eglantine.profdata is not known, so it is printed and not compared (docs/CI.md).
-  PGO_GCC_MAJOR: "14"
-  PGO_CLANG_BUILD: ""
+  # exact pin would fail the install once it moves (docs/CI.md).
+  PGO_GCC_MAJOR: "13"
+  PGO_CLANG_BUILD: "23.1.8~++20261215074230+8bd1f7f0e771-1~exp1~20261215074251.108"
   # Windows builds compile through a directory junction at this fixed path to the checkout. A
   # Windows profile keys file-local functions by their source file's full path, and an anonymous
   # namespace's MSVC-ABI name carries a hash of it that -static-func-strip-dirname-prefix does not
