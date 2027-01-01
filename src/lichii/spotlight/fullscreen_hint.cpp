@@ -103,6 +103,14 @@ void FullscreenHint::ShowSaveBackup(QWidget* widget, const QString& error) {
     update();
 }
 
+void FullscreenHint::ShowSaveSync(QWidget* widget, const QString& message) {
+    about_save = true;
+    failed = true;
+    text = message;
+    ShowAt(widget);
+    update();
+}
+
 void FullscreenHint::SetShaderCount(int count) {
     if (count <= 0) {
         hide();

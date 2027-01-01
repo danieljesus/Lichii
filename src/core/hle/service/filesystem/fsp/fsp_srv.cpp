@@ -248,14 +248,15 @@ Result FSP_SRV::OpenSdCardFileSystem(OutInterface<IFileSystem> out_interface) {
     R_SUCCEED();
 }
 
-Result FSP_SRV::CreateSaveDataFileSystem(FileSys::SaveDataCreationInfo save_create_struct,
-                                         FileSys::SaveDataAttribute save_struct, u128 uid) {
+// A SaveDataMetaInfo follows, for the thumbnail file, which we don't create.
+Result FSP_SRV::CreateSaveDataFileSystem(FileSys::SaveDataAttribute save_struct,
+                                         FileSys::SaveDataCreationInfo save_create_struct) {
     R_TRY(RequireController(save_data_controller));
-    LOG_DEBUG(Service_FS, "called save_struct = {}, uid = {:016X}{:016X}", save_struct.DebugInfo(),
-              uid[1], uid[0]);
+    LOG_DEBUG(Service_FS, "called save_struct = {}, space_id = {}", save_struct.DebugInfo(),
+              save_create_struct.space_id);
 
     FileSys::VirtualDir save_data_dir{};
-    R_RETURN(save_data_controller->CreateSaveData(&save_data_dir, FileSys::SaveDataSpaceId::User,
+    R_RETURN(save_data_controller->CreateSaveData(&save_data_dir, save_create_struct.space_id,
                                                   save_struct));
 }
 

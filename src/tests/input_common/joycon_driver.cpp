@@ -96,6 +96,7 @@ struct Received {
     std::atomic<int> sticks{};
     std::atomic<int> motions{};
     std::atomic<int> reports{};
+    std::atomic<int> disconnects{};
 
     JoyconCallbacks Callbacks() {
         return {
@@ -107,6 +108,7 @@ struct Received {
             .on_ring_data = [](f32) {},
             .on_amiibo_data = [](const TagInfo&) {},
             .on_camera_data = [](const std::vector<u8>&, IrsResolution) {},
+            .on_disconnect = [this] { ++disconnects; },
         };
     }
 };
@@ -173,6 +175,7 @@ TEST_CASE("A reconnected controller reports to its new callbacks only", "[joycon
         CAPTURE(i);
         device.plugged_in = false;
         REQUIRE(WaitFor([&] { return !driver.IsConnected(); }));
+        CHECK(connections[i - 1].disconnects == 1);
         const int previous_reports = connections[i - 1].reports;
 
         PlugIn(L"reconnected-pad", 0x33);
@@ -180,6 +183,7 @@ TEST_CASE("A reconnected controller reports to its new callbacks only", "[joycon
         REQUIRE(WaitFor([&] { return connections[i].reports > 0; }));
         CHECK(connections[i].color == 0x333333);
         CHECK(connections[i - 1].reports == previous_reports);
+        CHECK(connections[i].disconnects == 0);
     }
 }
 

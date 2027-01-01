@@ -79,6 +79,8 @@ std::array<CoreRuns, 8> g_guest_runs;
 std::atomic<u64> g_guest_read_bytes{};
 std::atomic<u64> g_pipelines_built{};
 std::atomic<u32> g_picture_holds{};
+/// The process that waits, 0 for none
+std::atomic<u64> g_debugger_wait{};
 
 struct BuildLog {
     std::mutex mutex;
@@ -456,7 +458,19 @@ void PictureHold::End() noexcept {
 }
 
 bool PictureHeld() noexcept {
-    return g_picture_holds.load(std::memory_order_relaxed) != 0;
+    return g_picture_holds.load(std::memory_order_relaxed) != 0 || WaitsForDebugger();
+}
+
+void BeginDebuggerWait(u64 process_id) noexcept {
+    g_debugger_wait.store(process_id, std::memory_order_relaxed);
+}
+
+void EndDebuggerWait(u64 process_id) noexcept {
+    g_debugger_wait.compare_exchange_strong(process_id, 0, std::memory_order_relaxed);
+}
+
+bool WaitsForDebugger() noexcept {
+    return g_debugger_wait.load(std::memory_order_relaxed) != 0;
 }
 
 Meter::Meter(const char* kind_, std::string name_, const Labels& labels_)
@@ -519,6 +533,7 @@ std::vector<Event> Events() {
 void BeginSession(std::string text) {
     g_session_start_ns.store(NowNs(), std::memory_order_relaxed);
     NoteLoadStage("", 0, 0);
+    g_debugger_wait.store(0, std::memory_order_relaxed);
     SetPhase(Phase::Loading);
     ResetGpu();
     CheckForSleep();

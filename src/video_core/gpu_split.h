@@ -733,26 +733,34 @@ public:
             return;
         }
         const u64 seq = render_follower->Pushed() + 1;
-        const u64 first = device_addr >> PendingPayloadShift;
-        const u64 last = (device_addr + size - 1) >> PendingPayloadShift;
-        PendingPayloadSlot* const slots = pending_payload_pkt.get();
-        const u64 count = last - first + 1;
-        if (count >= PendingPayloadSlots) [[unlikely]] {
-            pending_payload_overflow_pkt = seq;
-            max_pending_payload_pkt = seq;
-            return;
-        }
-        for (u64 g = first; g <= last; ++g) {
-            auto& slot = slots[g & PendingPayloadMask];
-            if (slot.granule != g && slot.packet > cached_played_pkt) {
-                slot.granule = ~u64{0};
-            } else {
-                slot.granule = g;
+        const DAddr end = size > (~DAddr{0} - device_addr) ? ~DAddr{0} : device_addr + size;
+        if (max_pending_payload_pkt <= cached_played_pkt) {
+            pending_payload_range_count = 0;
+            pending_payload_min = device_addr;
+            pending_payload_max = end;
+        } else {
+            if (device_addr < pending_payload_min) {
+                pending_payload_min = device_addr;
             }
-            slot.packet = seq;
+            if (end > pending_payload_max) {
+                pending_payload_max = end;
+            }
         }
         max_pending_payload_pkt = seq;
+        if (pending_payload_range_count > 0) {
+            auto& last = pending_payload_ranges[pending_payload_range_count - 1];
+            if (last.begin == device_addr && last.end == end) {
+                last.packet = seq;
+                return;
+            }
+        }
+        if (pending_payload_range_count < PendingPayloadRanges) [[likely]] {
+            pending_payload_ranges[pending_payload_range_count++] = {device_addr, end, seq};
+            return;
+        }
+        NotePendingPayloadWriteOverflow(device_addr, end, seq);
     }
+    void NotePendingPayloadWriteOverflow(DAddr device_addr, DAddr end, u64 seq) noexcept;
     /// Whether the current thread holds any cache lock that GPURender packets may take.
     [[nodiscard]] bool HoldsRenderLock() const noexcept {
         for (const auto* const lock : render_locks) {
@@ -774,6 +782,10 @@ public:
         if (!HasPendingPayload() || size == 0 || HoldsRenderLock()) [[likely]] {
             return;
         }
+        const DAddr end = size > (~DAddr{0} - device_addr) ? ~DAddr{0} : device_addr + size;
+        if (device_addr >= pending_payload_max || end <= pending_payload_min) [[likely]] {
+            return;
+        }
         GuardPendingPayloadSlow(device_addr, size);
     }
     void GuardPendingPayloadSlow(DAddr device_addr, u64 size);
@@ -789,9 +801,9 @@ public:
             size == 0) {
             return;
         }
-        if (device_addr < large_deferred_max && device_addr + size > large_deferred_min &&
+        const DAddr end = size > (~DAddr{0} - device_addr) ? ~DAddr{0} : device_addr + size;
+        if (device_addr < large_deferred_max && end > large_deferred_min &&
             max_large_deferred_pkt > cached_played_pkt) [[unlikely]] {
-            const DAddr end = device_addr + size;
             for (const auto& r : large_deferred_ranges) {
                 if (r.packet > cached_played_pkt && device_addr < r.end && end > r.begin)
                     [[unlikely]] {
@@ -800,24 +812,14 @@ public:
                 }
             }
         }
+        if (max_pending_payload_pkt > cached_played_pkt && device_addr < pending_payload_max &&
+            end > pending_payload_min) [[unlikely]] {
+            GuardPendingPayloadSlow(device_addr, size);
+        }
         const u64 first = device_addr >> 12;
-        const u64 last = (device_addr + size - 1) >> 12;
+        const u64 last = (end - 1) >> 12;
         if (first == last) [[likely]] {
             const size_t slot = static_cast<size_t>(first & DeferredReadMask);
-            if (max_pending_payload_pkt > cached_played_pkt) [[unlikely]] {
-                const u64 g_first = device_addr >> PendingPayloadShift;
-                const u64 g_last = (device_addr + size - 1) >> PendingPayloadShift;
-                if (g_first == g_last && pending_payload_overflow_pkt <= cached_played_pkt)
-                    [[likely]] {
-                    const auto& pslot = pending_payload_pkt[g_first & PendingPayloadMask];
-                    if (pslot.packet > cached_played_pkt &&
-                        (pslot.granule == g_first || pslot.granule == ~u64{0})) [[unlikely]] {
-                        GuardPendingPayloadSlow(device_addr, size);
-                    }
-                } else {
-                    GuardPendingPayloadSlow(device_addr, size);
-                }
-            }
             const u64 req = deferred_read_pkt[slot];
             if (req <= cached_played_pkt) [[likely]] {
                 return;
@@ -834,9 +836,6 @@ public:
                 hot_stream_written_pages->Mark(device_addr, size);
             }
             return;
-        }
-        if (max_pending_payload_pkt > cached_played_pkt) [[unlikely]] {
-            GuardPendingPayloadSlow(device_addr, size);
         }
         u64 max_req = 0;
         for (u64 p = first; p <= last; ++p) {
@@ -1715,6 +1714,19 @@ private:
     [[nodiscard]] static u64 SetTarget(const WriteSet& set, u64 granule);
     void NoteDeviceWriteAt(DAddr address, u64 size, u64 position);
     void NoteCoarseDeviceWriteAt(DAddr address, u64 size, u64 position);
+    /// Front-only single-page GPU->device TLB (64 entries, keyed by MemoryManager ID + RemapSerial).
+    struct FrontPageTlbEntry {
+        size_t memory_id{~size_t{0}};
+        u64 remap_serial{};
+        GPUVAddr gpu_page{~GPUVAddr{0}};
+        DAddr device_page{};
+    };
+    [[nodiscard]] std::optional<DAddr> LookupFrontDeviceAddress(
+        const Tegra::MemoryManager& memory, GPUVAddr address) const;
+    template <typename Func>
+    void ForEachFrontDeviceRange(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                                 Func&& func) const;
+
     /// The position WaitForWrites waits for.
     [[nodiscard]] u64 WritesTarget(const Tegra::MemoryManager& memory, GPUVAddr address,
                                    u64 size) const;
@@ -1828,6 +1840,8 @@ private:
     }
     /// The back after storing "consumed", GPURender after each packet: raises "played".
     void RaisePlayed();
+    /// Variant called on GPURender immediately after PlayNext's seq_cst store to follower->played.
+    void RaisePlayedAfterPacket();
     /// Variant called on the back immediately after a seq_cst store of `pos` to `consumed`.
     bool RaisePlayedAfterConsumed(u64 pos);
 
@@ -1856,6 +1870,7 @@ private:
     u64 synced_writer_position{};
     u64 queued_sync_release{}; ///< NoteSync: the queued release that met the last acquire
     u64 last_entry_start{}; ///< Where the last entry sent starts
+    mutable std::array<FrontPageTlbEntry, 64> front_page_tlb{};
     struct SemaphoreWrite {
         u64 position; ///< write_position once it was sent
         /// Where `fenced`: the entry (EntryTag) whose fenced writes must have landed
@@ -2124,10 +2139,21 @@ private:
     static constexpr u32 PendingPayloadShift = 4; // 16-byte query/semaphore granule
     static constexpr size_t PendingPayloadSlots = 8192;
     static constexpr u64 PendingPayloadMask = PendingPayloadSlots - 1;
+    static constexpr size_t PendingPayloadRanges = 64;
     struct PendingPayloadSlot {
         u64 granule{};
         u64 packet{};
     };
+    struct PendingPayloadRange {
+        DAddr begin{};
+        DAddr end{};
+        u64 packet{};
+    };
+    std::array<PendingPayloadRange, PendingPayloadRanges> pending_payload_ranges{};
+    u32 pending_payload_range_count{};
+    DAddr pending_payload_min{~DAddr{0}};
+    DAddr pending_payload_max{0};
+    u64 pending_payload_exact_overflow_pkt{};
     u64 pending_payload_overflow_pkt{};
     std::unique_ptr<FastPageBitmap> hot_stream_written_pages;
     std::unique_ptr<u64[]> deferred_read_pkt;

@@ -25,6 +25,8 @@ public:
     void ShowScreenshot(QWidget* anchor, const QString& error);
     /// The backup of a save after a game, or why there is none.
     void ShowSaveBackup(QWidget* anchor, const QString& error);
+    /// What the player has to know about the sync of a save.
+    void ShowSaveSync(QWidget* anchor, const QString& message);
     QRect DismissRect() const;
 
 signals:

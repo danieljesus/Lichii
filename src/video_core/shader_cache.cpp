@@ -617,6 +617,29 @@ std::shared_ptr<const ShaderInfo> ShaderCache::KnownComputeShader() const {
     return cpu_shader_addr ? TryGet(*cpu_shader_addr) : nullptr;
 }
 
+bool ShaderCache::TrySkipKnownComputeShader(const ShaderInfo* shader) {
+    if (!kepler_compute->IsNativeMode() || !shader->lowered_native) {
+        return true;
+    }
+    using namespace OotNetwork;
+    const u64 key = shader->lowered_native->native_program_key;
+    if (!BypassEnabled(program_id) ||
+        (key != PrepassProgramKey && key != UnusedDispatchProgramKey &&
+         key != NetworkProgramKey)) {
+        return true;
+    }
+    if (!Shader::Ampere::VerifyTrapGuards(
+            shader->lowered_native->trap_prefix, [&](u32 bank, u32 offset) {
+                return ReadNativeGuardConstant(*kepler_compute, *gpu_memory, bank, offset);
+            })) {
+        throw Shader::Ampere::TrapGuardError{};
+    }
+    if (kepler_compute->BypassOotNetworkBack(program_id, key)) {
+        throw FireEmblemUpscale::DispatchReplaced{};
+    }
+    return false;
+}
+
 bool ShaderCache::KnownComputeShaderChecks(const ShaderInfo* shader) {
     if (!shader->lowered_native) {
         return true;

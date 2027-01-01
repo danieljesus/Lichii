@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <map>
+#include <set>
 #include <utility>
 
 #include <QAbstractButton>
@@ -16,10 +18,12 @@
 #include <QLocale>
 #include <QPainter>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QStorageInfo>
 #include <QStyle>
+#include <QTemporaryDir>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -34,7 +38,9 @@
 #include "lichii/game/search_field.h"
 #include "lichii/save_manager.h"
 #include "lichii/save_recovery_dialog.h"
+#include "lichii/save_sync_manager.h"
 #include "lichii/saves_page.h"
+#include "lichii/saves_widgets.h"
 #include "lichii/spotlight/big_picture.h"
 #include "lichii/spotlight/menu.h"
 #include "lichii/spotlight/settings_page.h"
@@ -43,352 +49,26 @@
 #include "qt_common/abstract/file_picker.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/qt_common.h"
+#include "qt_common/util/console_saves.h"
+#include "qt_common/util/save_webdav.h"
 
 namespace Backups = QtCommon::SaveBackups;
 namespace Color = Spotlight::Color;
+namespace Console = QtCommon::ConsoleSaves;
 namespace Files = FrontendCommon::SaveFiles;
+namespace Sync = QtCommon::SaveSync;
 namespace fs = std::filesystem;
 using Backups::ErrorCode;
 using Backups::Kind;
-using Spotlight::PillButton;
+using namespace SaveWidgets;
 
 namespace {
 
-constexpr int GroupRadius = 15;
 constexpr int RowHeight = 62;
 /// Below this, a row has its last backup under the game.
 constexpr int NarrowRow = 640;
-constexpr int NarrowTools = 760;
+constexpr int NarrowTools = 900;
 constexpr int FirstVersions = 10;
-
-qreal PictureScale(const QWidget* window) {
-    if (!Spotlight::IsBigPictureActive()) {
-        return 1.0;
-    }
-    const QSize size = window->size();
-    return Spotlight::FormFactorForSize(size) == Spotlight::BigPictureFormFactor::TV
-               ? 1.4 * Spotlight::BigPictureTvScale(size)
-               : 1.0;
-}
-
-QWidget* Plain(QWidget* widget) {
-    widget->setProperty("spotlightTransparent", true);
-    widget->setAutoFillBackground(false);
-    return widget;
-}
-
-QLabel* MakeText(const QString& text, const QFont& font, const QColor& color, bool wrap = false) {
-    auto* const label = new QLabel(text);
-    label->setTextFormat(Qt::PlainText);
-    label->setFont(font);
-    label->setWordWrap(wrap);
-    Spotlight::SetTextColor(label, color);
-    return label;
-}
-
-QLabel* MakeIcon(QStringView name, int size, const QColor& color) {
-    auto* const icon = new QLabel;
-    icon->setFixedSize(size, size);
-    icon->setPixmap(Spotlight::IconPixmap(name, size, color, icon->devicePixelRatioF()));
-    return icon;
-}
-
-PillButton* MakeButton(const QString& text, const QString& icon, PillButton::Kind kind, int height,
-                       qreal scale) {
-    auto* const button = new PillButton(text, icon, kind, height);
-    if (scale > 1.0) {
-        button->SetButtonHeight(qRound(height * scale), qRound(14 * scale));
-    }
-    return button;
-}
-
-/// A rounded surface behind other widgets.
-class Panel final : public QWidget {
-public:
-    explicit Panel(const QColor& fill_, const QColor& border_ = Qt::transparent,
-                   int radius_ = GroupRadius)
-        : fill{fill_}, border{border_}, radius{radius_} {
-        Plain(this);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(border.alpha() ? QPen(border, 1) : QPen(Qt::NoPen));
-        painter.setBrush(fill);
-        const qreal inset = border.alpha() ? 0.5 : 0;
-        painter.drawRoundedRect(QRectF(rect()).adjusted(inset, inset, -inset, -inset), radius,
-                                radius);
-    }
-
-private:
-    QColor fill;
-    QColor border;
-    int radius;
-};
-
-Panel* MakeGroup() {
-    return new Panel(Color::FillFaint(), Spotlight::IsBigPictureActive() ? Color::StrokeSubtle()
-                                                                         : QColor(Qt::transparent));
-}
-
-QVBoxLayout* RowsOf(Panel* group) {
-    auto* const rows = new QVBoxLayout(group);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(0);
-    return rows;
-}
-
-/// A tinted message with an icon and an optional button.
-QWidget* MakeMessage(const QString& icon, const QColor& tint, const QString& title,
-                     const QString& text, qreal scale, QWidget* action = nullptr) {
-    const auto px = [scale](int size) { return qRound(size * scale); };
-    auto* const box = new Panel(Color::WithAlpha(tint, 0x14), Color::WithAlpha(tint, 0x4d),
-                                Spotlight::Radius::Panel);
-    auto* const row = new QHBoxLayout(box);
-    row->setContentsMargins(px(20), px(14), px(18), px(14));
-    row->setSpacing(px(14));
-    row->addWidget(MakeIcon(icon, px(18), tint));
-    auto* const words = new QVBoxLayout;
-    words->setSpacing(px(3));
-    words->addWidget(MakeText(title, Spotlight::Font(px(15), 600), Color::Text(), true));
-    if (!text.isEmpty()) {
-        words->addWidget(MakeText(text, Spotlight::Font(px(13), 400), Color::TextSoft(), true));
-    }
-    row->addLayout(words, 1);
-    if (action) {
-        row->addWidget(action);
-    }
-    return box;
-}
-
-/// A pill that opens a menu of choices, with the chosen one on it.
-class ChoicePill final : public QAbstractButton {
-public:
-    ChoicePill(QString icon_, QString name_, int height_, qreal scale_)
-        : icon{std::move(icon_)}, name{std::move(name_)}, height{qRound(height_ * scale_)},
-          scale{scale_} {
-        Plain(this);
-        setFont(Spotlight::Font(qRound(14 * scale), 600));
-        setCursor(Qt::PointingHandCursor);
-        setFocusPolicy(Qt::StrongFocus);
-        setAttribute(Qt::WA_Hover);
-        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-        connect(this, &QAbstractButton::clicked, this, [this] { Open(); });
-    }
-
-    void SetChoices(const QStringList& next, int now) {
-        choices = next;
-        Choose(now);
-    }
-
-    std::function<void(int)> chosen;
-
-    QSize sizeHint() const override {
-        return {std::min(fontMetrics().horizontalAdvance(text()) + 2, Px(200)) + Chrome(), height};
-    }
-    QSize minimumSizeHint() const override {
-        return {Px(48) + Chrome(), height};
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Spotlight::HasKeyboardFocus(this) ? QPen(Color::Accent(), 2)
-                                                         : QPen(Qt::NoPen));
-        painter.setBrush(underMouse() && isEnabled() ? Color::ControlHover() : Color::Control());
-        const qreal radius = Spotlight::Radius::Pill(height);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(1, 0.5, -1, -0.5), radius, radius);
-        const qreal ratio = devicePixelRatioF();
-        const auto ink = isEnabled() ? Color::Text() : Color::TextDisabled();
-        int left = Px(16);
-        if (!icon.isEmpty()) {
-            painter.drawPixmap(left, (height - Px(16)) / 2,
-                               Spotlight::IconPixmap(icon, Px(16), Color::TextSoft(), ratio));
-            left += Px(24);
-        }
-        const int caret = width() - Px(14) - Px(14);
-        painter.setPen(ink);
-        painter.setFont(font());
-        const QRect area(left, 0, caret - Px(6) - left, height);
-        painter.drawText(area, Qt::AlignLeft | Qt::AlignVCenter,
-                         fontMetrics().elidedText(text(), Qt::ElideRight, area.width()));
-        painter.drawPixmap(
-            caret, (height - Px(14)) / 2,
-            Spotlight::IconPixmap(u"caret-down", Px(14), Color::TextSecondary(), ratio));
-    }
-
-private:
-    int Px(int size) const {
-        return qRound(size * scale);
-    }
-    int Chrome() const {
-        return Px(16 + (icon.isEmpty() ? 0 : 24) + 6 + 14 + 14);
-    }
-
-    void Choose(int now) {
-        current = now;
-        setText(choices.value(now));
-        setAccessibleName(QStringLiteral("%1: %2").arg(name, text()));
-        updateGeometry();
-        update();
-    }
-
-    void Open() {
-        Spotlight::Menu menu(this);
-        menu.AddHeading(name, Spotlight::Menu::Heading::Label);
-        for (int i = 0; i < choices.size(); ++i) {
-            auto* const action = menu.addAction(
-                i == current ? Spotlight::Icon(u"check", Color::Accent(), 16) : QIcon{},
-                QString(choices[i]).replace(QLatin1Char('&'), QStringLiteral("&&")));
-            action->setData(i);
-        }
-        const auto* const picked = menu.exec(mapToGlobal(QPoint(0, QWidget::height() + 5)));
-        if (picked && picked->data().toInt() != current) {
-            const int next = picked->data().toInt();
-            Choose(next);
-            if (chosen) {
-                chosen(next);
-            }
-        }
-    }
-
-    const QString icon;
-    const QString name;
-    const int height;
-    const qreal scale;
-    QStringList choices;
-    int current = -1;
-};
-
-struct Question {
-    QString icon;
-    QColor tint;
-    /// Shown instead of the icon.
-    QPixmap picture;
-    QString title;
-    QString text;
-    /// What stays safe.
-    QString safe;
-    QStringList choices;
-    bool destructive = false;
-    /// Asks for a line of text.
-    QString* field = nullptr;
-    QWidget* content = nullptr;
-    /// Below the content.
-    QString note;
-    int width = 440;
-};
-
-/// Returns the index of the button, or -1.
-int Ask(QWidget* parent, const Question& question) {
-    using namespace SettingsCard;
-    Dialog dialog(parent, Dialog::Chrome::Message);
-    dialog.setWindowTitle(question.title);
-    auto* const layout = SettingsCard::Layout(dialog, question.width, 16);
-    auto* const header = new QHBoxLayout;
-    header->setSpacing(14);
-    if (!question.picture.isNull()) {
-        auto* const picture = new QLabel;
-        picture->setFixedSize(48, 48);
-        picture->setPixmap(
-            Spotlight::SettingsPage::WholeIcon(question.picture, 48, dialog.devicePixelRatioF()));
-        header->addWidget(picture, 0, Qt::AlignTop);
-    } else if (!question.icon.isEmpty()) {
-        header->addWidget(IconTile(question.icon, 42, 20, Radius::Row, question.tint), 0,
-                          Qt::AlignTop);
-    }
-    auto* const words = new QVBoxLayout;
-    words->setSpacing(6);
-    auto* const title = Text(question.title, 20, 400);
-    title->setFont(DisplayFont(20));
-    title->setWordWrap(true);
-    words->addWidget(title);
-    if (!question.text.isEmpty()) {
-        auto* const text = Text(question.text, 14, 400, Color::TextSoft());
-        text->setWordWrap(true);
-        words->addWidget(text);
-    }
-    header->addLayout(words, 1);
-    layout->addLayout(header);
-    if (question.content) {
-        layout->addWidget(question.content);
-    }
-    if (!question.note.isEmpty()) {
-        auto* const note = Text(question.note, 14, 400, Color::TextSoft());
-        note->setWordWrap(true);
-        layout->addWidget(note);
-    }
-    if (!question.safe.isEmpty()) {
-        auto* const line = new QHBoxLayout;
-        line->setSpacing(10);
-        line->addWidget(MakeIcon(u"shield-check", 16, Color::Success()), 0, Qt::AlignTop);
-        auto* const safe = Text(question.safe, 14, 500);
-        safe->setWordWrap(true);
-        line->addWidget(safe, 1);
-        layout->addLayout(line);
-    }
-    QLineEdit* field = nullptr;
-    if (question.field) {
-        field = new QLineEdit(*question.field);
-        field->setMaxLength(60);
-        field->setFont(Font(14, 500));
-        field->setMinimumHeight(42);
-        field->setAccessibleName(question.title);
-        layout->addWidget(field);
-    }
-    int picked = -1;
-    auto* const footer = new QHBoxLayout;
-    footer->setSpacing(10);
-    if (dialog.IsPhoneDialog()) {
-        footer->setDirection(QBoxLayout::TopToBottom);
-    }
-    QAbstractButton* first = nullptr;
-    QAbstractButton* last = nullptr;
-    for (int i = 0; i < question.choices.size(); ++i) {
-        const auto kind = i > 0                  ? ButtonKind::Control
-                          : question.destructive ? ButtonKind::SoftDestructive
-                                                 : ButtonKind::Accent;
-        auto* const button = new Button(question.choices[i], kind, 36);
-        QObject::connect(button, &QAbstractButton::clicked, &dialog, [&dialog, &picked, i] {
-            picked = i;
-            dialog.accept();
-        });
-        footer->addWidget(button);
-        first = first ? first : button;
-        last = button;
-    }
-    if (!dialog.IsPhoneDialog()) {
-        footer->addStretch();
-    }
-    layout->addLayout(footer);
-    for (const int key : {Qt::Key_Return, Qt::Key_Enter}) {
-        auto* const enter = new QShortcut(QKeySequence(key), &dialog);
-        QObject::connect(enter, &QShortcut::activated, &dialog, [&dialog, &question, first] {
-            auto* const focused = qobject_cast<QAbstractButton*>(dialog.focusWidget());
-            if (focused || !question.destructive) {
-                (focused ? focused : first)->click();
-            }
-        });
-    }
-    if (field) {
-        field->setFocus(Qt::OtherFocusReason);
-        field->selectAll();
-    } else {
-        (question.destructive ? last : first)->setFocus(Qt::OtherFocusReason);
-    }
-    dialog.adjustSize();
-    if (!Spotlight::IsBigPictureActive()) {
-        dialog.resize(dialog.width(), layout->heightForWidth(dialog.width()));
-    }
-    dialog.exec();
-    if (field && picked == 0) {
-        *question.field = field->text().trimmed();
-    }
-    return picked;
-}
 
 fs::path SaveRoot() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::SaveDir);
@@ -432,6 +112,8 @@ QString KindName(const Backups::Version& version) {
         return SaveDetails::tr("Before you restored");
     case Kind::BeforeDelete:
         return SaveDetails::tr("Before you deleted the save");
+    case Kind::Synced:
+        return SaveDetails::tr("Synced with another PC");
     case Kind::Manual:
         break;
     }
@@ -443,14 +125,19 @@ QString SizeAndFiles(u64 size, u32 files) {
         .arg(SaveText::Size(size));
 }
 
-/// A save in the list. The whole row opens it.
+/// A save in the list, or something else to choose from. The whole row can be clicked.
 class SaveRow final : public QAbstractButton {
 public:
+    SaveRow(const QString& name_, const QString& about_, const QPixmap& picture_, bool first_,
+            qreal scale_)
+        : name{name_}, first{first_}, scale{scale_}, picture{picture_}, about{about_} {
+        SetUp(QStringLiteral("%1. %2").arg(name, about));
+    }
+
     SaveRow(const SaveState& state, const SaveManager::Game& game, bool playing, bool first_,
             qreal scale_)
         : name{game.name}, size{state.exists ? SaveText::Size(state.size) : QString{}},
           first{first_}, scale{scale_}, picture{game.icon} {
-        Plain(this);
         QStringList parts;
         if (!game.console.isEmpty()) {
             parts << game.console;
@@ -479,15 +166,8 @@ public:
             tint = current ? Color::Success() : Color::TextSecondary();
             backup = SaveText::When(state.latest->created);
         }
-        setText(name);
-        setAccessibleName(QStringLiteral("%1. %2. %3. %4: %5")
-                              .arg(name, about, size, SavesList::tr("Last backup"), backup));
-        setFocusPolicy(Qt::StrongFocus);
-        setCursor(Qt::PointingHandCursor);
-        setAttribute(Qt::WA_Hover);
-        QSizePolicy policy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        policy.setHeightForWidth(true);
-        setSizePolicy(policy);
+        SetUp(QStringLiteral("%1. %2. %3. %4: %5")
+                  .arg(name, about, size, SavesList::tr("Last backup"), backup));
     }
 
     static int SizeLeft(int width) {
@@ -501,7 +181,7 @@ public:
         return true;
     }
     int heightForWidth(int width) const override {
-        return Px(width < Px(NarrowRow) ? RowHeight + 22 : RowHeight);
+        return Px(width < Px(NarrowRow) && !backup.isEmpty() ? RowHeight + 22 : RowHeight);
     }
     QSize sizeHint() const override {
         return {Px(400), heightForWidth(width())};
@@ -526,7 +206,7 @@ protected:
             painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), GroupRadius,
                                     GroupRadius);
         }
-        const bool narrow = width() < Px(NarrowRow);
+        const bool narrow = width() < Px(NarrowRow) || backup.isEmpty();
         const int side = Px(40);
         const int left = Px(18);
         const QRect tile(left, (height() - side) / 2, side, side);
@@ -551,6 +231,9 @@ protected:
              Spotlight::Font(Px(15), 500), Color::Text());
         Line(painter, QRect(text, Px(32), text_end - text, Px(19)), about,
              Spotlight::Font(Px(13), 400), Color::TextSoft());
+        if (backup.isEmpty()) {
+            return;
+        }
         const auto font = Spotlight::Font(Px(13), 500);
         if (narrow) {
             const QRect below(text, Px(54), text_end - text, Px(19));
@@ -572,6 +255,18 @@ protected:
     }
 
 private:
+    void SetUp(const QString& accessible_name) {
+        Plain(this);
+        setText(name);
+        setAccessibleName(accessible_name);
+        setFocusPolicy(Qt::StrongFocus);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover);
+        QSizePolicy policy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+    }
+
     int Px(int value) const {
         return qRound(value * scale);
     }
@@ -625,91 +320,6 @@ private:
     const qreal scale;
 };
 
-void Clear(QVBoxLayout* column) {
-    while (QLayoutItem* const item = column->takeAt(0)) {
-        if (QWidget* const widget = item->widget()) {
-            widget->hide();
-            widget->deleteLater();
-        }
-        delete item;
-    }
-}
-
-/// A row with a line above it.
-class DividedRow final : public QWidget {
-public:
-    explicit DividedRow(bool line_) : line{line_} {
-        Plain(this);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        if (line) {
-            QPainter(this).fillRect(QRect(0, 0, width(), 1), Color::Divider());
-        }
-    }
-
-private:
-    const bool line;
-};
-
-QWidget* MakeHeading(const QString& title, const QString& hint, QWidget* action, qreal scale,
-                     QLabel* hint_label = nullptr) {
-    const auto px = [scale](int size) { return qRound(size * scale); };
-    auto* const box = Plain(new QWidget);
-    auto* const row = new QHBoxLayout(box);
-    row->setContentsMargins(0, px(4), 0, 0);
-    row->setSpacing(px(12));
-    row->addWidget(MakeText(title, Spotlight::Font(px(16), 600), Color::Text()));
-    if (hint_label || !hint.isEmpty()) {
-        auto* const label = hint_label ? hint_label : new QLabel;
-        label->setText(hint);
-        label->setTextFormat(Qt::PlainText);
-        label->setFont(Spotlight::Font(px(13), 400));
-        label->setWordWrap(true);
-        Spotlight::SetTextColor(label, Color::TextSoft());
-        row->addWidget(label, 1);
-    } else {
-        row->addStretch(1);
-    }
-    if (action) {
-        row->addWidget(action);
-    }
-    return box;
-}
-
-/// The control that had the focus, so that it gets it back when the page is made again.
-QString FocusKeyIn(const QWidget* page) {
-    const auto* const widget = page->window()->focusWidget();
-    return widget && page->isAncestorOf(widget) ? widget->property("focusKey").toString()
-                                                : QString{};
-}
-
-void RestoreFocus(QWidget* page, const QString& key) {
-    if (key.isEmpty()) {
-        return;
-    }
-    QWidget* fallback = nullptr;
-    // A widget that was just made counts as hidden until Qt has shown it.
-    const auto hidden = [](const QWidget* widget) {
-        return widget->isHidden() && widget->testAttribute(Qt::WA_WState_ExplicitShowHide);
-    };
-    for (auto* const button : page->findChildren<QAbstractButton*>()) {
-        const auto found = button->property("focusKey").toString();
-        if (hidden(button) || !button->isEnabled() || found.isEmpty()) {
-            continue;
-        }
-        if (found == key) {
-            button->setFocus(Qt::TabFocusReason);
-            return;
-        }
-        fallback = fallback ? fallback : button;
-    }
-    if (fallback) {
-        fallback->setFocus(Qt::TabFocusReason);
-    }
-}
-
 /// How far one save is from another, such as "18 hours older".
 QString Difference(s64 time, s64 from) {
     const s64 minutes = std::abs(time - from) / 60'000;
@@ -723,6 +333,193 @@ QString Difference(s64 time, s64 from) {
                              : SaveDetails::tr("%n day(s)", nullptr, count(minutes / 60 / 24));
     return time < from ? SaveDetails::tr("%1 older", "18 hours older").arg(span)
                        : SaveDetails::tr("%1 newer", "18 hours newer").arg(span);
+}
+
+struct Choice {
+    QString name;
+    QString about;
+    QPixmap picture;
+};
+
+/// Shows a list to choose from, with a search if it is long. Returns the index, or -1.
+int Pick(QWidget* parent, Question question, const std::vector<Choice>& choices) {
+    constexpr int VisibleRows = 6;
+    const qreal scale = PictureScale(parent->window());
+    auto* const content = Plain(new QWidget);
+    auto* const column = new QVBoxLayout(content);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(10);
+    auto* const list = Plain(new QWidget);
+    auto* const rows = new QVBoxLayout(list);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(0);
+    int picked = -1;
+    std::vector<SaveRow*> buttons;
+    for (const auto& choice : choices) {
+        const int index = static_cast<int>(buttons.size());
+        auto* const row = new SaveRow(choice.name, choice.about, choice.picture, index == 0, scale);
+        QObject::connect(row, &QAbstractButton::clicked, content, [content, &picked, index] {
+            picked = index;
+            static_cast<QDialog*>(content->window())->accept();
+        });
+        rows->addWidget(row);
+        buttons.push_back(row);
+    }
+    rows->addStretch();
+    if (buttons.size() > VisibleRows) {
+        auto* const search = new GameListSearchField;
+        search->setPlaceholderText(SavesList::tr("Search"));
+        search->setAccessibleName(SavesList::tr("Search"));
+        search->SetShortcutLabel({});
+        search->setMaximumWidth(QWIDGETSIZE_MAX);
+        QObject::connect(search, &QLineEdit::textChanged, content, [buttons](const QString& text) {
+            const auto words = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            for (auto* const row : buttons) {
+                row->setVisible(std::ranges::all_of(words, [row](const QString& word) {
+                    return row->accessibleName().contains(word, Qt::CaseInsensitive);
+                }));
+            }
+        });
+        column->addWidget(search);
+    }
+    auto* const scroll = new QScrollArea;
+    Plain(scroll);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(list);
+    Plain(scroll->viewport());
+    scroll->setFixedHeight(std::min(static_cast<int>(buttons.size()), VisibleRows) *
+                           qRound(RowHeight * scale));
+    auto* const group = MakeGroup();
+    RowsOf(group)->addWidget(scroll);
+    column->addWidget(group);
+    question.content = content;
+    question.start = buttons.front();
+    question.choices = {SavesList::tr("Cancel")};
+    question.width = 600;
+    Ask(parent, question);
+    return picked;
+}
+
+struct Side {
+    QString title;
+    s64 time = 0;
+    u64 size = 0;
+    u32 files = 0;
+    QString icon;
+    QColor tint;
+    QString note;
+};
+
+/// What takes the place of a save, next to what is there now, if anything.
+QWidget* MakeComparison(const QWidget* window, const std::optional<Side>& now, const Side& next) {
+    auto* const compare = Plain(new QWidget);
+    auto* const sides = new QHBoxLayout(compare);
+    sides->setContentsMargins(0, 0, 0, 0);
+    sides->setSpacing(16);
+    if (Spotlight::IsBigPictureActive() &&
+        Spotlight::FormFactorForSize(window->size()) == Spotlight::BigPictureFormFactor::Phone) {
+        sides->setDirection(QBoxLayout::TopToBottom);
+    }
+    const auto add = [sides](const Side& side, bool target) {
+        auto* const box =
+            new Panel(target ? Color::AccentSoft() : Color::FillFaint(),
+                      target ? Color::WithAlpha(Color::Accent(), 0x80) : Color::Stroke(),
+                      Spotlight::Radius::Panel);
+        auto* const lines = new QVBoxLayout(box);
+        lines->setContentsMargins(17, 15, 17, 15);
+        lines->setSpacing(6);
+        lines->addWidget(MakeText(side.title, Spotlight::Font(13, 500), Color::TextSoft(), true));
+        lines->addWidget(
+            MakeText(SaveText::When(side.time), Spotlight::Font(17, 600), Color::Text(), true));
+        lines->addWidget(MakeText(SizeAndFiles(side.size, side.files), Spotlight::Font(13, 400),
+                                  Color::TextSoft(), true));
+        auto* const line = new QHBoxLayout;
+        line->setSpacing(8);
+        line->addWidget(MakeIcon(side.icon, 15, side.tint));
+        line->addWidget(MakeText(side.note, Spotlight::Font(13, 600), side.tint, true), 1);
+        lines->addLayout(line);
+        sides->addWidget(box, 1);
+    };
+    if (now) {
+        add(*now, false);
+        sides->addWidget(
+            MakeIcon(sides->direction() == QBoxLayout::TopToBottom ? u"arrow-down" : u"arrow-right",
+                     18, Color::Accent()),
+            0, Qt::AlignCenter);
+    }
+    add(next, true);
+    return compare;
+}
+
+Side WhatIsThereNow(const SaveState& state) {
+    return {.title = SaveDetails::tr("What you have now"),
+            .time = state.saved,
+            .size = state.size,
+            .files = state.files,
+            .icon = QStringLiteral("floppy-disk"),
+            .tint = Color::Success(),
+            .note = SaveDetails::tr("Kept as a backup")};
+}
+
+/// Numbered things for the player to do, each with a line that explains it.
+QWidget* MakeSteps(const std::vector<std::pair<QString, QString>>& steps) {
+    auto* const list = Plain(new QWidget);
+    auto* const rows = new QVBoxLayout(list);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(12);
+    int number = 0;
+    for (const auto& [title, text] : steps) {
+        auto* const row = new QHBoxLayout;
+        row->setSpacing(14);
+        auto* const tile = new Panel(Color::Fill(), Qt::transparent, 15);
+        tile->setFixedSize(30, 30);
+        auto* const centre = new QVBoxLayout(tile);
+        centre->setContentsMargins(0, 0, 0, 0);
+        centre->addWidget(
+            MakeText(QString::number(++number), Spotlight::Font(14, 600), Color::Accent()), 0,
+            Qt::AlignCenter);
+        row->addWidget(tile, 0, Qt::AlignTop);
+        auto* const words = new QVBoxLayout;
+        words->setSpacing(2);
+        words->addWidget(MakeText(title, Spotlight::Font(14, 600), Color::Text(), true));
+        words->addWidget(MakeText(text, Spotlight::Font(13, 400), Color::TextSoft(), true));
+        row->addLayout(words, 1);
+        rows->addLayout(row);
+    }
+    return list;
+}
+
+bool IsSwitch2(u64 title_id) {
+    return title_id >> 56 == 4;
+}
+
+/// The game of a console backup as the player knows it.
+QString GameName(const Console::Found& found) {
+    SaveManager::Game game;
+    if (found.title_id) {
+        game = SaveManager::Instance()->FindGame(*found.title_id);
+    }
+    if (game.in_library || found.game_folder.empty()) {
+        return game.name.isEmpty()
+                   ? QString::fromStdString(Common::FS::PathToUTF8String(found.path.filename()))
+                   : game.name;
+    }
+    // Checkpoint puts the id in front: "0x0100F2C0115B6000 Its name".
+    const auto folder = QString::fromStdString(found.game_folder);
+    return found.tool == Console::Tool::Checkpoint && folder.size() > 19 ? folder.mid(19) : folder;
+}
+
+QString ToolName(Console::Tool tool) {
+    return tool == Console::Tool::Jksv         ? QStringLiteral("JKSV")
+           : tool == Console::Tool::Checkpoint ? QStringLiteral("Checkpoint")
+                                               : QString{};
+}
+
+std::unique_ptr<Sync::WebDavFolder> OpenServer(const SaveSyncPage::Server& server) {
+    return Sync::OpenWebDavFolder(QUrl(server.address), server.user,
+                                  [password = server.password] { return std::optional{password}; });
 }
 
 /// Asks before it removes old backups, and then calls `after`.
@@ -851,6 +648,9 @@ SavesList::SavesList(QWidget* parent) : QWidget(parent) {
     back_up_all = MakeButton(tr("Back up all"), QStringLiteral("floppy-disk"),
                              PillButton::Kind::Accent, 36, picture);
     connect(back_up_all, &QAbstractButton::clicked, this, &SavesList::BackUpAll);
+    bring_in = MakeButton(tr("Bring a save in"), QStringLiteral("download-simple"),
+                          PillButton::Kind::Control, 36, picture);
+    connect(bring_in, &QAbstractButton::clicked, this, &SavesList::BringIn);
     PlaceTools();
     connect(SaveManager::Instance(), &SaveManager::Changed, this, [this] {
         if (isVisible() && !working) {
@@ -860,7 +660,13 @@ SavesList::SavesList(QWidget* parent) : QWidget(parent) {
 }
 
 QString SavesList::SearchText() const {
-    QStringList words{tr("Saves"), tr("Back up all"), tr("Restore"), tr("Backup")};
+    QStringList words{tr("Saves"),
+                      tr("Back up all"),
+                      tr("Restore"),
+                      tr("Backup"),
+                      tr("Bring a save in"),
+                      QStringLiteral("JKSV"),
+                      QStringLiteral("Checkpoint")};
     for (const auto& state : saves) {
         words << SaveManager::Instance()->FindGame(state.save.key.title_id).name;
     }
@@ -875,13 +681,14 @@ void SavesList::PlaceTools() {
     const int row = narrow ? 1 : 0;
     const int column = narrow ? 0 : 1;
     search->setMaximumWidth(narrow ? QWIDGETSIZE_MAX : search->sizeHint().width());
-    tools_layout->addWidget(search, 0, 0, 1, narrow ? 4 : 1);
+    tools_layout->addWidget(search, 0, 0, 1, narrow ? 3 : 1);
     tools_layout->addWidget(profile_choice, row, column);
     tools_layout->addWidget(order_choice, row, column + 1);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         tools_layout->setColumnStretch(i, i == column + 2 ? 1 : 0);
     }
-    tools_layout->addWidget(back_up_all, row, column + 3);
+    tools_layout->addWidget(bring_in, 0, 3 + column);
+    tools_layout->addWidget(back_up_all, row, narrow ? 3 : 5);
 }
 
 void SavesList::resizeEvent(QResizeEvent* event) {
@@ -986,11 +793,16 @@ void SavesList::Rebuild() {
             result_good ? QStringLiteral("shield-check") : QStringLiteral("warning-circle"),
             result_good ? Color::Success() : Color::Warning(), result, {}, scale));
     }
-    tools->setVisible(!loaded || !saves.empty() || profiles.size() > 1);
+    const bool empty = loaded && saves.empty();
+    search->setVisible(!empty);
+    profile_choice->setVisible(!empty || profiles.size() > 1);
+    order_choice->setVisible(!empty);
+    back_up_all->setVisible(!empty);
     search->setEnabled(!saves.empty());
     order_choice->setEnabled(!saves.empty());
+    bring_in->setEnabled(loaded && !folder_missing && !working);
     back_up_all->setEnabled(!saves.empty() && !working);
-    if (loaded && saves.empty()) {
+    if (empty) {
         body->addWidget(MakeEmpty());
         return;
     }
@@ -1172,6 +984,544 @@ void SavesList::BackUpAll() {
         });
 }
 
+SavesList::~SavesList() {
+    online.request_stop();
+}
+
+std::function<void()> SavesList::Begin(const QString& text, std::function<void()> done) {
+    working = true;
+    result.clear();
+    bring_in->setText(text);
+    PlaceTools();
+    Rebuild();
+    return [self = QPointer<SavesList>{this}, done = std::move(done)] {
+        if (!self) {
+            return;
+        }
+        self->working = false;
+        self->bring_in->setText(tr("Bring a save in"));
+        self->PlaceTools();
+        self->Load();
+        done();
+    };
+}
+
+void SavesList::Work(const QString& text, std::function<void()> work, std::function<void()> done) {
+    SaveManager::Instance()->Run(std::move(work), Begin(text, std::move(done)));
+}
+
+void SavesList::WorkOnline(const QString& text, std::function<void(std::stop_token)> work,
+                           std::function<void()> done) {
+    online = SaveSyncManager::Instance()->Do(std::move(work), Begin(text, std::move(done)));
+}
+
+void SavesList::BringIn() {
+    const int picked =
+        Ask(this, {.icon = QStringLiteral("download-simple"),
+                   .tint = Color::Accent(),
+                   .title = tr("Bring a save in"),
+                   .text = tr("From a modified Switch, as a backup that JKSV or Checkpoint made. "
+                              "Choose the SD card to see all of them, or one backup. If JKSV "
+                              "uploads to your own server, Lichii can get them there."),
+                   .safe = tr("Nothing changes until you have seen what gets replaced."),
+                   .choices = {tr("SD card or folder"), tr("ZIP file"), tr("Server"),
+                               tr("Cancel")},
+                   .width = 480});
+    if (picked == 2) {
+        AskServer();
+        return;
+    }
+    QString place;
+    if (picked == 0) {
+        place = QtCommon::FilePicker::GetExistingDirectory(
+            this, tr("Choose the SD card or the folder of a backup"));
+    } else if (picked == 1) {
+        place = QtCommon::FilePicker::ChooseOpenFile(this, tr("Choose a backup"), {},
+                                                     tr("ZIP files (*.zip)"));
+    }
+    if (place.isEmpty()) {
+        return;
+    }
+    const auto found = std::make_shared<std::vector<Console::Found>>();
+    Work(
+        tr("Looking for saves…"),
+        [found, path = Files::FromUtf8(place.toStdString())] { *found = Console::Find(path); },
+        [this, found, place] {
+            if (found->empty()) {
+                if (Ask(this, {.icon = QStringLiteral("info"),
+                               .tint = Color::Info(),
+                               .title = tr("No saves there"),
+                               .text = tr("%1 has no backups from JKSV or Checkpoint.")
+                                           .arg(QDir::toNativeSeparators(place)),
+                               .choices = {tr("Choose again"), tr("Cancel")}}) == 0) {
+                    BringIn();
+                }
+                return;
+            }
+            if (found->size() == 1) {
+                ReadIncoming(found->front());
+                return;
+            }
+            std::vector<Choice> choices;
+            for (const auto& backup : *found) {
+                QStringList about{ToolName(backup.tool), SaveText::When(backup.saved)};
+                if (backup.shared.value_or(false)) {
+                    about << tr("Shared by all users");
+                }
+                about << QString::fromStdString(
+                    Common::FS::PathToUTF8String(backup.path.filename()));
+                about.removeAll(QString{});
+                choices.push_back({GameName(backup), about.join(QStringLiteral(" · ")),
+                                   backup.title_id
+                                       ? SaveManager::Instance()->FindGame(*backup.title_id).icon
+                                       : QPixmap{}});
+            }
+            const int index = Pick(this,
+                                   {.title = tr("Which save do you want?"),
+                                    .text = tr("%n backup(s), the newest first.", nullptr,
+                                               static_cast<int>(found->size()))},
+                                   choices);
+            if (index >= 0) {
+                ReadIncoming((*found)[static_cast<std::size_t>(index)]);
+            }
+        });
+}
+
+void SavesList::AskServer() {
+    const auto& sync = SaveSyncManager::Instance()->Current();
+    if (server.address.isEmpty() && sync.kind == Sync::PlaceKind::WebDav) {
+        server.address = QString::fromStdString(sync.address);
+        server.user = QString::fromStdString(sync.user);
+    }
+    if (SaveSyncPage::AskServer(
+            this, tr("Where does JKSV upload to?"),
+            tr("Use the address, the name and the password that JKSV has in webdav.json on the SD "
+               "card. The folder after “basepath” belongs at the end of the address."),
+            false, server)) {
+        ChooseGameThere();
+    }
+}
+
+void SavesList::ShowServerProblem(const Sync::RemoteError& error) {
+    if (Ask(this, {.icon = QStringLiteral("warning-circle"),
+                   .tint = Color::Warning(),
+                   .title = tr("Lichii can't get the backups"),
+                   .text = SaveSyncManager::Explain({.problem = error.problem,
+                                                     .detail = error.detail}),
+                   .safe = tr("None of your saves changed."),
+                   .choices = {tr("Try again"), tr("Cancel")}}) == 0) {
+        AskServer();
+    }
+}
+
+void SavesList::ChooseGameThere() {
+    struct Listed {
+        Sync::RemoteError error;
+        std::string root;
+        std::vector<std::string> folders;
+    };
+    const auto listed = std::make_shared<Listed>();
+    WorkOnline(
+        tr("Looking for saves…"),
+        [listed, login = server](std::stop_token stop) {
+            const auto place = OpenServer(login);
+            listed->error = place->ListFolders({}, listed->folders, stop);
+            const auto jksv = std::ranges::find_if(listed->folders, [](const std::string& name) {
+                return QString::fromStdString(name).compare(QLatin1String("JKSV"),
+                                                            Qt::CaseInsensitive) == 0;
+            });
+            if (!listed->error && jksv != listed->folders.end()) {
+                listed->root = *jksv + "/";
+                listed->error = place->ListFolders(std::string{*jksv}, listed->folders, stop);
+            }
+        },
+        [this, listed] {
+            if (listed->error) {
+                ShowServerProblem(listed->error);
+                return;
+            }
+            std::erase(listed->folders, "_TRASH_");
+            if (listed->folders.empty()) {
+                ShowNothingThere();
+                return;
+            }
+            auto* const manager = SaveManager::Instance();
+            const auto library = manager->list_library ? manager->list_library()
+                                                       : std::map<u64, SaveManager::Game>{};
+            struct There {
+                std::string folder;
+                Choice choice;
+                bool in_library = false;
+            };
+            std::vector<There> games;
+            for (const auto& folder : listed->folders) {
+                const auto game = std::ranges::find_if(library, [&folder](const auto& known) {
+                    return Console::IsSameName(known.second.name.toStdString(), folder);
+                });
+                const bool known = game != library.end();
+                games.push_back({folder,
+                                 {known ? game->second.name : QString::fromStdString(folder),
+                                  known ? game->second.console : tr("Not in your library"),
+                                  known ? game->second.icon : QPixmap{}},
+                                 known});
+            }
+            std::ranges::sort(games, [](const There& a, const There& b) {
+                return a.in_library != b.in_library
+                           ? a.in_library
+                           : a.choice.name.localeAwareCompare(b.choice.name) < 0;
+            });
+            std::vector<Choice> choices;
+            for (const auto& game : games) {
+                choices.push_back(game.choice);
+            }
+            const int index = Pick(this,
+                                   {.title = tr("Which game do you want the save of?"),
+                                    .text = tr("%n game(s) on the server.", nullptr,
+                                               static_cast<int>(games.size()))},
+                                   choices);
+            if (index >= 0) {
+                const auto& game = games[static_cast<std::size_t>(index)];
+                ChooseBackupThere(listed->root + game.folder, game.choice.name);
+            }
+        });
+}
+
+void SavesList::ShowNothingThere() {
+    if (Ask(this, {.icon = QStringLiteral("info"),
+                   .tint = Color::Info(),
+                   .title = tr("No saves there"),
+                   .text = tr("Lichii found no backups from JKSV in this folder on the server."),
+                   .choices = {tr("Try again"), tr("Cancel")}}) == 0) {
+        AskServer();
+    }
+}
+
+void SavesList::ChooseBackupThere(const std::string& folder, const QString& game) {
+    const auto files = std::make_shared<std::vector<Sync::RemoteFile>>();
+    const auto error = std::make_shared<Sync::RemoteError>();
+    WorkOnline(
+        tr("Looking for saves…"),
+        [=, login = server](std::stop_token stop) {
+            *error = OpenServer(login)->List(folder, *files, stop);
+        },
+        [=, this] {
+            if (*error) {
+                ShowServerProblem(*error);
+                return;
+            }
+            std::erase_if(*files, [](const Sync::RemoteFile& file) {
+                return !QString::fromStdString(file.name)
+                            .endsWith(QLatin1String(".zip"), Qt::CaseInsensitive);
+            });
+            if (files->empty()) {
+                ShowNothingThere();
+                return;
+            }
+            std::ranges::stable_sort(*files, std::greater{}, &Sync::RemoteFile::modified);
+            std::size_t index = 0;
+            if (files->size() > 1) {
+                std::vector<Choice> choices;
+                for (const auto& file : *files) {
+                    QStringList about{file.modified
+                                          ? tr("Uploaded %1").arg(SaveText::Within(file.modified))
+                                          : QString{},
+                                      SaveText::Size(file.size)};
+                    about.removeAll(QString{});
+                    choices.push_back({QString::fromStdString(file.name).chopped(4),
+                                       about.join(QStringLiteral(" · ")),
+                                       {}});
+                }
+                const int picked =
+                    Pick(this,
+                         {.title = tr("Which save do you want?"),
+                          .text = tr("%n backup(s) of %1, the newest first.", nullptr,
+                                     static_cast<int>(files->size()))
+                                      .arg(game)},
+                         choices);
+                if (picked < 0) {
+                    return;
+                }
+                index = static_cast<std::size_t>(picked);
+            }
+            const auto& file = (*files)[index];
+            GetBackup(folder + "/" + file.name, file.modified);
+        });
+}
+
+void SavesList::GetBackup(const std::string& path, s64 saved) {
+    received = std::make_shared<QTemporaryDir>();
+    const auto parts = QString::fromStdString(path).split(QLatin1Char('/'));
+    const auto game = parts[parts.size() - 2];
+    // Names on the server can have characters that a file here can't.
+    static const QRegularExpression Unusable(QStringLiteral("[<>:\"/\\\\|?*\\x00-\\x1f]"));
+    auto name = parts.last();
+    name.replace(Unusable, QStringLiteral("_"));
+    const auto received_file = received->filePath(name);
+    const auto file = Files::FromUtf8(received_file.toStdString());
+    const auto error = std::make_shared<Sync::RemoteError>();
+    const auto found = std::make_shared<Console::Found>();
+    WorkOnline(
+        tr("Getting the backup…"),
+        [=, login = server, holder = received](std::stop_token stop) {
+            *error = OpenServer(login)->Get(path, file, stop);
+            if (*error) {
+                return;
+            }
+            if (QFile copy(received_file); saved && copy.open(QIODevice::ReadWrite)) {
+                copy.setFileTime(QDateTime::fromMSecsSinceEpoch(saved),
+                                 QFileDevice::FileModificationTime);
+            }
+            *found = Console::Find(file).front();
+            found->tool = Console::Tool::Jksv;
+            found->game_folder = game.toStdString();
+            if (!found->title_id) {
+                found->title_id = Console::ParseTitle(found->game_folder);
+            }
+        },
+        [=, this] {
+            if (*error) {
+                ShowServerProblem(*error);
+                return;
+            }
+            ReadIncoming(*found);
+        });
+}
+
+void SavesList::ReadIncoming(const Console::Found& found) {
+    const auto backup = std::make_shared<Console::Backup>();
+    const auto error = std::make_shared<Backups::Error>();
+    Work(
+        tr("Reading the backup…"), [=] { *error = Console::Read(found, *backup); },
+        [this, backup, error] {
+            if (!*error) {
+                ChooseGame(backup);
+            } else if (Ask(this, {.icon = QStringLiteral("warning-circle"),
+                                  .tint = Color::Warning(),
+                                  .title = tr("Lichii can't use this backup"),
+                                  .text = error->code == ErrorCode::Damaged
+                                              ? tr("It is damaged or has a password. Copy it from "
+                                                   "the card again, or choose another backup.")
+                                              : SaveManager::Explain(*error),
+                                  .safe = tr("None of your saves changed."),
+                                  .choices = {tr("Choose again"), tr("Cancel")}}) == 0) {
+                BringIn();
+            }
+        });
+}
+
+void SavesList::ChooseGame(const Incoming& backup) {
+    const auto& from = backup->from;
+    auto title_id = from.title_id;
+    if (!title_id) {
+        auto* const manager = SaveManager::Instance();
+        auto games =
+            manager->list_library ? manager->list_library() : std::map<u64, SaveManager::Game>{};
+        for (const auto& state : saves) {
+            const u64 known = state.save.key.title_id;
+            if (std::ranges::none_of(games, [known](const auto& game) {
+                    return Files::BaseTitle(game.first) == Files::BaseTitle(known);
+                })) {
+                games.emplace(known, manager->FindGame(known));
+            }
+        }
+        std::erase_if(games, [](const auto& game) { return !Files::IsGame(game.first); });
+        if (games.empty()) {
+            Ask(this, {.icon = QStringLiteral("info"),
+                       .tint = Color::Info(),
+                       .title = tr("Add the game first"),
+                       .text = tr("This backup doesn't say which game it is from, and your library "
+                                  "has no games to choose from."),
+                       .choices = {tr("OK")}});
+            return;
+        }
+        const auto is_named = [&from](const auto& game) {
+            return Console::IsSameName(game.second.name.toStdString(), from.game_folder);
+        };
+        std::vector<std::pair<u64, SaveManager::Game>> sorted(games.begin(), games.end());
+        std::ranges::sort(sorted, [&](const auto& a, const auto& b) {
+            return is_named(a) != is_named(b) ? is_named(a)
+                                              : a.second.name.localeAwareCompare(b.second.name) < 0;
+        });
+        std::vector<Choice> choices;
+        for (const auto& game : sorted) {
+            choices.push_back(
+                {game.second.name,
+                 is_named(game)
+                     ? tr("%1 · Has the name of the folder on the card").arg(game.second.console)
+                     : game.second.console,
+                 game.second.icon});
+        }
+        const int index =
+            Pick(this,
+                 {.title = tr("Which game is this save from?"),
+                  .text = tr("“%1” doesn't say. With the wrong game, the save doesn't work.")
+                              .arg(QString::fromStdString(
+                                  Common::FS::PathToUTF8String(from.path.filename())))},
+                 choices);
+        if (index < 0) {
+            return;
+        }
+        title_id = sorted[static_cast<std::size_t>(index)].first;
+    }
+    auto shared = from.shared;
+    if (!shared) {
+        const int picked =
+            Ask(this, {.icon = QStringLiteral("question"),
+                       .tint = Color::Info(),
+                       .title = tr("Was this the save of one user?"),
+                       .text = tr("The backup doesn't say. Most games have a save for each user. "
+                                  "JKSV shows the ones that all users share under Device."),
+                       .choices = {tr("One user"), tr("All users"), tr("Cancel")}});
+        if (picked != 0 && picked != 1) {
+            return;
+        }
+        shared = picked == 1;
+    }
+    ChooseProfile(backup, *title_id, *shared);
+}
+
+void SavesList::ChooseProfile(const Incoming& backup, u64 title_id, bool shared) {
+    std::vector<Profile> owners = profiles;
+    if (shared) {
+        owners = {{std::string(32, '0'), {}}};
+    }
+    std::set<u64> library;
+    if (const auto& list = SaveManager::Instance()->list_library) {
+        for (const auto& [id, game] : list()) {
+            library.insert(id);
+        }
+    }
+    const auto states = std::make_shared<std::vector<SaveState>>();
+    Work(
+        tr("Reading your saves…"),
+        [=, root = SaveRoot(), folders = SaveManager::Folders()] {
+            for (const auto& owner : owners) {
+                const auto key = FindSaveOf(root, title_id, owner.owner, library);
+                const auto path = Files::FindSave(root, key);
+                std::error_code ec;
+                states->push_back(ReadState(folders, {key, path}, fs::exists(path, ec)));
+            }
+        },
+        [this, backup, owners, states] {
+            int index = 0;
+            if (states->size() > 1) {
+                std::vector<Choice> choices;
+                for (std::size_t i = 0; i < states->size(); ++i) {
+                    const auto& state = (*states)[i];
+                    choices.push_back(
+                        {owners[i].name,
+                         state.exists ? tr("Has a save from %1").arg(SaveText::Within(state.saved))
+                                      : tr("No save yet"),
+                         {}});
+                }
+                index = Pick(this,
+                             {.title = tr("Which profile gets the save?"),
+                              .text = tr("The other profiles keep their own.")},
+                             choices);
+            }
+            if (index >= 0) {
+                Confirm(backup, (*states)[static_cast<std::size_t>(index)]);
+            }
+        });
+}
+
+void SavesList::Confirm(const Incoming& backup, const SaveState& now) {
+    const auto& key = now.save.key;
+    const auto game = SaveManager::Instance()->FindGame(key.title_id);
+    const auto tool = ToolName(backup->from.tool);
+    // Without an id in the backup, the player chose the game.
+    QStringList about{game.in_library || !backup->from.title_id ? game.name
+                                                                : GameName(backup->from),
+                      key.IsShared() ? tr("Shared by all profiles") : ProfileName(key.owner)};
+    about.removeAll(QString{});
+    QStringList note;
+    if (!game.in_library) {
+        note << tr("This game isn't in your library. The save waits until you add it.");
+    }
+    if (IsSwitch2(key.title_id)) {
+        note << tr("Moving Switch 2 saves is experimental. The game may not accept it.");
+    }
+    note << (now.exists
+                 ? tr("Lichii can't look inside a save, so it can't say how far you were. If this "
+                      "is the wrong one, restore the backup it makes now.")
+                 : tr("Lichii can't look inside a save, so it can't say how far you were."));
+    const Side next{.title = tr("Comes in"),
+                    .time = backup->from.saved,
+                    .size = backup->tree.size,
+                    .files = static_cast<u32>(backup->tree.files.size()),
+                    .icon = QStringLiteral("download-simple"),
+                    .tint = Color::Text(),
+                    .note = now.exists       ? Difference(backup->from.saved, now.saved)
+                            : tool.isEmpty() ? tr("From a folder or ZIP")
+                                             : tr("Made by %1").arg(tool)};
+    if (Ask(this,
+            {.icon = QStringLiteral("download-simple"),
+             .tint = Color::Accent(),
+             .picture = game.icon,
+             .title = now.exists ? tr("Replace this save?") : tr("Bring this save in?"),
+             .text = about.join(QStringLiteral(" · ")),
+             .choices = {now.exists ? tr("Replace my save") : tr("Bring it in"), tr("Cancel")},
+             .content = MakeComparison(
+                 window(), now.exists ? std::optional{WhatIsThereNow(now)} : std::nullopt, next),
+             .note = note.join(QLatin1Char(' ')),
+             .width = 640}) == 0) {
+        Replace(backup, now);
+    }
+}
+
+void SavesList::Replace(const Incoming& backup, const SaveState& now) {
+    const auto outcome = std::make_shared<Backups::Outcome>();
+    Work(
+        tr("Bringing it in…"),
+        [=, holder = received, folders = SaveManager::Folders(),
+         keep = SaveManager::VersionsToKeep()] {
+            *outcome = Console::Import(folders, now.save, *backup, keep);
+            // Also when the page is closed by then.
+            QMetaObject::invokeMethod(SaveManager::Instance(), &SaveManager::Changed,
+                                      Qt::QueuedConnection);
+        },
+        [this, backup, now, outcome] {
+            const auto& error = outcome->error;
+            if (error) {
+                const bool folder =
+                    error.code == ErrorCode::NoRoom || error.code == ErrorCode::BackupFolderMissing;
+                const int picked =
+                    Ask(this, {.icon = QStringLiteral("warning-circle"),
+                               .tint = Color::Warning(),
+                               .title = tr("That didn't work"),
+                               .text = SaveManager::Explain(error),
+                               .safe = error.code == ErrorCode::Unfinished
+                                           ? tr("Nothing is lost. Lichii tries again at the next "
+                                                "start.")
+                                           : tr("Your save wasn't touched."),
+                               .choices = {folder ? tr("Choose another folder") : tr("Try again"),
+                                           tr("Cancel")}});
+                if (picked == 0 && folder) {
+                    emit FoldersRequested();
+                } else if (picked == 0) {
+                    Replace(backup, now);
+                }
+                return;
+            }
+            const auto name = SaveManager::Instance()->FindGame(now.save.key.title_id).name;
+            QString text = tr("Start the game and look at your progress.");
+            QStringList choices{tr("Done")};
+            if (outcome->version) {
+                text +=
+                    QLatin1Char(' ') +
+                    tr("The save you had is in its list as “%1”.").arg(KindName(*outcome->version));
+                choices << tr("Show the list");
+            }
+            if (Ask(this, {.icon = QStringLiteral("check-circle"),
+                           .tint = Color::Success(),
+                           .title = tr("The save is in Lichii"),
+                           .text = text,
+                           .choices = choices}) == 1) {
+                emit OpenRequested(now.save.key, name, false);
+            }
+        });
+}
+
 SaveDetails::SaveDetails(Backups::SaveKey key_, QString name_, QWidget* parent)
     : QWidget(parent), key{std::move(key_)}, name{std::move(name_)} {
     Plain(this);
@@ -1315,6 +1665,7 @@ void SaveDetails::Rebuild() {
     }
     column->addWidget(group);
     if (state.exists && !state.error) {
+        column->addWidget(MakeCopy());
         column->addWidget(MakeDelete());
     }
     RestoreFocus(this, focused);
@@ -1453,6 +1804,8 @@ QWidget* SaveDetails::MakeVersion(const Version& version, bool first) {
             return {QStringLiteral("arrow-counter-clockwise"), Color::TextSoft()};
         case Kind::BeforeDelete:
             return {QStringLiteral("trash"), Color::TextSoft()};
+        case Kind::Synced:
+            return {QStringLiteral("arrow-clockwise"), Color::TextSoft()};
         case Kind::Manual:
             break;
         }
@@ -1531,28 +1884,28 @@ QWidget* SaveDetails::MakeVersion(const Version& version, bool first) {
     return row;
 }
 
+QWidget* SaveDetails::MakeCopy() {
+    auto* const copy = MakeButton(tr("Copy"), {}, PillButton::Kind::Control, 32, scale);
+    copy->setAccessibleName(tr("Copy to a modified Switch"));
+    copy->setProperty("focusKey", QStringLiteral("copy"));
+    copy->setEnabled(CanChange());
+    connect(copy, &QAbstractButton::clicked, this, &SaveDetails::CopyToSwitch);
+    return MakeAction(QStringLiteral("export"), Color::TextSoft(), tr("Copy to a modified Switch"),
+                      IsSwitch2(key.title_id)
+                          ? tr("Makes a ZIP that JKSV can restore. Experimental for Switch 2.")
+                          : tr("Makes a ZIP that JKSV can restore"),
+                      copy, scale);
+}
+
 QWidget* SaveDetails::MakeDelete() {
-    const auto px = [this](int size) { return qRound(size * scale); };
-    auto* const group = MakeGroup();
-    auto* const row = new QHBoxLayout(group);
-    row->setContentsMargins(px(18), px(12), px(14), px(12));
-    row->setSpacing(px(14));
-    row->addWidget(MakeIcon(u"trash", px(17), Color::Destructive()));
-    auto* const words = new QVBoxLayout;
-    words->setSpacing(px(2));
-    words->addWidget(
-        MakeText(tr("Delete this save"), Spotlight::Font(px(15), 500), Color::Text(), true));
-    words->addWidget(MakeText(tr("Lichii makes a backup first"), Spotlight::Font(px(13), 400),
-                              Color::TextSoft(), true));
-    row->addLayout(words, 1);
     auto* const remove = MakeButton(tr("Delete"), {}, PillButton::Kind::Control, 32, scale);
     remove->SetForegroundColor(Color::DestructiveText());
     remove->setAccessibleName(tr("Delete this save"));
     remove->setProperty("focusKey", QStringLiteral("delete"));
     remove->setEnabled(CanChange());
     connect(remove, &QAbstractButton::clicked, this, &SaveDetails::DeleteSave);
-    row->addWidget(remove);
-    return group;
+    return MakeAction(QStringLiteral("trash"), Color::Destructive(), tr("Delete this save"),
+                      tr("Lichii makes a backup first"), remove, scale);
 }
 
 void SaveDetails::ShowMenu(const Version version, QWidget* button) {
@@ -1651,47 +2004,15 @@ void SaveDetails::BackUp() {
 }
 
 void SaveDetails::Restore(const Version& version) {
-    const auto px = [](int size) { return size; };
-    auto* const compare = Plain(new QWidget);
-    auto* const sides = new QHBoxLayout(compare);
-    sides->setContentsMargins(0, 0, 0, 0);
-    sides->setSpacing(px(16));
-    if (Spotlight::IsBigPictureActive() &&
-        Spotlight::FormFactorForSize(window()->size()) == Spotlight::BigPictureFormFactor::Phone) {
-        sides->setDirection(QBoxLayout::TopToBottom);
-    }
-    const auto side = [&](const QString& title, s64 time, u64 size, u32 files, const QString& icon,
-                          const QColor& tint, const QString& note, bool target) {
-        auto* const box =
-            new Panel(target ? Color::AccentSoft() : Color::FillFaint(),
-                      target ? Color::WithAlpha(Color::Accent(), 0x80) : Color::Stroke(),
-                      Spotlight::Radius::Panel);
-        auto* const lines = new QVBoxLayout(box);
-        lines->setContentsMargins(17, 15, 17, 15);
-        lines->setSpacing(6);
-        lines->addWidget(MakeText(title, Spotlight::Font(13, 500), Color::TextSoft(), true));
-        lines->addWidget(
-            MakeText(SaveText::When(time), Spotlight::Font(17, 600), Color::Text(), true));
-        lines->addWidget(
-            MakeText(SizeAndFiles(size, files), Spotlight::Font(13, 400), Color::TextSoft(), true));
-        auto* const line = new QHBoxLayout;
-        line->setSpacing(8);
-        line->addWidget(MakeIcon(icon, 15, tint));
-        line->addWidget(MakeText(note, Spotlight::Font(13, 600), tint, true), 1);
-        lines->addLayout(line);
-        sides->addWidget(box, 1);
-    };
-    if (state.exists) {
-        side(tr("What you have now"), state.saved, state.size, state.files,
-             QStringLiteral("floppy-disk"), Color::Success(), tr("Kept as a backup"), false);
-        sides->addWidget(
-            MakeIcon(sides->direction() == QBoxLayout::TopToBottom ? u"arrow-down" : u"arrow-right",
-                     18, Color::Accent()),
-            0, Qt::AlignCenter);
-    }
-    side(tr("Goes back to"), version.saved, version.size, version.files, QStringLiteral("clock"),
-         Color::Text(), state.exists ? Difference(version.saved, state.saved) : KindName(version),
-         true);
+    auto* const compare = MakeComparison(
+        window(), state.exists ? std::optional{WhatIsThereNow(state)} : std::nullopt,
+        {.title = tr("Goes back to"),
+         .time = version.saved,
+         .size = version.size,
+         .files = version.files,
+         .icon = QStringLiteral("clock"),
+         .tint = Color::Text(),
+         .note = state.exists ? Difference(version.saved, state.saved) : KindName(version)});
     QString text = tr("Lichii can't look inside a save, so it can't say how far you were.");
     if (state.exists) {
         text += QLatin1Char(' ') + tr("If this is the wrong one, restore the backup it makes now.");
@@ -1763,6 +2084,129 @@ void SaveDetails::DeleteSave() {
            [folders = SaveManager::Folders(), save = state.save,
             keep = SaveManager::VersionsToKeep()] { return Backups::Delete(folders, save, keep); },
            {});
+}
+
+void SaveDetails::CopyToSwitch() {
+    if (Ask(this,
+            {.icon = QStringLiteral("export"),
+             .tint = Color::Accent(),
+             .title = tr("Copy to a modified Switch"),
+             .text = tr("Lichii makes a ZIP that JKSV can restore. Choose the SD card, and it "
+                        "goes where JKSV looks for it. Any other folder works too."),
+             .safe = tr("Your save in Lichii stays as it is."),
+             .choices = {tr("Choose the SD card or a folder"), tr("Cancel")},
+             .note = IsSwitch2(key.title_id)
+                         ? tr("A Switch 2 that isn't modified can't load it. Moving Switch 2 "
+                              "saves is experimental and may not work.")
+                         : tr("A Switch that isn't modified can't load it."),
+             .width = 480}) == 0) {
+        ChooseCopyFolder();
+    }
+}
+
+void SaveDetails::ChooseCopyFolder() {
+    const auto place = QtCommon::FilePicker::GetExistingDirectory(
+        this, tr("Choose the SD card or a folder for the ZIP"));
+    if (place.isEmpty()) {
+        return;
+    }
+    struct Copy {
+        Console::Target target;
+        Console::Exported made;
+        Backups::Error error;
+    };
+    const auto copy = std::make_shared<Copy>();
+    const auto date = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH.mm"));
+    // Only what every card and PC can have in a name.
+    static const QRegularExpression forbidden(QStringLiteral(R"([\\/:*?"<>|\x00-\x1f]+)"));
+    const auto file = QString(name).replace(forbidden, QStringLiteral(" ")).left(80).simplified();
+    Change(
+        tr("Copying…"),
+        [copy, path = Files::FromUtf8(place.toStdString()), game = name.toStdString(),
+         on_card = QStringLiteral("Lichii %1").arg(date).toStdString(),
+         elsewhere = QStringLiteral("%1 %2").arg(file, date).toStdString(), save = state.save,
+         folders = SaveManager::Folders()] {
+            copy->target = Console::FindTarget(path, save.key.title_id, game);
+            if (!copy->target.folder.empty()) {
+                copy->error =
+                    Console::Export(folders, save, copy->target.folder,
+                                    copy->target.on_card ? on_card : elsewhere, copy->made);
+            }
+            return Outcome{};
+        },
+        [this, copy](const Outcome&) {
+            const auto& error = copy->error;
+            if (copy->target.folder.empty()) {
+                if (Ask(this, {.icon = QStringLiteral("info"),
+                               .tint = Color::Info(),
+                               .title = tr("Make a backup in JKSV first"),
+                               .text = tr("JKSV has no folder for %1 on this card yet. Put the "
+                                          "card in your Switch, open JKSV and back up the save of "
+                                          "this game. Then try again. With that backup you can "
+                                          "also go back to the save that is on your Switch now.")
+                                           .arg(name),
+                               .choices = {tr("Choose again"), tr("Cancel")},
+                               .width = 480}) == 0) {
+                    ChooseCopyFolder();
+                }
+                return;
+            }
+            if (error) {
+                const auto text =
+                    error.code == ErrorCode::NoRoom
+                        ? tr("The ZIP needs %1, and there is %2 left.")
+                              .arg(SaveText::Size(error.first), SaveText::Size(error.second))
+                    : error.code == ErrorCode::Damaged
+                        ? tr("The ZIP had errors when Lichii read it back. Try another card or "
+                             "folder.")
+                        : SaveManager::Explain(error);
+                if (Ask(this, {.icon = QStringLiteral("warning-circle"),
+                               .tint = Color::Warning(),
+                               .title = tr("The save wasn't copied"),
+                               .text = text,
+                               .safe = tr("Your save in Lichii stays as it is."),
+                               .choices = {tr("Choose again"), tr("Cancel")}}) == 0) {
+                    ChooseCopyFolder();
+                }
+                return;
+            }
+            const auto& made = copy->made;
+            const auto zip =
+                QString::fromStdString(Common::FS::PathToUTF8String(made.path.filename()));
+            std::vector<std::pair<QString, QString>> steps{
+                {tr("Back up the save that is on your Switch now"),
+                 tr("Use JKSV for that. Restoring replaces it, and Lichii can't bring it back.")}};
+            if (!copy->target.on_card) {
+                steps.emplace_back(tr("Put the ZIP next to that backup"),
+                                   tr("JKSV made a folder for the game in “JKSV” on the SD card."));
+            }
+            steps.emplace_back(tr("Restore the ZIP in JKSV"),
+                               key.IsShared()
+                                   ? tr("Choose Device, then the game, then “%1”.").arg(zip)
+                                   : tr("Choose your user, then the game, then “%1”.").arg(zip));
+            steps.emplace_back(tr("Start the game and look at your progress"),
+                               tr("If something is wrong, restore the backup from step 1."));
+            QString note = tr("We haven't tested this restore on a console.");
+            if (IsSwitch2(key.title_id)) {
+                note += QLatin1Char(' ') + tr("For Switch 2 it is experimental.");
+            }
+            if (made.larger) {
+                note +=
+                    QLatin1Char(' ') +
+                    tr("This save is larger than the game asks for at first, so it may not fit.");
+            }
+            if (Ask(this, {.icon = QStringLiteral("check-circle"),
+                           .tint = Color::Success(),
+                           .title = copy->target.on_card ? tr("The save is on the card")
+                                                         : tr("The ZIP is ready"),
+                           .text = PathText(made.path),
+                           .choices = {tr("Done"), tr("Show in folder")},
+                           .content = MakeSteps(steps),
+                           .note = note,
+                           .width = 560}) == 1) {
+                OpenInFiles(made.path.parent_path());
+            }
+        });
 }
 
 void SaveDetails::Rename(const Version& version) {

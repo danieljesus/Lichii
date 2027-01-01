@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "common/math_util.h"
+#include "common/scratch_buffer.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
@@ -122,6 +123,7 @@ private:
     vk::DescriptorSets descriptor_sets{};
 
     vk::Buffer buffer{};
+    Common::ScratchBuffer<u8> tiled_scratch;
     std::vector<vk::Image> raw_images{};
     std::vector<vk::ImageView> raw_image_views{};
     u32 raw_width{};

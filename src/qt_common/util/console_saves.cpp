@@ -34,11 +34,20 @@ using SaveBackups::AddToZip;
 using SaveBackups::PathText;
 using SaveBackups::Text;
 
+std::optional<u64> ParseTitle(std::string_view hex) {
+    u64 title{};
+    const auto [end, error] = std::from_chars(hex.data(), hex.data() + hex.size(), title, 16);
+    return hex.size() == 16 && error == std::errc{} && end == hex.data() + 16 ? std::optional{title}
+                                                                              : std::nullopt;
+}
+
 namespace {
 
 /// More than a console gives to any save. A damaged or hostile file can claim anything.
 constexpr u64 MaxSize = 16ULL * 1024 * 1024 * 1024;
 constexpr std::size_t MaxEntries = 100'000;
+/// The longest path on a console.
+constexpr std::size_t MaxPath = 768;
 constexpr u64 SpareRoom = 1024 * 1024;
 /// What Lichii records for a save when it doesn't know what the game asks for.
 constexpr u64 UnknownSpace = 0xF0000000;
@@ -115,13 +124,6 @@ std::vector<fs::path> Children(const fs::path& folder) {
     return children;
 }
 
-std::optional<u64> ParseTitle(std::string_view hex) {
-    u64 title{};
-    const auto [end, error] = std::from_chars(hex.data(), hex.data() + hex.size(), title, 16);
-    return hex.size() == 16 && error == std::errc{} && end == hex.data() + 16 ? std::optional{title}
-                                                                              : std::nullopt;
-}
-
 /// Checkpoint names the folder of a game "0x0100F2C0115B6000 Its name".
 std::optional<u64> CheckpointTitle(const fs::path& folder) {
     const auto name = NameOf(folder);
@@ -191,6 +193,10 @@ public:
         if (IsFromDesktop(path) ||
             (!folder && (path == FileSys::GetSaveDataSizeFileName() || path == MetaName))) {
             return {};
+        }
+        // A name can also hold many folders that have no entry.
+        if (path.size() > MaxPath || names.size() > MaxEntries) {
+            return {ErrorCode::TooLarge, source};
         }
         if (!CanStore(path)) {
             return {ErrorCode::Unsupported, Files::FromUtf8(path)};
@@ -269,7 +275,7 @@ Error ForEachEntry(QuaZip& zip, const fs::path& path, F&& visit) {
     return zip.getZipError() == UNZ_OK && seen == zip.getEntriesCount() ? Error{} : Damaged(path);
 }
 
-/// Reads the record at the current entry. Fails if it is far too long or its checksum is wrong.
+/// Reads the record at the current entry. Fails if it isn't one or its checksum is wrong.
 bool ReadMeta(QuaZip& zip, std::optional<Meta>& out) {
     QuaZipFile file(&zip);
     if (!file.open(QIODevice::ReadOnly) || file.size() > MaxMetaSize) {
@@ -277,7 +283,7 @@ bool ReadMeta(QuaZip& zip, std::optional<Meta>& out) {
     }
     out = ParseMeta(file.read(MaxMetaSize));
     file.close();
-    return file.getZipError() == UNZ_OK;
+    return out && file.getZipError() == UNZ_OK;
 }
 
 /// The record in a ZIP, and the folder that it is in if somebody packed the folder of a backup.
@@ -319,7 +325,31 @@ Error FindMeta(QuaZip& zip, const fs::path& path, ZipMeta& out) {
 
 std::optional<Meta> ReadMeta(const fs::path& folder) {
     QFile file(PathText(folder / MetaName));
-    return file.open(QIODevice::ReadOnly) ? ParseMeta(file.read(MaxMetaSize)) : std::nullopt;
+    return file.open(QIODevice::ReadOnly) && file.size() <= MaxMetaSize
+               ? ParseMeta(file.read(MaxMetaSize))
+               : std::nullopt;
+}
+
+/// Whether there is a file with the name of the record that isn't one.
+bool HasBadMeta(const fs::path& folder) {
+    std::error_code ec;
+    return fs::exists(NativePath(folder / MetaName), ec) && !ReadMeta(folder);
+}
+
+/// Whether a path is the folder or in it, also through a link.
+bool IsInside(const fs::path& path, const fs::path& folder) {
+    std::error_code ec;
+    const auto native = NativePath(path);
+    auto at = fs::canonical(native, ec);
+    if (ec) {
+        at = native;
+    }
+    for (; at.has_relative_path(); at = at.parent_path()) {
+        if (fs::equivalent(at, NativePath(folder), ec)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool HasTime(const Meta& meta) {
@@ -596,6 +626,9 @@ Error ListFolder(const fs::path& path, Backup& out) {
     Tree all;
     if (const auto error = Files::Scan(path, all)) {
         return error;
+    }
+    if (HasBadMeta(path)) {
+        return Damaged(path);
     }
     TreeBuilder builder{out.tree, path};
     for (const auto& folder : all.folders) {
@@ -878,7 +911,10 @@ Error Export(const Folders& folders, const Save& save, const fs::path& folder,
         return {ErrorCode::SaveFolderMissing, save.path};
     }
     std::error_code ec;
-    if (fs::exists(NativePath(save.path / MetaName), ec) && !ReadMeta(save.path)) {
+    if (IsInside(folder, save.path)) {
+        return {ErrorCode::WriteFailed, folder};
+    }
+    if (HasBadMeta(save.path)) {
         // A record that came along with a backup can go, but this is a file of the game.
         return {ErrorCode::Unsupported, save.path / MetaName};
     }

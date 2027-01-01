@@ -77,8 +77,9 @@ size_t BytesPerIndex(VkIndexType index_type) {
     }
 }
 
-vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allocator,
-                        StagingBufferPool& staging_pool, u64 size, VkDeviceSize sparse_alignment) {
+} // Anonymous namespace
+
+vk::Buffer BufferCacheRuntime::CreateBuffer(u64 size, VkDeviceSize sparse_alignment) {
     VkBufferUsageFlags flags =
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
         VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
@@ -123,9 +124,11 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
                             size);
             }
             staging_pool.ReleaseMemory();
+            if (upload_pool) {
+                upload_pool->ReleaseMemory();
+            }
         });
 }
-} // Anonymous namespace
 
 Buffer::Buffer(BufferCacheRuntime& runtime_, VideoCommon::NullBufferParams null_params)
     : VideoCommon::BufferBase(null_params), runtime{&runtime_}, arena{&runtime_.arena},
@@ -145,8 +148,7 @@ Buffer::Buffer(BufferCacheRuntime& runtime_, DAddr cpu_addr_, u64 size_bytes_,
                bool sparse_compatible_)
     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime_.device}, runtime{&runtime_},
       arena{&runtime_.arena},
-      buffer{CreateBuffer(*device, runtime_.memory_allocator, runtime_.staging_pool, SizeBytes(),
-                          runtime_.SparseAlignmentFor(sparse_compatible_))},
+      buffer{runtime_.CreateBuffer(SizeBytes(), runtime_.SparseAlignmentFor(sparse_compatible_))},
       tracker{SizeBytes()} {
     sparse_compatible = sparse_compatible_;
     if (device->IsMoltenVK()) {
@@ -1419,8 +1421,7 @@ void BufferCacheRuntime::ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t si
 
 void BufferCacheRuntime::PushMultiRangeHole(u32 size) {
     if (!zero_pages) {
-        zero_pages = CreateBuffer(device, memory_allocator, staging_pool,
-                                  Common::AlignUp(ZERO_PAGES_SIZE, MultiRangeBlockSize()),
+        zero_pages = CreateBuffer(Common::AlignUp(ZERO_PAGES_SIZE, MultiRangeBlockSize()),
                                   SparseAlignmentFor(true));
         arena.OutsideRenderPass();
         arena.Fill(*zero_pages, 0, VK_WHOLE_SIZE,

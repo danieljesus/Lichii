@@ -141,6 +141,9 @@ protected:
     /// EDEN_NX2_RENDER_UNLEND_DISPATCH, on the back: the current compute shader when it is known
     /// already (nothing translated); nullptr otherwise.
     [[nodiscard]] std::shared_ptr<const ShaderInfo> KnownComputeShader() const;
+    /// Handles OoT bypassed compute passes (prepass/network/unused) directly on GPUBack without
+    /// lending when output replacement is active; returns false if the pass must lend instead.
+    [[nodiscard]] bool TrySkipKnownComputeShader(const ShaderInfo* shader);
     /// ComputeShader's checks for a shader KnownComputeShader found: false, having done nothing,
     /// when a game hook acts on it (the lent dispatch runs it); else the trap guards, which throw
     /// as ComputeShader's do, and the network bypass's bookkeeping.

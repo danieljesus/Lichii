@@ -744,6 +744,7 @@ private:
         return upload_pool ? *upload_pool : staging_pool;
     }
 
+    vk::Buffer CreateBuffer(u64 size, VkDeviceSize sparse_alignment);
     void ReserveNullBuffer();
     vk::Buffer CreateNullBuffer();
     VkDeviceSize NullBufferSize() const;

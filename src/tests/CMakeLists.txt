@@ -46,6 +46,7 @@ add_executable(tests
     video_core/frame_dump_decode.cpp
     video_core/frame_dump_readback.cpp
     video_core/frame_gen_generations.cpp
+    video_core/optical_flow_frame_gen.cpp
     video_core/frame_pacer.cpp
     video_core/nx2_stutter_trace.cpp
     video_core/depth_image_reuse.cpp
@@ -238,6 +239,7 @@ add_executable(tests
     core/file_sys_parsers.cpp
     core/nca_header_authentication.cpp
     core/nca_verify_integrity.cpp
+    core/fsp_create_save_data.cpp
     core/system_data_view.cpp
     input_common/calibration_lifetime.cpp
     video_core/ampere_logged_numeric.cpp
@@ -482,6 +484,7 @@ add_executable(tests
     core/filesystem_rename.cpp
     core/thread_startup_policy.cpp
     core/nup_convert.cpp
+    core/nup_edition.cpp
     core/nup_writer.cpp
     core/launch_params.cpp
     core/loose_romfs.cpp
@@ -584,6 +587,10 @@ target_link_libraries(tests PRIVATE common core audio_core input_common video_co
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
 target_link_libraries(tests PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
 
+if (ENABLE_LIBUSB)
+    target_sources(tests PRIVATE input_common/gc_adapter.cpp)
+endif()
+
 add_executable(room_enet_tests core/room_enet.cpp)
 target_link_libraries(room_enet_tests PRIVATE enet::enet Catch2::Catch2WithMain ${PLATFORM_LIBRARIES})
 if (SOLARIS)
@@ -631,6 +638,11 @@ target_link_libraries(syncpoint_publication_tests PRIVATE common Catch2::Catch2W
     ${PLATFORM_LIBRARIES} Threads::Threads)
 add_test(NAME syncpoint_publication_tests COMMAND syncpoint_publication_tests)
 
+add_executable(nx2_mapping_allocation_tests video_core/nx2_mapping_allocation.cpp)
+target_link_libraries(nx2_mapping_allocation_tests PRIVATE common Catch2::Catch2WithMain
+    ${PLATFORM_LIBRARIES} Threads::Threads)
+add_test(NAME nx2_mapping_allocation_tests COMMAND nx2_mapping_allocation_tests)
+
 add_executable(discord_ipc_tests
     qt_common/discord_ipc.cpp
     ../qt_common/discord/ipc/discord_ipc.cpp
@@ -670,7 +682,9 @@ if (TARGET dynarmic::dynarmic)
         core/jit_codegen_options.cpp
         core/jit_recip_estimate.cpp
         core/jit_vector_fp_arith.cpp
+        core/jit_fcma_half.cpp
         core/jit_fp_memory.cpp
+        core/jit_long_block.cpp
         core/jit_fp_to_fixed.cpp
         core/jit_ordered_loads.cpp core/jit_round_int.cpp core/jit_scalar_ops.cpp
         core/jit_vector_round_int16.cpp

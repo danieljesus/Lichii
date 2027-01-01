@@ -579,15 +579,15 @@ TEST_CASE("A routed global U16 store writes a halfword on capable devices",
         }
         const auto code = Backend::SPIRV::EmitSPIRV(fixture.profile, fixture.program);
         const auto types = Instructions(code, 21);
-        const auto u16 = std::ranges::find_if(types, [](const auto& op) {
+        const auto half = std::ranges::find_if(types, [](const auto& op) {
             return op.size() == 3 && op[1] == 16 && op[2] == 0;
         });
-        REQUIRE(u16 != types.end());
+        REQUIRE(half != types.end());
         const auto converts = Instructions(code, 113);
-        CHECK(std::ranges::any_of(converts, [&](const auto& op) { return op[0] == (*u16)[0]; }));
+        CHECK(std::ranges::any_of(converts, [&](const auto& op) { return op[0] == (*half)[0]; }));
         const auto pointers = Instructions(code, 32);
         const auto pointer = std::ranges::find_if(pointers, [&](const auto& op) {
-            return op.size() == 3 && op[1] == 12 && op[2] == (*u16)[0];
+            return op.size() == 3 && op[1] == 12 && op[2] == (*half)[0];
         });
         REQUIRE(pointer != pointers.end());
         const auto addresses = Instructions(code, 65);

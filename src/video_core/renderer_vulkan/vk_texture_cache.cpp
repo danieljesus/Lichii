@@ -1613,7 +1613,7 @@ void TextureCacheRuntime::Finish() {
 }
 
 StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool deferred) {
-    if (const auto buffer = staging_buffer_pool.TryRequest(size, MemoryUsage::Upload, deferred)) {
+    if (const auto buffer = TryUploadStagingBuffer(size, deferred)) {
         return *buffer;
     }
     // Some callers don't recover: the log then says what ended the process.
@@ -1624,6 +1624,11 @@ StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool defe
     // The texture cache keeps an image for a later try when its upload finds no memory, and knows
     // that by this exception.
     throw std::bad_alloc{};
+}
+
+std::optional<StagingBufferRef> TextureCacheRuntime::TryUploadStagingBuffer(size_t size,
+                                                                          bool deferred) {
+    return staging_buffer_pool.TryRequest(size, MemoryUsage::Upload, deferred);
 }
 
 bool TextureCacheRuntime::IsOutOfMemory(const std::exception_ptr& error) {
@@ -6649,10 +6654,17 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
 }
 
 VkFormat ImageView::TypelessStorageFormat() const {
-    const VkFormat view_format =
+    VkFormat view_format =
         typeless_storage_format != VK_FORMAT_UNDEFINED
             ? typeless_storage_format
             : MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format).format;
+    const bool format_lists = device->IsKhrImageFormatListSupported();
+    // A shader's formatted loads and stores convert no sRGB (StorageImageFormat). Hosts need not
+    // support sRGB storage images, and those that do may encode the values. Without format lists
+    // images aren't mutable.
+    if (format_lists && VideoCore::Surface::StorageImageFormat(format) != format) {
+        view_format = LinearFormat(view_format);
+    }
     // Never a format the image can't be viewed in: that would be the view a refused access was
     // refused (TypelessStorageViewFormat). Nor one without storage support, whose view would
     // inherit the image's storage usage, as long as the image can be viewed in one with it
@@ -6660,7 +6672,6 @@ VkFormat ImageView::TypelessStorageFormat() const {
     // storage usage (MakeImage), but its own format may have: ChooseImageHostFormats takes
     // that from SurfaceFormat's table or the ASTC override, not from what the device supports.
     // Such an image (opaque ASTC re-compressed to BC1, for example) has no format to take instead.
-    const bool format_lists = device->IsKhrImageFormatListSupported();
     const VkFormat chosen = Vulkan::TypelessStorageFormat(
         storage_image, view_format, format_lists, [this](VkFormat candidate) {
             return device->IsFormatSupported(candidate, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,

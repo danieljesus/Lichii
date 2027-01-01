@@ -51,6 +51,7 @@
 #include "lichii/bug_reporter.h"
 #include "lichii/sent_reports.h"
 #include "lichii/tools_dialog_layout.h"
+#include "lichii/unpack_progress.h"
 #include "lichii/game/game_list.h"
 #include "lichii/game/search_field.h"
 #include "lichii/graphics_start_message.h"
@@ -60,6 +61,7 @@
 #include "lichii/recommended_settings_dialog.h"
 #include "lichii/game/console_badge.h"
 #include "lichii/save_manager.h"
+#include "lichii/save_sync_manager.h"
 #include "lichii/saves_page.h"
 #include "lichii/save_recovery_dialog.h"
 #include "lichii/settings_transfer_dialog.h"
@@ -818,6 +820,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     // The config decides which NAND holds the users, so they are read again now that it is loaded.
     QtCommon::system->GetProfileManager().ResetUserSaveFile();
     save_manager->Start();
+    save_sync->Start();
     SaveRecoveryDialog::Run(this);
 
     if (Settings::values.use_dev_keys.GetValue()) {
@@ -1430,11 +1433,7 @@ void MainWindow::InitializeWidgets() {
                 }
             });
     save_manager->store_settings = [this] { return config->SaveFolders(); };
-    save_manager->find_in_library = [this](u64 title_id) -> std::optional<SaveManager::Game> {
-        const auto game = FindInLibrary(title_id);
-        if (!game.isValid()) {
-            return std::nullopt;
-        }
+    const auto describe = [](const QModelIndex& game) {
         auto name = game.data(GameListItemPath::TitleRole).toString();
         if (name.isEmpty()) {
             name = QFileInfo(game.data(GameListItemPath::FullPathRole).toString())
@@ -1449,6 +1448,51 @@ void MainWindow::InitializeWidgets() {
             .in_library = true,
         };
     };
+    save_manager->find_in_library =
+        [this, describe](u64 title_id) -> std::optional<SaveManager::Game> {
+        const auto game = FindInLibrary(title_id);
+        return game.isValid() ? std::optional{describe(game)} : std::nullopt;
+    };
+    save_manager->list_library = [this, describe] {
+        std::map<u64, SaveManager::Game> games;
+        const auto* const library = game_list->GetModel();
+        for (const auto& game :
+             library->match(library->index(0, 0), GameListItem::TypeRole,
+                            static_cast<int>(GameListItemType::Game), -1,
+                            Qt::MatchExactly | Qt::MatchRecursive)) {
+            games.try_emplace(game.data(GameListItemPath::ProgramIdRole).toULongLong(),
+                              describe(game));
+        }
+        return games;
+    };
+    save_sync = new SaveSyncManager(this);
+    connect(save_manager, &SaveManager::PlayBackupFinished, save_sync,
+            [this](const QtCommon::SaveBackups::PlayReport&, bool before) {
+                if (!before && !save_manager->IsPlaying()) {
+                    save_sync_after_game = true;
+                    save_sync->Sync(QtCommon::SaveSync::Direction::Up);
+                }
+            });
+    connect(save_sync, &SaveSyncManager::Finished, this,
+            [this](const QtCommon::SaveSync::Error& error, const QStringList& waiting) {
+                if (!std::exchange(save_sync_after_game, false) || !isVisible()) {
+                    return;
+                }
+                if (error && error.problem != QtCommon::SaveSync::Problem::Cancelled) {
+                    save_notice->ShowSaveSync(this, tr("Your save is on this PC and goes up later. %1")
+                                                        .arg(SaveSyncManager::Explain(error)));
+                } else if (!waiting.isEmpty()) {
+                    save_notice->ShowSaveSync(
+                        this, tr("There are two versions of your save of %1. Choose one in Settings, "
+                                 "Saves, Sync.")
+                                  .arg(waiting.first()));
+                }
+            });
+    connect(save_sync, &SaveSyncManager::Idle, this, [this] {
+        if (close_pending) {
+            close();
+        }
+    });
     save_line_timer.setSingleShot(true);
     save_line_timer.setInterval(150);
     connect(&save_line_timer, &QTimer::timeout, this, &MainWindow::UpdateSaveLine);
@@ -2591,7 +2635,6 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
             OnPauseGame();
         } else if (!QtCommon::emu_thread->IsRunning() && auto_paused &&
                    (state & Qt::ApplicationActive)) {
-            auto_paused = false;
             OnStartGame();
         }
     }
@@ -3064,7 +3107,6 @@ void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
         }
     } else {
         if (!QtCommon::emu_thread->IsRunning() && auto_paused) {
-            auto_paused = false;
             OnStartGame();
         }
     }
@@ -3317,15 +3359,29 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
     if (!PcTrial::Check(PcTrial::Stage::BeforeLoad, filename.toStdString())) {
         return false;
     }
+    std::optional<UnpackProgress> unpacking{std::in_place, this, [this] { return close_pending; }};
     const Core::SystemResultStatus result{
         QtCommon::system->TryLoad(*render_window, filename.toStdString(), params)};
+    const bool cancelled = unpacking->Cancelled();
+    unpacking.reset();
 
-    if (result != Core::SystemResultStatus::Success) {
+    if (cancelled && result == Core::SystemResultStatus::Success) {
+        // The core can load without files the cancel kept it from reading. Stop that game.
+        Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::None);
+        QtCommon::system->ShutdownMainProcess();
+    }
+    if (cancelled || result != Core::SystemResultStatus::Success) {
         // The failed boot may have made a surface on the render widget that never presented.
         // Destroy its window before the error dialog, whose translucent margins would show
         // whatever the desktop composes through it.
         render_window->ReleaseRenderTarget();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        if (cancelled) {
+            LOG_INFO(Frontend, "The launch was cancelled while the game was unpacked");
+            Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
+            QtCommon::system->HIDCore().ReloadInputDevices();
+            return false;
+        }
         // What automatic reports call it. Empty for a game file or key that is missing or bad.
         std::string_view reason;
         switch (result) {
@@ -3421,12 +3477,21 @@ bool MainWindow::ConfirmLowRamBoot(const QString& filename,
                                    const Service::AM::FrontendAppletParameters& params) {
     const auto ram = Common::GetHostRam();
     if (!UISettings::values.show_low_ram_warning.GetValue() ||
-        !Common::IsBelowSwitch2RamMinimum(ram) ||
-        !Core::FindSwitch2Program(
+        !Common::IsBelowSwitch2RamMinimum(ram)) {
+        return true;
+    }
+    {
+        const UnpackProgress unpacking{this, [this] { return close_pending; }};
+        const auto switch2 = Core::FindSwitch2Program(
             *QtCommon::system,
             Core::GetGameFileFromPath(QtCommon::vfs, filename.toUtf8().constData()),
-            params.program_id, params.program_index)) {
-        return true;
+            params.program_id, params.program_index);
+        if (unpacking.Cancelled()) {
+            return false;
+        }
+        if (!switch2) {
+            return true;
+        }
     }
 
     QMessageBox box(QMessageBox::Warning, tr("Not enough RAM"),
@@ -3793,6 +3858,10 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                               device < vk_device_records.size() ? vk_device_records[device].name
                                                                 : std::string{});
     }
+    if (!save_sync->BeforePlay(this, title_id) || close_pending) {
+        bug_reporter->ClearGame();
+        return;
+    }
     save_warning.clear();
     if (const auto reason = save_manager->BeginPlay(title_id); !reason.isEmpty()) {
         bug_reporter->ClearGame();
@@ -3806,6 +3875,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (!LoadROM(filename, params)) {
         bug_reporter->ClearGame();
         save_manager->AbortPlay();
+        save_sync->Sync(QtCommon::SaveSync::Direction::Up);
         LOG_ERROR(Frontend, "Core load failed: elapsed_ms={}", load_timer.elapsed());
         return;
     }
@@ -5573,9 +5643,12 @@ void MainWindow::OnMenuRecentFile() {
 }
 
 void MainWindow::OnStartGame() {
+    if (QtCommon::system->IsShuttingDown() || !QtCommon::emu_thread->SetRunning(true)) {
+        return;
+    }
+    auto_paused = false;
     PreventOSSleep();
 
-    QtCommon::emu_thread->SetRunning(true);
     UpdateBigPictureGameplayGuard();
 
     UpdateMenuState();
@@ -5605,7 +5678,9 @@ void MainWindow::OnRestartGame() {
 }
 
 void MainWindow::OnPauseGame() {
-    QtCommon::emu_thread->SetRunning(false);
+    if (QtCommon::system->IsShuttingDown() || !QtCommon::emu_thread->SetRunning(false)) {
+        return;
+    }
     play_time_manager->Stop();
     UpdateMenuState();
     AllowOSSleep();
@@ -6967,7 +7042,7 @@ bool MainWindow::OpenModStore(QWidget* parent, u64 initial_title_id, const std::
     const auto* const library = game_list->GetModel();
     for (const auto& game :
          library->match(library->index(0, 0), GameListItem::TypeRole,
-                        QVariant::fromValue(GameListItemType::Game), -1,
+                        static_cast<int>(GameListItemType::Game), -1,
                         Qt::MatchExactly | Qt::MatchRecursive)) {
         const auto id = game.data(GameListItemPath::ProgramIdRole).toULongLong();
         if (id != 0) {
@@ -7018,7 +7093,14 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
         return;
     }
     ConfigurePerGame dialog(this, title_id, file_name, vk_device_records, *QtCommon::system);
-    dialog.LoadFromFile(Core::GetGameFileFromPath(QtCommon::vfs, file_name));
+    {
+        const UnpackProgress unpacking{this, [this] { return close_pending; }};
+        dialog.LoadFromFile(Core::GetGameFileFromPath(QtCommon::vfs, file_name));
+        if (unpacking.Cancelled()) {
+            Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
+            return;
+        }
+    }
     connect(&dialog, &ConfigurePerGame::GlobalSettingsRequested, this, [this](bool profiles) {
         QTimer::singleShot(0, this, [this, profiles] { OpenGlobalConfiguration(profiles); });
     });
@@ -8852,6 +8934,7 @@ void MainWindow::UpdateStatusBar() {
     }
 
     Common::Nx2Activity::CheckForSleep();
+    loading_screen->SetWaitsForDebugger(Common::Nx2Activity::WaitsForDebugger());
     UpdateOnlineSpeedLock();
     tas_action->setText(Settings::values.tas_enable.GetValue() ? GetTasStateDescription()
                                                                : QString{});
@@ -9530,6 +9613,21 @@ void MainWindow::closeEvent(QCloseEvent* event) {
                                                this, tr("Backing up your save…"));
             QTimer::singleShot(30000, save_manager, &SaveManager::Cancel);
         }
+        return;
+    }
+    if (save_sync->IsBusy() && !save_sync_given_up) {
+        LOG_INFO(Frontend, "Waiting for the save sync before closing");
+        event->ignore();
+        if (!shutdown_dialog) {
+            shutdown_dialog =
+                new Spotlight::StoppingOverlay(render_window, tr("Lichii closes when it is done"),
+                                               this, tr("Syncing your saves…"));
+        }
+        // What is left goes up the next time.
+        QTimer::singleShot(15000, this, [this] {
+            save_sync_given_up = true;
+            close();
+        });
         return;
     }
     LOG_INFO(Frontend, "Closing frontend after emulation cleanup");

@@ -477,6 +477,23 @@ private slots:
             }
             WriteZip(zip, entries);
         });
+        row("too many folders in the names of files", ErrorCode::TooLarge, [](const fs::path& zip) {
+            std::vector<Entry> entries;
+            for (int i = 0; i < 400; ++i) {
+                entries.push_back(
+                    {QString::number(i) + QStringLiteral("/a").repeated(300), QByteArray{"a"}});
+            }
+            WriteZip(zip, entries);
+        });
+        row("a path longer than on a console", ErrorCode::TooLarge, [](const fs::path& zip) {
+            WriteZip(zip, {{QStringLiteral("a/").repeated(400) + QStringLiteral("a"), "a"}});
+        });
+        row("a record that is cut off", ErrorCode::Damaged, [](const fs::path& zip) {
+            WriteZip(zip, JksvEntries(Progress, Meta().substr(0, 40)));
+        });
+        row("something else as the record", ErrorCode::Damaged, [](const fs::path& zip) {
+            WriteZip(zip, JksvEntries(Progress, std::string(86, 'x')));
+        });
         row("cut off", ErrorCode::Damaged, [](const fs::path& zip) {
             WriteZip(zip, JksvEntries(Progress, Meta()));
             const auto data = ReadFile(zip);
@@ -529,6 +546,17 @@ private slots:
         QCOMPARE(found.size(), std::size_t{1});
         QCOMPARE(static_cast<int>(Console::Read(found[0], backup).code), expected);
         QVERIFY(Read(root) == before);
+    }
+
+    void refusesABadRecordInAFolder() {
+        for (const auto& record : {Meta().substr(0, 40), std::string(86, 'x'), std::string{},
+                                   Meta() + std::string(5'000, '\0')}) {
+            Write(root / "in", With(Progress, {{MetaName, ""}}));
+            WriteFile(root / "in" / MetaName, record);
+            Console::Backup backup;
+            QCOMPARE(Console::Read(Console::Find(root / "in").front(), backup).code,
+                     ErrorCode::Damaged);
+        }
     }
 
     void refusesLinksInAFolder() {
@@ -675,6 +703,23 @@ private slots:
         QCOMPARE(ReadFile(world->card / "Lichii.zip"),
                  std::string{"a backup that is there already"});
         QCOMPARE(Read(world->card).size(), std::size_t{4});
+    }
+
+    void exportStaysOutOfTheSave() {
+        Write(save.path, Progress);
+        const auto before = Read(save.path);
+        std::vector<fs::path> places{save.path, save.path / "slot_00", save.path / "." / "empty"};
+        std::error_code ec;
+        fs::create_directory_symlink(save.path / "slot_00", root / "link", ec);
+        if (!ec) {
+            places.push_back(root / "link");
+        }
+        Console::Exported made;
+        for (const auto& place : places) {
+            QCOMPARE(Console::Export(world->folders, save, place, "Lichii", made).code,
+                     ErrorCode::WriteFailed);
+        }
+        QVERIFY(Read(save.path) == before);
     }
 
     void exportLeavesOutASizeThatLichiiMadeUp() {

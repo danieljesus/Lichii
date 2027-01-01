@@ -1700,13 +1700,22 @@ private:
         const Tegra::MemoryManager* gpu_memory{};
         size_t channel_id{~size_t{0}};
     } compute_uniform_keep;
-    struct UboBindFastMemo {
+    struct UboBindFastMemoSlot {
         DAddr host_page{~DAddr{0}};
         const u8* host_ptr{};
         u64 host_serial{};
         const Tegra::MemoryManager* host_mem{};
         DAddr clean_gpu_page{~DAddr{0}};
         u64 clean_gpu_gen{};
+        DAddr cached_page{~DAddr{0}};
+        u64 cached_uncache_gen{};
+    };
+    struct UboBindFastMemo {
+        static constexpr size_t Size = 64;
+        std::array<UboBindFastMemoSlot, Size> slots{};
+        UboBindFastMemoSlot& At(DAddr page) noexcept {
+            return slots[(page >> Core::DEVICE_PAGEBITS) & (Size - 1)];
+        }
     } ubo_fast_memo;
 
     struct EmptyUniformReuse {

@@ -38,6 +38,7 @@ add_executable(qt_settings_tests
     ../../lichii/spotlight/theme.cpp
     ../../lichii/spotlight/top_bar.cpp
     ../../lichii/spotlight/widgets.cpp
+    ../../lichii/unpack_progress.cpp
     ../../lichii/updater/update_dialog.cpp
     ../../lichii/util/controller_navigation.cpp
     ../../lichii/util/limitable_input_dialog.cpp

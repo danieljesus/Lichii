@@ -127,7 +127,34 @@
     </message>
 </context>
 <context>
+    <name>SaveSyncPage</name>
+    <message numerus="yes">
+        <location filename="../../src/lichii/save_sync_page.cpp"/>
+        <source>%n save(s), %1 in all, go to %2. So do new ones after you play.</source>
+        <translation>
+            <numerusform>%n save, %1 in all, goes to %2. So do new ones after you play.</numerusform>
+            <numerusform>%n saves, %1 in all, go to %2. So do new ones after you play.</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>SavesList</name>
+    <message numerus="yes">
+        <location filename="../../src/lichii/saves_page.cpp"/>
+        <source>%n game(s) on the server.</source>
+        <translation>
+            <numerusform>%n game on the server.</numerusform>
+            <numerusform>%n games on the server.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../../src/lichii/saves_page.cpp"/>
+        <source>%n backup(s) of %1, the newest first.</source>
+        <translation>
+            <numerusform>%n backup of %1.</numerusform>
+            <numerusform>%n backups of %1, the newest first.</numerusform>
+        </translation>
+    </message>
     <message numerus="yes">
         <location filename="../../src/lichii/saves_page.cpp"/>
         <source>%n game(s), %1</source>

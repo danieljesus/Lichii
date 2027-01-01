@@ -56,6 +56,9 @@ struct Backup {
     u64 journal = 0;
 };
 
+/// The title id that a folder is named after, if it is one.
+std::optional<u64> ParseTitle(std::string_view hex);
+
 /// The backups at a place the player points at, the newest first: an SD card, the folder of a tool
 /// or of one game, or a single backup. Nothing is checked yet.
 std::vector<Found> Find(const std::filesystem::path& place);
