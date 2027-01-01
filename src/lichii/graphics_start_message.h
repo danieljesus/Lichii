@@ -3,10 +3,13 @@
 
 #pragma once
 
-#include <string_view>
+#include <cstddef>
 #include <QObject>
+#include "video_core/video_core.h"
 
-inline QString GraphicsStartMessage(std::string_view error) {
+inline QString GraphicsStartMessage(const VideoCore::StartFailure& start,
+                                    std::size_t settings_gpu_count) {
+    const auto error = start.vulkan_error;
     QString message;
     if (error == "VK_ERROR_OUT_OF_DEVICE_MEMORY") {
         message = QObject::tr("Vulkan could not allocate graphics memory. Close other apps that "
@@ -21,10 +24,20 @@ inline QString GraphicsStartMessage(std::string_view error) {
         message = QObject::tr("A required Vulkan extension is unavailable. Update your graphics "
                               "driver and try again.");
     } else if (error == "VK_ERROR_FEATURE_NOT_PRESENT") {
-        message = QObject::tr("A required Vulkan feature is unavailable. Update your graphics "
-                              "driver or select another GPU in Graphics settings.");
+        if (settings_gpu_count > 1 && start.graphics_cards == settings_gpu_count) {
+            message = QObject::tr("A required Vulkan feature is unavailable. Update your graphics "
+                                  "driver or select another GPU in Graphics settings.");
+        } else {
+            message = QObject::tr("A required Vulkan feature is unavailable. Update your graphics "
+                                  "driver and try again.");
+        }
     }
     if (!message.isEmpty()) {
+        message += QStringLiteral("\n\n");
+    }
+    if (start.graphics_cards && *start.graphics_cards != settings_gpu_count) {
+        message += QObject::tr("Vulkan found a different number of GPUs at launch. Restart Lichii "
+                               "to refresh the list in Graphics settings.");
         message += QStringLiteral("\n\n");
     }
     if (!error.empty()) {

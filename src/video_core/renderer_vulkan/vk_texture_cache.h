@@ -797,12 +797,13 @@ struct ImageHostFormats {
 [[nodiscard]] vk::Image MakeScaledImage(TextureCacheRuntime& runtime,
                                         const ImageHostFormats& host_formats,
                                         const VideoCommon::ImageInfo& scaled_info,
-                                        VideoCommon::TransientImageReuseKey& reuse_key);
+                                        VideoCommon::TransientImageReuseKey& reuse_key,
+                                        bool device_only = false);
 
 class Image : public VideoCommon::ImageBase {
 public:
     explicit Image(TextureCacheRuntime&, const VideoCommon::ImageInfo& info, GPUVAddr gpu_addr,
-                   VAddr cpu_addr);
+                   VAddr cpu_addr, bool device_only = false);
     explicit Image(const VideoCommon::NullImageParams&);
 
     ~Image();
@@ -896,6 +897,18 @@ public:
         return original_image.GetMemoryBlock();
     }
 
+    [[nodiscard]] u64 ScaledAllocationBytes() const noexcept {
+        return scaled_image.GetMemoryBlock().size;
+    }
+
+    /// Whether the host image in use is in host memory, where a full device heap sends new ones.
+    [[nodiscard]] bool InHostMemory() const noexcept {
+        return InHostMemory(this->*current_image);
+    }
+
+    /// Remakes the host images in device memory. Returns the old ones, or the new ones if they went
+    /// to host memory too: the GPU may still use them.
+    [[nodiscard]] Image MoveToDeviceMemory();
     /// Returns true when the image is already initialized
     [[nodiscard]] bool IsInitialized() const noexcept {
         return initialized;
@@ -951,7 +964,7 @@ public:
 
     bool IsRescaled() const noexcept;
 
-    bool ScaleUp(bool ignore = false);
+    bool ScaleUp(bool ignore = false, bool device_only = false);
 
     bool ScaleDown(bool ignore = false);
 
@@ -960,6 +973,9 @@ public:
     friend class BlockLinearUnswizzle3DPass;
 
 private:
+    /// The reuse pools don't take such an image: it would keep the next one in host memory.
+    [[nodiscard]] bool InHostMemory(const vk::Image& image) const noexcept;
+
     [[nodiscard]] VkFormat PackedDepthStencilHostFormat() const;
 
     /// Whether the guest's texels are D32S8 ones of 8 bytes and the host's image is D32S8 too.

@@ -1069,6 +1069,21 @@ TEST_CASE("An ASTC upload without memory leaves an earlier one's decode image al
     CHECK(array->Download(second) == expected);
 }
 
+TEST_CASE("An image moved to device memory keeps its contents",
+          "[video_core][vulkan][host_placement]") {
+    const bool scaled = GENERATE(false, true);
+    CAPTURE(scaled);
+    const auto drawn = std::make_unique<DrawnDepthStencil>(
+        VideoCore::Surface::PixelFormat::D32_FLOAT_S8_UINT, scaled);
+    const VkImage host_image = drawn->Image().Handle();
+    const Vulkan::Image old = drawn->Image().MoveToDeviceMemory();
+    CHECK(old.Handle() == host_image);
+    CHECK(drawn->Image().Handle() != host_image);
+    CHECK(drawn->Image().IsRescaled() == scaled);
+    drawn->guest.cache->DownloadMemory(GuestTextures::CpuAddr, drawn->guest_bytes);
+    CHECK(drawn->GuestHolds(drawn->texel));
+}
+
 TEST_CASE("The collector keeps a depth and stencil image it has no memory to pack",
           "[video_core][vulkan][collector_writeback]") {
     using Access = VideoCommon::UploadMemoryTestAccess;

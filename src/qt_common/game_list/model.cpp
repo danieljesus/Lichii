@@ -72,6 +72,22 @@ void GameListModel::SetScanEnabled(bool enabled, bool stop_worker) {
     }
 }
 
+std::function<void()> GameListModel::PauseScanAndWait() {
+    const bool was_enabled = scan_enabled;
+    const bool was_scanning = scan_in_progress;
+    SetScanEnabled(false);
+    QPointer<GameListModel> self{this};
+    return [self, was_enabled, was_scanning] {
+        if (!self || !was_enabled) {
+            return;
+        }
+        self->SetScanEnabled(true);
+        if (was_scanning) {
+            self->PopulateAsync(UISettings::values.game_dirs);
+        }
+    };
+}
+
 void GameListModel::PopulateAsync(QVector<UISettings::GameDir>& game_dirs) {
     if (!scan_enabled || system.IsPoweredOn()) {
         return;
@@ -95,6 +111,7 @@ void GameListModel::StartScan(QVector<UISettings::GameDir>& game_dirs, const QSt
     scan_in_progress = true;
     content_ready = false;
     scan_rows_shown = false;
+    showing_snapshot = false;
     current_worker = std::make_unique<GameListWorker>(vfs, provider, game_dirs,
                                                       play_time_manager, system, paths,
                                                       publish_snapshot);

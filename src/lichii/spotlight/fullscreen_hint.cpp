@@ -88,8 +88,17 @@ void FullscreenHint::ShowShaders(QWidget* widget, int count) {
 }
 
 void FullscreenHint::ShowScreenshot(QWidget* widget, const QString& error) {
-    screenshot_failed = !error.isEmpty();
-    text = screenshot_failed ? tr("Screenshot not saved: %1").arg(error) : tr("Screenshot saved");
+    failed = !error.isEmpty();
+    text = failed ? tr("Screenshot not saved: %1").arg(error) : tr("Screenshot saved");
+    ShowAt(widget);
+    update();
+}
+
+void FullscreenHint::ShowSaveBackup(QWidget* widget, const QString& error) {
+    about_save = true;
+    failed = !error.isEmpty();
+    text =
+        failed ? tr("Save not backed up. %1").arg(error) : tr("Save is safe. Lichii backed it up.");
     ShowAt(widget);
     update();
 }
@@ -131,7 +140,7 @@ void FullscreenHint::ShowAt(QWidget* widget) {
     }
     Position();
     show();
-    timer->start(kind == Kind::Controls ? 7600 : screenshot_failed ? 4500 : 2600);
+    timer->start(kind == Kind::Controls ? 7600 : !failed ? 2600 : about_save ? 9000 : 4500);
 }
 
 void FullscreenHint::Position() {
@@ -194,10 +203,10 @@ void FullscreenHint::paintEvent(QPaintEvent*) {
             painter.fillRect(bounds, Color::HudSolid());
         }
         const auto icon = kind == Kind::Shaders ? u"circle-notch"
-                          : screenshot_failed   ? u"warning-circle"
+                          : failed              ? u"warning-circle"
+                          : about_save          ? u"shield-check"
                                                 : u"camera";
-        const auto color = kind == Kind::Shaders || screenshot_failed ? Color::Warning()
-                                                                      : Color::Success();
+        const auto color = kind == Kind::Shaders || failed ? Color::Warning() : Color::Success();
         painter.drawPixmap(14, (bounds.height() - 16) / 2, IconPixmap(icon, 16, color, ratio));
         painter.setFont(Font(13, 600));
         painter.setPen(Color::Text());

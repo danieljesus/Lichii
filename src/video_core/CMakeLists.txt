@@ -400,6 +400,8 @@ add_library(video_core STATIC
     shader_notify.h
     shader_stage_translation.cpp
     shader_stage_translation.h
+    spirv_inline_control.cpp
+    spirv_inline_control.h
     stage_cache.cpp
     stage_cache.h
     shader_warm/shader_archives.cpp

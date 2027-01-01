@@ -25,6 +25,7 @@ public:
     ~ConfigureInputAdvanced() override;
 
     void ApplyConfiguration();
+    bool IsMouseEnabled() const;
 
 signals:
     void CallDebugControllerDialog();

@@ -1,6 +1,6 @@
 # Automatic reports
 
-A small anonymized report that Lichii sends by itself when a game crashes, the graphics driver fails or runs out of memory, or a game doesn't start. It is off until the player says yes. The Ctrl+F12 report is something else: see [bug-bundle.md](bug-bundle.md).
+A small anonymized report that Lichii sends by itself when a game crashes or doesn't start, the graphics driver fails, or Lichii can't recover from a failed memory request. It is off until the player says yes. The Ctrl+F12 report is something else: see [bug-bundle.md](bug-bundle.md).
 
 ## What is reported
 
@@ -8,8 +8,10 @@ A small anonymized report that Lichii sends by itself when a game crashes, the g
 |---|---|---|---|---|
 | Crash | The crash handler | Yes | Yes, with glibc | No |
 | The graphics driver lost the device | `Device::ReportLoss` | Yes | Yes | Yes |
-| Out of graphics memory | An uncaught `vk::Exception` about memory | Yes | Yes, with glibc | No |
+| Memory request failed | An uncaught `std::bad_alloc` or `vk::Exception` about memory | Yes | Yes, with glibc | No |
 | The game didn't start, also because of an exception (`System::TryLoad`) | `MainWindow::LoadROM` | Yes | Yes | Yes |
+
+On Windows `std::set_terminate` applies only to the calling thread, so Lichii installs its terminate handler where it names a thread. A vectored exception handler records whether the exception being thrown is `std::bad_alloc` (from its throw info, or for a bare `throw;` from the exception currently handled) and the single frame that called `RaiseException`; the terminate and abort handlers mark out of memory only while that throw is still being dispatched on the thread (`CrashRecord::NoteTerminatingException`). A `std::bad_alloc` that ends a Lichii thread is therefore recorded as out of memory, including on unnamed threads; a `std::bad_alloc` that is caught and recovered from, or a later terminate or crash after it, leaves no mark. A thread Lichii did not create can keep its own terminate handler, so its `std::bad_alloc` can stay a plain crash.
 
 A lost device has the code `queries_missing` when no driver call returned the loss: the GPU passed the work that writes occlusion queries, but their results were still missing 1 s later (`SamplesQueryBank::Sync`).
 
@@ -24,8 +26,9 @@ Only published builds report (`BugReports::CanReportAutomatically`): the address
 A report has these when they are known (`Common::MemoryNumbers`):
 
 - **PC memory, RAM and page file together:** the limit, what is left, and what Lichii uses, with the game's memory. On macOS it is only RAM, because macOS makes swap as it needs it.
+- **Guest memory committed:** the part of what Lichii uses that is the game's memory, committed in its shared section on Windows and its blocks in use on Linux. Not known on macOS, where guest memory has no shared section.
 - **Graphics memory:** what is used and what Lichii may use, as the renderer last read them from the driver. Not known without `VK_EXT_memory_budget`.
-- **The refused request:** its size, and whether it was PC or graphics memory. On an integrated graphics chip it counts as PC memory. The size of an ordinary `new` or `malloc` that failed isn't known.
+- **The refused request:** its size, and whether it was PC or graphics memory. On an integrated graphics chip it counts as PC memory. The size of an ordinary `new` or `malloc` that failed isn't known. The report viewer and sent list name the type of memory only when exactly one type of refusal was recorded.
 - **Graphics that don't start:** the name of the `VkResult` and the number of graphics cards.
 
 A crash reads them while it writes its record. A failed start gives its memory back before it is reported, so `NoteRefused` keeps the numbers of the moment of the refusal. When Windows refuses the game's own memory, the size stays for a later crash in the same game.

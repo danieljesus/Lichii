@@ -341,6 +341,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // gradients, and the data operand of the stores, ISBEWR (0x927), the global atomic
             // (0x9a8), RED (0x98e) and SURED (0x59f), all listed with operand 32 in RegisterPressure.
             if (bit == 32 && insn.Bits(9, 3) != 1 && opcode != 0xb60 && opcode != 0xf60 && opcode != 0xb66 && opcode != 0xb6c && opcode != 0xf6c && opcode != 0x986 && opcode != 0x987 && opcode != 0xf66 && opcode != 0x988 && opcode != 0x927 && opcode != 0x9a8 && opcode != 0x98e && opcode != 0x59f && opcode != 0x38d) continue;
+            // Uniform comparisons keep the low-word predicate at bits 68-71 in the EX form.
+            if (bit == 64 && (opcode == 0x28c || opcode == 0x88c)) continue;
             const u32 reg = insn.Bits(bit, 8);
             if (reg >= (uses_uniform_bank ? high_uniform_base : 246U) && reg < 255)
                 requires_shadow = true;
@@ -1972,8 +1974,9 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 mode = insn.words[2] & ~(opcode == 0xc19 || bindless ? 0x08000000U : 0U);
             const auto load_shift = [&] { if (constant) materialize(2, 0, 251, false, false); };
             const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0;
-            if (opcode == 0x219 && shift_operand &&
-                (insn.words[2] & ~0xffU) == 0x00001200U) {
+            const u32 fast_mask = opcode == 0xc19 ? ~0x08000000U : ~0U;
+            if ((opcode == 0x219 || opcode == 0xc19) && shift_operand && shift != ~0U &&
+                (insn.words[2] & fast_mask & ~0xffU) == 0x00001200U) {
                 right_shift_u64_low(static_cast<u32>(dest), low, high, shift);
                 break;
             }
@@ -2295,9 +2298,75 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 output = insn.Bits(81, 3);
             const u32 a = uniform_register(insn.Bits(24, 8)), b = opcode == 0x88c ? 252U : uniform_register(insn.Bits(32, 8));
             const u32 combine = insn.Bits(87, 3), combine_op = insn.Bits(74, 2);
-            if (output > 6 || insn.Bits(84, 3) != 7 || insn.Bits(72, 1) || combine_op == 3 ||
+            if (output > 6 || insn.Bits(84, 3) != 7 || combine_op == 3 ||
                 a == ~0U || b == ~0U)
                 return fail(index, "native uniform comparison mode");
+            if (insn.Bits(72, 1)) {
+                // Uniform ISETP.EX (bit 72): the high-word half of a 64-bit uniform compare.
+                // The low words' result comes in as UPn at bits 68-70 (negated by 71). As for
+                // the register form, EQ is high equal AND low, NE high different OR low, and
+                // the orderings high strictly ordered OR (high equal AND low).
+                const u32 compare = insn.Bits(76, 3);
+                if (compare == 0 || compare == 7)
+                    return fail(index, "native extended integer comparison mode");
+                const u32 low = insn.Bits(68, 4);
+                const u32 low_slot = (low & 7) == 7 ? 7U : 6 - (low & 7);
+                const u32 combine_slot = combine == 7 ? 7U : 6 - combine;
+                const u32 output_slot = 6 - output;
+                const bool guarded = native_predicate != 7;
+                const bool ordering = compare != 2 && compare != 5;
+                const auto free_slot = [&](u32 skip) -> u32 {
+                    for (u32 slot = 0; slot < 7; ++slot) {
+                        if (slot == skip || slot == output_slot || slot == low_slot ||
+                            slot == combine_slot || (guarded && slot == guard_slot))
+                            continue;
+                        return slot;
+                    }
+                    return 7;
+                };
+                const u32 scratch_a = free_slot(7);
+                const u32 scratch_b = ordering ? free_slot(scratch_a) : scratch_a;
+                if (scratch_a == 7 || scratch_b == 7)
+                    return fail(index, "native extended integer comparison mode");
+                const u32 low_mask = (low & 7) == 7 ? 0U : 1U << low_slot;
+                const u32 combine_mask = combine == 7 ? 0U : 1U << combine_slot;
+                const u32 output_mask = 1U << output_slot;
+                const u32 scratch_mask = 1U << scratch_a | (ordering ? 1U << scratch_b : 0U);
+                const u32 load_mask = low_mask | combine_mask |
+                    (guarded ? output_mask | 1U << guard_slot : 0U);
+                const u32 ex_mask = load_mask | scratch_mask | output_mask;
+                const u64 ex_guard = u64{guarded ? (native_predicate & 8) | guard_slot : 7U} << 16;
+                if (opcode == 0x88c)
+                    emit(0x0100000000000000ULL | (u64{7} << 16) | 252 | (u64{15} << 12) |
+                         (u64{insn.words[1]} << 20));
+                emit(0x38e8000000070000ULL | 253 | (u64{255} << 8) | (u64{ex_mask} << 20));
+                if (load_mask)
+                    emit(0x38f0000000070000ULL | (u64{239} << 8) | (u64{load_mask} << 20));
+                const auto isetp = [&](u32 operation, u32 input, u32 boolean_op, u32 destination) {
+                    return 0x5b60000000000000ULL | ex_guard | 7 | (u64{destination} << 3) |
+                           (u64{a} << 8) | (u64{b} << 20) | (u64{input & 7} << 39) |
+                           (u64{input >> 3} << 42) | (u64{boolean_op} << 45) |
+                           (u64{insn.Bits(73, 1)} << 48) | (u64{operation} << 49);
+                };
+                constexpr u32 And = 0, Or = 1, Lt = 1, Eq = 2, Gt = 4, Ne = 5;
+                const u32 low_input = low_slot | ((low >> 3) << 3);
+                if (compare == Eq)
+                    emit(isetp(Eq, low_input, And, scratch_a));
+                else if (compare == Ne)
+                    emit(isetp(Ne, low_input, Or, scratch_a));
+                else {
+                    emit(isetp(Eq, low_input, And, scratch_a));
+                    emit(isetp(compare <= 3 ? Lt : Gt, scratch_a, Or, scratch_b));
+                }
+                const u32 compare_slot = ordering ? scratch_b : scratch_a;
+                emit(0x5090000000000000ULL | ex_guard | 7 | (u64{output_slot} << 3) |
+                     (u64{compare_slot} << 12) | (u64{7} << 29) |
+                     (u64{combine_slot} << 39) | (u64{insn.Bits(90, 1)} << 42) |
+                     (u64{combine_op} << 45));
+                emit(0x38e8000000070000ULL | 239 | (u64{239} << 8) | (u64{output_mask} << 20));
+                emit(0x38f0000000070000ULL | (u64{253} << 8) | (u64{ex_mask} << 20));
+                break;
+            }
             const u32 temporary = 6 - output, combine_slot = combine == 7 ? 7U : 6 - combine;
             const u32 combine_mask = combine == 7 ? 0U : 1U << combine_slot;
             const bool guarded = native_predicate != 7;
@@ -2445,8 +2514,16 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // Bits 77-80 are the memory order, bit 90 the 64-bit register offset of the uniform form.
             if (size > 6 || (size == 5 && (dest & 1)) || (size == 6 && (dest & 3)) ||
                 (insn.words[2] & ~(0x1fe00U | (uniform ? 0x0c000000U : 0U))) != 0x00100100 ||
-                insn.Bits(uniform ? 38 : 32, uniform ? 2 : 8))
+                (uniform && insn.Bits(38, 2)))
                 return fail(index, "native generic load mode");
+            // The register form takes a signed 32-bit offset; the uniform form takes 24 bits.
+            u32 offset = insn.Bits(40, 24);
+            if (!uniform) {
+                const s32 native_offset = static_cast<s32>(insn.words[1]);
+                if (native_offset < -0x800000 || native_offset > 0x7fffff)
+                    return fail(index, "native generic load mode");
+                offset = static_cast<u32>(native_offset) & 0xffffff;
+            }
             const bool address_pair = !(address & 1) && address < 246;
             if (uniform) {
                 const u32 uniform_address = uniform_register(insn.Bits(32, 6));
@@ -2467,7 +2544,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 return fail(index, "native generic load register address pair");
             }
             emit(base(0xeed0000000000000ULL) | (u64{address} << 8) |
-                 (u64{insn.Bits(40, 24)} << 20) | (u64{1} << 45) |
+                 (u64{offset} << 20) | (u64{1} << 45) |
                  (u64{insn.Bits(77, 4) == 7} << 46) | (u64{size} << 48));
             break;
         }
