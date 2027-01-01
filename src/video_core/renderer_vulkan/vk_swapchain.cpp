@@ -23,6 +23,7 @@
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/thread.h"
+#include "core/frontend/framebuffer_layout.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
@@ -219,14 +220,13 @@ Swapchain::Swapchain(
     VkSurfaceKHR_T* surface_,
     const Device& device_,
     Scheduler& scheduler_,
-    u32 width_,
-    u32 height_,
+    const Layout::FramebufferLayout& layout,
     VkSurfaceFormatKHR requested)
     : surface(surface_)
     , device{device_}
     , scheduler{scheduler_}
 {
-    if (!Create(surface, width_, height_, requested.format, requested.colorSpace)) {
+    if (!Create(surface, layout.width, layout.height, requested.format, requested.colorSpace)) {
         LOG_ERROR(Render_Vulkan, "Initial swapchain creation failed: surface has zero extent");
         throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
     }

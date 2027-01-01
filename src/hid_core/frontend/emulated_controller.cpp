@@ -120,7 +120,9 @@ std::unique_ptr<Common::Input::InputDevice> CreateButtonDevice(const Common::Par
 
 EmulatedController::EmulatedController(NpadIdType npad_id_type_) : npad_id_type(npad_id_type_) {}
 
-EmulatedController::~EmulatedController() = default;
+EmulatedController::~EmulatedController() {
+    ClearJoyconSplit();
+}
 
 NpadStyleIndex EmulatedController::MapSettingsTypeToNPad(Settings::ControllerType type) {
     switch (type) {
@@ -183,20 +185,27 @@ Settings::ControllerType EmulatedController::MapNPadToSettingsType(NpadStyleInde
 void EmulatedController::ReloadFromSettings() {
     const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
     const auto& player = Settings::values.players.GetValue()[player_index];
+    ButtonParams buttons;
+    StickParams sticks;
+    ControllerMotionParams motions;
+    for (std::size_t index = 0; index < player.buttons.size(); ++index) {
+        buttons[index] = Common::ParamPackage(player.buttons[index]);
+    }
+    for (std::size_t index = 0; index < player.analogs.size(); ++index) {
+        sticks[index] = Common::ParamPackage(player.analogs[index]);
+    }
+    for (std::size_t index = 0; index < player.motions.size(); ++index) {
+        motions[index] = Common::ParamPackage(player.motions[index]);
+    }
 
     {
         // Another loader may be reading the params in LoadDevices.
         std::scoped_lock load_lock{load_mutex};
-        for (std::size_t index = 0; index < player.buttons.size(); ++index) {
-            button_params[index] = Common::ParamPackage(player.buttons[index]);
-        }
-        for (std::size_t index = 0; index < player.analogs.size(); ++index) {
-            stick_params[index] = Common::ParamPackage(player.analogs[index]);
-        }
-        for (std::size_t index = 0; index < player.motions.size(); ++index) {
-            motion_params[index] = Common::ParamPackage(player.motions[index]);
-        }
+        button_params = std::move(buttons);
+        stick_params = std::move(sticks);
+        motion_params = std::move(motions);
         ring_params[0] = Common::ParamPackage(Settings::values.ringcon_analogs);
+        temporary_input = false;
     }
 
     controller.color_values = {};
@@ -222,6 +231,48 @@ void EmulatedController::ReloadFromSettings() {
     }
 
     ReloadInput();
+}
+
+void EmulatedController::SetTemporaryInputParams(const ButtonParams& buttons,
+                                                 const StickParams& sticks,
+                                                 const ControllerMotionParams& motions) {
+    std::scoped_lock load_lock{load_mutex};
+    button_params = buttons;
+    stick_params = sticks;
+    motion_params = motions;
+    temporary_input = true;
+    ReloadInputLocked();
+}
+
+void EmulatedController::RestoreSavedInputParams() {
+    const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
+    const auto& player = Settings::values.players.GetValue()[player_index];
+    ButtonParams buttons;
+    StickParams sticks;
+    ControllerMotionParams motions;
+    for (std::size_t index = 0; index < player.buttons.size(); ++index) {
+        buttons[index] = Common::ParamPackage(player.buttons[index]);
+    }
+    for (std::size_t index = 0; index < player.analogs.size(); ++index) {
+        sticks[index] = Common::ParamPackage(player.analogs[index]);
+    }
+    for (std::size_t index = 0; index < player.motions.size(); ++index) {
+        motions[index] = Common::ParamPackage(player.motions[index]);
+    }
+    std::scoped_lock load_lock{load_mutex};
+    button_params = std::move(buttons);
+    stick_params = std::move(sticks);
+    motion_params = std::move(motions);
+    temporary_input = false;
+    ReloadInputLocked();
+}
+
+bool EmulatedController::HasTemporaryInputParams() const {
+    return temporary_input.load();
+}
+
+void EmulatedController::KeepTemporaryInputParams() {
+    temporary_input = false;
 }
 
 void EmulatedController::ReloadColorsFromSettings() {
@@ -252,6 +303,12 @@ void EmulatedController::LoadDevices() {
     // TODO(german77): Use more buttons to detect the correct device
     const auto& left_joycon = button_params[Settings::NativeButton::DRight];
     const auto& right_joycon = button_params[Settings::NativeButton::A];
+    ClearJoyconSplit();
+    has_joycon_pair = left_joycon.Get("engine", "") == "joycon" &&
+                      right_joycon.Get("engine", "") == "joycon" &&
+                      left_joycon.Get("pad", 0) == 1 && right_joycon.Get("pad", 0) == 2 &&
+                      left_joycon.Has("port") && right_joycon.Has("port") &&
+                      left_joycon.Get("port", 0) == right_joycon.Get("port", 0);
 
     // Triggers for GC controllers
     trigger_params[LeftIndex] = button_params[Settings::NativeButton::ZL];
@@ -500,6 +557,35 @@ void EmulatedController::LoadVirtualGamepadParams() {
     virtual_motion_params[Settings::NativeMotion::MotionRight].Set("motion", 0);
 }
 
+void EmulatedController::ReleaseReplacedInput() {
+    const auto old_buttons = std::exchange(loaded_button_params, button_params);
+    const auto old_sticks = std::exchange(loaded_stick_params, stick_params);
+    const auto replaced = [](const Common::ParamPackage& old, const Common::ParamPackage& current) {
+        return old.Serialize() != current.Serialize();
+    };
+    Common::Input::CallbackStatus neutral{};
+    neutral.type = Common::Input::InputType::Button;
+    for (std::size_t index = 0; index < old_buttons.size(); ++index) {
+        if (replaced(old_buttons[index], button_params[index])) {
+            SetButton(neutral, index, Common::UUID{old_buttons[index].Get("guid", "")});
+        }
+    }
+    neutral.type = Common::Input::InputType::Stick;
+    for (std::size_t index = 0; index < old_sticks.size(); ++index) {
+        if (replaced(old_sticks[index], stick_params[index])) {
+            SetStick(neutral, index, Common::UUID{old_sticks[index].Get("guid", "")});
+        }
+    }
+    neutral.type = Common::Input::InputType::Trigger;
+    for (const auto& [trigger, button] :
+         {std::pair{Settings::NativeTrigger::LTrigger, Settings::NativeButton::ZL},
+          std::pair{Settings::NativeTrigger::RTrigger, Settings::NativeButton::ZR}}) {
+        if (replaced(old_buttons[button], button_params[button])) {
+            SetTrigger(neutral, trigger, Common::UUID{old_buttons[button].Get("guid", "")});
+        }
+    }
+}
+
 void EmulatedController::ReloadInput() {
     std::scoped_lock load_lock{load_mutex};
     ReloadInputLocked();
@@ -508,6 +594,7 @@ void EmulatedController::ReloadInput() {
 void EmulatedController::ReloadInputLocked() {
     // If you load any device here add the equivalent to the UnloadInput() function
     LoadDevices();
+    ReleaseReplacedInput();
     for (std::size_t index = 0; index < button_devices.size(); ++index) {
         if (!button_devices[index]) {
             continue;
@@ -582,6 +669,7 @@ void EmulatedController::ReloadInputLocked() {
         }
 
         // Restore motion state (the device's callback was set in LoadDevices)
+        ApplyGyroscopeMode(index);
         auto& emulated_motion = controller.motion_values[index].emulated;
         auto& motion = controller.motion_state[index];
         emulated_motion.ResetRotations();
@@ -591,7 +679,7 @@ void EmulatedController::ReloadInputLocked() {
         motion.rotation = emulated_motion.GetRotations();
         motion.euler = emulated_motion.GetEulerAngles();
         motion.orientation = emulated_motion.GetOrientation();
-        motion.is_at_rest = !emulated_motion.IsMoving(motion_sensitivity);
+        motion.is_at_rest = !emulated_motion.IsMoving(controller.motion_values[index].sensitivity);
     }
 
     for (std::size_t index = 0; index < camera_devices.size(); ++index) {
@@ -694,6 +782,8 @@ void EmulatedController::ReloadInputLocked() {
 
 void EmulatedController::UnloadInput() {
     std::scoped_lock load_lock{load_mutex};
+    ClearJoyconSplit();
+    has_joycon_pair = false;
     is_initialized = false;
     for (auto& button : button_devices) {
         button.reset();
@@ -820,14 +910,16 @@ void EmulatedController::SaveCurrentConfig() {
     auto& player = Settings::values.players.GetValue()[player_index];
     player.connected = is_connected;
     player.controller_type = MapNPadToSettingsType(npad_type);
-    for (std::size_t index = 0; index < player.buttons.size(); ++index) {
-        player.buttons[index] = button_params[index].Serialize();
-    }
-    for (std::size_t index = 0; index < player.analogs.size(); ++index) {
-        player.analogs[index] = stick_params[index].Serialize();
-    }
-    for (std::size_t index = 0; index < player.motions.size(); ++index) {
-        player.motions[index] = motion_params[index].Serialize();
+    if (!temporary_input) {
+        for (std::size_t index = 0; index < player.buttons.size(); ++index) {
+            player.buttons[index] = button_params[index].Serialize();
+        }
+        for (std::size_t index = 0; index < player.analogs.size(); ++index) {
+            player.analogs[index] = stick_params[index].Serialize();
+        }
+        for (std::size_t index = 0; index < player.motions.size(); ++index) {
+            player.motions[index] = motion_params[index].Serialize();
+        }
     }
     if (npad_id_type == NpadIdType::Player1) {
         Settings::values.ringcon_analogs = ring_params[0].Serialize();
@@ -926,6 +1018,7 @@ void EmulatedController::SetButtonParam(std::size_t index, Common::ParamPackage 
     }
     std::scoped_lock load_lock{load_mutex};
     button_params[index] = std::move(param);
+    temporary_input = false;
     ReloadInputLocked();
 }
 
@@ -935,6 +1028,7 @@ void EmulatedController::SetStickParam(std::size_t index, Common::ParamPackage p
     }
     std::scoped_lock load_lock{load_mutex};
     stick_params[index] = std::move(param);
+    temporary_input = false;
     ReloadInputLocked();
 }
 
@@ -944,6 +1038,7 @@ void EmulatedController::SetMotionParam(std::size_t index, Common::ParamPackage 
     }
     std::scoped_lock load_lock{load_mutex};
     motion_params[index] = std::move(param);
+    temporary_input = false;
     ReloadInputLocked();
 }
 
@@ -1112,7 +1207,8 @@ void EmulatedController::SetButton(const Common::Input::CallbackStatus& callback
     {
         std::scoped_lock reconnect_lock{input_reconnect_mutex};
         const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
-        if (!input_reconnect_blocked && Settings::values.players.GetValue()[player_index].connected) {
+        if (!input_reconnect_blocked && !split_source &&
+            Settings::values.players.GetValue()[player_index].connected) {
             Connect();
         }
     }
@@ -1247,6 +1343,7 @@ void EmulatedController::SetMotion(const Common::Input::CallbackStatus& callback
     auto& emulated = controller.motion_values[index].emulated;
 
     raw_status = TransformToMotion(callback);
+    ApplyGyroscopeMode(index);
     emulated.SetAcceleration(Common::Vec<f32, 3>{
         raw_status.accel.x.value,
         raw_status.accel.y.value,
@@ -1267,7 +1364,7 @@ void EmulatedController::SetMotion(const Common::Input::CallbackStatus& callback
     motion.rotation = emulated.GetRotations();
     motion.euler = emulated.GetEulerAngles();
     motion.orientation = emulated.GetOrientation();
-    motion.is_at_rest = !emulated.IsMoving(motion_sensitivity);
+    motion.is_at_rest = !emulated.IsMoving(controller.motion_values[index].sensitivity);
 }
 
 void EmulatedController::SetColors(const Common::Input::CallbackStatus& callback,
@@ -1327,6 +1424,7 @@ void EmulatedController::SetBattery(const Common::Input::CallbackStatus& callbac
     SCOPE_EXIT {
         TriggerOnChange(ControllerTriggerType::Battery, !is_configuring);
     };
+    std::scoped_lock lock{input_mutex};
     controller.battery_values[index] = TransformToBattery(callback);
 
     if (is_configuring) {
@@ -1850,22 +1948,38 @@ void EmulatedController::SetLedPattern() {
 }
 
 void EmulatedController::SetGyroscopeZeroDriftMode(GyroscopeZeroDriftMode mode) {
-    for (auto& motion : controller.motion_values) {
-        switch (mode) {
-        case GyroscopeZeroDriftMode::Loose:
-            motion_sensitivity = motion.emulated.IsAtRestLoose;
-            motion.emulated.SetGyroThreshold(motion.emulated.ThresholdLoose);
-            break;
-        case GyroscopeZeroDriftMode::Tight:
-            motion_sensitivity = motion.emulated.IsAtRestTight;
-            motion.emulated.SetGyroThreshold(motion.emulated.ThresholdTight);
-            break;
-        case GyroscopeZeroDriftMode::Standard:
-        default:
-            motion_sensitivity = motion.emulated.IsAtRestStandard;
-            motion.emulated.SetGyroThreshold(motion.emulated.ThresholdStandard);
-            break;
+    std::scoped_lock lock{split_mutex};
+    const auto side = GetJoyconSplitLocked().side;
+    if (side != DeviceIndex::None) {
+        split_gyro_modes[static_cast<std::size_t>(side)] = mode;
+    } else {
+        gyro_mode = mode;
+    }
+}
+
+void EmulatedController::ApplyGyroscopeMode(std::size_t index) {
+    auto& motion = controller.motion_values[index];
+    auto mode = gyro_mode.load();
+    if (split_source == this) {
+        std::scoped_lock lock{split_mutex};
+        if (const auto* seat = split_seats[index]) {
+            mode = seat->split_gyro_modes[index];
         }
+    }
+    switch (mode) {
+    case GyroscopeZeroDriftMode::Loose:
+        motion.sensitivity = MotionInput::IsAtRestLoose;
+        motion.emulated.SetGyroThreshold(MotionInput::ThresholdLoose);
+        break;
+    case GyroscopeZeroDriftMode::Tight:
+        motion.sensitivity = MotionInput::IsAtRestTight;
+        motion.emulated.SetGyroThreshold(MotionInput::ThresholdTight);
+        break;
+    case GyroscopeZeroDriftMode::Standard:
+    default:
+        motion.sensitivity = MotionInput::IsAtRestStandard;
+        motion.emulated.SetGyroThreshold(MotionInput::ThresholdStandard);
+        break;
     }
 }
 
@@ -1876,6 +1990,9 @@ void EmulatedController::SetSupportedNpadStyleTag(NpadStyleTag supported_styles)
 
 void EmulatedController::ReconnectForSupportedStyles() {
     if (!is_connected) {
+        return;
+    }
+    if (split_source && IsControllerSupported()) {
         return;
     }
 
@@ -2005,10 +2122,13 @@ void EmulatedController::Connect(bool use_temporary_value) {
         trigger_guard.Cancel();
         return;
     }
+    if (split_source == this && GetJoyconSplit().side == DeviceIndex::None) {
+        ClearJoyconSplit();
+    }
     is_connected = true;
 }
 
-void EmulatedController::Disconnect() {
+void EmulatedController::Disconnect(bool preserve_split) {
     auto trigger_guard = SCOPE_GUARD {
         TriggerOnChange(ControllerTriggerType::Disconnected, !is_configuring);
     };
@@ -2020,7 +2140,96 @@ void EmulatedController::Disconnect() {
         trigger_guard.Cancel();
         return;
     }
+    if (!preserve_split && GetJoyconSplit().side != DeviceIndex::None) {
+        ClearJoyconSplit();
+    }
     is_connected = false;
+}
+
+void EmulatedController::SplitJoyconsTo(EmulatedController& other, DeviceIndex keep) {
+    if (this == &other || other.GetNpadIdType() > NpadIdType::Player8 || keep == DeviceIndex::None) {
+        return;
+    }
+    std::scoped_lock lock{load_mutex, other.load_mutex};
+    if (!has_joycon_pair || original_npad_type != NpadStyleIndex::JoyconDual) {
+        return;
+    }
+    std::scoped_lock split_lock{split_mutex};
+    ClearJoyconSplitLocked();
+    other.ClearJoyconSplitLocked();
+    split_seats = {this, &other};
+    if (keep == DeviceIndex::Right) {
+        std::swap(split_seats[0], split_seats[1]);
+    }
+    split_source = this;
+    other.split_source = this;
+}
+
+void EmulatedController::SwapJoyconSeats(EmulatedController& other) {
+    if (&other == this || (!split_source && !other.split_source)) {
+        return;
+    }
+    std::scoped_lock lock{load_mutex, other.load_mutex};
+    std::scoped_lock split_lock{split_mutex};
+    auto* first = split_source.load();
+    auto* second = other.split_source.load();
+    if (!first && !second) {
+        return;
+    }
+    if (first != second && (first || IsConnected()) && (second || other.IsConnected())) {
+        ClearJoyconSplitLocked();
+        other.ClearJoyconSplitLocked();
+        return;
+    }
+    auto* source = first ? first : second;
+    for (auto*& seat : source->split_seats) {
+        if (seat == this) {
+            seat = &other;
+        } else if (seat == &other) {
+            seat = this;
+        }
+    }
+    const auto linked = [source](const EmulatedController* device) {
+        return device == source || device == source->split_seats[0] ||
+               device == source->split_seats[1];
+    };
+    split_source = linked(this) ? source : nullptr;
+    other.split_source = linked(&other) ? source : nullptr;
+}
+
+void EmulatedController::ClearJoyconSplit() {
+    std::scoped_lock lock{split_mutex};
+    ClearJoyconSplitLocked();
+}
+
+void EmulatedController::ClearJoyconSplitLocked() {
+    if (auto* source = split_source.load()) {
+        for (auto*& seat : source->split_seats) {
+            seat->split_source = nullptr;
+            seat = nullptr;
+        }
+        source->split_source = nullptr;
+    }
+}
+
+EmulatedController::JoyconSplit EmulatedController::GetJoyconSplit() const {
+    if (!split_source) {
+        return {};
+    }
+    std::scoped_lock lock{split_mutex};
+    return GetJoyconSplitLocked();
+}
+
+EmulatedController::JoyconSplit EmulatedController::GetJoyconSplitLocked() const {
+    if (auto* source = split_source.load()) {
+        if (source->split_seats[0] == this) {
+            return {source, DeviceIndex::Left};
+        }
+        if (source->split_seats[1] == this) {
+            return {source, DeviceIndex::Right};
+        }
+    }
+    return {};
 }
 
 bool EmulatedController::IsConnected(bool get_temporary_value) const {
@@ -2148,6 +2357,7 @@ ColorValues EmulatedController::GetColorsValues() const {
 }
 
 BatteryValues EmulatedController::GetBatteryValues() const {
+    std::scoped_lock lock{input_mutex};
     return controller.battery_values;
 }
 
@@ -2261,6 +2471,7 @@ ControllerColors EmulatedController::GetColors() const {
 }
 
 BatteryLevelState EmulatedController::GetBattery() const {
+    std::scoped_lock lock{input_mutex};
     return controller.battery_state;
 }
 

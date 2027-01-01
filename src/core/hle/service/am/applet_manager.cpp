@@ -7,6 +7,7 @@
 #include "common/uuid.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/hle/service/am/applet_data_broker.h"
@@ -284,6 +285,18 @@ void AppletManager::OperationModeChanged() {
     }
     m_docked = docked;
     m_window_system->OnOperationModeChanged();
+    for (auto* event : m_operation_mode_events) {
+        event->Signal(m_system.Kernel());
+    }
+}
+
+void AppletManager::SetOperationModeEvent(Kernel::KEvent& event, bool enabled) {
+    std::scoped_lock lk{m_lock};
+    if (enabled) {
+        m_operation_mode_events.insert(&event);
+    } else {
+        m_operation_mode_events.erase(&event);
+    }
 }
 
 void AppletManager::PressHomeButton() {

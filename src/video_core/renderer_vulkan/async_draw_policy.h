@@ -10,6 +10,14 @@
 
 namespace Vulkan {
 
+/// Whether a draw exists for the data it writes: without a rasterizer it makes no pixels, and
+/// transform feedback fills a buffer. Other draws that also write storage or images stay under the
+/// policy below, as they may be ordinary draws of a game that does so all the time. So do draws
+/// that count samples: Ocarina of Time has the counter on for every draw.
+constexpr bool DrawExistsForItsData(bool rasterize_enabled, bool transform_feedback) {
+    return !rasterize_enabled || transform_feedback;
+}
+
 /// Whether a draw whose graphics pipeline is still building may be skipped (asynchronous
 /// shaders) instead of waiting for the build.
 /// Native draws without depth always wait because they may populate persistent textures.
@@ -19,9 +27,15 @@ namespace Vulkan {
 /// @param index_count    Index count of the draw.
 /// @param vertex_count   Vertex count of the draw.
 /// @param discard_native Allow skipping depth-tested native draws (EDEN_NX2_ASYNC_DISCARD=1).
+/// @param data_draw      DrawExistsForItsData: skipping it loses data for the session, not one
+///                       frame's color.
 /// @return True when the draw may be skipped.
 constexpr bool CanDiscardPendingDraw(bool native, bool depth_enabled, u32 index_count,
-                                    u32 vertex_count, bool discard_native = false) {
+                                    u32 vertex_count, bool discard_native = false,
+                                    bool data_draw = false) {
+    if (data_draw) {
+        return false;
+    }
     // Native draws can produce persistent resources, even with depth enabled. They are only
     // skipped when the user opts in (EDEN_NX2_ASYNC_DISCARD=1), trading a possible missing
     // effect for no stall while a new pipeline builds.
@@ -96,6 +110,11 @@ constexpr bool DispatchMustRun(u64 program_id, u64 shader_hash) {
            shader_hash == 0x7d63fb0c018396d9ULL;
 }
 
+/// Maximum time spent waiting on a single cold/unbuilt pipeline during a Bounded wait.
+/// Fast GPL links (~0.17 ms) and tiny shaders finish well within 0.5 ms, while capping a single
+/// cold miss at 0.5 ms prevents bursts of new shaders from stalling the GPU thread.
+inline constexpr s64 MaxSinglePipelineWaitUs = 500;
+
 /// Waits for a pending pipeline at most what is left of this frame's wait budget, and takes the
 /// time spent from it.
 /// @param budget_left_us Microseconds left of this frame's wait budget.
@@ -109,6 +128,23 @@ bool WaitWithinBudget(s64& budget_left_us, s64& used_us, WaitFor&& wait_for) {
     }
     const auto begin = Clock::now();
     const bool built = wait_for(std::chrono::microseconds{budget_left_us});
+    const s64 spent =
+        std::chrono::ceil<std::chrono::microseconds>(Clock::now() - begin).count();
+    budget_left_us -= spent;
+    used_us += spent;
+    return built;
+}
+
+/// Like WaitWithinBudget, but also caps a single pipeline wait at `max_single_wait_us`.
+template <typename Clock = std::chrono::steady_clock, typename WaitFor>
+bool WaitWithinCappedBudget(s64& budget_left_us, s64& used_us, s64 max_single_wait_us,
+                            WaitFor&& wait_for) {
+    if (budget_left_us <= 0 || max_single_wait_us <= 0) {
+        return false;
+    }
+    const s64 timeout_us = budget_left_us < max_single_wait_us ? budget_left_us : max_single_wait_us;
+    const auto begin = Clock::now();
+    const bool built = wait_for(std::chrono::microseconds{timeout_us});
     const s64 spent =
         std::chrono::ceil<std::chrono::microseconds>(Clock::now() - begin).count();
     budget_left_us -= spent;

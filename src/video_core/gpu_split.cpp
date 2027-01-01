@@ -409,7 +409,13 @@ void GpuSplit::MaybeStart(Core::System& system_) {
             idle_post_count = 0;
             hot_stream_written_pages = std::make_unique<FastPageBitmap>();
             deferred_read_pkt = std::make_unique<u64[]>(DeferredReadSlots);
-            pending_payload_pkt = std::make_unique<PendingPayloadSlot[]>(DeferredReadSlots);
+            pending_payload_pkt = std::make_unique<PendingPayloadSlot[]>(PendingPayloadSlots);
+            pending_payload_ranges = {};
+            pending_payload_range_count = 0;
+            pending_payload_min = ~DAddr{0};
+            pending_payload_max = 0;
+            pending_payload_exact_overflow_pkt = 0;
+            pending_payload_overflow_pkt = 0;
             large_deferred_ranges = {};
             large_deferred_min = ~DAddr{0};
             large_deferred_max = 0;
@@ -436,6 +442,9 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         last_stamp_page = ~u64{0};
         render_follower.emplace(spin_time, ahead, Nx2RenderFollower::DefaultBytes, render_spin);
         render_follower->BindRenderWake(&render_wake, &render_sleeping);
+        if (spin == nullptr) {
+            render_follower->BindBackQuiet(&back_quiet);
+        }
         // EDEN_NX2_LEND_STATS=1: time the back's waits for GPURender. Off unless set. Reset
         // every stats field first so a previous session cannot carry a report over.
         ResetLendStats();
@@ -499,6 +508,7 @@ void GpuSplit::Stop() {
         large_deferred_max = 0;
         max_large_deferred_pkt = 0;
         max_pending_payload_pkt = 0;
+        pending_payload_overflow_pkt = 0;
         cached_played_pkt = 0;
         last_pool_tic = last_pool_tic_size = last_pool_tsc = last_pool_tsc_size = 0;
         last_pool_tic_slot = last_pool_tsc_slot = ~u32{0};
@@ -540,6 +550,7 @@ void GpuSplit::Stop() {
     synced_writer_position = 0;
     queued_sync_release = 0;
     last_entry_start = 0;
+    front_page_tlb = {};
     back_entry_start = 0;
     {
         std::scoped_lock lock{fenced_mutex};
@@ -619,7 +630,7 @@ void GpuSplit::WaitForSpace(size_t words) {
             Nx2Profile::AddDrain(DrainSite::RingFull, start);
             return;
         }
-        if (spins < 4096) {
+        if (spins < 1024 && target - consumed_cache <= 2048) {
             Pause();
         } else {
             SleepForBack(target);
@@ -675,7 +686,7 @@ void GpuSplit::Drain(DrainSite site) {
                 RequestBackQuiet();
                 hook_asked = true;
             }
-            if (spins < 16384) {
+            if (spins < 1024) {
                 Pause();
             } else {
                 SleepForBack(write_position, true, on_engine);
@@ -719,7 +730,10 @@ void GpuSplit::NoteSemaphoreWrite(u64 device_address, u32 payload, bool known, b
         // The words of releases in memory hold their values. Snapshot both cross-thread cursors
         // once instead of reloading two dirty cache lines on every entry.
         const u64 front_pos = FrontPosition(std::memory_order_acquire);
-        const u64 landed = fenced_landed.load(std::memory_order_acquire);
+        const u64 landed = two_positions
+                               ? std::min(fenced_landed.load(std::memory_order_acquire),
+                                          EntryTag(front_pos))
+                               : fenced_landed.load(std::memory_order_acquire);
         boost::unordered::erase_if(semaphore_writes, [front_pos, landed](const auto& entry) {
             const SemaphoreWrite& w = entry.second;
             return w.position <= front_pos && (!w.fenced || landed > w.entry);
@@ -894,19 +908,25 @@ GpuSplit::FencedHold GpuSplit::TrackFencedWrite() {
         return {};
     }
     std::scoped_lock lock{fenced_mutex};
-    // A posted op joins the hold PostOp took for its entry, which the back may have sealed since.
+    // A posted op on GPURender (`playing`) may create an async hold for its entry after the back
+    // sealed past it; while it runs, FrontPosition() <= playing_position already holds
+    // FencedLanded() <= entry, so inserting `entry` directly and publishing fenced_landed hands
+    // off seamlessly before PlayNext() raises `played`.
     const u64 entry = EntryTag(playing ? playing_position : back_entry_start);
     auto it = FindHeldEntry(entry);
     if (it == fenced_entries.end() || it->tag != entry) {
-        // Never below what the back published as consumed: a hold taken between entries (the idle
-        // hook) holds the entries after it.
-        const u64 tag = std::max(entry, fenced_sealed);
+        // Never below what the back published as consumed on the back thread: a hold taken between
+        // entries (the idle hook) holds the entries after it.
+        const u64 tag = playing ? entry : std::max(entry, fenced_sealed);
         it = FindHeldEntry(tag);
         if (it == fenced_entries.end() || it->tag != tag) {
             it = fenced_entries.insert(it, {tag, 0});
         }
     }
     ++it->holds;
+    if (playing) {
+        PublishFencedLanded();
+    }
     return FencedHold{this, it->tag};
 }
 
@@ -924,9 +944,12 @@ void GpuSplit::TrackFencedWrite(FencedHold& hold) {
         return;
     }
     std::scoped_lock lock{fenced_mutex};
-    const auto held = FindHeldEntry(entry);
+    auto held = FindHeldEntry(entry);
     if (held == fenced_entries.end() || held->tag != entry) {
-        return;
+        if (!playing) {
+            return;
+        }
+        held = fenced_entries.insert(held, {entry, 0});
     }
     ++held->holds;
     if (const auto old = FindHeldEntry(hold.tag);
@@ -934,6 +957,9 @@ void GpuSplit::TrackFencedWrite(FencedHold& hold) {
         --old->holds;
     }
     hold.tag = entry;
+    if (playing) {
+        PublishFencedLanded();
+    }
 }
 
 std::deque<GpuSplit::HeldEntry>::iterator GpuSplit::FindHeldEntry(u64 tag) {
@@ -972,8 +998,7 @@ void GpuSplit::PublishFencedLanded() {
 
 namespace {
 
-/// Calls `func(device_address, size)` for each contiguous mapped piece of [address, address + size);
-/// nothing is read or written where no device memory is mapped.
+/// Stateless GPU->device range iteration (safe from any thread, including GPUBack).
 template <typename Func>
 void ForEachDeviceRange(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
                         Func&& func) {
@@ -996,6 +1021,44 @@ void ForEachDeviceRange(const Tegra::MemoryManager& memory, GPUVAddr address, u6
 
 } // Anonymous namespace
 
+std::optional<DAddr> GpuSplit::LookupFrontDeviceAddress(const Tegra::MemoryManager& memory,
+                                                        GPUVAddr address) const {
+    const GPUVAddr gpu_page = address & ~GPUVAddr{0xfff};
+    const size_t memory_id = memory.GetID();
+    const u64 remap_serial = memory.RemapSerial();
+    auto& entry = front_page_tlb[static_cast<size_t>(
+        ((gpu_page >> 12) * 0x9E3779B97F4A7C15ULL) >> 58)];
+    if (entry.memory_id == memory_id && entry.remap_serial == remap_serial &&
+        entry.gpu_page == gpu_page) [[likely]] {
+        return entry.device_page + (address & 0xfffULL);
+    }
+    const auto device = memory.GpuToCpuAddress(address);
+    if (device) {
+        entry = {memory_id, remap_serial, gpu_page, *device & ~DAddr{0xfff}};
+    }
+    return device;
+}
+
+template <typename Func>
+void GpuSplit::ForEachFrontDeviceRange(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                       u64 size, Func&& func) const {
+    constexpr GPUVAddr page_size = 0x1000;
+    if ((address & (page_size - 1)) + size <= page_size) [[likely]] {
+        if (const auto device = LookupFrontDeviceAddress(memory, address)) {
+            func(*device, size);
+        }
+        return;
+    }
+    const GPUVAddr end = address + size;
+    for (GPUVAddr begin = address; begin < end;) {
+        const auto [device, step] = memory.GpuToCpuSpan(begin, end - begin);
+        if (device) {
+            func(*device, step);
+        }
+        begin += step;
+    }
+}
+
 void GpuSplit::NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
     NoteWriteAt(memory, address, size, write_position);
 }
@@ -1010,12 +1073,12 @@ void GpuSplit::NoteWriteAt(const Tegra::MemoryManager& memory, GPUVAddr address,
         return;
     }
     if (size > MaxNotedBytes) {
-        ForEachDeviceRange(memory, address, size, [this, position](DAddr device, u64 bytes) {
+        ForEachFrontDeviceRange(memory, address, size, [this, position](DAddr device, u64 bytes) {
             NoteCoarseDeviceWriteAt(device, bytes, position);
         });
         return;
     }
-    ForEachDeviceRange(memory, address, size, [this, position](DAddr device, u64 bytes) {
+    ForEachFrontDeviceRange(memory, address, size, [this, position](DAddr device, u64 bytes) {
         NoteDeviceWriteAt(device, bytes, position);
     });
 }
@@ -1027,7 +1090,7 @@ void GpuSplit::NoteSemaphoreRelease(const Tegra::MemoryManager& memory, GPUVAddr
         NoteWrite(memory, address, size);
         return;
     }
-    const auto device = memory.GpuToCpuAddress(address);
+    const auto device = LookupFrontDeviceAddress(memory, address);
     if (!device) {
         NoteWrite(memory, address, size);
         return;
@@ -1096,7 +1159,7 @@ u64 GpuSplit::WritesTarget(const Tegra::MemoryManager& memory, GPUVAddr address,
         return std::max(any_or_shim, last_noted_write);
     }
     u64 target = any_or_shim;
-    ForEachDeviceRange(memory, address, size, [this, &target](DAddr device, u64 bytes) {
+    ForEachFrontDeviceRange(memory, address, size, [this, &target](DAddr device, u64 bytes) {
         target = std::max(target, DeviceWritesTarget(device, bytes));
     });
     return target;
@@ -1108,7 +1171,7 @@ u64 GpuSplit::MemoryWritesTarget(const Tegra::MemoryManager& memory, GPUVAddr ad
     if (size > MaxNotedBytes || address + size < address) {
         target = std::max(target, last_noted_write);
     } else {
-        ForEachDeviceRange(memory, address, size, [this, &target](DAddr device, u64 bytes) {
+        ForEachFrontDeviceRange(memory, address, size, [this, &target](DAddr device, u64 bytes) {
             target = std::max(target, DeviceWritesTarget(device, bytes));
         });
     }
@@ -1117,7 +1180,7 @@ u64 GpuSplit::MemoryWritesTarget(const Tegra::MemoryManager& memory, GPUVAddr ad
 
 u64 GpuSplit::OtherWritesTarget(const Tegra::MemoryManager& memory, GPUVAddr address) const {
     u64 target = last_unplaced_write;
-    ForEachDeviceRange(memory, address, sizeof(u32), [this, &target](DAddr device, u64 bytes) {
+    ForEachFrontDeviceRange(memory, address, sizeof(u32), [this, &target](DAddr device, u64 bytes) {
         target = std::max(target, DeviceWritesTarget(device, bytes, false));
     });
     return std::min(target, write_position);
@@ -1164,7 +1227,7 @@ bool GpuSplit::AcquiredReleaseMayLandOn(const Tegra::MemoryManager& memory, GPUV
     if (size == 0) {
         return false;
     }
-    const u64 landed = fenced_landed.load(std::memory_order_acquire);
+    const u64 landed = FencedLanded();
     const u64 acquired = acquired_release.load(std::memory_order_relaxed);
     const auto pending = [&](const FencedSlots& slots, u64 i) {
         // A later write in the slot hides one the acquires passed on: count it too.
@@ -1246,8 +1309,8 @@ void GpuSplit::NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr add
         NoteWriter();
         return;
     }
-    ForEachDeviceRange(memory, address, size,
-                       [this](DAddr device, u64 bytes) { NotePlacedWriter(device, bytes); });
+    ForEachFrontDeviceRange(memory, address, size,
+                            [this](DAddr device, u64 bytes) { NotePlacedWriter(device, bytes); });
 }
 
 u64 GpuSplit::PlacedWritersTarget(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
@@ -1264,7 +1327,7 @@ u64 GpuSplit::PlacedWritersTarget(const Tegra::MemoryManager& memory, GPUVAddr a
         return 0;
     }
     u64 target = 0;
-    ForEachDeviceRange(memory, address, size, [&](DAddr device, u64 bytes) {
+    ForEachFrontDeviceRange(memory, address, size, [&](DAddr device, u64 bytes) {
         const DAddr dev_begin = device & ~DAddr{0xfff};
         const DAddr dev_end = (device + bytes + 0xfff) & ~DAddr{0xfff};
         for (u64 i = placed_head; i != placed_tail; ++i) {
@@ -1432,7 +1495,7 @@ bool GpuSplit::ReachedOnEngine(u64 target, std::memory_order order) const {
 }
 
 void GpuSplit::Backoff(u32 spins, u64 target, bool on_engine) {
-    if (spins < 16384) {
+    if (spins < 1024 && consumed_cache < target && target - consumed_cache <= 2048) {
         Pause();
         return;
     }
@@ -1779,6 +1842,10 @@ void GpuSplit::RaisePlayed() {
     // count, GPURender stores its count and then reads "consumed". Without the fence both could
     // read the other's old value and raise "played" short, and the front waits for good.
     std::atomic_thread_fence(std::memory_order_seq_cst);
+    RaisePlayedAfterPacket();
+}
+
+void GpuSplit::RaisePlayedAfterPacket() {
     const u64 target = std::min(consumed.load(std::memory_order_acquire), render_follower->Floor());
     u64 current = played.load(std::memory_order_relaxed);
     while (current < target &&
@@ -1840,6 +1907,27 @@ void GpuSplit::WaitRender(std::source_location site, Nx2LendStats::WaitKind kind
             }
         } else {
             parked = render_follower->Wait();
+        }
+        render_parks += parked ? 1 : 0;
+        join_sites.Note(site, parked);
+    }
+}
+
+void GpuSplit::WaitRenderUntil(u64 target_packet, std::source_location site,
+                               Nx2LendStats::WaitKind kind) {
+    if (on_back_thread && render_follower && render_follower->Played() < target_packet) {
+        CheckRenderLocks();
+        ++render_joins;
+        const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
+        bool parked;
+        if (Nx2LendStats::Enabled()) [[unlikely]] {
+            Nx2RenderFollower::WaitSample sample;
+            parked = render_follower->WaitUntil(target_packet, sample);
+            if (sample.waited) {
+                NoteLendWait(site, kind, sample.ns, sample.called_atomic_wait);
+            }
+        } else {
+            parked = render_follower->WaitUntil(target_packet);
         }
         render_parks += parked ? 1 : 0;
         join_sites.Note(site, parked);
@@ -1992,6 +2080,7 @@ void GpuSplit::SiteCounts::Log(const char* what) const {
 }
 
 void GpuSplit::RenderLoop() {
+    const StutterTrace::ThreadScope stutter_thread{StutterTrace::Thread::Render};
     Common::SetCurrentThreadName("GPURender");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
@@ -2018,10 +2107,12 @@ void GpuSplit::RenderLoop() {
             render_flush_hook != nullptr) [[unlikely]] {
             run_flush(this);
         }
-        const auto kind = [&] {
+        if (!render_follower->HasPacket()) {
+            // Only the wait: what the packets do outside the zones is this thread's own time.
             const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
-            return render_follower->PlayNext(&render_flush_requested, run_flush, this);
-        }();
+            render_follower->WaitForPacket(&render_flush_requested, run_flush, this);
+        }
+        const auto kind = render_follower->PlayNext(&render_flush_requested, run_flush, this);
         if (kind == Nx2RenderFollower::Kind::Wake) {
             run_flush(this);
             continue;
@@ -2031,7 +2122,7 @@ void GpuSplit::RenderLoop() {
             break;
         }
         if (two_positions) {
-            RaisePlayed();
+            RaisePlayedAfterPacket();
         }
         ++packets;
         Nx2Profile::Report("GPU render thread");
@@ -2374,31 +2465,116 @@ void GpuSplit::LogUnlend() const {
              unlend.frees_ahead.load(std::memory_order_relaxed), unlend.owed_table_reads);
 }
 
+void GpuSplit::NotePendingPayloadWriteOverflow(DAddr device_addr, DAddr end, u64 seq) noexcept {
+    cached_played_pkt = render_follower->Played();
+    u32 kept = 0;
+    bool merged = false;
+    DAddr new_min = device_addr;
+    DAddr new_max = end;
+    for (u32 i = 0; i < pending_payload_range_count; ++i) {
+        auto r = pending_payload_ranges[i];
+        if (r.packet <= cached_played_pkt) {
+            continue;
+        }
+        if (r.begin == device_addr && r.end == end) {
+            r.packet = seq;
+            merged = true;
+        }
+        if (r.begin < new_min) {
+            new_min = r.begin;
+        }
+        if (r.end > new_max) {
+            new_max = r.end;
+        }
+        pending_payload_ranges[kept++] = r;
+    }
+    pending_payload_range_count = kept;
+    if (pending_payload_exact_overflow_pkt <= cached_played_pkt) {
+        pending_payload_min = new_min;
+        pending_payload_max = new_max;
+    }
+    if (merged) {
+        return;
+    }
+    if (pending_payload_range_count < PendingPayloadRanges) {
+        pending_payload_ranges[pending_payload_range_count++] = {device_addr, end, seq};
+        return;
+    }
+    // More than PendingPayloadRanges simultaneously unplayed payload writes: fall back to the
+    // 8192-slot granule hash table for overflowed writes until they retire.
+    pending_payload_exact_overflow_pkt = seq;
+    const u64 first = device_addr >> PendingPayloadShift;
+    const u64 last = (end - 1) >> PendingPayloadShift;
+    const u64 count = last - first + 1;
+    if (count >= PendingPayloadSlots) [[unlikely]] {
+        pending_payload_overflow_pkt = seq;
+        return;
+    }
+    PendingPayloadSlot* const slots = pending_payload_pkt.get();
+    for (u64 g = first; g <= last; ++g) {
+        auto& slot = slots[g & PendingPayloadMask];
+        if (slot.granule != g && slot.packet > cached_played_pkt) {
+            slot.granule = ~u64{0};
+        } else {
+            slot.granule = g;
+        }
+        slot.packet = seq;
+    }
+}
+
 void GpuSplit::GuardPendingPayloadSlow(DAddr device_addr, u64 size) {
     cached_played_pkt = render_follower->Played();
     if (max_pending_payload_pkt <= cached_played_pkt) [[likely]] {
+        pending_payload_range_count = 0;
+        pending_payload_min = ~DAddr{0};
+        pending_payload_max = 0;
         return;
     }
-    const u64 first = device_addr >> 12;
-    const u64 last = (device_addr + size - 1) >> 12;
-    if (last - first >= DeferredReadSlots) {
-        WaitRender(std::source_location::current(), Nx2LendStats::WaitKind::Guard);
-        cached_played_pkt = render_follower->Played();
+    const DAddr end = size > (~DAddr{0} - device_addr) ? ~DAddr{0} : device_addr + size;
+    if (device_addr >= pending_payload_max || end <= pending_payload_min) [[likely]] {
         return;
     }
-    const PendingPayloadSlot* const slots = pending_payload_pkt.get();
     u64 max_req = 0;
-    for (u64 p = first; p <= last; ++p) {
-        const auto& slot = slots[p & DeferredReadMask];
-        if (slot.packet > max_req && (slot.page == p || slot.page == ~u64{0})) {
-            max_req = slot.packet;
+    for (u32 i = 0; i < pending_payload_range_count; ++i) {
+        const auto& r = pending_payload_ranges[i];
+        if (r.packet > max_req && r.packet > cached_played_pkt && device_addr < r.end &&
+            end > r.begin) {
+            max_req = r.packet;
+        }
+    }
+    if (pending_payload_exact_overflow_pkt > cached_played_pkt &&
+        pending_payload_exact_overflow_pkt > max_req) {
+        if (pending_payload_overflow_pkt > max_req &&
+            pending_payload_overflow_pkt > cached_played_pkt) {
+            max_req = pending_payload_overflow_pkt;
+        }
+        const u64 first = device_addr >> PendingPayloadShift;
+        const u64 last = (end - 1) >> PendingPayloadShift;
+        if (last - first >= PendingPayloadSlots) {
+            if (pending_payload_exact_overflow_pkt > max_req) {
+                max_req = pending_payload_exact_overflow_pkt;
+            }
+        } else {
+            const PendingPayloadSlot* const slots = pending_payload_pkt.get();
+            for (u64 g = first; g <= last; ++g) {
+                const auto& slot = slots[g & PendingPayloadMask];
+                if (slot.packet > max_req && slot.packet > cached_played_pkt &&
+                    (slot.granule == g || slot.granule == ~u64{0})) {
+                    max_req = slot.packet;
+                }
+            }
         }
     }
     if (max_req <= cached_played_pkt) [[likely]] {
         return;
     }
-    WaitRender(std::source_location::current(), Nx2LendStats::WaitKind::Guard);
+    WaitRenderUntil(max_req, std::source_location::current(), Nx2LendStats::WaitKind::Guard);
     cached_played_pkt = render_follower->Played();
+    if (max_pending_payload_pkt <= cached_played_pkt) {
+        pending_payload_range_count = 0;
+        pending_payload_min = ~DAddr{0};
+        pending_payload_max = 0;
+    }
 }
 
 void GpuSplit::GuardLargeDeferredSlow(DAddr device_addr, u64 size) {
@@ -2418,6 +2594,28 @@ void GpuSplit::GuardLargeDeferredSlow(DAddr device_addr, u64 size) {
             }
             return;
         }
+    }
+}
+
+void GpuSplit::StampWriteSlow(DAddr device_addr, u64 size, Writer writer, u64 seq, u64 first_page,
+                              u64 last_page) {
+    if (writer != Writer::Gather) {
+        NoteStreamWritten(device_addr, size);
+    }
+    if (seq == last_quiet_seq) {
+        return;
+    }
+    if (!render_follower->Pending()) {
+        last_quiet_seq = seq;
+        return;
+    }
+    Stamp(device_addr, size, writer);
+    if (first_page == last_page) {
+        last_stamp_page = first_page;
+        last_stamp_seq = seq;
+        last_stamp_writer = writer;
+    } else {
+        last_stamp_page = ~u64{0};
     }
 }
 

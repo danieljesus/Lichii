@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <map>
 #include <mutex>
 
@@ -48,11 +49,12 @@ private:
     /// Writes a copy of the database. Called with save_mutex held from the change being saved
     /// through the write, so saves land in the order of their changes. database_mutex guards the
     /// database alone, so GetPlayTime never waits on file I/O.
-    void Save();
+    bool Save();
 
     std::mutex save_mutex;
     mutable std::mutex database_mutex;
     PlayTimeDatabase database;
+    std::chrono::steady_clock::time_point stopped_at;
     u64 running_program_id{};
     /// Set under save_mutex once this instance changes the database.
     bool modified = false;

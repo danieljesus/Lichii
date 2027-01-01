@@ -24,6 +24,10 @@ public:
     void Draw(const Device& device, Scheduler& scheduler, size_t image_index, VkImage* inout_image,
               VkImageView* inout_image_view) override;
 
+    [[nodiscard]] VkExtent2D Extent() const {
+        return m_extent;
+    }
+
 private:
     enum SMAAStage {
         EdgeDetection = 0,

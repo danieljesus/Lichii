@@ -46,6 +46,7 @@ add_executable(tests
     video_core/frame_dump_decode.cpp
     video_core/frame_dump_readback.cpp
     video_core/frame_gen_generations.cpp
+    video_core/optical_flow_frame_gen.cpp
     video_core/frame_pacer.cpp
     video_core/nx2_stutter_trace.cpp
     video_core/depth_image_reuse.cpp
@@ -129,6 +130,7 @@ add_executable(tests
     audio_core/nx2_input_service.cpp
     audio_core/audio_in.cpp
     audio_core/mix_buffer_index.cpp
+    audio_core/suspended_renderer.cpp
     audio_core/sysmix_sink.cpp
     audio_core/renderer_stalled_stream.cpp
     audio_core/sysmix_test_context.h
@@ -208,6 +210,7 @@ add_executable(tests
     video_core/native_route_cbuf_declared.cpp
     core/nup_validation.cpp
     core/fs_read_throttle.cpp
+    core/fs_manual.cpp
     core/fs_storage_read_bounds.cpp
     core/npdm_kac.cpp
     core/nx_archive.cpp
@@ -236,6 +239,7 @@ add_executable(tests
     core/file_sys_parsers.cpp
     core/nca_header_authentication.cpp
     core/nca_verify_integrity.cpp
+    core/fsp_create_save_data.cpp
     core/system_data_view.cpp
     input_common/calibration_lifetime.cpp
     video_core/ampere_logged_numeric.cpp
@@ -250,6 +254,7 @@ add_executable(tests
     video_core/ampere_selevet_spills.cpp
     video_core/blit_dither.cpp
     video_core/maxwell_numeric.cpp
+    video_core/maxwell_coverage.cpp
     video_core/maxwell_shf.cpp
     video_core/maxwell_r2p.cpp
     video_core/maxwell_atom_inc.cpp
@@ -276,6 +281,7 @@ add_executable(tests
     video_core/fire_emblem_upscale.cpp
     video_core/query_copy.cpp
     video_core/dlss_contract.cpp
+    video_core/fsr3_depth_direction.cpp
     video_core/dlss_mode.cpp
     video_core/frame_gen_choice.cpp
     video_core/ampere_fast_fusion.cpp
@@ -387,11 +393,13 @@ add_executable(tests
     video_core/vk_mesh_buffers.cpp
     video_core/vk_msaa_alias_copy.cpp
     video_core/vk_msaa_storage_usage.cpp
+    video_core/ampere_image_atomic64.cpp
     video_core/vk_typeless_storage_view.cpp
     video_core/vk_depth_stencil_transfer.cpp
     video_core/vk_framebuffer_clear.cpp
     video_core/vk_alpha_coverage_state.cpp
     video_core/window_filters.cpp
+    video_core/window_adapt_fallback.cpp
     video_core/vk_depth_reinterpret.cpp
     video_core/line_rasterization.cpp
     video_core/vk_upload_staging_memory.cpp
@@ -478,6 +486,7 @@ add_executable(tests
     core/filesystem_rename.cpp
     core/thread_startup_policy.cpp
     core/nup_convert.cpp
+    core/nup_edition.cpp
     core/nup_writer.cpp
     core/launch_params.cpp
     core/loose_romfs.cpp
@@ -521,6 +530,7 @@ add_executable(tests
     video_core/vp9_range_encoder.cpp
     video_core/nx2_gpu_mapping.cpp
     video_core/vertex_repack.cpp
+    video_core/vk_patch_topology.cpp
     video_core/vk_texel_buffer_format.cpp
     video_core/vk_texel_buffer_range.cpp
     video_core/ampere_lowering.cpp
@@ -534,6 +544,7 @@ add_executable(tests
     video_core/ampere_guarded_bindless_cbuf.cpp
     video_core/ampere_guarded_ulea.cpp
     video_core/ampere_compute_lowering.cpp
+    video_core/ampere_strong_global.cpp
     video_core/ampere_store_zero_wide.cpp
     video_core/ampere_uniform_immediate_shift.cpp
     video_core/ampere_bindless_surfaces.cpp
@@ -547,6 +558,7 @@ add_executable(tests
     video_core/vertex_input_cache.cpp
     video_core/detached_graphics_environment.cpp
     video_core/graphics_pipeline_library_policy.cpp
+    video_core/spirv_inline_control.cpp
     video_core/push_descriptor_policy.cpp
     video_core/shader_invalidation.cpp
     video_core/descriptor_table.cpp
@@ -578,6 +590,10 @@ create_target_directory_groups(tests)
 target_link_libraries(tests PRIVATE common core audio_core input_common video_core frontend_common tz ZLIB::ZLIB)
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
 target_link_libraries(tests PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
+
+if (ENABLE_LIBUSB)
+    target_sources(tests PRIVATE input_common/gc_adapter.cpp)
+endif()
 
 add_executable(room_enet_tests core/room_enet.cpp)
 target_link_libraries(room_enet_tests PRIVATE enet::enet Catch2::Catch2WithMain ${PLATFORM_LIBRARIES})
@@ -626,6 +642,11 @@ target_link_libraries(syncpoint_publication_tests PRIVATE common Catch2::Catch2W
     ${PLATFORM_LIBRARIES} Threads::Threads)
 add_test(NAME syncpoint_publication_tests COMMAND syncpoint_publication_tests)
 
+add_executable(nx2_mapping_allocation_tests video_core/nx2_mapping_allocation.cpp)
+target_link_libraries(nx2_mapping_allocation_tests PRIVATE common Catch2::Catch2WithMain
+    ${PLATFORM_LIBRARIES} Threads::Threads)
+add_test(NAME nx2_mapping_allocation_tests COMMAND nx2_mapping_allocation_tests)
+
 add_executable(discord_ipc_tests
     qt_common/discord_ipc.cpp
     ../qt_common/discord/ipc/discord_ipc.cpp
@@ -661,14 +682,16 @@ endif()
 
 if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/jit_rsqrt_estimate.cpp)
-    target_sources(tests PRIVATE core/host_cpu_features.cpp core/jit_block_links.cpp
+    target_sources(tests PRIVATE core/jit_block_links.cpp
         core/jit_codegen_options.cpp
         core/jit_recip_estimate.cpp
         core/jit_vector_fp_arith.cpp
+        core/jit_fcma_half.cpp
         core/jit_fp_memory.cpp
+        core/jit_long_block.cpp
         core/jit_fp_to_fixed.cpp
         core/jit_ordered_loads.cpp core/jit_round_int.cpp core/jit_scalar_ops.cpp
-        core/jit_vector_round_int16.cpp
+        core/jit_vector_fp16_ops.cpp core/jit_vector_round_int16.cpp
         core/jit_vector_forwarding.cpp
         core/window_trace.cpp)
     target_sources(tests PRIVATE core/jit_vector_insert.cpp)
@@ -707,6 +730,8 @@ endif()
 target_compile_definitions(tests PRIVATE
     LICHII_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures"
     LICHII_NEXTENDO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/common/nextendo_fixtures"
+    LICHII_NOTO_SANS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../core/file_sys/system_archive/data"
+    LICHII_TESTS_BIN_DIR="$<TARGET_FILE_DIR:tests>"
     LICHII_TESTS_LOG_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-log")
 
 # Shard the Catch2 test binary across 16 CTest jobs instead of running the full suite serially in one
@@ -785,6 +810,13 @@ if ((HAS_NCE AND LINUX) OR HAS_HYPERVISOR)
         arm_cpu_guest_dynarmic arm_cpu_guest_${native_backend}_fault
         arm_cpu_guest_${native_backend}_permission_fault
         PROPERTIES LABELS arm_cpu_guest RESOURCE_LOCK arm_cpu_guest TIMEOUT 35)
+    foreach (option tracked-writes tracked-writes-shared-page)
+        add_test(NAME arm_cpu_guest_${native_backend}_${option}
+            COMMAND arm_cpu_guest_tests ${native_backend} --${option})
+        set_tests_properties(arm_cpu_guest_${native_backend}_${option}
+            PROPERTIES LABELS arm_cpu_guest RESOURCE_LOCK arm_cpu_guest TIMEOUT 70
+            SKIP_RETURN_CODE 77)
+    endforeach()
 endif()
 
 add_executable(profile_migration_tests
@@ -842,6 +874,10 @@ if (TARGET SDL3::SDL3)
     add_executable(sdl_window_state_tests lichii_cmd/sdl_window_state.cpp)
     target_link_libraries(sdl_window_state_tests PRIVATE SDL3::SDL3 Catch2::Catch2WithMain)
     add_test(NAME sdl_window_state_tests COMMAND sdl_window_state_tests)
+endif()
+
+if (WIN32)
+    target_sources(tests PRIVATE video_core/vulkan_win32_surface.cpp)
 endif()
 
 if (WIN32 AND ARCHITECTURE_x86_64)
@@ -933,6 +969,7 @@ add_executable(shader_translation_tests
     ../video_core/stage_cache.cpp)
 target_sources(shader_translation_tests PRIVATE video_core/unreachable_software_hmma.cpp)
 target_sources(shader_translation_tests PRIVATE video_core/unreached_code.cpp)
+target_sources(shader_translation_tests PRIVATE video_core/ssa_fixed_variables.cpp)
 target_link_libraries(shader_translation_tests PRIVATE common shader_recompiler
     Catch2::Catch2WithMain Threads::Threads)
 target_sources(shader_translation_tests PRIVATE video_core/storage_image_sampled_type.cpp)
@@ -1017,6 +1054,7 @@ if (NOT ANDROID)
     # Its own program, because it stands in for SDL's hidapi.
     add_executable(joycon_driver_tests
         input_common/joycon_driver.cpp
+        ../input_common/drivers/joycon.cpp
         ../input_common/helpers/joycon_driver.cpp
         ../input_common/helpers/joycon_protocol/calibration.cpp
         ../input_common/helpers/joycon_protocol/common_protocol.cpp
@@ -1025,7 +1063,8 @@ if (NOT ANDROID)
         ../input_common/helpers/joycon_protocol/nfc.cpp
         ../input_common/helpers/joycon_protocol/poller.cpp
         ../input_common/helpers/joycon_protocol/ringcon.cpp
-        ../input_common/helpers/joycon_protocol/rumble.cpp)
+        ../input_common/helpers/joycon_protocol/rumble.cpp
+        ../input_common/input_engine.cpp)
     target_include_directories(joycon_driver_tests PRIVATE
         $<TARGET_PROPERTY:SDL3::SDL3,INTERFACE_INCLUDE_DIRECTORIES>)
     target_link_libraries(joycon_driver_tests PRIVATE common Catch2::Catch2WithMain)

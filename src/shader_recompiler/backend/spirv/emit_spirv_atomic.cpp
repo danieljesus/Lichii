@@ -313,6 +313,20 @@ Id EmitStorageAtomicXor64(EmitContext& ctx, const IR::Value& binding, const IR::
                             &Sirit::Module::OpBitwiseXor);
 }
 
+Id EmitStorageAtomicCompareExchange64(EmitContext& ctx, const IR::Value& binding,
+                                      const IR::Value& offset, Id comparator, Id value) {
+    if (!ctx.profile.support_int64 || !ctx.profile.support_int64_atomics ||
+        !ctx.profile.support_descriptor_aliasing) {
+        throw NotImplementedException(
+            "ATOM.CAS.64 without shaderInt64, shaderBufferInt64Atomics or descriptor aliasing");
+    }
+    const Id pointer{StoragePointer(ctx, ctx.storage_types.U64, &StorageDefinitions::U64, binding,
+                                    offset, sizeof(u64))};
+    const auto [scope, semantics]{AtomicArgs(ctx)};
+    return ctx.OpAtomicCompareExchange(ctx.U64, pointer, scope, semantics, semantics, value,
+                                       comparator);
+}
+
 Id EmitStorageAtomicExchange64(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset,
                                Id value) {
     if (!ctx.profile.support_descriptor_aliasing) {
@@ -554,6 +568,10 @@ Id EmitGlobalAtomicOr64(EmitContext&) {
 
 Id EmitGlobalAtomicXor64(EmitContext&) {
     throw NotImplementedException("SPIR-V Instruction");
+}
+
+Id EmitGlobalAtomicCompareExchange64(EmitContext&) {
+    throw NotImplementedException("ATOM.CAS.64 without a tracked storage buffer");
 }
 
 Id EmitGlobalAtomicExchange64(EmitContext&) {
