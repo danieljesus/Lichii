@@ -375,6 +375,12 @@ public:
         return nullptr;
     }
 
+    /// Thread-safe subset of OotNetworkBypass() callable from GPUBack without touching render-owned
+    /// frame counters: returns null whenever temporal upscaling may run so GPURender decides.
+    [[nodiscard]] virtual VideoCommon::OotNetwork::BypassState* OotNetworkBypassBack() {
+        return nullptr;
+    }
+
     [[nodiscard]] virtual Tegra::Engines::AccelerateDMAInterface& AccessAccelerateDMA() = 0;
 
     virtual void AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,

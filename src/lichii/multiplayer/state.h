@@ -6,6 +6,7 @@
 #pragma once
 
 #include <QWidget>
+#include "lichii/multiplayer/room_join.h"
 #include "network/announce_multiplayer_session.h"
 #include "network/network.h"
 
@@ -89,6 +90,7 @@ signals:
     void SaveConfig();
 
 private:
+    Multiplayer::RoomJoin room_join;
     Lobby* lobby = nullptr;
     HostRoomWindow* host_room = nullptr;
     ClientRoomWindow* client_room = nullptr;

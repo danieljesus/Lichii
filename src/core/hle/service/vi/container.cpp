@@ -46,6 +46,7 @@ void Container::OnTerminate() {
     m_is_shut_down = true;
 
     m_layers.ForEachLayer([&](auto& layer) { this->DestroyLayerLocked(layer.GetId()); });
+    m_open_layers.store(0, std::memory_order_release);
 
     m_displays.ForEachDisplay(
         [&](auto& display) { m_surface_flinger->RemoveDisplay(display.GetId()); });
@@ -228,6 +229,15 @@ Result Container::DestroyLayerLocked(u64 layer_id) {
     auto* const layer = m_layers.GetLayerById(layer_id);
     R_UNLESS(layer != nullptr, VI::ResultNotFound);
 
+    if (layer->IsOpen()) {
+        if (auto* display = layer->GetDisplay(); display != nullptr) {
+            m_surface_flinger->RemoveLayerFromDisplayStack(display->GetId(),
+                                                           layer->GetConsumerBinderId());
+        }
+        layer->Close();
+        m_open_layers.fetch_sub(1, std::memory_order_release);
+    }
+
     m_surface_flinger->DestroyLayer(layer->GetConsumerBinderId());
     m_surface_flinger->DestroyBufferQueue(layer->GetConsumerBinderId(),
                                           layer->GetProducerBinderId());
@@ -245,6 +255,9 @@ Result Container::OpenLayerLocked(s32* out_producer_binder_id, u64 layer_id, u64
     R_UNLESS(layer->GetOwnerAruid() == aruid, VI::ResultPermissionDenied);
 
     layer->Open();
+    if (m_open_layers.fetch_add(1, std::memory_order_release) == 0 && m_conductor) {
+        m_conductor->OnActivityChanged();
+    }
 
     if (auto* display = layer->GetDisplay(); display != nullptr) {
         m_surface_flinger->AddLayerToDisplayStack(display->GetId(), layer->GetConsumerBinderId());
@@ -266,6 +279,7 @@ Result Container::CloseLayerLocked(u64 layer_id) {
     }
 
     layer->Close();
+    m_open_layers.fetch_sub(1, std::memory_order_release);
 
     R_SUCCEED();
 }

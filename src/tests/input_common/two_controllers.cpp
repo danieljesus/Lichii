@@ -68,6 +68,10 @@ public:
         return Device().Get("port", -1);
     }
 
+    SDL_JoystickID Id() const {
+        return id;
+    }
+
     void HoldA(bool down) {
         REQUIRE(SDL_SetJoystickVirtualButton(SDL_GetJoystickFromID(id), SDL_GAMEPAD_BUTTON_EAST,
                                              down));
@@ -171,6 +175,31 @@ TEST_CASE("Two identical controllers each drive their own player", "[input_commo
     first = std::make_unique<VirtualPad>(setup.input, 1);
     CHECK(first->Port() == 0);
     setup.CheckEachPadDrivesItsPlayer(*first, second);
+}
+
+TEST_CASE("Discovering a controller twice leaves the other player's port free", "[input_common]") {
+    Setup setup;
+    auto first = std::make_unique<VirtualPad>(setup.input, 1);
+    setup.Give(NpadIdType::Player1, *first);
+    {
+        VirtualPad second{setup.input, 2};
+        setup.Give(NpadIdType::Player2, second);
+    }
+
+    const auto id = first->Id();
+    SDL_Event event{};
+    event.jdevice.type = SDL_EVENT_JOYSTICK_ADDED;
+    event.jdevice.which = id;
+    REQUIRE(SDL_PushEvent(&event));
+    setup.input.PumpEvents();
+    CHECK(setup.Labels().size() == 1);
+    VirtualPad second{setup.input, 2};
+    CHECK(second.Port() == 1);
+    setup.CheckEachPadDrivesItsPlayer(*first, second);
+
+    first.reset();
+    CHECK(SDL_GetJoystickFromID(id) == nullptr);
+    CHECK(setup.Labels().size() == 1);
 }
 
 TEST_CASE("Saved players find their controllers after a restart", "[input_common]") {

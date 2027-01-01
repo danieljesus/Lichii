@@ -139,8 +139,9 @@ public:
                                          VirtualFile packed_update_raw = nullptr,
                                          bool apply_layeredfs = true) const;
 
-    // Returns a vector of patches
-    [[nodiscard]] std::vector<Patch> GetPatches(VirtualFile update_raw = nullptr) const;
+    enum class UpdateView { Configured, Selected };
+    [[nodiscard]] std::vector<Patch> GetPatches(
+        VirtualFile update_raw = nullptr, UpdateView update_view = UpdateView::Configured) const;
 
     // If the game update exists, returns the u32 version field in its Meta-type NCA. If that fails,
     // it will fallback to the Meta-type NCA of the base game. If that fails, the result will be

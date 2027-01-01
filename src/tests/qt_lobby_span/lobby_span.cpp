@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <QDeadlineTimer>
+#include <QSemaphore>
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
 #include <QTest>
 #include <QTreeView>
 
 #include "lichii/multiplayer/lobby_p.h"
+#include "lichii/multiplayer/room_join.h"
 
 namespace {
 
@@ -42,6 +45,49 @@ class LobbySpanTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void PendingJoinRejectsAnotherAttemptUntilTimeout() {
+        Multiplayer::RoomJoin join;
+        QFutureWatcher<void> watcher;
+        QSemaphore timeout;
+        int attempts = 0;
+        QVERIFY(join.Start([&] {
+            timeout.acquire();
+            ++attempts;
+        }, &watcher));
+        const bool busy = join.Busy();
+        const bool duplicate = join.Start([] {});
+        timeout.release();
+        watcher.waitForFinished();
+        QVERIFY(busy);
+        QVERIFY(!duplicate);
+        QVERIFY(!join.Busy());
+        QVERIFY(join.Start([&] { ++attempts; }, &watcher));
+        watcher.waitForFinished();
+        QCOMPARE(attempts, 2);
+    }
+
+    void ShutdownDrainsJoinAndRejectsLateAttempts() {
+        Multiplayer::RoomJoin join;
+        QSemaphore started;
+        QFutureWatcher<void> watcher;
+        bool canceled = false;
+        QVERIFY(join.Start([&](QPromise<void>& promise) {
+            started.release();
+            QDeadlineTimer deadline{2000};
+            while (!promise.isCanceled() && !deadline.hasExpired()) {
+                QThread::msleep(1);
+            }
+            canceled = promise.isCanceled();
+        }, &watcher));
+        started.acquire();
+        join.Close();
+        const bool drained = watcher.isFinished();
+        watcher.waitForFinished();
+        QVERIFY(drained);
+        QVERIFY(canceled);
+        QVERIFY(!join.Start([] {}));
+    }
+
     // Hosts put spaces before a game's name to sort first. The name shows without them, so every
     // row starts at the same place, and the order stays the host's.
     void PaddedGameNamesLineUp() {

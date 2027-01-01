@@ -204,6 +204,7 @@ void Joycons::RegisterNewDevice(SDL_hid_device_info* device_info) {
                                             Joycon::IrsResolution format) {
                 OnCameraUpdate(port, camera_data, format);
             }},
+            .on_disconnect = [this, port, type] { ResetControllerInput(GetIdentifier(port, type)); },
         };
 
         handle->InitializeDevice(callbacks);

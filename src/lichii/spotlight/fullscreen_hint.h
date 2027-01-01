@@ -16,12 +16,17 @@ class FullscreenHint final : public QWidget {
 
 public:
     enum class Kind { Controls, Shaders, Screenshot, EmbeddedScreenshot };
+    static Qt::WindowFlags Flags(Kind kind);
     explicit FullscreenHint(Kind kind, QWidget* parent);
     void ShowControls(QWidget* anchor, const QString& menu, const QString& controller,
                       const QString& fullscreen);
     void ShowShaders(QWidget* anchor, int count);
     void SetShaderCount(int count);
     void ShowScreenshot(QWidget* anchor, const QString& error);
+    /// The backup of a save after a game, or why there is none.
+    void ShowSaveBackup(QWidget* anchor, const QString& error);
+    /// What the player has to know about the sync of a save.
+    void ShowSaveSync(QWidget* anchor, const QString& message);
     QRect DismissRect() const;
 
 signals:
@@ -46,7 +51,8 @@ private:
     QString controller_key;
     QString exit_key;
     bool dismiss_hovered = false;
-    bool screenshot_failed = false;
+    bool failed = false;
+    bool about_save = false;
     qreal scale = 1.0;
     QTimer* timer;
     QPropertyAnimation* fade;

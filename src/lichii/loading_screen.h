@@ -35,6 +35,8 @@ public:
     void Clear();
     void OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t total);
     void OnLoadComplete();
+    /// Says why the game doesn't start while the GDB stub holds it.
+    void SetWaitsForDebugger(bool waits);
 
 signals:
     void Hidden();
@@ -64,6 +66,7 @@ private:
     QString estimate;
     bool switch2 = false;
     bool precompile_requested = false;
+    bool waits_for_debugger = false;
     QAbstractButton* skip_button = nullptr;
     QAbstractButton* cancel_button = nullptr;
     QAction* cancel_action = nullptr;
