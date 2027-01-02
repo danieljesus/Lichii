@@ -6,7 +6,10 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
+#include <limits>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -46,10 +49,107 @@ void Fail(std::string_view how) {
         throw std::runtime_error{"C:\\Users\\Name in an exception"};
     } else if (how == "memory") {
         throw MemoryError{};
+    } else if (how == "host_memory") {
+        Common::CrashRecord::SetOutOfMemory(Common::MemoryNumbers::Refused{
+            .memory = Common::MemoryNumbers::Refused::Memory::Pc, .bytes = 0x30000});
+        std::abort();
+    } else if (how == "bad_alloc") {
+        void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+        static_cast<void>(block);
+    } else if (how == "bad_alloc_recovered") {
+        try {
+            void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+            static_cast<void>(block);
+        } catch (const std::bad_alloc&) {
+        }
+        std::abort();
+    } else if (how == "bad_alloc_recovered_terminate") {
+        try {
+            void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+            static_cast<void>(block);
+        } catch (const std::bad_alloc&) {
+        }
+        std::terminate();
+    } else if (how == "bad_alloc_rethrow") {
+        try {
+            void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+            static_cast<void>(block);
+        } catch (const std::bad_alloc&) {
+            throw;
+        }
+    } else if (how == "bad_alloc_nested_rethrow") {
+        try {
+            void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+            static_cast<void>(block);
+        } catch (const std::bad_alloc&) {
+            try {
+                throw 1;
+            } catch (int value) {
+                if (value != 1) {
+                    std::abort();
+                }
+            }
+            throw;
+        }
+    } else if (how == "runtime_error_recovered_rethrow") {
+        try {
+            throw std::runtime_error{"not memory"};
+        } catch (const std::exception&) {
+            try {
+                void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+                static_cast<void>(block);
+            } catch (const std::bad_alloc&) {
+            }
+            throw;
+        }
+    } else if (how == "bad_alloc_rethrow_exception") {
+        std::exception_ptr error;
+        try {
+            void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+            static_cast<void>(block);
+        } catch (const std::bad_alloc&) {
+            error = std::current_exception();
+        }
+        std::rethrow_exception(error);
+    } else if (how == "runtime_error_rethrow_exception") {
+        std::exception_ptr error;
+        try {
+            throw std::runtime_error{"not memory"};
+        } catch (const std::exception&) {
+            error = std::current_exception();
+        }
+        std::rethrow_exception(error);
+    } else if (how == "bad_alloc_in_catch_terminate") {
+        try {
+            throw std::runtime_error{"outer"};
+        } catch (const std::exception&) {
+            try {
+                void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+                static_cast<void>(block);
+            } catch (const std::bad_alloc&) {
+            }
+            std::terminate();
+        }
+    } else if (how == "bad_alloc_in_catch_abort") {
+        try {
+            throw std::runtime_error{"outer"};
+        } catch (const std::exception&) {
+            try {
+                void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+                static_cast<void>(block);
+            } catch (const std::bad_alloc&) {
+            }
+            std::abort();
+        }
     } else if (how == "guest_memory") {
         Common::MemoryNumbers::NoteRefusedGuest(0x30000);
         std::abort();
 #ifdef __linux__
+    } else if (how == "bad_alloc_nothing_left") {
+        const rlimit none{};
+        setrlimit(RLIMIT_AS, &none);
+        void* volatile block = ::operator new(std::numeric_limits<size_t>::max());
+        static_cast<void>(block);
     } else if (how == "nothing_left") {
         // Nothing more can be allocated, also in the crash handler.
         const rlimit none{};
@@ -107,6 +207,10 @@ int main(int argc, char** argv) {
     if (how == "off") {
         Common::CrashRecord::Disable();
         std::abort();
+    }
+    if (how == "bad_alloc_unnamed") {
+        std::thread{[&] { Fail("bad_alloc"); }}.join();
+        return 0;
     }
     std::thread{[&] {
         Common::SetCurrentThreadName("GPU");

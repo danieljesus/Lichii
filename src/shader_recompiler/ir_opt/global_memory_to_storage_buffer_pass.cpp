@@ -210,6 +210,7 @@ bool IsGlobalMemory(const IR::Inst& inst) {
     case IR::Opcode::GlobalAtomicOr64:
     case IR::Opcode::GlobalAtomicXor64:
     case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
     case IR::Opcode::GlobalAtomicIAdd32x2:
     case IR::Opcode::GlobalAtomicSMin32x2:
     case IR::Opcode::GlobalAtomicUMin32x2:
@@ -281,6 +282,7 @@ bool IsGlobalMemoryWrite(const IR::Inst& inst) {
     case IR::Opcode::GlobalAtomicOr64:
     case IR::Opcode::GlobalAtomicXor64:
     case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
     case IR::Opcode::GlobalAtomicIAdd32x2:
     case IR::Opcode::GlobalAtomicSMin32x2:
     case IR::Opcode::GlobalAtomicUMin32x2:
@@ -376,6 +378,8 @@ IR::Opcode GlobalToStorage(IR::Opcode opcode) {
         return IR::Opcode::StorageAtomicXor64;
     case IR::Opcode::GlobalAtomicExchange64:
         return IR::Opcode::StorageAtomicExchange64;
+    case IR::Opcode::GlobalAtomicCompareExchange64:
+        return IR::Opcode::StorageAtomicCompareExchange64;
     case IR::Opcode::GlobalAtomicIAdd32x2:
         return IR::Opcode::StorageAtomicIAdd32x2;
     case IR::Opcode::GlobalAtomicSMin32x2:
@@ -2175,6 +2179,7 @@ u32 StoreSize(IR::Opcode opcode) {
     case IR::Opcode::GlobalAtomicOr64:
     case IR::Opcode::GlobalAtomicXor64:
     case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
     case IR::Opcode::GlobalAtomicIAdd32x2:
     case IR::Opcode::GlobalAtomicSMin32x2:
     case IR::Opcode::GlobalAtomicUMin32x2:
@@ -2660,7 +2665,7 @@ void ReplaceWrite(IR::Block& block, IR::Inst& inst, const IR::U32& storage_index
                   const IR::U32& offset) {
     const IR::Opcode new_opcode{GlobalToStorage(inst.GetOpcode())};
     const auto it{IR::Block::InstructionList::s_iterator_to(inst)};
-    block.PrependNewInst(it, new_opcode, {storage_index, offset, inst.Arg(1)});
+    block.PrependNewInst(it, new_opcode, {storage_index, offset, inst.Arg(1)}, inst.Flags<u32>());
     inst.Invalidate();
 }
 
@@ -2742,6 +2747,7 @@ void Replace(IR::Block& block, IR::Inst& inst, const IR::U32& storage_index,
     case IR::Opcode::GlobalAtomicMaxF32x2:
         return ReplaceAtomic(block, inst, storage_index, offset);
     case IR::Opcode::GlobalAtomicCompareExchange32:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
         return ReplaceAtomicCompareExchange(block, inst, storage_index, offset);
     default:
         throw InvalidArgument("Invalid global memory opcode {}", inst.GetOpcode());
@@ -3010,6 +3016,7 @@ void RemapStorageBindings(IR::Program& program, std::span<const u32> bindings) {
             case IR::Opcode::StorageAtomicOr64:
             case IR::Opcode::StorageAtomicXor64:
             case IR::Opcode::StorageAtomicExchange64:
+            case IR::Opcode::StorageAtomicCompareExchange64:
             case IR::Opcode::StorageAtomicIAdd32x2:
             case IR::Opcode::StorageAtomicSMin32x2:
             case IR::Opcode::StorageAtomicUMin32x2:

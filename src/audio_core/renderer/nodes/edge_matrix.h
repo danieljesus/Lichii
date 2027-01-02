@@ -21,7 +21,7 @@ public:
      * @return The required workbuffer size.
      */
     static u64 GetWorkBufferSize(u32 count) {
-        return Common::AlignUp(count * count, 0x40) / sizeof(u64);
+        return Common::AlignUp(u64{count} * count, 0x40) / sizeof(u64);
     }
 
     /**

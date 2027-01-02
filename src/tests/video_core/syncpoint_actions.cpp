@@ -149,6 +149,36 @@ TEST_CASE("The guest mirror sees each increment before it is published and its a
     REQUIRE(manager.GetGuestSyncpointValue(3) == 3);
 }
 
+TEST_CASE("Multiple guest mirror subscriptions update and detach independently",
+          "[video_core][syncpoint_actions]") {
+    SyncpointManager manager;
+    std::vector<u32> first;
+    std::vector<u32> second;
+    const u64 id1 = manager.AddGuestMirror([&](u32 id, u32 value) {
+        if (id == 4) {
+            first.push_back(value);
+        }
+    });
+    const u64 id2 = manager.AddGuestMirror([&](u32 id, u32 value) {
+        if (id == 4) {
+            second.push_back(value);
+        }
+    });
+    manager.IncrementGuest(4);
+    REQUIRE(first == std::vector<u32>{1});
+    REQUIRE(second == std::vector<u32>{1});
+
+    manager.RemoveGuestMirror(id2);
+    manager.IncrementGuest(4);
+    REQUIRE(first == std::vector<u32>{1, 2});
+    REQUIRE(second == std::vector<u32>{1});
+
+    manager.RemoveGuestMirror(id1);
+    manager.IncrementGuest(4);
+    REQUIRE(first == std::vector<u32>{1, 2});
+    REQUIRE(second == std::vector<u32>{1});
+}
+
 TEST_CASE("Guest increments wait for a stable copy of the guest values",
           "[video_core][syncpoint_actions]") {
     SyncpointManager manager;

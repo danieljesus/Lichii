@@ -213,12 +213,11 @@ std::vector<Encoding> TestableEncodings() {
 #include "dynarmic/frontend/A64/decoder/a64.inc"
 #undef INST
     };
-    // System instructions read or write host-side state; the translator asserts on some
-    // encodings of the complex FP ops; the SM4 S-box needs the table in the low 2 GiB with
-    // either setting.
+    // System instructions read or write host-side state; the SM4 S-box needs the table in the low
+    // 2 GiB with either setting.
     const std::vector<std::string> excluded{
         "UnallocatedEncoding", "SVC", "BRK", "MSR_reg", "MSR_imm", "MRS", "SYS",
-        "FCADD_vec", "FCMLA_vec", "FCMLA_elt", "SM4E", "SM4EKEY",
+        "SM4E", "SM4EKEY",
     };
     std::vector<Encoding> result;
     for (const auto& [fn, bitstring] : list) {
@@ -1028,7 +1027,7 @@ TEST_CASE(FaultTestName, "[jit_codegen_options]") {
             0xFD000C09U, // str d9, [x0, #24]
             Svc0,
         };
-        const auto run_opt = [&](bool on, bool recompile) -> State {
+        const auto run_opt = [&](bool codegen, bool recompile) -> State {
             FastmemFaultEnv env;
             env.code = fp_fault_prog;
             A64::UserConfig cfg{};
@@ -1039,9 +1038,9 @@ TEST_CASE(FaultTestName, "[jit_codegen_options]") {
             cfg.silently_mirror_fastmem = false;
             cfg.recompile_on_fastmem_failure = recompile;
             EnableCodegenOptions(cfg);
-            cfg.integer_codegen = on;
-            cfg.fp_codegen = on;
-            cfg.branch_codegen = on;
+            cfg.integer_codegen = codegen;
+            cfg.fp_codegen = codegen;
+            cfg.branch_codegen = codegen;
             A64::Jit jit{cfg};
             env.jit = &jit;
             for (int r = 0; r < 2; ++r) {

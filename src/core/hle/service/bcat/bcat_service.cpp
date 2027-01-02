@@ -13,6 +13,7 @@
 #include "core/hle/service/bcat/bcat_util.h"
 #include "core/hle/service/bcat/delivery_cache_progress_service.h"
 #include "core/hle/service/bcat/delivery_cache_storage_service.h"
+#include "core/hle/service/bcat/delivery_task_suspension_service.h"
 #include "core/hle/service/cmif_serialization.h"
 
 namespace Service::BCAT {
@@ -37,7 +38,7 @@ IBcatService::IBcatService(Core::System& system_, BcatBackend& backend_, u64 pro
             {20100, nullptr, "RequestSyncDeliveryCacheWithApplicationId"},
             {20101, nullptr, "RequestSyncDeliveryCacheWithApplicationIdAndDirectoryName"},
             {20300, nullptr, "GetDeliveryCacheStorageUpdateNotifier"},
-            {20301, nullptr, "RequestSuspendDeliveryTask"},
+            {20301, D<&IBcatService::RequestSuspendDeliveryTask>, "RequestSuspendDeliveryTask"},
             {20400, nullptr, "RegisterSystemApplicationDeliveryTask"},
             {20401, nullptr, "UnregisterSystemApplicationDeliveryTask"},
             {20410, nullptr, "SetSystemApplicationDeliveryTaskTimer"},
@@ -89,6 +90,15 @@ Result IBcatService::RequestSyncDeliveryCacheWithDirectoryName(
 
     *out_interface = std::make_shared<IDeliveryCacheProgressService>(
         system, progress_backend.GetEvent(), progress_backend.GetImpl());
+    R_SUCCEED();
+}
+
+Result IBcatService::RequestSuspendDeliveryTask(
+    OutInterface<IDeliveryTaskSuspensionService> out_interface, u64 application_id) {
+    LOG_WARNING(Service_BCAT, "(STUBBED) called, application_id={:016X}", application_id);
+
+    // Nothing is delivered while a game runs, so there is no task to hold back.
+    *out_interface = std::make_shared<IDeliveryTaskSuspensionService>(system);
     R_SUCCEED();
 }
 

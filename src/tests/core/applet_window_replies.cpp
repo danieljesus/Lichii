@@ -256,15 +256,28 @@ TEST_CASE("A controller applet takes one reply, from its own window", "[core][am
     const auto broker = applet->caller_applet_broker;
     const auto reply = window.reply;
 
+    SECTION("cancel and unsupported controller styles have distinct output codes") {
+        const auto result = GENERATE(ControllerSupportResult::Cancel,
+                                     ControllerSupportResult::NotSupportedNpadStyle);
+        reply(result);
+        REQUIRE(applet->is_completed);
+        const auto output = runner.TakeOutput(*broker);
+        REQUIRE(output.size() == 1);
+        ControllerSupportResultInfo info{};
+        ReadArgument(info, output.front()->GetData());
+        const u32 expected = result == ControllerSupportResult::Cancel ? 1 : 2;
+        CHECK(static_cast<u32>(info.result) == expected);
+    }
+
     SECTION("a repeated reply does nothing") {
-        reply(true);
-        reply(false);
+        reply(ControllerSupportResult::Success);
+        reply(ControllerSupportResult::Cancel);
         CHECK(applet->is_completed);
         CHECK(runner.TakeOutput(*broker).size() == 1);
     }
     SECTION("a reply after the game asked it to exit does nothing") {
         REQUIRE(applet->frontend->RequestExit().IsSuccess());
-        reply(true);
+        reply(ControllerSupportResult::Success);
         CHECK_FALSE(applet->is_completed);
         CHECK(runner.TakeOutput(*broker).empty());
     }
@@ -273,13 +286,13 @@ TEST_CASE("A controller applet takes one reply, from its own window", "[core][am
         applet.reset();
         REQUIRE(old.expired());
         const auto next = runner.StartController(window);
-        reply(false);
-        reply(false);
+        reply(ControllerSupportResult::Cancel);
+        reply(ControllerSupportResult::Cancel);
         CHECK_FALSE(next->is_completed);
         CHECK(runner.TakeOutput(*broker).empty());
 
-        window.reply(true);
-        window.reply(false);
+        window.reply(ControllerSupportResult::Success);
+        window.reply(ControllerSupportResult::Cancel);
         CHECK(next->is_completed);
         const auto output = runner.TakeOutput(*next->caller_applet_broker);
         REQUIRE(output.size() == 1);

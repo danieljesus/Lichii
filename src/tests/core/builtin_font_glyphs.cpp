@@ -5,16 +5,26 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <catch2/catch_test_macros.hpp>
 #include "common/common_types.h"
+#include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/swap.h"
 #include "core/file_sys/romfs.h"
+#include "core/file_sys/system_archive/data/noto_sans_cjk.h"
 #include "core/file_sys/system_archive/system_archive.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/hle/kernel/k_shared_memory.h"
@@ -25,6 +35,89 @@
 #include "tests/audio_core/sysmix_test_context.h"
 
 namespace {
+
+int CurrentProcessId() {
+#ifdef _WIN32
+    return _getpid();
+#else
+    return getpid();
+#endif
+}
+
+bool HasAllFonts(const std::filesystem::path& fonts) {
+    std::error_code ec;
+    for (const char* name : {"noto_sans_jp.ttf", "noto_sans_kr.ttf", "noto_sans_sc.ttf",
+                             "noto_sans_tc.ttf"}) {
+        if (!std::filesystem::is_regular_file(fonts / name, ec) || ec) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The build stages the fonts next to the tests program. When the program is copied elsewhere (to
+// compare test files, for example), put the source fonts next to the copy before main, as the
+// product expects them there. In the build's own folder missing fonts are a build fault that the
+// tests must report rather than hide.
+bool StageFontsNextToProgram() {
+    const auto exe = Common::FS::GetExeDirectory();
+    const auto fonts = exe / "fonts";
+    if (HasAllFonts(fonts)) {
+        return true;
+    }
+    std::error_code expected_ec;
+    const auto expected =
+        std::filesystem::weakly_canonical(std::filesystem::path{LICHII_TESTS_BIN_DIR}, expected_ec);
+    std::error_code exe_ec;
+    const auto actual = std::filesystem::weakly_canonical(exe, exe_ec);
+    if (!expected_ec && !exe_ec && actual == expected) {
+        return false;
+    }
+    const std::filesystem::path source{LICHII_NOTO_SANS_DIR};
+    std::error_code ec;
+    if (!std::filesystem::is_directory(source, ec) || ec) {
+        return false;
+    }
+    std::filesystem::create_directories(fonts, ec);
+    if (ec) {
+        return false;
+    }
+    const auto temporary = fonts / ("noto_sans.tmp." + std::to_string(CurrentProcessId()));
+    for (const char* name : {"noto_sans_jp.ttf", "noto_sans_kr.ttf", "noto_sans_sc.ttf",
+                             "noto_sans_tc.ttf"}) {
+        const auto destination = fonts / name;
+        std::error_code exists_ec;
+        if (std::filesystem::is_regular_file(destination, exists_ec) && !exists_ec) {
+            continue;
+        }
+        std::error_code copy_ec;
+        std::filesystem::copy_file(source / name, temporary,
+                                   std::filesystem::copy_options::overwrite_existing, copy_ec);
+        if (copy_ec) {
+            continue;
+        }
+        std::filesystem::rename(temporary, destination, copy_ec);
+        if (copy_ec) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+        }
+    }
+    return true;
+}
+
+[[maybe_unused]] const bool staged_fonts = StageFontsNextToProgram();
+
+void RequireBuiltInFonts() {
+    using FileSys::SystemArchive::SharedFontData::NotoSansJP;
+    using FileSys::SystemArchive::SharedFontData::NotoSansKR;
+    using FileSys::SystemArchive::SharedFontData::NotoSansSC;
+    using FileSys::SystemArchive::SharedFontData::NotoSansTC;
+    INFO("test program directory: " << Common::FS::GetExeDirectory());
+    REQUIRE_FALSE(NotoSansJP().empty());
+    REQUIRE_FALSE(NotoSansSC().empty());
+    REQUIRE_FALSE(NotoSansTC().empty());
+    REQUIRE_FALSE(NotoSansKR().empty());
+}
 
 u16 Be16(const std::vector<u8>& data, size_t offset) {
     REQUIRE(offset + 2 <= data.size());
@@ -128,6 +221,7 @@ TEST_CASE("Synthesized standard font draws the controller button icons", "[font]
         0xE0AA, 0xE0AB, 0xE0AC, 0xE0AD, 0xE0AE, 0xE0B3, 0xE0B4, 0xE0E0, 0xE0E1, 0xE0E2,
         0xE0E3, 0xE0E4, 0xE0E5, 0xE0E6, 0xE0E7, 0xE0E8, 0xE0E9, 0xE0EF, 0xE0F0,
     };
+    RequireBuiltInFonts();
     const std::vector<u8> font = SynthesizedStandardFont();
     REQUIRE(Be32(font, 0) == 0x00010000);
     for (const u16 code_point : button_icons) {
@@ -144,6 +238,7 @@ TEST_CASE("Games can draw every language with the shared fonts when there is no 
     using Service::NS::IPlatformServiceManager;
     using Service::NS::SharedFontType;
 
+    RequireBuiltInFonts();
     SysmixTests::Context context;
     auto& system = context.system;
     auto& kernel = system.Kernel();

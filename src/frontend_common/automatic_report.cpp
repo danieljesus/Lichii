@@ -288,6 +288,7 @@ constexpr auto MemoryFields = std::to_array<MemoryField>({
     {"pc_limit_mib", &Common::MemoryNumbers::Numbers::pc_limit, MiB, 1024},
     {"pc_left_mib", &Common::MemoryNumbers::Numbers::pc_left, MiB},
     {"pc_lichii_mib", &Common::MemoryNumbers::Numbers::pc_lichii, MiB},
+    {"guest_memory_committed_mib", &Common::MemoryNumbers::Numbers::guest_memory_committed, MiB},
     {"graphics_used_mib", &Common::MemoryNumbers::Numbers::graphics_used, MiB},
     {"graphics_available_mib", &Common::MemoryNumbers::Numbers::graphics_available, MiB, 128},
     {"refused_pc_kib", &Common::MemoryNumbers::Numbers::refused_pc, KiB},
@@ -374,7 +375,12 @@ std::string Code(std::string_view text) {
                                                             "CRT invalid-parameter failure",
                                                             "queries_missing"});
     const bool exception = text.size() == 10 && text.starts_with("0x") && IsHex(text.substr(2));
-    return exception || Holds(names, text) ? std::string{text} : std::string{};
+    // The VkResult of a refused submit (Device::ReportRefusedSubmit)
+    const bool vulkan = text.size() <= 40 && text.starts_with("vk_error_") &&
+                        std::ranges::all_of(text, [](char c) {
+                            return (c >= 'a' && c <= 'z') || c == '_';
+                        });
+    return exception || vulkan || Holds(names, text) ? std::string{text} : std::string{};
 }
 
 /// A source file of Lichii, which all have such names.

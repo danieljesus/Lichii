@@ -145,6 +145,14 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16);
         operand(32);
         break;
+    case 0x3a9: {
+        const u32 count = input.Bits(73, 3) == 2 ? 2 : 1;
+        operand(16, count);
+        operand(24, 2);
+        operand(32, count);
+        operand(64, count);
+        break;
+    }
     case 0x38d: // ATOMS.CAS: result in Rd, address in Ra, compare in Rb, new value in Rc.
         operand(16);
         operand(24);
@@ -224,7 +232,7 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         break;
     case 0x59f:
         operand(24, input.Bits(61, 3) == 1 ? 1 : input.Bits(61, 3) >= 4 ? 3 : 2);
-        operand(32);
+        operand(32, input.Bits(73, 3) == 2 ? 2 : 1);
         break;
     case 0x98e:
         operand(24, input.Bits(72, 1) ? 2 : 1);
