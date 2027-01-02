@@ -55,3 +55,17 @@ TEST_CASE("Page filter answers conservatively outside its range", "[video_core][
     CHECK(filter.Any(Limit, Page));
     CHECK_FALSE(filter.Any(0, Page));
 }
+
+TEST_CASE("Page filter All requires every page in range to be marked",
+          "[video_core][page_filter]") {
+    PageFilter filter;
+    CHECK(filter.All(0, 0));
+    CHECK_FALSE(filter.All(0, Page));
+    filter.Mark(62 * Page, 4 * Page);
+    CHECK(filter.All(62 * Page, 4 * Page));
+    CHECK(filter.All(63 * Page, 2 * Page));
+    CHECK_FALSE(filter.All(61 * Page, 4 * Page));
+    CHECK_FALSE(filter.All(62 * Page, 5 * Page));
+    constexpr u64 Limit = u64{1} << 36;
+    CHECK_FALSE(filter.All(Limit, Page));
+}

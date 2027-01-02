@@ -18,6 +18,7 @@ bool IsDivergentSource(const IR::Inst& inst) {
     case IR::Opcode::LocalInvocationId:
     case IR::Opcode::InvocationId:
     case IR::Opcode::SampleId:
+    case IR::Opcode::SampleMask:
     case IR::Opcode::IsHelperInvocation:
     case IR::Opcode::GetAttribute:
     case IR::Opcode::GetAttributeU32:

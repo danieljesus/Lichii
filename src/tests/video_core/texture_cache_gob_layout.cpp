@@ -2,18 +2,22 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
 #include <functional>
+#include <future>
 #include <latch>
 #include <limits>
 #include <memory>
 #include <new>
 #include <stdexcept>
 #include <optional>
+#include <semaphore>
 #include <set>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -140,15 +144,24 @@ struct TestRuntime {
             return false;
         }
     }
-    TestAsyncBuffer UploadStagingBuffer(size_t size, bool deferred = false) {
+    std::function<std::optional<TestAsyncBuffer>(size_t)> request_upload;
+    std::optional<TestAsyncBuffer> TryUploadStagingBuffer(size_t size, bool deferred = false) {
         // Only the uploads' own tests stage at once, and the ones that allow CPU uploads.
         REQUIRE((deferred || immediate_staging || allow_cpu_uploads));
+        if (request_upload) {
+            return request_upload(size);
+        }
         if (staging_throws) {
-            // As staging that could not be had.
-            throw std::bad_alloc{};
+            return std::nullopt;
         }
         staging.resize(size);
-        return {staging};
+        return TestAsyncBuffer{staging};
+    }
+    TestAsyncBuffer UploadStagingBuffer(size_t size, bool deferred = false) {
+        if (const auto buffer = TryUploadStagingBuffer(size, deferred)) {
+            return *buffer;
+        }
+        throw std::bad_alloc{};
     }
     void AccelerateImageUpload(auto& image, const TestAsyncBuffer&,
                                std::span<const VideoCommon::SwizzleParameters>, u32, u32) {
@@ -156,6 +169,9 @@ struct TestRuntime {
         uploaded.push_back(image.gpu_addr);
     }
     void InsertUploadMemoryBarrier() {}
+    bool CanAccelerateImageUploadLayers(const TestImage&) const {
+        return true;
+    }
     // UploadLayers uploads only with this (the CompactLayers path).
     void AccelerateImageUploadLayers(TestImage&, const TestAsyncBuffer&,
                                      std::span<const VideoCommon::SwizzleParameters>,
@@ -196,6 +212,17 @@ struct TestRuntime {
     u64 device_memory_usage{};
     u64 GetDeviceMemoryUsage() const {
         return device_memory_usage;
+    }
+    /// New images go to host memory.
+    bool device_memory_full{};
+    /// Simulate a device-local allocation miss even while budget looks open.
+    bool refuse_device_move{};
+    u32 device_move_attempts{};
+    u64 GetDeviceMemoryBudget() const {
+        return device_memory_full ? 0 : u64{1} << 30;
+    }
+    u64 GetDeviceMemorySlack() const {
+        return 0;
     }
     void TickFrame() {}
     u64 CurrentTick() const { return current_tick; }
@@ -293,7 +320,8 @@ bool g_images_scale = false;
 struct TestImage : VideoCommon::ImageBase {
     TestImage(TestRuntime& runtime_, const VideoCommon::ImageInfo& image_info, GPUVAddr gpu_address,
               DAddr cpu_address)
-        : ImageBase{image_info, gpu_address, cpu_address}, runtime{&runtime_} {}
+        : ImageBase{image_info, gpu_address, cpu_address}, runtime{&runtime_},
+          in_host_memory{runtime_.device_memory_full} {}
     explicit TestImage(const VideoCommon::NullImageParams& params) : ImageBase{params} {}
     TestImage(TestImage&&) = default;
     TestImage& operator=(TestImage&&) = default;
@@ -445,7 +473,24 @@ struct TestImage : VideoCommon::ImageBase {
         return info.format == VideoCore::Surface::PixelFormat::D24_UNORM_S8_UINT ||
                info.format == VideoCore::Surface::PixelFormat::S8_UINT_D24_UNORM;
     }
+    bool IsRescaled() const {
+        return True(flags & VideoCommon::ImageFlagBits::Rescaled);
+    }
+    bool InHostMemory() const {
+        return in_host_memory;
+    }
+    TestImage MoveToDeviceMemory() {
+        ++runtime->device_move_attempts;
+        TestImage moved{*runtime, info, gpu_addr, cpu_addr};
+        if (runtime->refuse_device_move) {
+            moved.in_host_memory = true;
+            return moved;
+        }
+        std::swap(in_host_memory, moved.in_host_memory);
+        return moved;
+    }
     TestRuntime* runtime{};
+    bool in_host_memory{};
     u64 allocation_tick{};
     std::vector<u8> gpu_bytes;
     std::shared_ptr<int> lifetime;
@@ -730,8 +775,13 @@ struct TextureCacheTestAccess {
         return cache.channel_state->image_views.contains(tic);
     }
     template <class C>
-    static auto& ImageTable(C& cache) {
-        return cache.channel_state->graphics_image_table;
+    static size_t CachedDescriptors(const C& cache) {
+        return cache.channel_state->image_views.size();
+    }
+    template <class C>
+    static auto& ImageTable(C& cache, bool compute = false) {
+        return compute ? cache.channel_state->compute_image_table
+                       : cache.channel_state->graphics_image_table;
     }
     template <class C>
     static auto& SamplerTable(C& cache) {
@@ -778,6 +828,12 @@ struct TextureCacheTestAccess {
         cache.PrepareImage(id, true, false);
     }
     template <class C>
+    static void PrepareRenderTargetWrite(C& cache, ImageId id) {
+        cache.drawing_render_targets = true;
+        cache.PrepareImage(id, true, false);
+        cache.drawing_render_targets = false;
+    }
+    template <class C>
     static void ScheduleDecode(C& cache, ImageId id, size_t bytes) {
         cache.slot_images[id].flags |= ImageFlagBits::IsDecoding;
         cache.slot_images[id].flags &= ~ImageFlagBits::CpuModified;
@@ -797,6 +853,23 @@ struct TextureCacheTestAccess {
     template <class C>
     static void BlockDecoder(C& cache, std::latch& release) {
         cache.texture_decode_worker.QueueWork([&release] { release.wait(); });
+    }
+    /// Returns once a job for `decode` runs. It ends only when the cache's destructor waits for it.
+    template <class C>
+    static void HoldDecode(C& cache, std::unique_ptr<AsyncDecodeContext> decode,
+                           std::atomic<bool>& done) {
+        auto& worker = cache.texture_decode_worker;
+        std::promise<void> started;
+        auto running = started.get_future();
+        cache.async_decodes.push_back(std::move(decode));
+        worker.QueueWork([started = std::move(started), stop = worker.StopToken(), &done]() mutable {
+            started.set_value();
+            std::binary_semaphore stopping{0};
+            std::stop_callback release{stop, [&stopping] { stopping.release(); }};
+            stopping.acquire();
+            done = true;
+        });
+        running.wait();
     }
     template <class C>
     static void WaitForDecodes(C& cache) {
@@ -856,7 +929,7 @@ struct TextureCacheTestAccess {
     }
     template <class C>
     static bool ScaleUp(C& cache, ImageId id) {
-        return cache.ScaleUp(cache.slot_images[id]);
+        return cache.ScaleUp(id);
     }
     template <class C>
     static bool CanRescale(C& cache, ImageId id) {
@@ -999,6 +1072,10 @@ struct RemapRasterizer final : NullRasterizer {
     }
     void UnmapMemory(DAddr addr, u64 size) override {
         cache.UnmapMemory(gpu, addr, size);
+    }
+    void InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType) override {
+        std::scoped_lock lock{cache.mutex};
+        cache.WriteMemory(addr, size);
     }
     Cache& cache;
     Tegra::GPU& gpu;
@@ -1290,6 +1367,70 @@ TEST_CASE("A descriptor finds the image made over a remapped one",
     }
 }
 
+TEST_CASE("A 64-bit atomic gets an image it can work on, with the old contents",
+          "[video_core][texture_cache][image_atomic64]") {
+    using namespace VideoCommon;
+    using namespace Tegra::Texture;
+    using VideoCore::Surface::PixelFormat;
+    constexpr u32 tile = 0x10000;
+    constexpr GPUVAddr pool = 0x100000;
+    constexpr GPUVAddr base = 0x200000;
+    Fixture f{2 * tile};
+    f.runtime.allow_cpu_uploads = true;
+    f.memory->Map(base, 0x10000 + tile, tile, Tegra::PTEKind::PITCH, true);
+
+    const auto make_tic = [](TextureFormat format, ComponentType type) {
+        TICEntry tic{};
+        tic.address_low = base;
+        tic.format.Assign(format);
+        tic.r_type.Assign(type);
+        tic.g_type.Assign(type);
+        tic.b_type.Assign(type);
+        tic.a_type.Assign(type);
+        tic.texture_type.Assign(TextureType::Texture2D);
+        tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+        tic.width_minus_one.Assign(63);
+        tic.height_minus_1.Assign(63);
+        return tic;
+    };
+    const TICEntry tic = make_tic(TextureFormat::R32G32, ComponentType::UINT);
+    std::memcpy(f.bytes, &tic, sizeof(tic));
+    auto& cache = *f.cache;
+    Access::ImageTable(cache).Refresh(pool, 4);
+    const auto bind = [&](bool atomic64) {
+        std::array views{ImageViewInOut{.index = 0, .blacklist = true, .atomic64 = atomic64}};
+        cache.FillImageViews(views, false);
+        REQUIRE(views[0].id);
+        return cache.GetImageView(views[0].id).image_id;
+    };
+
+    // The game drew to the memory as RGBA16F first.
+    bool retry = false;
+    const ImageInfo target{make_tic(TextureFormat::R16G16B16A16, ComponentType::FLOAT)};
+    REQUIRE(target.format == PixelFormat::R16G16B16A16_FLOAT);
+    const ImageId drawn = Access::FindOrInsert(cache, target, base, retry);
+    REQUIRE(drawn);
+    Access::WriteGpu(cache, drawn, {});
+    // Any other use keeps that image.
+    REQUIRE(bind(false) == drawn);
+    CHECK(Access::Image(cache, drawn).info.format == PixelFormat::R16G16B16A16_FLOAT);
+
+    f.runtime.image_copies.emplace();
+    const ImageId atomic = bind(true);
+    const auto& image = Access::Image(cache, atomic);
+    CHECK(image.info.format == PixelFormat::R32G32_UINT);
+    CHECK(image.info.size == target.size);
+    CHECK(True(image.flags & ImageFlagBits::GpuModified));
+    REQUIRE(f.runtime.image_copies->size() == 1);
+    CHECK(f.runtime.image_copies->front().extent == target.size);
+
+    // The next atomic and the old format both find the new image: nothing is copied again.
+    CHECK(bind(true) == atomic);
+    CHECK(Access::FindOrInsert(cache, target, base, retry) == atomic);
+    CHECK(bind(true) == atomic);
+    CHECK(f.runtime.image_copies->size() == 1);
+}
+
 TEST_CASE("A large bound BC6H layer uploads in bounded rows without changing its mip chain",
           "[video_core][texture_cache][sparse_layer_rows]") {
     using VideoCommon::ImageFlagBits;
@@ -1488,6 +1629,111 @@ TEST_CASE("A successful sparse reload while preparing a GPU write consumes the p
     CHECK(image.tile_bind_attempts == 3);
     CHECK(f.runtime.uploaded == std::vector<GPUVAddr>{gpu_addr});
     CHECK(image.gpu_bytes.at(0) == 0x33);
+}
+
+TEST_CASE("A sparse tile upload can use two smaller staging buffers after binding",
+          "[video_core][texture_cache][sparse_tile_retry]") {
+    using VideoCommon::ImageFlagBits;
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr cpu_addr = 0x10000;
+    constexpr size_t tile = 512;
+    Fixture f;
+    auto& cache = *f.cache;
+    auto info = MakeInfo();
+    info.size = {32, 16, 1};
+    f.runtime.allow_cpu_uploads = true;
+    const auto id = Access::Insert(cache, info, gpu_addr, cpu_addr);
+    auto& image = Access::Image(cache, id);
+    image.flags |= ImageFlagBits::SparseTiles | ImageFlagBits::Unbacked;
+    Tegra::Nx2SparseRegionCreated(gpu_addr, image.guest_size_bytes, tile);
+    SCOPE_EXIT { Tegra::Nx2SparseRegionDestroyed(gpu_addr); };
+    for (size_t i = 0; i < 4; ++i) {
+        Tegra::Nx2SparseBlockWritten(gpu_addr, i);
+        std::fill_n(f.bytes + i * tile, tile, static_cast<u8>(i + 1));
+    }
+    std::array<std::array<u8, 4 * tile>, 2> buffers{};
+    std::vector<size_t> requests;
+    size_t available = buffers.size();
+    size_t limit = 2 * tile;
+    f.runtime.request_upload = [&](size_t bytes) -> std::optional<TestAsyncBuffer> {
+        CHECK(image.tile_bind_attempts > 0);
+        requests.push_back(bytes);
+        if (bytes > limit || available == 0) {
+            return std::nullopt;
+        }
+        return TestAsyncBuffer{std::span{buffers[--available]}.first(bytes)};
+    };
+    SECTION("The combined request fits") {
+        limit = 4 * tile;
+        Access::PrepareRead(cache, id);
+        CHECK(requests == std::vector<size_t>{4 * tile});
+        CHECK(f.runtime.uploaded.size() == 1);
+        CHECK(f.runtime.transitions == 0);
+    }
+    SECTION("First use discovers both rows and a later GPU write survives") {
+        Access::PrepareRead(cache, id);
+        REQUIRE(requests == std::vector<size_t>{4 * tile, 2 * tile, 2 * tile});
+        CHECK(image.tile_bind_attempts == 1);
+        CHECK(f.runtime.transitions == 1);
+        std::vector<u8> expected(4 * tile);
+        for (size_t i = 0; i < expected.size(); ++i) {
+            const size_t x = (i / 4) % 32;
+            const size_t y = i / (4 * 32);
+            expected[i] = static_cast<u8>(1 + x / 16 + 2 * (y / 8));
+        }
+        REQUIRE(image.gpu_bytes == expected);
+        Access::PrepareWrite(cache, id);
+        image.gpu_bytes.front() = 0x77;
+        Access::PrepareRead(cache, id);
+        CHECK(image.gpu_bytes.front() == 0x77);
+        CHECK(requests.size() == 3);
+    }
+    SECTION("Backing a shared zero tile reloads before the GPU write, not after it") {
+        image.flags &= ~ImageFlagBits::CpuModified;
+        image.shares_zero_tile = true;
+        Access::PrepareWrite(cache, id);
+        REQUIRE_FALSE(image.shares_zero_tile);
+        REQUIRE(image.gpu_bytes.at(0) == 1);
+        REQUIRE(image.gpu_bytes.at(2 * tile) == 3);
+        image.gpu_bytes.front() = 0x77;
+        Access::PrepareRead(cache, id);
+        CHECK(image.gpu_bytes.front() == 0x77);
+        CHECK(requests == std::vector<size_t>{4 * tile, 2 * tile, 2 * tile});
+    }
+    SECTION("A dirty row spans two tiles but leaves a newer GPU row alone") {
+        image.flags &= ~ImageFlagBits::CpuModified;
+        Access::PrepareWrite(cache, id);
+        image.gpu_bytes.assign(4 * tile, 0x77);
+        cache.WriteMemory(cpu_addr, 2 * tile);
+        limit = tile;
+        Access::PrepareRead(cache, id);
+        REQUIRE(requests == std::vector<size_t>{2 * tile, tile, tile});
+        CHECK(image.gpu_bytes.at(0) == 1);
+        CHECK(image.gpu_bytes.at(16 * 4) == 2);
+        CHECK(image.gpu_bytes.at(2 * tile) == 0x77);
+        CHECK(image.dirty_ranges.empty());
+    }
+    SECTION("One tile cannot be split") {
+        image.flags &= ~ImageFlagBits::CpuModified;
+        cache.WriteMemory(cpu_addr, tile);
+        limit = 0;
+        CHECK_THROWS_AS(Access::PrepareRead(cache, id), std::bad_alloc);
+        CHECK(requests == std::vector<size_t>{tile});
+        CHECK(f.runtime.uploaded.empty());
+    }
+    SECTION("No partial copy when the second buffer is unavailable") {
+        available = 1;
+        CHECK_THROWS_AS(Access::PrepareRead(cache, id), std::bad_alloc);
+        CHECK(requests == std::vector<size_t>{4 * tile, 2 * tile, 2 * tile});
+        CHECK(f.runtime.uploaded.empty());
+        CHECK(True(image.flags & ImageFlagBits::CpuModified));
+    }
+    SECTION("A copy error is not a staging refusal") {
+        limit = 4 * tile;
+        f.runtime.inspect_upload = [](auto...) { throw std::bad_alloc{}; };
+        CHECK_THROWS_AS(Access::PrepareRead(cache, id), std::bad_alloc);
+        CHECK(requests == std::vector<size_t>{4 * tile});
+    }
 }
 
 namespace {
@@ -1745,6 +1991,31 @@ TEST_CASE("Async texture allocation failure retires without uploading",
     CHECK_FALSE(True(Access::Image(cache, id).flags & ImageFlagBits::IsDecoding));
     const bool retry = target != id && Access::Image(cache, id).gpu_addr == 0x100000;
     CHECK(True(Access::Image(cache, id).flags & ImageFlagBits::CpuModified) == retry);
+}
+
+namespace {
+/// Notes whether its job was done when it was freed.
+struct WatchedDecode final : VideoCommon::AsyncDecodeContext {
+    WatchedDecode(const std::atomic<bool>& job_done_, std::optional<bool>& done_when_freed_)
+        : job_done{job_done_}, done_when_freed{done_when_freed_} {}
+    ~WatchedDecode() override {
+        done_when_freed = job_done.load();
+    }
+    const std::atomic<bool>& job_done;
+    std::optional<bool>& done_when_freed;
+};
+} // namespace
+
+// Freed before its job was done, the decode's buffer was still being written to.
+TEST_CASE("Destroying the texture cache waits for the decode that is running",
+          "[video_core][texture_cache][async_decode_teardown]") {
+    std::atomic<bool> job_done{false};
+    std::optional<bool> done_when_freed;
+    Fixture f;
+    Access::HoldDecode(*f.cache, std::make_unique<WatchedDecode>(job_done, done_when_freed),
+                       job_done);
+    f.cache.reset();
+    CHECK(done_when_freed == true);
 }
 
 TEST_CASE("A plain texture array uploads only the layers that are dirty",
@@ -2795,6 +3066,108 @@ TEST_CASE("Without memory for staging, an overlapped image goes without its writ
     }
 }
 
+// The game frees a texture's memory while its write-back waits for the GPU. The device address goes
+// to other memory next, whose pages have to trap the CPU's writes as any watched page does.
+TEST_CASE("A write-back cancelled by an unmap leaves no count on its device pages",
+          "[video_core][texture_cache][collector_writeback]") {
+    const u64 program_id = Settings::GetCurrentProgramID();
+    const bool ampere = Tegra::g_nx2_ampere.load();
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramID(program_id);
+        Tegra::g_nx2_ampere = ampere;
+    };
+    Settings::SetCurrentProgramID(VideoCommon::WritebackSwitches::KirbyForgottenLandNs2eProgramId);
+    Tegra::g_nx2_ampere = true;
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_finish = true;
+    f.runtime.separate_downloads = true;
+    RemapRasterizer rasterizer{cache, f.gpu};
+    f.memory->BindRasterizer(&rasterizer);
+    f.device.BindInterface(&rasterizer);
+    SCOPE_EXIT {
+        if (f.memory) {
+            f.memory->BindRasterizer(&f.rasterizer);
+        }
+        f.device.BindInterface(&f.rasterizer);
+    };
+    constexpr GPUVAddr gpu_addr = 0x100000;
+    constexpr DAddr device_addr = 0x10000;
+    constexpr VAddr first_memory = 0x10000;
+    constexpr VAddr second_memory = 0x30000;
+    constexpr size_t map_size = 0x10000;
+    constexpr size_t guest_size = 0x4000;
+    const auto cached = [&](VAddr address) {
+        return f.process->GetPageTable().GetImpl().entries[address >> 12].Type() ==
+               Common::PageType::RasterizerCachedMemory;
+    };
+    const auto land = [&] {
+        f.runtime.completed_tick = f.runtime.current_tick;
+        Access::PollWritebacks(cache);
+        REQUIRE(Access::WaitingWritebacks(cache) == 0);
+    };
+
+    const auto id = Access::Insert(cache, MakeInfo(), gpu_addr, device_addr);
+    Access::WriteGpu(cache, id,
+                     std::vector<u8>(Access::Image(cache, id).unswizzled_size_bytes, 0xA1));
+    Access::Image(cache, id).flags |= VideoCommon::ImageFlagBits::BadOverlap;
+    Access::CollectOutOfMemory(cache);
+    REQUIRE(Access::WaitingWritebacks(cache) == 1);
+    REQUIRE(cached(first_memory));
+    REQUIRE_FALSE(Access::WouldArm(cache, device_addr));
+
+    const bool lands_before_reuse = GENERATE(true, false);
+    CAPTURE(lands_before_reuse);
+    bool reuse = true;
+    SECTION("Unmapped from the GPU, then from the device") {
+        f.memory->Unmap(gpu_addr, map_size);
+        f.device.Unmap(device_addr, map_size);
+    }
+    SECTION("Only the texture cache hears of the unmap") {
+        cache.UnmapMemory(f.gpu, device_addr, map_size);
+        f.device.Unmap(device_addr, map_size);
+    }
+    SECTION("Unmapped from the device while the GPU still maps it") {
+        f.device.Unmap(device_addr, map_size);
+    }
+    SECTION("Unmapped from the GPU alone") {
+        f.memory->Unmap(gpu_addr, map_size);
+        CHECK_FALSE(cached(first_memory));
+        reuse = false;
+    }
+    SECTION("Written over whole by the CPU") {
+        cache.WriteMemory(device_addr, guest_size);
+        CHECK_FALSE(cached(first_memory));
+        reuse = false;
+    }
+    SECTION("Its address space is gone when it lands") {
+        f.memory.reset();
+        land();
+        CHECK_FALSE(cached(first_memory));
+        reuse = false;
+    }
+    CHECK(Access::WouldArm(cache, device_addr));
+
+    if (lands_before_reuse) {
+        land();
+    }
+    const VAddr memory = reuse ? second_memory : first_memory;
+    if (reuse) {
+        f.device.Map(device_addr, second_memory, map_size, f.asid);
+    }
+    REQUIRE_FALSE(cached(memory));
+    f.device.UpdatePagesCachedCount(device_addr, guest_size, 1);
+    CHECK(cached(memory));
+    CHECK(cached(memory + guest_size - 1));
+    if (!lands_before_reuse) {
+        land();
+        CHECK(cached(memory));
+    }
+    f.device.UpdatePagesCachedCount(device_addr, guest_size, -1);
+    CHECK_FALSE(cached(memory));
+    CHECK(f.runtime.reserved_downloads == 0);
+}
+
 TEST_CASE("Without memory for a download's helper, the collector keeps what it can't write back",
           "[video_core][texture_cache][collector_writeback]") {
     Fixture f;
@@ -3722,6 +4095,136 @@ TEST_CASE("A Xenoblade Switch 2 render target reads back in the order its saves 
     Access::PrepareRead(*f.cache, loaded);
     CHECK(f.runtime.uploaded.size() == uploads + 1);
     CHECK(std::ranges::equal(sampled, drawn));
+}
+
+TEST_CASE("The first texture header gives an unlisted Switch 2 game's GOB order",
+          "[video_core][texture_cache][gob_layout]") {
+    using namespace Tegra::Texture;
+    const u64 saved_program_id = Settings::GetCurrentProgramID();
+    const bool saved_ampere = Tegra::g_nx2_ampere;
+    SCOPE_EXIT {
+        Settings::SetCurrentProgramID(saved_program_id);
+        Tegra::g_nx2_ampere = saved_ampere;
+    };
+    Tegra::g_nx2_ampere = true;
+    constexpr u64 program_id = 0x040047700D540000ULL; // 51 Worldwide Games
+    Settings::SetCurrentProgramID(program_id);
+    const bool maxwell = GENERATE(true, false);
+    CAPTURE(maxwell);
+
+    Fixture f{0x100000};
+    f.runtime.allow_cpu_uploads = true;
+    f.runtime.immediate_downloads = true;
+    f.runtime.separate_downloads = true;
+    f.runtime.allow_finish = true;
+    // On the heap: three channels don't fit on the 1 MiB stack a Windows thread gets.
+    std::deque<Tegra::Control::ChannelState> channels;
+    auto& channel = channels.emplace_back(1);
+    channel.memory_manager = f.memory.get();
+    channel.Init(f.system, program_id);
+    CHECK(f.memory->UsesNativeGobOrder());
+    // A second address space of the game, from before the order is known.
+    const auto second = std::make_shared<Tegra::MemoryManager>(f.system, f.device, 32, 1ULL << 31,
+                                                               16);
+    auto& second_channel = channels.emplace_back(3);
+    second_channel.memory_manager = second.get();
+    second_channel.Init(f.system, program_id);
+    f.cache->CreateChannel(second_channel);
+    f.cache->BindToChannel(f.state.bind_id);
+    SCOPE_EXIT {
+        f.cache->BindToChannel(f.state.bind_id);
+        f.cache->EraseChannel(second_channel.bind_id);
+    };
+    const bool read_back_before = GENERATE(false, true);
+    CAPTURE(read_back_before);
+
+    constexpr u32 width = 320;
+    constexpr u32 height = 180;
+    constexpr u32 block_height = 3;
+    constexpr size_t guest_size = 245760;
+    constexpr GPUVAddr target_addr = 0x200000;
+    constexpr GPUVAddr art_addr = 0x300000;
+    constexpr DAddr target_cpu = 0x10000;
+    constexpr DAddr art_cpu = 0x50000;
+    f.memory->Map(target_addr, target_cpu, 0x40000, Tegra::PTEKind::PITCH, true);
+    f.memory->Map(art_addr, art_cpu, 0x40000, Tegra::PTEKind::PITCH, true);
+    const auto header = [&](GPUVAddr address, bool hint) {
+        TICEntry tic{};
+        tic.address_low = static_cast<u32>(address);
+        tic.format.Assign(TextureFormat::A8B8G8R8);
+        tic.r_type.Assign(ComponentType::UNORM);
+        tic.g_type.Assign(ComponentType::UNORM);
+        tic.b_type.Assign(ComponentType::UNORM);
+        tic.a_type.Assign(ComponentType::UNORM);
+        tic.texture_type.Assign(TextureType::Texture2D);
+        tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+        tic.block_height.Assign(block_height);
+        tic.load_store_hint.Assign(hint ? 1 : 0);
+        tic.width_minus_one.Assign(width - 1);
+        tic.height_minus_1.Assign(height - 1);
+        return tic;
+    };
+    std::vector<u8> drawn(size_t{width} * height * 4);
+    std::vector<u8> art(drawn.size());
+    for (size_t i = 0; i < drawn.size(); ++i) {
+        drawn[i] = static_cast<u8>(i * 7 + (i >> 8));
+        art[i] = static_cast<u8>(i * 5 + (i >> 9));
+    }
+    std::vector<u8> uploaded(art.size());
+    f.runtime.inspect_upload = [&](std::span<const u8> data, auto copies) {
+        for (const auto& copy : copies) {
+            for (u32 y = 0; y < copy.image_extent.height; ++y) {
+                const auto row = data.subspan(copy.buffer_offset + y * copy.buffer_row_length * 4,
+                                              copy.image_extent.width * 4);
+                const size_t texel = (copy.image_offset.y + y) * width + copy.image_offset.x;
+                std::ranges::copy(row, uploaded.begin() + texel * 4);
+            }
+        }
+    };
+
+    // Before any header: a target is drawn, and the game's own art is loaded.
+    SwizzleTexture(std::span{f.bytes + (art_cpu - target_cpu), guest_size}, art, 4, width, height,
+                   1, block_height, 0, 1, !maxwell);
+    bool retry = false;
+    const auto target = Access::FindOrInsert(
+        *f.cache, VideoCommon::ImageInfo{header(target_addr, false)}, target_addr, retry);
+    REQUIRE(target);
+    REQUIRE(Access::Image(*f.cache, target).guest_size_bytes == guest_size);
+    Access::WriteGpu(*f.cache, target, drawn);
+    if (read_back_before) {
+        f.cache->DownloadMemory(target_cpu, guest_size);
+    }
+    const auto art_image = Access::FindOrInsert(
+        *f.cache, VideoCommon::ImageInfo{header(art_addr, false)}, art_addr, retry);
+    REQUIRE(art_image);
+    Access::PrepareRead(*f.cache, art_image);
+    CHECK(std::ranges::equal(uploaded, art) == !maxwell);
+    const size_t uploads = f.runtime.uploaded.size();
+
+    CHECK(Access::ImageForView(*f.cache, header(target_addr, maxwell)) == target);
+    CHECK(f.memory->UsesNativeTiling());
+    CHECK(f.memory->UsesNativeGobOrder() == !maxwell);
+    CHECK(second->UsesNativeGobOrder() == !maxwell);
+    CHECK_FALSE(second->AwaitsGobOrder());
+
+    CHECK(Access::ImageForView(*f.cache, header(art_addr, maxwell)) == art_image);
+    Access::PrepareRead(*f.cache, art_image);
+    CHECK(std::ranges::equal(uploaded, art));
+    CHECK(f.runtime.uploaded.size() == uploads + (maxwell ? 1 : 0));
+
+    f.cache->DownloadMemory(target_cpu, guest_size);
+    std::vector<u8> expected(guest_size);
+    SwizzleTexture(expected, drawn, 4, width, height, 1, block_height, 0, 1, !maxwell);
+    CHECK(std::ranges::equal(std::span<const u8>{f.bytes, guest_size}, expected));
+
+    // A later header does not change it, and another address space of the game starts with it.
+    CHECK(Access::ImageForView(*f.cache, header(target_addr, !maxwell)));
+    CHECK(f.memory->UsesNativeGobOrder() == !maxwell);
+    Tegra::MemoryManager other{f.system, f.device, 32, 1ULL << 31, 16};
+    auto& later = channels.emplace_back(2);
+    later.memory_manager = &other;
+    later.Init(f.system, program_id);
+    CHECK(other.UsesNativeGobOrder() == !maxwell);
 }
 
 TEST_CASE("Xenoblade Switch 2 preserves native-order provenance across DMA, blits, flushes, and CPU writes",
@@ -4678,6 +5181,194 @@ TEST_CASE("A texture memo never keeps a view still waiting for its bytes",
         cache.MemoizeTextures(memo, reads, views, sampler_ids);
         CHECK_FALSE(memo.valid);
     }
+}
+
+namespace {
+Tegra::Texture::TICEntry MakeTextureBuffer(GPUVAddr address, u32 texels) {
+    using namespace Tegra::Texture;
+    TICEntry tic{};
+    tic.format.Assign(TextureFormat::R32);
+    tic.r_type.Assign(ComponentType::UINT);
+    tic.g_type.Assign(ComponentType::UINT);
+    tic.b_type.Assign(ComponentType::UINT);
+    tic.a_type.Assign(ComponentType::UINT);
+    tic.address_low = static_cast<u32>(address);
+    tic.header_version.Assign(TICHeaderVersion::OneDBuffer);
+    tic.texture_type.Assign(TextureType::Texture1DBuffer);
+    tic.buffer_low_width_minus_one.Assign(texels - 1);
+    return tic;
+}
+} // namespace
+
+TEST_CASE("Texture buffers streamed through new addresses don't keep their old views",
+          "[video_core][texture_cache][buffer_views]") {
+    using VideoCommon::ImageViewInOut;
+    constexpr u32 frames = 4096;
+    constexpr u32 views_per_frame = 16;
+    // One header rewritten for every view, or a pool that is walked through.
+    const u32 headers = GENERATE(1u, 512u);
+    const bool compute = GENERATE(false, true);
+    CAPTURE(headers, compute);
+    Fixture f;
+    auto& cache = *f.cache;
+    Access::ImageTable(cache, compute).Refresh(0x100000, 1023);
+    const auto write = [&](u32 index, const Tegra::Texture::TICEntry& tic) {
+        std::memcpy(f.bytes + index * sizeof(tic), &tic, sizeof(tic));
+    };
+    const auto read = [&](u32 index) {
+        std::array views{ImageViewInOut{.index = index}};
+        cache.FillImageViews(views, compute, false);
+        REQUIRE(views[0].id != VideoCommon::NULL_IMAGE_VIEW_ID);
+        return views[0].id;
+    };
+    // Every frame reads this one.
+    constexpr u32 steady = 1000;
+    write(steady, MakeTextureBuffer(0x10f000, 4));
+    const auto steady_id = read(steady);
+
+    u32 made = 0;
+    size_t most = 0;
+    for (u32 frame = 0; frame < frames; ++frame) {
+        for (u32 i = 0; i < views_per_frame; ++i, ++made) {
+            const GPUVAddr address = 0x108000 + (made % 0x1000) * 4;
+            const u32 index = made % headers;
+            write(index, MakeTextureBuffer(address, 1 + made / 0x1000));
+            const auto& view = cache.GetImageView(read(index));
+            REQUIRE(view.IsBuffer());
+            REQUIRE(view.gpu_addr == address);
+            REQUIRE(view.size.width == 1 + made / 0x1000);
+        }
+        REQUIRE(read(steady) == steady_id);
+        most = (std::max)(most, Access::CachedDescriptors(cache));
+        cache.TickFrame();
+    }
+    CHECK(most < 18000);
+
+    // A header that still names a view dropped since gets that view again.
+    for (u32 index = 0; index < headers; ++index) {
+        const u32 last = made - headers + index;
+        const auto& view = cache.GetImageView(read(last % headers));
+        CHECK(view.gpu_addr == 0x108000 + (last % 0x1000) * 4);
+    }
+}
+
+TEST_CASE("Texture buffer views that the game keeps reading stay, however many there are",
+          "[video_core][texture_cache][buffer_views]") {
+    using VideoCommon::ImageViewInOut;
+    constexpr u32 count = 40000;
+    constexpr GPUVAddr pool = 0x800000;
+    // All of them every frame, or a part that comes back after 20 frames.
+    const u32 period = GENERATE(1u, 20u);
+    const u32 part = count / period;
+    CAPTURE(period);
+    Fixture f{0x200000};
+    auto& cache = *f.cache;
+    f.memory->Map(pool, 0x10000, 0x200000, Tegra::PTEKind::PITCH, true);
+    Access::ImageTable(cache).Refresh(pool, count - 1);
+    for (u32 i = 0; i < count; ++i) {
+        const auto tic = MakeTextureBuffer(pool + 0x180000 + i * 4, 4);
+        std::memcpy(f.bytes + i * sizeof(tic), &tic, sizeof(tic));
+    }
+    std::vector<ImageViewInOut> views(count);
+    for (u32 i = 0; i < count; ++i) {
+        views[i].index = i;
+    }
+    cache.FillImageViews(views, false, false);
+    const auto first = views;
+    for (u32 frame = 0; frame < 100; ++frame) {
+        cache.TickFrame();
+        cache.FillImageViews(std::span{views}.subspan((frame % period) * part, part), false, false);
+    }
+    CHECK(std::ranges::equal(views, first, {}, &ImageViewInOut::id, &ImageViewInOut::id));
+}
+
+TEST_CASE("A frame that ends inside a draw leaves the texture buffer views alone",
+          "[video_core][texture_cache][buffer_views]") {
+    using VideoCommon::ImageViewInOut;
+    constexpr u32 count = 20000;
+    constexpr GPUVAddr pool = 0x800000;
+    Fixture f{0x200000};
+    auto& cache = *f.cache;
+    f.memory->Map(pool, 0x10000, 0x200000, Tegra::PTEKind::PITCH, true);
+    Access::ImageTable(cache).Refresh(pool, count - 1);
+    std::vector<ImageViewInOut> views(count);
+    for (u32 i = 0; i < count; ++i) {
+        const auto tic = MakeTextureBuffer(pool + 0x180000 + i * 4, 4);
+        std::memcpy(f.bytes + i * sizeof(tic), &tic, sizeof(tic));
+        views[i].index = i;
+    }
+    const auto end_frame = [&] {
+        std::scoped_lock lock{cache.mutex};
+        cache.TickFrame();
+    };
+    {
+        std::scoped_lock draw{cache.mutex};
+        // Too few for a sweep, until they are idle and the rest comes.
+        const auto first = std::span{views}.first(16000);
+        cache.FillImageViews(first, false, false);
+        for (u32 frame = 0; frame < 40; ++frame) {
+            end_frame();
+        }
+        cache.FillImageViews(std::span{views}.subspan(first.size()), false, false);
+        end_frame();
+        CHECK(Access::CachedDescriptors(cache) == count);
+        CHECK(std::ranges::all_of(views, [&](const ImageViewInOut& view) {
+            return cache.TryGetImageView(view.id) != nullptr;
+        }));
+    }
+    end_frame();
+    CHECK(Access::CachedDescriptors(cache) < count);
+}
+
+TEST_CASE("A texture memo doesn't take a new texture buffer view for the one it kept",
+          "[video_core][texture_cache][buffer_views][texture_memo]") {
+    using VideoCommon::ImageViewInOut;
+    Fixture f;
+    auto& cache = *f.cache;
+    auto& images = Access::ImageTable(cache);
+    auto& samplers = Access::SamplerTable(cache);
+    images.Refresh(0x100000, 127);
+    samplers.Refresh(0x101000, 4);
+    const auto write = [&](const Tegra::Texture::TICEntry& tic) {
+        std::memcpy(f.bytes, &tic, sizeof(tic));
+    };
+    std::array views{ImageViewInOut{.index = 0}};
+    const auto read = [&] {
+        cache.FillImageViews(views, false, false);
+        return views[0].id;
+    };
+    const auto kept_header = MakeTextureBuffer(0x108000, 4);
+    write(kept_header);
+    const auto kept = read();
+    samplers.PrepareRead(*f.memory);
+    REQUIRE(samplers.Read(*f.memory, 0).second);
+    const std::array reads{VideoCommon::TextureHandleRead{.address = 0x102000, .raw = 0}};
+    const std::array addresses{GPUVAddr{0x102000}};
+    const std::array sampler_ids{VideoCommon::NULL_SAMPLER_ID};
+    VideoCommon::SampledTextureMemo memo;
+    cache.MemoizeTextures(memo, reads, views, sampler_ids);
+    REQUIRE(memo.valid);
+    REQUIRE(cache.TextureMemoStillHolds(memo, addresses));
+
+    // Enough others for a sweep, then new views until one has the freed id.
+    u32 made = 0;
+    const auto next = [&] {
+        ++made;
+        write(MakeTextureBuffer(0x109000 + (made % 0x400) * 4, 1 + made / 0x400));
+        return read();
+    };
+    while (Access::HasCachedView(cache, kept_header)) {
+        REQUIRE(made < 32768);
+        next();
+        cache.TickFrame();
+    }
+    const u32 swept = made;
+    while (next() != kept) {
+        REQUIRE(made < swept + 4096);
+    }
+    write(kept_header);
+    CHECK_FALSE(cache.TextureMemoStillHolds(memo, addresses));
+    CHECK(cache.GetImageView(read()).gpu_addr == 0x108000);
 }
 
 TEST_CASE("A render target's guest bytes are all pixels only without tiling padding",
@@ -6405,4 +7096,149 @@ TEST_CASE("Only colour images of one format share a multisampled target's sample
     REQUIRE(read);
     CHECK(f.runtime.msaa_copies->empty());
     CHECK(Access::Image(cache, read).aliased_images.empty());
+}
+
+TEST_CASE("An image sent to host memory moves to device memory once it has room",
+          "[video_core][texture_cache][host_placement]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    f.runtime.device_memory_full = true;
+    const auto id = Access::Join(cache, MakeInfo(), 0x100000, 0x10000);
+    const auto& image = Access::Image(cache, id);
+    static_cast<void>(Access::View(cache, id));
+    const auto use_in_frame = [&] {
+        Access::PrepareWrite(cache, id);
+        cache.TickFrame();
+    };
+    use_in_frame();
+    use_in_frame();
+    CHECK(image.InHostMemory());
+
+    f.runtime.device_memory_full = false;
+    use_in_frame();
+    CHECK_FALSE(image.InHostMemory());
+    CHECK(image.image_view_ids.empty()); // They were the old host image's
+    CHECK(cache.TryFindFramebufferImageView({}, 0x10000).first != nullptr); // Still presented
+}
+
+TEST_CASE("A failed host-to-device move backs off and retries once memory opens",
+          "[video_core][texture_cache][host_placement]") {
+    Fixture f;
+    auto& cache = *f.cache;
+    f.runtime.allow_cpu_uploads = true;
+    f.runtime.device_memory_full = true;
+    const auto id = Access::Join(cache, MakeInfo(), 0x100000, 0x10000);
+    const auto& image = Access::Image(cache, id);
+    const auto use_in_frame = [&] {
+        Access::PrepareWrite(cache, id);
+        cache.TickFrame();
+    };
+    use_in_frame();
+    use_in_frame();
+    CHECK(image.InHostMemory());
+
+    // Budget reports room, but device-local allocation still misses: keep tracked and back off.
+    f.runtime.device_memory_full = false;
+    f.runtime.refuse_device_move = true;
+    use_in_frame();
+    CHECK(image.InHostMemory());
+    CHECK(f.runtime.device_move_attempts == 1);
+    for (int i = 0; i < 10; ++i) {
+        use_in_frame();
+    }
+    CHECK(image.InHostMemory());
+    CHECK(f.runtime.device_move_attempts == 1);
+
+    // Once backoff elapses and device memory accepts the allocation, the image moves.
+    f.runtime.refuse_device_move = false;
+    for (int i = 0; i < 55; ++i) {
+        use_in_frame();
+    }
+    CHECK_FALSE(image.InHostMemory());
+    CHECK(f.runtime.device_move_attempts == 2);
+}
+
+TEST_CASE("Render-target history query reflects prior-frame draws and clears on CPU write or delete",
+          "[video_core][texture_cache][rt_history]") {
+    using namespace VideoCommon;
+    constexpr GPUVAddr gpu_addr = 0x200000;
+    constexpr DAddr cpu_addr = 0x20000;
+    Fixture f;
+    auto& cache = *f.cache;
+
+    ImageInfo rt_info = MakeInfo();
+    rt_info.size = {128, 64, 1};
+    rt_info.block = {0, 0, 0};
+    const ImageId rt_id = Access::Insert(cache, rt_info, gpu_addr, cpu_addr);
+
+    Tegra::Engines::Maxwell3D::Regs regs{};
+    regs.rt[0].address_high = static_cast<u32>(gpu_addr >> 32);
+    regs.rt[0].address_low = static_cast<u32>(gpu_addr);
+    regs.rt[0].width = 128;
+    regs.rt[0].height = 64;
+    regs.rt[0].format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
+    regs.rt[0].depth.Assign(1);
+
+    // Not written yet.
+    CHECK_FALSE(cache.ColorTargetWrittenBeforeThisFrameFromRegs(regs, 0));
+
+    // A draw writes the render target in the current frame: no prior-frame history yet.
+    Access::Image(cache, rt_id).flags &= ~ImageFlagBits::CpuModified;
+    Access::PrepareRenderTargetWrite(cache, rt_id);
+    CHECK_FALSE(cache.ColorTargetWrittenBeforeThisFrameFromRegs(regs, 0));
+
+    // Next frame: now the render target has history from a prior frame.
+    cache.TickFrame();
+    CHECK(cache.ColorTargetWrittenBeforeThisFrameFromRegs(regs, 0));
+
+    // Wrong dimensions or format do not falsely match.
+    auto wrong_size = regs;
+    wrong_size.rt[0].width = 256;
+    CHECK_FALSE(cache.ColorTargetWrittenBeforeThisFrameFromRegs(wrong_size, 0));
+    auto wrong_fmt = regs;
+    wrong_fmt.rt[0].format = Tegra::RenderTargetFormat::R32_FLOAT;
+    CHECK_FALSE(cache.ColorTargetWrittenBeforeThisFrameFromRegs(wrong_fmt, 0));
+
+    // CPU write clears the history immediately.
+    cache.WriteMemory(cpu_addr, CalculateGuestSizeInBytes(rt_info));
+    CHECK_FALSE(cache.ColorTargetWrittenBeforeThisFrameFromRegs(regs, 0));
+
+    // Re-draw, advance frame, then delete: delete also clears history.
+    Access::Image(cache, rt_id).flags &= ~ImageFlagBits::CpuModified;
+    Access::Image(cache, rt_id).first_written_frame = 0;
+    Access::PrepareRenderTargetWrite(cache, rt_id);
+    cache.TickFrame();
+    CHECK(cache.ColorTargetWrittenBeforeThisFrameFromRegs(regs, 0));
+    Access::Delete(cache, rt_id);
+    CHECK_FALSE(cache.ColorTargetWrittenBeforeThisFrameFromRegs(regs, 0));
+
+    // Depth-only shadow target (including padded-square normalization like OoT's 800x793 -> 793x793).
+    constexpr GPUVAddr depth_gpu = 0x400000;
+    constexpr DAddr depth_cpu = 0x40000;
+    ImageInfo depth_info = MakeInfo();
+    depth_info.format = VideoCore::Surface::PixelFormat::D32_FLOAT;
+    depth_info.size = {793, 793, 1};
+    depth_info.block = {0, 0, 0};
+    const ImageId depth_id = Access::Insert(cache, depth_info, depth_gpu, depth_cpu);
+
+    Tegra::Engines::Maxwell3D::Regs depth_regs{};
+    depth_regs.zeta_enable = 1;
+    depth_regs.zeta.address_high = static_cast<u32>(depth_gpu >> 32);
+    depth_regs.zeta.address_low = static_cast<u32>(depth_gpu);
+    depth_regs.zeta.format = Tegra::DepthFormat::Z32_FLOAT;
+    depth_regs.zeta_size.width = 800;
+    depth_regs.zeta_size.height = 793;
+    depth_regs.zeta_size.depth.Assign(1);
+    depth_regs.surface_clip.x.Assign(0);
+    depth_regs.surface_clip.width.Assign(793);
+
+    CHECK_FALSE(cache.DepthTargetWrittenBeforeThisFrameFromRegs(depth_regs));
+    Access::Image(cache, depth_id).flags &= ~ImageFlagBits::CpuModified;
+    Access::PrepareRenderTargetWrite(cache, depth_id);
+    CHECK_FALSE(cache.DepthTargetWrittenBeforeThisFrameFromRegs(depth_regs));
+    cache.TickFrame();
+    CHECK(cache.DepthTargetWrittenBeforeThisFrameFromRegs(depth_regs));
+    Access::Delete(cache, depth_id);
+    CHECK_FALSE(cache.DepthTargetWrittenBeforeThisFrameFromRegs(depth_regs));
 }

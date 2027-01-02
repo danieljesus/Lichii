@@ -414,7 +414,16 @@ void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
         if (program.info.stores_frag_depth) {
             ctx.AddExecutionMode(main, spv::ExecutionMode::DepthReplacing);
         }
-        if (ctx.runtime_info.force_early_z) {
+        if (program.info.uses_sample_mask && ctx.runtime_info.post_depth_coverage) {
+            if (!ctx.profile.support_post_depth_coverage) {
+                throw NotImplementedException(
+                    "PIXLD.COVMASK after depth tests requires VK_EXT_post_depth_coverage");
+            }
+            ctx.AddExtension("SPV_KHR_post_depth_coverage");
+            ctx.AddCapability(spv::Capability::SampleMaskPostDepthCoverage);
+            ctx.AddExecutionMode(main, spv::ExecutionMode::PostDepthCoverage);
+            ctx.AddExecutionMode(main, spv::ExecutionMode::EarlyFragmentTests);
+        } else if (ctx.runtime_info.force_early_z) {
             ctx.AddExecutionMode(main, spv::ExecutionMode::EarlyFragmentTests);
         }
         if (ctx.profile.support_shader_quad_control && program.info.uses_quad_shuffles) {
@@ -563,6 +572,14 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
             ctx.AddCapability(spv::Capability::GroupNonUniformQuad);
         }
         ctx.AddCapability(spv::Capability::GroupNonUniformShuffle);
+    }
+    // From the declared images: their type needs these whether or not an instruction still uses it.
+    if (std::ranges::any_of(info.image_descriptors, [](const ImageDescriptor& desc) {
+            return desc.format == ImageFormat::R64_UINT;
+        })) {
+        ctx.AddExtension("SPV_EXT_shader_image_int64");
+        ctx.AddCapability(spv::Capability::Int64ImageEXT);
+        ctx.AddCapability(spv::Capability::Int64Atomics);
     }
     if (info.uses_int64_bit_atomics && profile.support_int64_atomics) {
         ctx.AddCapability(spv::Capability::Int64Atomics);

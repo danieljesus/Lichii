@@ -125,6 +125,29 @@ TEST_CASE("A room ignores packets without data", "[network][room]") {
     member->Leave();
 }
 
+TEST_CASE("Hosting again closes the room that is still open", "[network][room]") {
+    const NetworkScope network;
+    const u16 port = LocalHost()->address.port;
+    const auto room = Network::GetRoom().lock();
+    REQUIRE(room->Create("first", "", "127.0.0.1", port, "", 4, "host", {}, nullptr, {}));
+
+    // The first room holds the port, so its loop has to let go of its host before this binds
+    REQUIRE(room->Create("second", "", "127.0.0.1", port, "", 4, "host", {}, nullptr, {}));
+    CHECK(room->GetState() == Network::Room::State::Open);
+
+    const auto member = Network::GetRoomMember().lock();
+    member->Join("player", "127.0.0.1", port, 0, Network::NoPreferredIP, "", "");
+    CHECK(WaitUntil([&] { return member->GetState() == Network::RoomMember::State::Joined; }));
+    CHECK(WaitUntil([&] { return member->GetRoomInformationSnapshot().name == "second"; }));
+    member->Leave();
+
+    // A room that can't be made must not leave the old loop running without a host
+    const Host taken = LocalHost();
+    CHECK_FALSE(room->Create("third", "", "127.0.0.1", taken->address.port, "", 4, "host", {},
+                             nullptr, {}));
+    CHECK(room->GetState() == Network::Room::State::Closed);
+}
+
 TEST_CASE("A room member ignores packets without data", "[network][room]") {
     const NetworkScope network;
     const Host host = LocalHost();

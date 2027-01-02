@@ -226,21 +226,23 @@ void DecodeFromWaveBuffers(Core::Memory::Memory& memory, const DecodeFromWaveBuf
     auto remaining_sample_count{args.sample_count};
     auto fraction{voice_state.fraction};
 
-    const auto sample_rate_ratio{Common::FixedPoint<49, 15>(
-        (f32)args.source_sample_rate / (f32)args.target_sample_rate * (f32)args.pitch)};
+    const f32 requested_ratio{(f32)args.source_sample_rate / (f32)args.target_sample_rate *
+                              args.pitch};
+    // Only a ratio that can fit is converted: the others, infinity and NaN have no fixed point.
+    const bool is_ratio_valid{requested_ratio > 0.0f && requested_ratio < f32(TempBufferSize)};
+    const Common::FixedPoint<49, 15> sample_rate_ratio{is_ratio_valid ? requested_ratio : 0.0f};
     const auto size_required{fraction + remaining_sample_count * sample_rate_ratio};
-
-    // The pitch is the game's own number: it can be negative, or so close to zero that the ratio
-    // rounds to zero, which is divided by below. Such a voice plays nothing, but its output must
-    // still be written: voices share this mix buffer, and it holds the previous one.
-    if (sample_rate_ratio <= 0 || size_required < 0) {
-        std::ranges::fill(args.output, 0);
-        return;
-    }
 
     // 0 -> 4, 1 -> 8, 2 -> 4
     auto pitch = u32((0x040804ul >> (u32(args.src_quality) * 8)) & 0xfful);
-    if (u32(pitch + size_required.to_int_floor()) > TempBufferSize) {
+
+    // The pitch is the game's own number: it can be negative, so close to zero that the ratio
+    // rounds to zero, which is divided by below, or so high that a block needs more samples than
+    // the buffer holds. Such a voice plays nothing, but its output must still be written: voices
+    // share this mix buffer, and it holds the previous one.
+    if (sample_rate_ratio <= 0 || size_required < 0 ||
+        pitch + size_required.to_long_floor() > s64{TempBufferSize}) {
+        std::ranges::fill(args.output, 0);
         return;
     }
 
@@ -261,6 +263,11 @@ void DecodeFromWaveBuffers(Core::Memory::Memory& memory, const DecodeFromWaveBuf
 
     while (remaining_sample_count > 0) {
         const auto samples_to_write{(std::min)(remaining_sample_count, max_remaining_sample_count)};
+        if (samples_to_write == 0) {
+            // Going around again would not get any further.
+            std::ranges::fill(output_buffer, 0);
+            break;
+        }
         const auto samples_to_read{
             (fraction + samples_to_write * sample_rate_ratio).to_uint_floor()};
 

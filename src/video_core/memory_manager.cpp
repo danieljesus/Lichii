@@ -7,12 +7,14 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <utility>
 #ifdef ARCHITECTURE_x86_64
 #include <emmintrin.h>
 #endif
 
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "common/cityhash.h"
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_page_table.h"
@@ -29,6 +31,7 @@
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
 #include "video_core/texture_cache/util.h"
+#include "video_core/textures/decoders.h"
 
 namespace Tegra {
 bool MemoryManager::IsShuttingDown() const {
@@ -65,7 +68,7 @@ MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& 
     big_page_table_dev.ResizeAndClear(big_page_table_size);
     big_entries.resize(big_page_table_size / 32, 0);
     big_page_continuous.resize(big_page_table_size / continuous_bits, 0);
-    entries.resize(page_table_size / 32, 0);
+    entries.ResizeAndClear(page_table_size / 32);
 }
 
 MemoryManager::MemoryManager(Core::System& system_, u64 address_space_bits_, GPUVAddr split_address_, u64 big_page_bits_, u64 page_bits_)
@@ -101,10 +104,14 @@ void MemoryManager::SetEntry(size_t position, MemoryManager::EntryType entry, bo
             (~(3ULL << sub_index * 2) & entry_mask) | (static_cast<u64>(entry) << sub_index * 2);
     } else {
         position = position >> page_bits;
-        const u64 entry_mask = entries[position / 32];
+        const size_t word = position / 32;
+        const u64 entry_mask = entries[word];
         const size_t sub_index = position % 32;
-        entries[position / 32] =
+        const u64 next =
             (~(3ULL << sub_index * 2) & entry_mask) | (static_cast<u64>(entry) << sub_index * 2);
+        if (next != entry_mask) {
+            entries.GetAndFault(word) = next;
+        }
     }
 }
 
@@ -176,8 +183,13 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t si
         page_table.ReserveRange(gpu_addr, size);
     }
     NotifyMappingChanges(gpu_addr, dev_addr, size, entry_type, false);
+    bool overwritten = entry_type != EntryType::Mapped;
     for (u64 offset{}; offset < size; offset += page_size) {
         const GPUVAddr current_gpu_addr = gpu_addr + offset;
+        if (!overwritten && (GetEntry(current_gpu_addr, false) == EntryType::Mapped ||
+                             GetEntry(current_gpu_addr, true) == EntryType::Mapped)) {
+            overwritten = true;
+        }
         SetEntry(current_gpu_addr, entry_type, false);
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
@@ -191,6 +203,9 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t si
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
     }
     UpdateContinuousRuns(gpu_addr, size);
+    if (overwritten) {
+        remap_serial.fetch_add(1, std::memory_order_release);
+    }
     map_serial.fetch_add(1, std::memory_order_release);
     return gpu_addr;
 }
@@ -205,8 +220,13 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t
         return gpu_addr;
     }
     NotifyMappingChanges(gpu_addr, dev_addr, size, entry_type, true);
+    bool overwritten = entry_type != EntryType::Mapped;
     for (u64 offset{}; offset < size; offset += big_page_size) {
         const GPUVAddr current_gpu_addr = gpu_addr + offset;
+        if (!overwritten && (GetEntry(current_gpu_addr, true) == EntryType::Mapped ||
+                             HasMappedSmallPages(current_gpu_addr))) {
+            overwritten = true;
+        }
         SetEntry(current_gpu_addr, entry_type, true);
         if (entry_type == EntryType::Mapped) {
             const DAddr current_dev_addr = dev_addr + offset;
@@ -237,6 +257,9 @@ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, DAddr dev_addr, size_t
         kind_map.Map(gpu_addr, gpu_addr + size, kind);
     }
     UpdateContinuousRuns(gpu_addr, size);
+    if (overwritten) {
+        remap_serial.fetch_add(1, std::memory_order_release);
+    }
     map_serial.fetch_add(1, std::memory_order_release);
     return gpu_addr;
 }
@@ -1626,6 +1649,146 @@ u8* MemoryManager::GetSpan(const GPUVAddr src_addr, const std::size_t size) {
         return memory.GetSpan(*dev_addr, size);
     }
     return nullptr;
+}
+
+namespace {
+/// Whether two copies to the same surface can have written the same bytes.
+bool MayShareLines(const MemoryManager::BlockLinearWrite& a,
+                   const MemoryManager::BlockLinearWrite& b) {
+    if (a.address != b.address) {
+        return false;
+    }
+    if (a.bytes_per_pixel != b.bytes_per_pixel || a.width != b.width || a.height != b.height) {
+        return true;
+    }
+    if (u64{a.origin_x} + a.extent_x <= b.origin_x || u64{b.origin_x} + b.extent_x <= a.origin_x) {
+        return false;
+    }
+    // Lines past the bottom of a slice go on in the next one.
+    if (u64{a.origin_y} + a.extent_y > a.height || u64{b.origin_y} + b.extent_y > b.height) {
+        return true;
+    }
+    return a.origin_z == b.origin_z && u64{a.origin_y} + a.extent_y > b.origin_y &&
+           u64{b.origin_y} + b.extent_y > a.origin_y;
+}
+} // Anonymous namespace
+
+void MemoryManager::AwaitGobOrder(u64 program_id) {
+    std::scoped_lock lock{gob_order_mutex};
+    if (gob_order_state.load(std::memory_order_relaxed) != GobOrderState::Assumed) {
+        return;
+    }
+    gob_order_program.store(program_id, std::memory_order_relaxed);
+    gob_order_state.store(GobOrderState::Awaited, std::memory_order_release);
+}
+
+void MemoryManager::NoteNativeGobWrite(const BlockLinearWrite& write) {
+    if (gob_order_state.load(std::memory_order_acquire) == GobOrderState::Settled &&
+        UsesNativeGobOrder()) {
+        return;
+    }
+    {
+        std::scoped_lock lock{gob_order_mutex};
+        const GobOrderState state = gob_order_state.load(std::memory_order_relaxed);
+        if (state == GobOrderState::Assumed) {
+            return;
+        }
+        if (state == GobOrderState::Awaited) {
+            const u64 bytes = u64{write.extent_x} * write.bytes_per_pixel * write.extent_y;
+            native_gob_write_bytes -=
+                bytes * std::erase_if(native_gob_writes, [&write](const NotedWrite& earlier) {
+                    return earlier.write == write;
+                });
+            // Bounds what SettleGobOrder holds at once.
+            constexpr u64 MaxNotedBytes = 256ULL << 20;
+            if (native_gob_write_bytes + bytes > MaxNotedBytes) {
+                LOG_WARNING(HW_GPU,
+                            "Too many copies before the first texture header: if it asks for the "
+                            "Switch 1 GOB order, the one of {} bytes to {:#x} stays scrambled",
+                            bytes, write.address);
+                return;
+            }
+            const auto hash_of = [this](const BlockLinearWrite& noted) {
+                const std::vector<u8> lines = ReadNativeLines(noted);
+                return Common::CityHash64(reinterpret_cast<const char*>(lines.data()),
+                                          lines.size());
+            };
+            // An earlier copy to the surface may have lost some of its lines to this one.
+            for (NotedWrite& earlier : native_gob_writes) {
+                if (MayShareLines(earlier.write, write)) {
+                    earlier.hash = hash_of(earlier.write);
+                }
+            }
+            native_gob_write_bytes += bytes;
+            native_gob_writes.push_back({write, hash_of(write)});
+            return;
+        }
+    }
+    // The order was settled while this copy was being written.
+    if (!UsesNativeGobOrder()) {
+        WriteMaxwellLines(write, ReadNativeLines(write), true);
+    }
+}
+
+void MemoryManager::SettleGobOrder(bool maxwell) {
+    std::scoped_lock lock{gob_order_mutex};
+    if (gob_order_state.load(std::memory_order_relaxed) != GobOrderState::Awaited) {
+        return;
+    }
+    if (maxwell) {
+        maxwell_gob_order.store(true, std::memory_order_relaxed);
+        system.SetMaxwellGobProgram(GobOrderProgram());
+    }
+    gob_order_state.store(GobOrderState::Settled, std::memory_order_release);
+    const std::vector<NotedWrite> noted = std::exchange(native_gob_writes, {});
+    if (!maxwell) {
+        return;
+    }
+    // Every copy is read before any is written: they can share GOBs.
+    std::vector<std::vector<u8>> lines(noted.size());
+    for (size_t i = 0; i < noted.size(); ++i) {
+        std::vector<u8> read = ReadNativeLines(noted[i].write);
+        if (Common::CityHash64(reinterpret_cast<const char*>(read.data()), read.size()) ==
+            noted[i].hash) {
+            lines[i] = std::move(read);
+        }
+    }
+    for (size_t i = 0; i < noted.size(); ++i) {
+        if (!lines[i].empty()) {
+            WriteMaxwellLines(noted[i].write, lines[i], false);
+        }
+    }
+}
+
+std::vector<u8> MemoryManager::ReadNativeLines(const BlockLinearWrite& write) {
+    const u32 pitch = write.extent_x * write.bytes_per_pixel;
+    std::vector<u8> lines(size_t{pitch} * write.extent_y);
+    std::vector<u8> surface(Texture::CalculateSize(true, write.bytes_per_pixel, write.width,
+                                                   write.height, write.depth, write.block_height,
+                                                   write.block_depth));
+    ReadBlockUnsafe(write.address, surface.data(), surface.size());
+    Texture::UnswizzleSubrect(lines, surface, write.bytes_per_pixel, write.width, write.height,
+                              write.depth, write.origin_x, write.origin_y, write.extent_x,
+                              write.extent_y, write.block_height, write.block_depth, pitch, true,
+                              write.origin_z);
+    return lines;
+}
+
+void MemoryManager::WriteMaxwellLines(const BlockLinearWrite& write, std::span<const u8> lines,
+                                      bool invalidate) {
+    std::vector<u8> surface(Texture::CalculateSize(true, write.bytes_per_pixel, write.width,
+                                                   write.height, write.depth, write.block_height,
+                                                   write.block_depth));
+    ReadBlockUnsafe(write.address, surface.data(), surface.size());
+    Texture::SwizzleSubrect(surface, lines, write.bytes_per_pixel, write.width, write.height,
+                            write.depth, write.origin_x, write.origin_y, write.extent_x,
+                            write.extent_y, write.block_height, write.block_depth,
+                            write.extent_x * write.bytes_per_pixel, false, write.origin_z);
+    if (invalidate) {
+        WriteBlock(write.address, surface.data(), surface.size());
+    } else {
+        WriteBlockUnsafe(write.address, surface.data(), surface.size());
+    }
 }
 
 } // namespace Tegra

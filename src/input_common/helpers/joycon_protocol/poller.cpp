@@ -78,6 +78,10 @@ void JoyconPoller::UpdateCamera(const std::vector<u8>& camera_data, IrsResolutio
     callbacks.on_camera_data(camera_data, format);
 }
 
+void JoyconPoller::OnDisconnect() {
+    callbacks.on_disconnect();
+}
+
 void JoyconPoller::UpdateRing(s16 value, const RingStatus& ring_status) {
     float normalized_value = static_cast<float>(value - ring_status.default_value);
     if (normalized_value > 0) {

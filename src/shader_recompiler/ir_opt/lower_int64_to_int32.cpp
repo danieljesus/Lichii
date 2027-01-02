@@ -313,6 +313,9 @@ void Lower(IR::Block& block, IR::Inst& inst) {
         return inst.ReplaceOpcode(IR::Opcode::GlobalAtomicOr32x2);
     case IR::Opcode::GlobalAtomicXor64:
         return inst.ReplaceOpcode(IR::Opcode::GlobalAtomicXor32x2);
+    case IR::Opcode::GlobalAtomicCompareExchange64:
+    case IR::Opcode::StorageAtomicCompareExchange64:
+        throw NotImplementedException("ATOM.CAS.64 without shaderInt64");
     case IR::Opcode::GlobalAtomicExchange64:
         return inst.ReplaceOpcode(IR::Opcode::GlobalAtomicExchange32x2);
     case IR::Opcode::StorageAtomicIAdd64:

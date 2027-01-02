@@ -1,0 +1,97 @@
+Let two threads enumerate one context on Windows. SDL's controller driver and the Joy-Con scan do,
+and one of them crashed on a device that the other had listed but not named yet, or was freeing.
+Upstream's 9ffcb458abb3 also stops the crash, but on 1.0.29 two scans at once can then miss a device.
+
+diff --git a/libusb/core.c b/libusb/core.c
+index a5ab057..54341b4 100644
+--- a/libusb/core.c
++++ b/libusb/core.c
+@@ -1287,12 +1287,26 @@ libusb_device * LIBUSB_CALL libusb_ref_device(libusb_device *dev)
+  */
+ void API_EXPORTED libusb_unref_device(libusb_device *dev)
+ {
++	struct libusb_context *ctx;
+ 	long refcnt;
+ 
+ 	if (!dev)
+ 		return;
+ 
+-	refcnt = usbi_atomic_dec(&dev->refcnt);
++	ctx = DEVICE_CTX(dev);
++	if (ctx && !libusb_has_capability(LIBUSB_CAP_HAS_HOTPLUG)) {
++		/* backend does not support hotplug: the list still holds the device, so take it out
++		 * with its last reference, before an enumeration can find it there */
++		usbi_mutex_lock(&ctx->usb_devs_lock);
++		refcnt = usbi_atomic_dec(&dev->refcnt);
++		if (refcnt == 0 && usbi_atomic_load(&dev->attached)) {
++			usbi_atomic_store(&dev->attached, 0);
++			list_del(&dev->list);
++		}
++		usbi_mutex_unlock(&ctx->usb_devs_lock);
++	} else {
++		refcnt = usbi_atomic_dec(&dev->refcnt);
++	}
+ 	assert(refcnt >= 0);
+ 
+ 	if (refcnt == 0) {
+@@ -1303,11 +1317,6 @@ void API_EXPORTED libusb_unref_device(libusb_device *dev)
+ 		if (usbi_backend.destroy_device)
+ 			usbi_backend.destroy_device(dev);
+ 
+-		if (!libusb_has_capability(LIBUSB_CAP_HAS_HOTPLUG)) {
+-			/* backend does not support hotplug */
+-			usbi_disconnect_device(dev);
+-		}
+-
+ 		free(dev);
+ 	}
+ }
+diff --git a/libusb/os/windows_common.c b/libusb/os/windows_common.c
+index 5373db9..ef47693 100644
+--- a/libusb/os/windows_common.c
++++ b/libusb/os/windows_common.c
+@@ -563,6 +563,8 @@ static int windows_init(struct libusb_context *ctx)
+ 		goto init_exit;
+ 	}
+ 
++	usbi_mutex_init(&priv->enumeration_lock);
++
+ 	r = LIBUSB_SUCCESS;
+ 
+ init_exit: // Holds semaphore here
+@@ -593,6 +595,7 @@ static void windows_exit(struct libusb_context *ctx)
+ 
+ 	CloseHandle(priv->completion_port_thread);
+ 	CloseHandle(priv->completion_port);
++	usbi_mutex_destroy(&priv->enumeration_lock);
+ 
+ 	// Only works if exits and inits are balanced exactly
+ 	if (--init_count == 0) { // Last exit
+@@ -627,7 +630,14 @@ static int windows_set_option(struct libusb_context *ctx, enum libusb_option opt
+ static int windows_get_device_list(struct libusb_context *ctx, struct discovered_devs **discdevs)
+ {
+ 	struct windows_context_priv *priv = usbi_get_context_priv(ctx);
+-	return priv->backend->get_device_list(ctx, discdevs);
++	int r;
++
++	// A new device joins the context's list before the backend has filled it in, so another
++	// thread must not enumerate until this one is done.
++	usbi_mutex_lock(&priv->enumeration_lock);
++	r = priv->backend->get_device_list(ctx, discdevs);
++	usbi_mutex_unlock(&priv->enumeration_lock);
++	return r;
+ }
+ 
+ static int windows_open(struct libusb_device_handle *dev_handle)
+diff --git a/libusb/os/windows_common.h b/libusb/os/windows_common.h
+index 0c0ff4b..b74495d 100644
+--- a/libusb/os/windows_common.h
++++ b/libusb/os/windows_common.h
+@@ -348,6 +348,7 @@ struct windows_context_priv {
+ 	const struct windows_backend *backend;
+ 	HANDLE completion_port;
+ 	HANDLE completion_port_thread;
++	usbi_mutex_t enumeration_lock;
+ };
+ 
+ union windows_device_priv {

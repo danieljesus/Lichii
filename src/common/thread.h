@@ -36,13 +36,19 @@ public:
                 WakeSleeper();
             }
 #endif
-            condvar.notify_one();
+            if (cv_waiters != 0) {
+                condvar.notify_one();
+            }
         }
     }
 
     void Wait() {
         std::unique_lock lk{mutex};
-        condvar.wait(lk, [&] { return is_set.load(); });
+        if (!is_set.load(std::memory_order_relaxed)) {
+            ++cv_waiters;
+            condvar.wait(lk, [&] { return is_set.load(); });
+            --cv_waiters;
+        }
         is_set = false;
     }
 
@@ -59,8 +65,14 @@ public:
     template<class Clock, class Duration>
     bool WaitUntil(const std::chrono::time_point<Clock, Duration> time) {
         std::unique_lock lk{mutex};
-        if (!condvar.wait_until(lk, time, [this] { return is_set.load(); }))
-            return false;
+        if (!is_set.load(std::memory_order_relaxed)) {
+            ++cv_waiters;
+            const bool signaled = condvar.wait_until(lk, time, [this] { return is_set.load(); });
+            --cv_waiters;
+            if (!signaled) {
+                return false;
+            }
+        }
         is_set = false;
         return true;
     }
@@ -84,6 +96,7 @@ private:
     alignas(64) std::atomic<bool> is_set{false};
     std::condition_variable condvar;
     std::mutex mutex;
+    u32 cv_waiters{};
 #ifdef _WIN32
     void* sleep_wake{};
     u32 sleepers{};

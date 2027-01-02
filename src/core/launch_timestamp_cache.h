@@ -3,11 +3,15 @@
 
 #pragma once
 
+#include <optional>
+
 #include "common/common_types.h"
 
 namespace Core::LaunchTimestampCache {
 
 void SaveLaunchTimestamp(u64 title_id);
+/// When the title was last started, or nothing if that isn't known.
+std::optional<s64> FindLaunchTimestamp(u64 title_id);
 s64 GetLaunchTimestamp(u64 title_id);
 u64 GetLaunchCount(u64 title_id);
 

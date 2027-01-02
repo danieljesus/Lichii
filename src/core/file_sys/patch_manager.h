@@ -137,7 +137,9 @@ public:
     [[nodiscard]] VirtualFile PatchRomFS(const NCA* base_nca, VirtualFile base_romfs,
                                          ContentRecordType type = ContentRecordType::Program,
                                          VirtualFile packed_update_raw = nullptr,
-                                         bool apply_layeredfs = true) const;
+                                         bool apply_layeredfs = true,
+                                         std::optional<u32> packed_update_version =
+                                             std::nullopt) const;
 
     enum class UpdateView { Configured, Selected };
     [[nodiscard]] std::vector<Patch> GetPatches(
@@ -166,6 +168,7 @@ private:
     struct SelectedUpdate;
     [[nodiscard]] std::optional<SelectedUpdate> SelectUpdate(
         const std::vector<std::string>& disabled) const;
+    [[nodiscard]] Metadata GetUpdateControlMetadata() const;
     [[nodiscard]] VirtualDir GetModificationLoadRoot(bool sdmc = false) const;
     void ApplyLayeredFS(VirtualFile& romfs, ContentRecordType type) const;
     [[nodiscard]] std::vector<VirtualFile> CollectPatches(const std::vector<VirtualDir>& patch_dirs,

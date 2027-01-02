@@ -39,11 +39,16 @@ public:
 
     void DeclareChannel(std::shared_ptr<ChannelState> new_channel);
 
-private:
-    void BindChannel(GPU& gpu, s32 bind_id);
+    /// Every declared channel, in no particular order. Don't call it from a bind, which holds
+    /// scheduling_guard.
+    [[nodiscard]] std::vector<std::shared_ptr<ChannelState>> Channels() const;
 
+private:
+    void BindChannel(GPU& gpu, ChannelState& channel);
+
+    /// Owns the channels. None is removed, so those in use don't need a reference of their own.
     ::Common::unordered_map<s32, std::shared_ptr<ChannelState>> channels;
-    std::mutex scheduling_guard;
+    mutable std::mutex scheduling_guard;
     std::vector<std::shared_ptr<ChannelState>> pending_channels; ///< Suspended on an acquire
     std::atomic<bool> any_pending{};
 };

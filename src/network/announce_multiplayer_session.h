@@ -83,19 +83,23 @@ public:
     }
 
     /**
-     * Recreates the backend, updating the credentials.
-     * This can only be used when the announce session is not running.
+     * Recreates the backend, updating the credentials. It does not wait for a GetRoomList that
+     * runs, which goes on with the last ones.
+     * While the announce session is running it does nothing: the room keeps the account that
+     * announced it.
      */
     void UpdateCredentials();
 
 private:
     void UpdateBackendData(std::shared_ptr<Network::Room> room);
+    std::shared_ptr<AnnounceMultiplayerRoom::Backend> GetBackend() const;
 
     Common::Event shutdown_event;
     std::set<CallbackHandle> error_callbacks;
     std::optional<std::jthread> announce_multiplayer_thread;
-    /// Backend interface that logs fields
-    std::unique_ptr<AnnounceMultiplayerRoom::Backend> backend;
+    /// Backend interface that logs fields. Shared with each GetRoomList that runs.
+    std::shared_ptr<AnnounceMultiplayerRoom::Backend> backend;
+    mutable std::mutex backend_mutex; ///< Mutex for the pointer, never held during a request
     std::chrono::milliseconds announce_interval{WebService::FirstRetryDelay};
     std::mutex callback_mutex;
     std::atomic_bool registered = false; ///< Whether the room has been registered

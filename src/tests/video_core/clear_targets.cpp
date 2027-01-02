@@ -146,6 +146,28 @@ TEST_CASE("A stencil clear writes the whole stencil only with the mask's eight b
     CHECK_FALSE(writes(0x100));
 }
 
+TEST_CASE("A Maxwell clear uses the stencil write mask only when requested",
+          "[video_core][stencil_clear]") {
+    const auto regs = BoundTargets();
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0);
+    regs->clear_surface.S.Assign(1);
+    regs->stencil_front_mask = 0;
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0xFF);
+    regs->stencil_front_mask = 0x0F;
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0xFF);
+
+    regs->clear_control.respect_stencil_mask.Assign(1);
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0x0F);
+    regs->stencil_front_mask = 0;
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0);
+    regs->stencil_front_mask = 0x100;
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0);
+    regs->stencil_front_mask = 0xFFFFFFFF;
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0xFF);
+    regs->clear_surface.S.Assign(0);
+    CHECK(VideoCommon::ClearStencilMask(*regs) == 0);
+}
+
 TEST_CASE("A clear writes a target's first layer only from layer 0 and with a layer to write",
           "[video_core][texture_cache]") {
     const auto regs = BoundTargets();

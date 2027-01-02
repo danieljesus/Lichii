@@ -144,28 +144,29 @@ void TranslatorVisitor::STG(u64 insn) {
     // Pointer to store data into
     const IR::U64 address{Address(*this, insn)};
     const IR::Reg data_reg{stg.data_reg};
+    const bool coherent{env.HasNativeInstructions() && stg.cache == StoreCache::CG};
     switch (stg.size) {
     case StoreSize::U8:
-        ir.WriteGlobalU8(address, X(data_reg));
+        ir.WriteGlobalU8(address, X(data_reg), coherent);
         break;
     case StoreSize::S8:
-        ir.WriteGlobalS8(address, X(data_reg));
+        ir.WriteGlobalS8(address, X(data_reg), coherent);
         break;
     case StoreSize::U16:
-        ir.WriteGlobalU16(address, X(data_reg));
+        ir.WriteGlobalU16(address, X(data_reg), coherent);
         break;
     case StoreSize::S16:
-        ir.WriteGlobalS16(address, X(data_reg));
+        ir.WriteGlobalS16(address, X(data_reg), coherent);
         break;
     case StoreSize::B32:
-        ir.WriteGlobal32(address, X(data_reg));
+        ir.WriteGlobal32(address, X(data_reg), coherent);
         break;
     case StoreSize::B64: {
         if (!IR::IsAligned(data_reg, 2)) {
             throw NotImplementedException("Unaligned data registers");
         }
         const IR::Value vector{ir.CompositeConstruct(X(data_reg), X(data_reg + 1))};
-        ir.WriteGlobal64(address, vector);
+        ir.WriteGlobal64(address, vector, coherent);
         break;
     }
     case StoreSize::B128:
@@ -174,7 +175,7 @@ void TranslatorVisitor::STG(u64 insn) {
         }
         const IR::Value vector{
             ir.CompositeConstruct(X(data_reg), X(data_reg + 1), X(data_reg + 2), X(data_reg + 3))};
-        ir.WriteGlobal128(address, vector);
+        ir.WriteGlobal128(address, vector, coherent);
         break;
     }
 }
