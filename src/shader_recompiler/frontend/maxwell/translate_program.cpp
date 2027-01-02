@@ -543,6 +543,17 @@ const char* StageMisuse(Stage stage, const IR::Inst& inst) {
     }
 }
 
+// A fragment program has no workgroup to wait for on any host: its barriers only order memory.
+void KeepFragmentBarrierOrdering(IR::Program& program) {
+    for (IR::Block* const block : program.blocks) {
+        for (IR::Inst& inst : block->Instructions()) {
+            if (inst.GetOpcode() == IR::Opcode::Barrier) {
+                inst.ReplaceOpcode(IR::Opcode::WorkgroupMemoryBarrier);
+            }
+        }
+    }
+}
+
 // Built-ins and operations exist only in some stages: a vertex program has no fragment's front
 // face, only a geometry program emits vertices, only fragments demote, and so on. The SPIR-V
 // backend declares and emits them in any stage, which makes a module Vulkan does not allow
@@ -731,7 +742,9 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     Optimization::SsaRewritePass(program);
 
     Optimization::ConstantPropagationPass(env, program);
-    if (!normalized_host_info.support_conditional_barrier) {
+    if (program.stage == Stage::Fragment) {
+        KeepFragmentBarrierOrdering(program);
+    } else if (!normalized_host_info.support_conditional_barrier) {
         Optimization::ConditionalBarrierPass(program,
                                              normalized_host_info.max_compute_shared_memory_size);
     }

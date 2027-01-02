@@ -6,6 +6,7 @@
 // declares it anyway. Each use is also translated in a stage that has it, which must be accepted.
 // The programs are written by hand from the instruction encodings.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/exception.h"
@@ -343,7 +345,10 @@ TEST_CASE("Built-ins and operations a stage cannot have are refused", "[shader][
         {"Demote to helper invocation (KIL) in a compute program", Stage::Compute, {Kill, Exit}},
         {"Demote to helper invocation (KIL) in a vertex program", Stage::VertexB, {Kill, Exit}},
         {"Execution barrier (BAR) in a vertex program", Stage::VertexB, {Bar, Exit}},
-        {"Execution barrier (BAR) in a fragment program", Stage::Fragment, {Bar, Exit}},
+        {"Execution barrier (BAR) in a tessellation evaluation program",
+         Stage::TessellationEval,
+         {Bar, Exit}},
+        {"Execution barrier (BAR) in a geometry program", Stage::Geometry, {Bar, Exit}},
         {"LocalInvocationId input (S2R SR_TID) in a tessellation control program",
          Stage::TessellationControl, ReadSpecial(Stage::TessellationControl, ReadThreadIdX)},
         // The packed SR_TID, which reads all three components
@@ -597,35 +602,62 @@ TEST_CASE("A geometry passthrough the translation makes is not checked", "[shade
     CHECK(passthrough.info.loads[Shader::IR::Attribute::Layer]);
 }
 
-TEST_CASE("A divergent BAR is refused outside the stages that have it on every host",
+TEST_CASE("The stage decides what becomes of a BAR, whatever barriers the host has",
           "[shader][stage_misuse]") {
     // ISETP.NE.AND P0, PT, R0, RZ, PT
     constexpr u64 IsetpNeR0Rz = 0x5B6A03800FF70007ULL;
     // @P0 BAR.SYNC 0x0, 0x0
     constexpr u64 BarIfP0 = 0xF0A81B8000000000ULL;
-    // S2R R0, SR_TID_X
-    constexpr u64 S2RTidX = 0xF0C8000002170000ULL;
-    const auto refusal{
-        [](Stage stage, const std::vector<u64>& program, bool conditional_barrier) -> std::string {
-            // Without conditional barriers, ConditionalBarrierPass rewrites a divergent BAR.
-            Shader::HostTranslateInfo host{};
-            host.support_conditional_barrier = conditional_barrier;
-            HandWrittenEnvironment env{stage, program};
-            Translation translation;
+    const bool conditional_barrier = GENERATE(false, true);
+    CAPTURE(conditional_barrier);
+    Shader::HostTranslateInfo host{};
+    host.support_conditional_barrier = conditional_barrier;
+    // What R0 gets differs between the invocations, so the BAR it predicates is divergent.
+    const auto divergent{
+        [](u64 read) { return std::vector<u64>{read, IsetpNeR0Rz, BarIfP0, Exit}; }};
+    const auto count{[](const Shader::IR::Program& translated, Shader::IR::Opcode opcode) {
+        std::ptrdiff_t result{};
+        for (const Shader::IR::Block* const block : translated.blocks) {
+            result +=
+                std::ranges::count(block->Instructions(), opcode, &Shader::IR::Inst::GetOpcode);
+        }
+        return result;
+    }};
+    Translation translation;
+    SECTION("a fragment program keeps only its memory ordering") {
+        const bool every_invocation = GENERATE(false, true);
+        CAPTURE(every_invocation);
+        HandWrittenEnvironment env{Stage::Fragment,
+                                   every_invocation ? std::vector<u64>{Bar, Exit}
+                                                    : divergent(LoadAttribute(FrontFaceAddress))};
+        const Shader::IR::Program translated{translation.Translate(env, host)};
+        CHECK(count(translated, Shader::IR::Opcode::Barrier) == 0);
+        CHECK(count(translated, Shader::IR::Opcode::WorkgroupMemoryBarrier) == 1);
+        // Nothing in it needs the guest's subgroup size.
+        CHECK_FALSE(translated.info.demoted_conditional_barrier);
+    }
+    SECTION("a compute program translates") {
+        HandWrittenEnvironment env{Stage::Compute, divergent(ReadThreadIdX)};
+        CHECK_NOTHROW(translation.Translate(env, host));
+    }
+    SECTION("the other stages without execution barriers are refused") {
+        const std::vector<Case> cases{
+            {"vertex", Stage::VertexB, divergent(LoadAttribute(VertexIdAddress))},
+            {"tessellation evaluation", Stage::TessellationEval,
+             divergent(LoadAttribute(TessCoordUAddress))},
+            {"geometry", Stage::Geometry, divergent(LoadAttribute(PrimitiveIdAddress))},
+        };
+        for (const Case& refused : cases) {
+            CAPTURE(refused.expected);
+            HandWrittenEnvironment env{refused.stage, refused.program};
+            std::string refusal;
             try {
                 (void)translation.Translate(env, host);
             } catch (const Shader::NotImplementedException& exception) {
-                return exception.what();
+                refusal = exception.what();
             }
-            return {};
-        }};
-    // The front face differs between the invocations, so the BAR it predicates is divergent.
-    const std::vector<u64> fragment{LoadAttribute(FrontFaceAddress), IsetpNeR0Rz, BarIfP0, Exit};
-    const std::vector<u64> compute{S2RTidX, IsetpNeR0Rz, BarIfP0, Exit};
-    for (const bool conditional_barrier : {false, true}) {
-        CAPTURE(conditional_barrier);
-        CHECK(refusal(Stage::Fragment, fragment, conditional_barrier) ==
-              "Execution barrier (BAR) in a fragment program is not implemented");
-        CHECK(refusal(Stage::Compute, compute, conditional_barrier).empty());
+            CHECK(refusal == "Execution barrier (BAR) in a " + std::string{refused.expected} +
+                                 " program is not implemented");
+        }
     }
 }

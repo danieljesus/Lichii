@@ -362,25 +362,38 @@ private:
     u32 vote_offset{};
     u32 workgroup_size{};
 };
+
+bool HasBarrier(const IR::Program& program) {
+    return std::ranges::any_of(program.blocks, [](const IR::Block* block) {
+        return std::ranges::any_of(block->Instructions(), [](const IR::Inst& inst) {
+            return inst.GetOpcode() == IR::Opcode::Barrier;
+        });
+    });
+}
 } // Anonymous namespace
 
 // Some drivers hang when only part of a workgroup reaches a barrier, which the guest allows: the
 // invocations that skip it or have exited count as arrived. Compute programs vote on the branches
 // around such barriers and wait at them while the workgroup stays together. In tessellation
-// control, task and mesh programs, and in compute programs whose votes don't fit, barriers under
-// divergent control flow keep their memory ordering without the execution barrier. The rest stay
-// as they are. Other stages have no execution barrier: their BAR is left for TranslateProgram to
-// refuse.
+// control, task, mesh and fragment programs, and in compute programs whose votes don't fit,
+// barriers under divergent control flow keep their memory ordering without the execution barrier.
+// The rest stay as they are. TranslateProgram doesn't run this for fragment programs: it takes the
+// execution barrier out of every BAR they have. The stages not named here have no execution barrier
+// either, and their BAR is left for it to refuse.
 void ConditionalBarrierPass(IR::Program& program, u32 max_shared_memory_size) {
     switch (program.stage) {
     case Stage::Compute:
     case Stage::TessellationControl:
     case Stage::Task:
     case Stage::Mesh:
+    case Stage::Fragment:
         break;
     default:
         // No execution barrier exists in these stages: leave BAR as it is, so TranslateProgram
         // refuses it on every host, not only on hosts that skip this pass.
+        return;
+    }
+    if (!HasBarrier(program)) {
         return;
     }
     Divergence divergence{program};
