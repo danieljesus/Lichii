@@ -103,8 +103,6 @@ public:
 
     u64 GetIndexFromAruid(u64 aruid);
 
-    Result DestroySevenSixAxisTransferMemory();
-
     void EnableInput(u64 aruid, bool is_enabled);
     bool SetAruidValidForVibration(u64 aruid, bool is_enabled);
     void EnableSixAxisSensor(u64 aruid, bool is_enabled);

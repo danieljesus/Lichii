@@ -557,8 +557,13 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
     const u32 depth = src_params.depth;
     const u32 block_height = src_params.block_size.height;
     const u32 block_depth = src_params.block_size.depth;
-    const size_t src_size =
-        CalculateSize(true, bytes_per_pixel, width, height, depth, block_height, block_depth);
+    const auto surface_size =
+        BlockLinearSize(bytes_per_pixel, width, height, depth, block_height, block_depth);
+    if (!surface_size) {
+        LOG_WARNING(HW_GPU, "Skipping DMA copy with a source surface of 4 GiB or more");
+        return;
+    }
+    const size_t src_size = *surface_size;
 
     // Only the lines the surface has are written.
     const u32 lines = LinesInSurface(src_params, y_offset, regs.line_count);
@@ -668,8 +673,13 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
     const u32 depth = dst_params.depth;
     const u32 block_height = dst_params.block_size.height;
     const u32 block_depth = dst_params.block_size.depth;
-    const size_t dst_size =
-        CalculateSize(true, bytes_per_pixel, width, height, depth, block_height, block_depth);
+    const auto surface_size =
+        BlockLinearSize(bytes_per_pixel, width, height, depth, block_height, block_depth);
+    if (!surface_size) {
+        LOG_WARNING(HW_GPU, "Skipping DMA copy with a destination surface of 4 GiB or more");
+        return;
+    }
+    const size_t dst_size = *surface_size;
     const u32 lines = LinesInSurface(dst_params, y_offset, regs.line_count);
     if (lines == 0) {
         return;
@@ -756,10 +766,16 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
         return;
     }
     x_elements = (std::min)({x_elements, src_width - src_x_offset, dst_width - dst_x_offset});
-    const size_t src_size = CalculateSize(true, bytes_per_pixel, src_width, src.height, src.depth,
-                                          src.block_size.height, src.block_size.depth);
-    const size_t dst_size = CalculateSize(true, bytes_per_pixel, dst_width, dst.height, dst.depth,
-                                          dst.block_size.height, dst.block_size.depth);
+    const auto src_surface = BlockLinearSize(bytes_per_pixel, src_width, src.height, src.depth,
+                                             src.block_size.height, src.block_size.depth);
+    const auto dst_surface = BlockLinearSize(bytes_per_pixel, dst_width, dst.height, dst.depth,
+                                             dst.block_size.height, dst.block_size.depth);
+    if (!src_surface || !dst_surface) {
+        LOG_WARNING(HW_GPU, "Skipping DMA copy with a block-linear surface of 4 GiB or more");
+        return;
+    }
+    const size_t src_size = *src_surface;
+    const size_t dst_size = *dst_surface;
 
     // Only the lines both surfaces have: the rest of the buffer would be old bytes.
     const u32 lines = (std::min)(LinesInSurface(src, src_y_offset, regs.line_count),

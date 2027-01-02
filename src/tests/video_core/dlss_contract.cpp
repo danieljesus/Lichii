@@ -1,12 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <limits>
+#include <span>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <spirv/unified1/spirv.hpp11>
 #include "video_core/dlss_contract.h"
 #include "video_core/dlss_evaluation.h"
+#include "video_core/host_shaders/temporal_upscale_frag_spv.h"
 
 namespace DC = VideoCommon::DlssContract;
+
+TEST_CASE("Temporal upscale uses explicit LOD with unnormalized blit samplers",
+          "[dlss_contract][spirv]") {
+    const std::span code{TEMPORAL_UPSCALE_FRAG_SPV};
+    bool sampled = false;
+    for (size_t offset = 5; offset < code.size();) {
+        const u32 count = code[offset] >> 16;
+        if (count == 0 || count > code.size() - offset) {
+            FAIL("Invalid SPIR-V instruction length");
+        }
+        const auto op = static_cast<spv::Op>(code[offset] & 0xffff);
+        if (op == spv::Op::OpImageSampleImplicitLod) {
+            FAIL("VUID-vkCmdDraw-None-08610: unnormalized samplers forbid implicit LOD");
+        }
+        sampled |= op == spv::Op::OpImageSampleExplicitLod;
+        offset += count;
+    }
+    REQUIRE(sampled);
+}
 
 TEST_CASE("Spatial cutscene replacement decodes sRGB into float without temporal history",
           "[dlss_contract]") {
@@ -87,9 +109,29 @@ TEST_CASE("Scarlet keeps native color when delayed DLSS recording fails", "[dlss
         CHECK(native_color == (failure == EvaluationResult::Succeeded ? 99 : 42));
     }
     bool drew = false;
-    CHECK(VideoCommon::CommitDlssOutput(false, [] { FAIL("unexpected wait"); },
-                                        [] { return true; }, [&] { drew = true; }));
+    const bool committed = VideoCommon::CommitDlssOutput(
+        false, [] { FAIL("unexpected wait"); }, [] { return true; }, [&] { drew = true; });
+    CHECK(committed);
     CHECK(drew);
+}
+
+TEST_CASE("Only The Duskbloods has reversed 24-bit depth at render size", "[dlss_contract]") {
+    using VideoCore::Surface::PixelFormat;
+    constexpr u64 duskbloods = 0x0400D1D02399A000ULL;
+    constexpr u64 fire_emblem = 0x04007EF01F8AE000ULL;
+    constexpr u64 pokemon_scarlet = 0x0400A3D008C5C000ULL;
+    for (const auto format : {PixelFormat::D24_UNORM_S8_UINT, PixelFormat::S8_UINT_D24_UNORM,
+                              PixelFormat::X8_D24_UNORM}) {
+        REQUIRE(DC::IsUpscalerDepthReversed(duskbloods, format, false));
+        for (const u64 other : {DC::FastFusionProgramId, fire_emblem, pokemon_scarlet, u64{0}}) {
+            REQUIRE_FALSE(DC::IsUpscalerDepthReversed(other, format, false));
+            // Motion at display resolution comes with reversed depth (Hogwarts Legacy).
+            REQUIRE(DC::IsUpscalerDepthReversed(other, format, true));
+        }
+    }
+    for (const u64 title : {duskbloods, DC::FastFusionProgramId, fire_emblem, u64{0}}) {
+        REQUIRE(DC::IsUpscalerDepthReversed(title, PixelFormat::D32_FLOAT, false));
+    }
 }
 
 TEST_CASE("Fast Fusion contract tracing selects exact captured shaders", "[dlss_contract]") {

@@ -1638,9 +1638,24 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
     BoundConstantBuffer& bound =
         hit != nullptr ? *hit : bound_constant_buffers[bound_cb_next++ & (BoundConstBufferSlots - 1)];
     if (hit == nullptr) {
-        bound = {address,     size, host_serial, host_serial, tic,
-                 tic_size,    tsc,  tsc_size,    0,           ~DAddr{0},
-                 nullptr,     full_fast_draw};
+        bound = BoundConstantBuffer{
+            .address = address,
+            .size = size,
+            .map_serial = host_serial,
+            .host_serial = host_serial,
+            .tic = tic,
+            .tic_size = tic_size,
+            .tsc = tsc,
+            .tsc_size = tsc_size,
+            .device = 0,
+            .cached_page = ~DAddr{0},
+            .cached_page_ptr = nullptr,
+            .clean_gpu_page = ~DAddr{0},
+            .clean_gpu_gen = 0,
+            .cached_dev_page = ~DAddr{0},
+            .cached_uncache_gen = 0,
+            .checked_headers = full_fast_draw,
+        };
         const std::optional<DAddr> device =
             address != 0 && size != 0 && memory_manager.IsContinuousRange(address, size)
                 ? memory_manager.GpuToCpuAddress(address)
@@ -1706,6 +1721,18 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
             std::memcpy(&vb1, static_cast<const u8*>(data) + 8, 8);
             return ((va0 ^ vb0) | (va1 ^ vb1)) == 0;
         }
+        if (bytes == 64) {
+            u64 diff = 0;
+            const auto* const a = single_page_ptr;
+            const auto* const b = static_cast<const u8*>(data);
+            for (u32 off = 0; off < 64; off += 8) {
+                u64 va, vb;
+                std::memcpy(&va, a + off, sizeof(u64));
+                std::memcpy(&vb, b + off, sizeof(u64));
+                diff |= va ^ vb;
+            }
+            return diff == 0;
+        }
         if (bytes <= 64 && (bytes & 3) == 0) [[likely]] {
             const auto* const a = single_page_ptr;
             const auto* const b = static_cast<const u8*>(data);
@@ -1729,15 +1756,50 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
             }
             return true;
         }
+        if (bytes >= 8) {
+            u64 va, vb;
+            std::memcpy(&va, single_page_ptr, sizeof(u64));
+            std::memcpy(&vb, data, sizeof(u64));
+            if (va != vb) {
+                return false;
+            }
+        }
         return std::memcmp(single_page_ptr, data, bytes) == 0;
     };
     const bool matches =
         single_page_ptr != nullptr
             ? single_page_matches()
             : memory_manager.ConstantBufferDataMatches(device, data, bytes);
-    const bool cached_unchanged =
-        matches && !Tegra::Nx2MayBeGpuWritten(device, bytes) &&
-        memory_manager.IsDeviceRangeCached(device, bytes);
+    bool cached_unchanged = false;
+    if (matches) {
+        const bool single_page = single_page_ptr != nullptr;
+        const DAddr dev_page = device >> Core::DEVICE_PAGEBITS;
+        bool may_be_gpu_written = false;
+        const u64 gpu_gen = Tegra::Nx2GpuWrittenGeneration();
+        if (single_page && bound.clean_gpu_page == dev_page && bound.clean_gpu_gen == gpu_gen)
+            [[likely]] {
+            may_be_gpu_written = false;
+        } else {
+            may_be_gpu_written = Tegra::Nx2MayBeGpuWritten(device, bytes);
+            if (!may_be_gpu_written && single_page) {
+                bound.clean_gpu_page = dev_page;
+                bound.clean_gpu_gen = gpu_gen;
+            }
+        }
+        if (!may_be_gpu_written) {
+            const u64 uncache_gen = memory_manager.DeviceUncacheGeneration();
+            if (single_page && uncache_gen != 0 && bound.cached_dev_page == dev_page &&
+                bound.cached_uncache_gen == uncache_gen) [[likely]] {
+                cached_unchanged = true;
+            } else if (memory_manager.IsDeviceRangeCached(device, bytes)) {
+                cached_unchanged = true;
+                if (single_page && uncache_gen != 0) {
+                    bound.cached_dev_page = dev_page;
+                    bound.cached_uncache_gen = uncache_gen;
+                }
+            }
+        }
+    }
     const bool skip_delta =
         cached_unchanged && (!full_fast_draw || FastDraw::HandleMemoryUnchanged());
     if (!skip_delta) {
@@ -1759,6 +1821,8 @@ bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes
             std::memcpy(single_page_ptr, data, 4);
         } else if (bytes == 16) {
             std::memcpy(single_page_ptr, data, 16);
+        } else if (bytes == 64) {
+            std::memcpy(single_page_ptr, data, 64);
         } else {
             std::memcpy(single_page_ptr, data, bytes);
         }
@@ -1920,6 +1984,19 @@ struct Maxwell3D::FrontState {
     /// Inline TuringMacroJit byte masks (1 = eligible for x64 inline skip / read).
     std::array<u8, Regs::NUM_REGS> fast_skip_mask{};
     std::array<u8, Regs::NUM_REGS> fast_read_mask{};
+#ifdef ARCHITECTURE_x86_64
+    struct FrontJitCtx {
+        Maxwell3D* self{};
+        FrontState* fs{};
+        VideoCommon::GpuSplit* split{};
+        std::span<const u32> parameters{};
+        u32 macro_method{};
+        bool fast_track{};
+    };
+    TuringMacroJit::State jit_state{};
+    FrontJitCtx jit_ctx{};
+    bool jit_state_ready{};
+#endif
 
     struct MethodFlags {
         u8 dirty0{};
@@ -2383,6 +2460,23 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             fs.sink_pending = false;
             return;
         }
+        if (flags.fast_cb_data) {
+            if (fs.pending_instances != 0) [[unlikely]] {
+                FrontFlushInstances(split, fs);
+            }
+            fs.instance_coalesce_ready = false;
+            fs.shadow[method] = argument;
+            fs.regs[method] = argument;
+            const u32 offset = fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)];
+            fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] = offset + sizeof(u32);
+            const GPUVAddr cb_base =
+                (GPUVAddr{fs.regs[MAXWELL3D_REG_INDEX(const_buffer.address_high)]} << 32) |
+                fs.regs[MAXWELL3D_REG_INDEX(const_buffer.address_low)];
+            split.CbDataWrite(this, memory_manager, method - FrontState::CbDataBase,
+                              cb_base + offset, argument, fs.draw_pending);
+            fs.sink_pending = false;
+            return;
+        }
         if (flags.fast_cb_bind) {
             FrontCbBind(split, fs, method, argument);
             return;
@@ -2608,6 +2702,23 @@ void Maxwell3D::FrontCallIncreasing(Core::System& system, VideoCommon::GpuSplit&
                 fs.sink_pending = false;
                 continue;
             }
+            if (flags.fast_cb_data) {
+                if (fs.pending_instances != 0) [[unlikely]] {
+                    FrontFlushInstances(split, fs);
+                }
+                fs.instance_coalesce_ready = false;
+                fshadow[method] = argument;
+                fregs[method] = argument;
+                const u32 offset = fregs[MAXWELL3D_REG_INDEX(const_buffer.offset)];
+                fregs[MAXWELL3D_REG_INDEX(const_buffer.offset)] = offset + sizeof(u32);
+                const GPUVAddr cb_base =
+                    (GPUVAddr{fregs[MAXWELL3D_REG_INDEX(const_buffer.address_high)]} << 32) |
+                    fregs[MAXWELL3D_REG_INDEX(const_buffer.address_low)];
+                split.CbDataWrite(this, memory_manager, method - FrontState::CbDataBase,
+                                  cb_base + offset, argument, fs.draw_pending);
+                fs.sink_pending = false;
+                continue;
+            }
             if (flags.fast_cb_bind) {
                 FrontCbBind(split, fs, method, argument);
                 continue;
@@ -2823,14 +2934,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                     fs.control == Regs::ShadowRamControl::TrackWithFilter) &&
                    !VideoCommon::Nx2Profile::Enabled() && !VideoCommon::MmeCapture::active;
         };
-        struct FrontJitCtx {
-            Maxwell3D* self;
-            FrontState* fs;
-            VideoCommon::GpuSplit* split;
-            std::span<const u32> parameters;
-            u32 macro_method;
-            bool fast_track;
-        };
+        using FrontJitCtx = FrontState::FrontJitCtx;
         const auto front_jit_read = [](TuringMacroJit::State* st, u32 address) -> u32 {
             auto* const ctx = static_cast<FrontJitCtx*>(st->user);
             if (address >= Regs::NUM_REGS) [[unlikely]] {
@@ -2850,7 +2954,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             if (ctx->fast_track) [[likely]] {
                 const auto flags = fs_ref.method_flags[address];
                 if (flags.fast_state) [[likely]] {
-                    if (fs_ref.regs[address] == value && fs_ref.shadow[address] == value) [[likely]] {
+                    if (fs_ref.regs[address] == value && fs_ref.shadow[address] == value)
+                        [[unlikely]] {
                         return true;
                     }
                     if (fs_ref.pending_instances != 0) [[unlikely]] {
@@ -2923,35 +3028,53 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         }
         engine.native_jit->Prepare(engine.native_code, engine.native_code_generation);
         const auto dram = std::span<u32>{native_data_ram};
-        TuringMacroJit::FastAccess fast_access{};
-        if (trace != nullptr && trace->data_ram) [[unlikely]] {
-            engine.native_interpreter.active_dram = &native_data_ram;
-        } else if (trace == nullptr) {
-            fast_access.regs = fs.regs.data();
-            fast_access.read_mask = fs.fast_read_mask.data();
-            fast_access.regs_limit = Regs::NUM_REGS;
-            fast_access.control_method = MAXWELL3D_REG_INDEX(shadow_ram_control);
+        TuringMacroJit::Result result{};
+        if (trace == nullptr) [[likely]] {
+            auto& st = fs.jit_state;
+            auto& jit_ctx = fs.jit_ctx;
+            if (!fs.jit_state_ready) [[unlikely]] {
+                st.dram = dram.data();
+                st.fifo = &fs.parameters;
+                st.fast_regs = fs.regs.data();
+                st.fast_read_mask = fs.fast_read_mask.data();
+                st.fast_regs_limit = Regs::NUM_REGS;
+                st.control_method = MAXWELL3D_REG_INDEX(shadow_ram_control);
+                st.user = &jit_ctx;
+                st.emit = +front_jit_emit;
+                st.read = +front_jit_read;
+                jit_ctx.self = this;
+                jit_ctx.fs = &fs;
+                fs.jit_state_ready = true;
+            }
             if (!VideoCommon::MmeCapture::active && !VideoCommon::Nx2Profile::Enabled() &&
-                fs.skip_same && fs.control != Regs::ShadowRamControl::Replay) {
-                fast_access.skip_mask = fs.fast_skip_mask.data();
-                if (fs.control == Regs::ShadowRamControl::Track ||
-                    fs.control == Regs::ShadowRamControl::TrackWithFilter) {
-                    fast_access.shadow = fs.shadow.data();
-                }
+                fs.skip_same && fs.control != Regs::ShadowRamControl::Replay) [[likely]] {
+                st.fast_skip_mask = fs.fast_skip_mask.data();
+                st.fast_shadow = (fs.control == Regs::ShadowRamControl::Track ||
+                                  fs.control == Regs::ShadowRamControl::TrackWithFilter)
+                                     ? fs.shadow.data()
+                                     : nullptr;
+            } else {
+                st.fast_skip_mask = nullptr;
+                st.fast_shadow = nullptr;
+            }
+            jit_ctx.split = &split;
+            jit_ctx.parameters = parameters;
+            jit_ctx.macro_method = method;
+            jit_ctx.fast_track = compute_fast_track();
+            result = engine.native_jit->ExecuteRawPrepared(st, start, parameters);
+        } else {
+            if (fs.parameters.data() != parameters.data()) {
+                fs.parameters.assign(parameters.begin(), parameters.end());
+            }
+            if (trace->data_ram) {
+                engine.native_interpreter.active_dram = &native_data_ram;
+                result = engine.native_interpreter.Execute(engine.native_code, start, fs.parameters,
+                                                           traced_read, traced_emit);
+            } else {
+                result = engine.native_jit->Execute(start, fs.parameters, dram, traced_read,
+                                                    traced_emit);
             }
         }
-        if (trace != nullptr && fs.parameters.data() != parameters.data()) [[unlikely]] {
-            fs.parameters.assign(parameters.begin(), parameters.end());
-        }
-        FrontJitCtx jit_ctx{this, &fs, &split, parameters, method, compute_fast_track()};
-        const auto result =
-            trace == nullptr
-                ? engine.native_jit->ExecuteRaw(start, parameters, fs.parameters, dram, &jit_ctx,
-                                                +front_jit_emit, +front_jit_read, fast_access)
-            : trace->data_ram
-                ? engine.native_interpreter.Execute(engine.native_code, start, fs.parameters,
-                                                    traced_read, traced_emit)
-                : engine.native_jit->Execute(start, fs.parameters, dram, traced_read, traced_emit);
 #else
         if (fs.parameters.data() != parameters.data()) {
             fs.parameters.assign(parameters.begin(), parameters.end());
@@ -3095,21 +3218,21 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
     fs.instance_coalesce_ready = false;
     split.DeferWords(
         [this, system_ptr = &system, engine_ptr = &back, macro = known.get(),
-         escapes = &fs.back_escapes](std::span<const u32> parameters) {
+         escapes = &fs.back_escapes](std::span<const u32> arguments) {
             // As ProcessMacro calls a macro, with the back's engine.
             namespace AsyncReadback = VideoCore::AsyncReadback;
             const bool profiled = VideoCommon::Nx2Profile::Enabled();
-            const u64 start = profiled ? AsyncReadback::Now() : 0;
+            const u64 started = profiled ? AsyncReadback::Now() : 0;
             ConsumeSink(*system_ptr);
             engine_ptr->split_writes = &macro->write_set;
             const u64 unexpected = engine_ptr->split_unexpected_writes;
-            engine_ptr->Execute(*system_ptr, *this, macro->start, parameters);
+            engine_ptr->Execute(*system_ptr, *this, macro->start, arguments);
             if (engine_ptr->split_unexpected_writes != unexpected) {
                 macro->escaped.store(true, std::memory_order_relaxed);
                 escapes->fetch_add(1, std::memory_order_release);
             }
             if (profiled) {
-                AsyncReadback::CountBackMacro(AsyncReadback::Now() - start);
+                AsyncReadback::CountBackMacro(AsyncReadback::Now() - started);
                 AsyncReadback::MaybeReport();
             }
         },

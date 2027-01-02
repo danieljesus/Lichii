@@ -7,6 +7,8 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <optional>
 #include <span>
 
 #include "common/alignment.h"
@@ -372,6 +374,25 @@ std::size_t CalculateSize(bool tiled, u32 bytes_per_pixel, u32 width, u32 height
     } else {
         return width * height * depth * bytes_per_pixel;
     }
+}
+
+std::optional<u32> BlockLinearSize(u32 bytes_per_pixel, u32 width, u32 height, u32 depth,
+                                   u32 block_height, u32 block_depth) {
+    if (bytes_per_pixel == 0 || width == 0 || height == 0 || depth == 0) {
+        return 0;
+    }
+    constexpr u64 max = (std::numeric_limits<u32>::max)();
+    u64 size = 1;
+    // Each one is below 2^37 and the size below 2^32, so only their product could wrap.
+    for (const u64 extent : {Common::AlignUpLog2(u64{width} * bytes_per_pixel, GOB_SIZE_X_SHIFT),
+                             Common::AlignUpLog2(u64{height}, GOB_SIZE_Y_SHIFT + block_height),
+                             Common::AlignUpLog2(u64{depth}, GOB_SIZE_Z_SHIFT + block_depth)}) {
+        if (size > max / extent) {
+            return std::nullopt;
+        }
+        size *= extent;
+    }
+    return static_cast<u32>(size);
 }
 
 u64 GetGOBOffset(u32 width, u32 height, u32 dst_x, u32 dst_y, u32 block_height,

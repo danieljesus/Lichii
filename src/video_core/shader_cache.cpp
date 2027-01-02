@@ -370,8 +370,9 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     auto& dirty{maxwell3d->dirty.flags};
     const u64 removals{removal_serial.load(std::memory_order_acquire)};
     const u64 map_serial{gpu_memory->HostPointerSerial()};
+    const u64 remap_serial{gpu_memory->RemapSerial()};
     const bool cache_valid =
-        removals == seen_removal_serial && map_serial == seen_map_serial &&
+        removals == seen_removal_serial && remap_serial == seen_remap_serial &&
         gpu_memory == seen_gpu_memory;
     if (!dirty[VideoCommon::Dirty::Shaders] && removals == seen_removal_serial &&
         (last_shaders_valid || map_serial == seen_map_serial)) {
@@ -386,6 +387,7 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     }
     seen_removal_serial = removals;
     seen_map_serial = map_serial;
+    seen_remap_serial = remap_serial;
     seen_gpu_memory = gpu_memory;
     dirty[VideoCommon::Dirty::Shaders] = false;
 
@@ -416,7 +418,7 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
             ? (static_cast<u64>(shader_config.reserved[0] & 0xff) << 32) | shader_config.reserved[1]
             : base_addr + shader_config.offset};
         const size_t cache_idx =
-            static_cast<size_t>(((shader_addr >> 6) * 0x9E3779B97F4A7C15ULL) >> 54);
+            static_cast<size_t>(((shader_addr >> 6) * 0x9E3779B97F4A7C15ULL) >> 53);
         StageAddrEntry& cache_entry = stage_addr_cache[cache_idx];
         if (!cache_entry.info || cache_entry.gpu_addr != shader_addr) {
             const std::optional<VAddr> cpu_shader_addr{gpu_memory->GpuToCpuAddress(shader_addr)};
@@ -613,6 +615,29 @@ std::shared_ptr<const ShaderInfo> ShaderCache::KnownComputeShader() const {
     const std::optional<VAddr> cpu_shader_addr{
         gpu_memory->GpuToCpuAddress(kepler_compute->regs.code_loc.Address() + qmd.program_start)};
     return cpu_shader_addr ? TryGet(*cpu_shader_addr) : nullptr;
+}
+
+bool ShaderCache::TrySkipKnownComputeShader(const ShaderInfo* shader) {
+    if (!kepler_compute->IsNativeMode() || !shader->lowered_native) {
+        return true;
+    }
+    using namespace OotNetwork;
+    const u64 key = shader->lowered_native->native_program_key;
+    if (!BypassEnabled(program_id) ||
+        (key != PrepassProgramKey && key != UnusedDispatchProgramKey &&
+         key != NetworkProgramKey)) {
+        return true;
+    }
+    if (!Shader::Ampere::VerifyTrapGuards(
+            shader->lowered_native->trap_prefix, [&](u32 bank, u32 offset) {
+                return ReadNativeGuardConstant(*kepler_compute, *gpu_memory, bank, offset);
+            })) {
+        throw Shader::Ampere::TrapGuardError{};
+    }
+    if (kepler_compute->BypassOotNetworkBack(program_id, key)) {
+        throw FireEmblemUpscale::DispatchReplaced{};
+    }
+    return false;
 }
 
 bool ShaderCache::KnownComputeShaderChecks(const ShaderInfo* shader) {
@@ -904,6 +929,7 @@ std::shared_ptr<const ShaderInfo> ShaderCache::MakeShaderInfo(GenericEnvironment
         info->unique_hash = env.CalculateHash();
         info->size_bytes = env.ReadSizeBytes();
     }
+    info->has_coverage_mask = env.HasCoverageMask();
     info->lowered_native = env.LoweredNative();
     if (const auto record = env.TakeProgramRecord(); record && shader_cache_v2) {
         shader_cache_v2->RecordProgram(*record);

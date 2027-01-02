@@ -207,6 +207,14 @@ void TranslatorVisitor::ATOM_cas(u64 insn) {
         BitField<20, 8, IR::Reg> compare_reg;
         BitField<49, 3, u64> size;
     } const atom{insn};
+    if (atom.size == 1 && env.HasNativeInstructions()) {
+        const IR::U64 previous{ir.GlobalAtomicCompareExchange(
+            AtomOffset(*this, insn), L(atom.compare_reg), L(atom.compare_reg + 2))};
+        if (atom.dest_reg != IR::Reg::RZ) {
+            L(atom.dest_reg, previous);
+        }
+        return;
+    }
     if (atom.size != 0) {
         throw NotImplementedException("ATOM.CAS size {}", atom.size.Value());
     }

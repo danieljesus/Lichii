@@ -42,6 +42,17 @@ public:
         }
     }
 
+    /// The state writes the sink holds before they are applied without an executing method: an
+    /// engine a game only ever sets state on would keep them all until memory ran out.
+    static constexpr size_t MaxSunkMethods = 0x10000;
+
+    /// Applies the sunk writes once there are too many of them. Called after adding to the sink.
+    void LimitSink(Core::System& system) {
+        if (method_sink.size() >= MaxSunkMethods) {
+            ConsumeSink(system);
+        }
+    }
+
     std::bitset<(std::numeric_limits<u16>::max)()> execution_mask{};
     /// A Maxwell3D whose CallMethod takes its fast path (Nx2Perf): GpuSplit's back calls it
     /// without the virtual call.

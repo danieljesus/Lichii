@@ -122,7 +122,8 @@ if(ENABLE_CUBEB)
                 target_compile_options(speex PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-compare>)
             endif()
             set_target_properties(cubeb PROPERTIES COMPILE_OPTIONS "")
-            target_compile_options(cubeb INTERFACE
+            # Only for its own files: as INTERFACE options they would turn the checks off in ours
+            target_compile_options(cubeb PRIVATE
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-const-int-float-conversion>
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-shadow>
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-declarations>
@@ -188,6 +189,8 @@ else()
     # copy sdl java sources for consumption by Gradle
     if (ANDROID)
         file(COPY ${SDL3_SOURCE_DIR}/java DESTINATION ${CMAKE_CURRENT_SOURCE_DIR}/generated/sdl)
+        # The static library has SDL's OpenGL ES 2 renderer, but the package does not link GLESv2
+        target_link_libraries(SDL3 INTERFACE GLESv2)
     endif()
 endif()
 

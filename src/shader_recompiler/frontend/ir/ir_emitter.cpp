@@ -400,6 +400,10 @@ U32 IREmitter::SampleId() {
     return Inst<U32>(Opcode::SampleId);
 }
 
+U32 IREmitter::SampleMask() {
+    return Inst<U32>(Opcode::SampleMask);
+}
+
 U1 IREmitter::IsHelperInvocation() {
     return Inst<U1>(Opcode::IsHelperInvocation);
 }
@@ -460,32 +464,32 @@ Value IREmitter::LoadGlobal128(const U64& address, bool coherent) {
     return Inst<Value>(Opcode::LoadGlobal128, Flags{coherent}, address);
 }
 
-void IREmitter::WriteGlobalU8(const U64& address, const U32& value) {
-    Inst(Opcode::WriteGlobalU8, address, value);
+void IREmitter::WriteGlobalU8(const U64& address, const U32& value, bool coherent) {
+    Inst(Opcode::WriteGlobalU8, Flags{coherent}, address, value);
 }
 
-void IREmitter::WriteGlobalS8(const U64& address, const U32& value) {
-    Inst(Opcode::WriteGlobalS8, address, value);
+void IREmitter::WriteGlobalS8(const U64& address, const U32& value, bool coherent) {
+    Inst(Opcode::WriteGlobalS8, Flags{coherent}, address, value);
 }
 
-void IREmitter::WriteGlobalU16(const U64& address, const U32& value) {
-    Inst(Opcode::WriteGlobalU16, address, value);
+void IREmitter::WriteGlobalU16(const U64& address, const U32& value, bool coherent) {
+    Inst(Opcode::WriteGlobalU16, Flags{coherent}, address, value);
 }
 
-void IREmitter::WriteGlobalS16(const U64& address, const U32& value) {
-    Inst(Opcode::WriteGlobalS16, address, value);
+void IREmitter::WriteGlobalS16(const U64& address, const U32& value, bool coherent) {
+    Inst(Opcode::WriteGlobalS16, Flags{coherent}, address, value);
 }
 
-void IREmitter::WriteGlobal32(const U64& address, const U32& value) {
-    Inst(Opcode::WriteGlobal32, address, value);
+void IREmitter::WriteGlobal32(const U64& address, const U32& value, bool coherent) {
+    Inst(Opcode::WriteGlobal32, Flags{coherent}, address, value);
 }
 
-void IREmitter::WriteGlobal64(const U64& address, const IR::Value& vector) {
-    Inst(Opcode::WriteGlobal64, address, vector);
+void IREmitter::WriteGlobal64(const U64& address, const IR::Value& vector, bool coherent) {
+    Inst(Opcode::WriteGlobal64, Flags{coherent}, address, vector);
 }
 
-void IREmitter::WriteGlobal128(const U64& address, const IR::Value& vector) {
-    Inst(Opcode::WriteGlobal128, address, vector);
+void IREmitter::WriteGlobal128(const U64& address, const IR::Value& vector, bool coherent) {
+    Inst(Opcode::WriteGlobal128, Flags{coherent}, address, vector);
 }
 
 U32 IREmitter::LoadLocal(const IR::U32& word_offset) {
@@ -1575,6 +1579,11 @@ U32 IREmitter::GlobalAtomicCompareExchange(const U64& pointer_offset, const U32&
     return Inst<U32>(Opcode::GlobalAtomicCompareExchange32, pointer_offset, comparator, value);
 }
 
+U64 IREmitter::GlobalAtomicCompareExchange(const U64& pointer_offset, const U64& comparator,
+                                           const U64& value) {
+    return Inst<U64>(Opcode::GlobalAtomicCompareExchange64, pointer_offset, comparator, value);
+}
+
 F32 IREmitter::GlobalAtomicF32Add(const U64& pointer_offset, const Value& value,
                                   const FpControl control) {
     return Inst<F32>(Opcode::GlobalAtomicAddF32, Flags{control}, pointer_offset, value);
@@ -2033,6 +2042,13 @@ Value IREmitter::ImageAtomicUMax(const Value& handle, const Value& coords, const
     const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicUMax32
                                          : Opcode::BindlessImageAtomicUMax32};
     return Inst(op, Flags{info}, handle, coords, value);
+}
+
+void IREmitter::ImageAtomicUMax64(const Value& handle, const Value& coords, const U64& value,
+                                  TextureInstInfo info) {
+    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicUMax64
+                                         : Opcode::BindlessImageAtomicUMax64};
+    Inst(op, Flags{info}, handle, coords, value);
 }
 
 Value IREmitter::ImageAtomicIMax(const Value& handle, const Value& coords, const Value& value,

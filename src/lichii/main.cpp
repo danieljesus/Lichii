@@ -115,6 +115,7 @@ void EndOnX11ConnectionLoss(QtMsgType type, const QMessageLogContext& context,
 #ifdef _WIN32
 #include <windows.h>
 #include "common/string_util.h"
+#include "video_core/video_core.h"
 #endif
 
 #ifdef _WIN32
@@ -362,6 +363,10 @@ int main(int argc, char* argv[]) {
 
 #ifdef _WIN32
     OverrideWindowsFont();
+    VideoCore::g_show_closing_message = [](const char* message) {
+        MessageBoxW(nullptr, Common::UTF8ToUTF16W(message).c_str(), L"Lichii",
+                    MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND);
+    };
 #endif
     Spotlight::LoadFonts();
 

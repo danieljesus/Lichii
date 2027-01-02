@@ -136,6 +136,8 @@ public:
     /// A page without a sidebar entry, reached from a row of its parent category.
     /// A wide page hides the sidebar while it is shown.
     int AddSubPage(int parent, const QString& title, const QString& subtitle, bool wide = false);
+    /// The heading of a page, such as the name of what it shows now.
+    void SetTitle(int category, const QString& title);
     /// Builds the category's rows the first time it is shown or searched.
     void SetBuilder(int category, std::function<void()> build);
     /// `action` sits at the right of the section's title, such as an "Add folder" button.

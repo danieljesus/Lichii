@@ -413,6 +413,17 @@ bool IsPixelFormatSRGB(PixelFormat format) {
     }
 }
 
+PixelFormat StorageImageFormat(PixelFormat format) {
+    switch (format) {
+    case PixelFormat::A8B8G8R8_SRGB:
+        return PixelFormat::A8B8G8R8_UNORM;
+    case PixelFormat::B8G8R8A8_SRGB:
+        return PixelFormat::B8G8R8A8_UNORM;
+    default:
+        return format;
+    }
+}
+
 bool IsPixelFormatInteger(PixelFormat format) {
     switch (format) {
     case PixelFormat::A8B8G8R8_SINT:
