@@ -46,6 +46,8 @@ struct ImageViewBase {
 
     u64 invalidation_tick = 0;
     u64 modification_tick = 0;
+    /// The frame that last read a texture buffer's view. Not kept for views of images.
+    u64 last_used_frame = 0;
 };
 
 } // namespace VideoCommon

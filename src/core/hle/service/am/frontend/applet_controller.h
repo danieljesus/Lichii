@@ -10,6 +10,7 @@
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "core/frontend/applets/controller.h"
 #include "core/hle/result.h"
 #include "core/hle/service/am/frontend/applets.h"
 
@@ -21,12 +22,9 @@ namespace Core::HID {
 enum class NpadStyleSet : u32;
 }
 
-namespace Core::Frontend {
-struct ControllerParameters;
-}
-
 namespace Service::AM::Frontend {
 
+using Core::Frontend::ControllerSupportResult;
 using IdentificationColor = std::array<u8, 4>;
 using ExplainText = std::array<char, 0x81>;
 
@@ -53,11 +51,6 @@ enum class ControllerSupportCaller : u8 {
     System,
 
     MaxControllerSupportCaller,
-};
-
-enum class ControllerSupportResult : u32 {
-    Success = 0,
-    Cancel = 2,
 };
 
 struct ControllerSupportArgPrivate {
@@ -148,7 +141,7 @@ public:
     void Execute() override;
     Result RequestExit() override;
 
-    void ConfigurationComplete(bool is_success);
+    void ConfigurationComplete(ControllerSupportResult result);
 
 private:
     const Core::Frontend::ControllerApplet& frontend;

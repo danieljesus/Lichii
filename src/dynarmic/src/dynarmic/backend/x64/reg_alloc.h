@@ -85,10 +85,11 @@ public:
 private:
     boost::container::small_vector<IR::Inst*, 3> values; //24
 //non trivial
-    // Block state, the total amount of uses for this particular arg
-    uint16_t total_uses = 0; //2
+    // Block state, the total amount of uses for this particular arg.
+    // A long block can use one value more than 65535 times.
+    uint32_t total_uses = 0; //4
     // Sometimes zeroed, accumulated (non referenced) uses
-    uint16_t accumulated_uses = 0; //2
+    uint32_t accumulated_uses = 0; //4
 //always zeroed
     // Current instruction state
     uint8_t current_references = 0; //1

@@ -1546,15 +1546,37 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                     const bool back_call =
                         split_writes != nullptr && VideoCommon::Nx2Profile::Enabled();
                     const u64 write_out_start = back_call ? VideoCore::AsyncReadback::Now() : 0;
+                    const u32 word_count = std::min<u32>(value, 0x1000);
+                    const bool single_page =
+                        read_bytes != 0 && ((source & 0xfffULL) + read_bytes) <= 0x1000ULL;
+                    const std::optional<DAddr> single_dev =
+                        single_page ? memory.GpuToCpuAddress(source) : std::nullopt;
                     if (owns_caches) {
-                        VideoCommon::QueryDma::FlushPending(memory, maxwell3d.Rasterizer(), source,
-                                                            read_bytes);
+                        if (single_page) {
+                            if (single_dev) {
+                                maxwell3d.Rasterizer().FlushQueryResults(*single_dev, read_bytes);
+                            }
+                        } else {
+                            VideoCommon::QueryDma::FlushPending(memory, maxwell3d.Rasterizer(),
+                                                                source, read_bytes);
+                        }
                     }
                     const bool dirty =
-                        memory.IsMemoryDirty(source, read_bytes, VideoCommon::CacheType::BufferCache);
+                        single_page
+                            ? (single_dev && maxwell3d.Rasterizer().MustFlushRegion(
+                                                 *single_dev, read_bytes,
+                                                 VideoCommon::CacheType::BufferCache))
+                            : memory.IsMemoryDirty(source, read_bytes,
+                                                   VideoCommon::CacheType::BufferCache);
                     if (dirty) {
                         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Call);
-                        memory.FlushRegion(source, read_bytes, VideoCommon::CacheType::BufferCache);
+                        if (single_page) {
+                            maxwell3d.Rasterizer().FlushRegion(
+                                *single_dev, read_bytes, VideoCommon::CacheType::BufferCache);
+                        } else {
+                            memory.FlushRegion(source, read_bytes,
+                                               VideoCommon::CacheType::BufferCache);
+                        }
                         static u64 flushes{};
                         if (++flushes % 2000 == 1) {
                             LOG_INFO(HW_GPU, "Native MME DMA read flushed GPU-written memory ({} times)", flushes);
@@ -1572,9 +1594,16 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                         LOG_INFO(HW_GPU, "Native MME DMA read{} start={:#x} source={:#x} count={} words={:08x}",
                                  address == DmaReadFifoed ? " fifoed" : "", method, source, value, fmt::join(words, ","));
                     }
-                    const u32 word_count = std::min<u32>(value, 0x1000);
-                    std::array<u32, 0x1000> dma_words;
-                    memory.ReadWordsUnsafe(source, dma_words.data(), word_count);
+                    std::array<u32, 64> small_dma_words;
+                    std::vector<u32> large_dma_words;
+                    u32* dma_words = small_dma_words.data();
+                    if (word_count > small_dma_words.size()) [[unlikely]] {
+                        large_dma_words.resize(word_count);
+                        dma_words = large_dma_words.data();
+                    }
+                    if (word_count != 0) {
+                        memory.ReadWordsUnsafe(source, dma_words, word_count);
+                    }
                     for (u32 i = 0; i < word_count; ++i) {
                         const u32 word = dma_words[i];
                         if (address == DmaReadFifoed) {

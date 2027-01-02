@@ -320,8 +320,14 @@ TEST_CASE("NCZ cache prefers the cache directory to the temporary folder", "[ncz
     const Folders folders;
     unsetenv("TMPDIR");
     CHECK(NczCache::DefaultFolders() == std::vector{cache, fs::temp_directory_path()});
+    constexpr u64 DecodedSize = u64{13} << 30;
+    free_space = {{fs::temp_directory_path().filename().string(), u64{12} << 30},
+                  {"ncz", u64{810} << 30}};
+    CHECK(NczCache{DecodedSize}.Folder() == cache);
     setenv("TMPDIR", folders.root.c_str(), 1);
     CHECK(NczCache::DefaultFolders() == std::vector{folders.root, cache});
+    free_space[folders.root.filename().string()] = u64{12} << 30;
+    CHECK(NczCache{DecodedSize}.Folder() == cache);
     // Set, but not to a folder.
     setenv("TMPDIR", (folders.root / "missing").c_str(), 1);
     CHECK(NczCache::DefaultFolders() == std::vector{cache});

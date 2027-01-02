@@ -24,13 +24,7 @@ RendererBase::~RendererBase() = default;
 
 void RendererBase::RefreshBaseSettings() {
     Settings::RefreshNvidiaDlssRuntimeSettings();
-    UpdateCurrentFramebufferLayout();
-}
-
-void RendererBase::UpdateCurrentFramebufferLayout() {
-    const Layout::FramebufferLayout& layout = render_window.GetFramebufferLayout();
-
-    render_window.UpdateCurrentFramebufferLayout(layout.width, layout.height);
+    render_window.RefreshFramebufferLayout();
 }
 
 bool RendererBase::IsScreenshotPending() const {

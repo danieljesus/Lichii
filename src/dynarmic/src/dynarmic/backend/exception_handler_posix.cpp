@@ -127,7 +127,7 @@ void SigHandler::SigAction(int sig, siginfo_t* info, void* raw_context) {
         std::shared_lock guard(sig_handler->code_block_infos_mutex);
         if (auto const iter = sig_handler->FindCodeBlockInfo(CTX_PC); iter != sig_handler->code_block_infos.end()) {
 #if defined(ARCHITECTURE_x86_64)
-            const auto fc = iter->second.cb(CTX_PC, CTX_R15);
+            const auto fc = iter->second.cb(CTX_PC, CTX_R15 - X64::BlockOfCode::JIT_STATE_BIAS);
 #else
             const auto fc = iter->second.cb(CTX_PC);
 #endif

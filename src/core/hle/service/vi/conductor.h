@@ -5,7 +5,9 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include "common/container/unordered_map.h"
 
 #include "common/common_types.h"
@@ -38,6 +40,7 @@ public:
 
     void LinkVsyncEvent(u64 display_id, Event* event);
     void UnlinkVsyncEvent(u64 display_id, Event* event);
+    void OnActivityChanged();
 
 private:
     void ProcessVsync();
@@ -48,7 +51,7 @@ private:
 private:
     Core::System& m_system;
     Container& m_container;
-    ::Common::unordered_map<u64, VsyncManager> m_vsync_managers;
+    ::Common::unordered_map<u64, std::unique_ptr<VsyncManager>> m_vsync_managers;
     std::shared_ptr<Core::Timing::EventType> m_event;
     Common::Event m_signal;
     std::jthread m_thread;
@@ -56,6 +59,9 @@ private:
 private:
     s32 m_swap_interval = 1;
     f32 m_compose_speed_scale = 1.0f;
+    std::atomic<u32> m_linked_vsync_events{0};
+    std::mutex m_activity_mutex;
+    bool m_destroyed{false};
 };
 
 } // namespace Service::VI

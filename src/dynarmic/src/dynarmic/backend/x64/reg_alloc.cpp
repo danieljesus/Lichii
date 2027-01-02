@@ -698,7 +698,7 @@ void RegAlloc::EmitMove(BlockOfCode& code, const size_t bit_width, const HostLoc
         size_t i = size_t(loc) - size_t(HostLoc::FirstSpill);
         ASSERT(i < SpillCount && "Spill index greater than number of available spill locations");
         if (spill_jit_offset) {
-            return Xbyak::util::r15 + *spill_jit_offset + i * sizeof(StackLayout::spill[0]);
+            return BlockOfCode::JIT_STATE + *spill_jit_offset + i * sizeof(StackLayout::spill[0]);
         }
         return Xbyak::util::rsp + reserved_stack_space + ABI_SHADOW_SPACE + offsetof(StackLayout, spill) + i * sizeof(StackLayout::spill[0]);
     };

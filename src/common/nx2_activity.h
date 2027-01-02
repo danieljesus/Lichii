@@ -196,6 +196,13 @@ private:
 };
 [[nodiscard]] bool PictureHeld() noexcept;
 
+/// The GDB stub holds each process that starts until a debugger lets it run. This keeps the last
+/// one, and holds the picture. BeginSession ends the wait.
+void BeginDebuggerWait(u64 process_id) noexcept;
+/// Does nothing while another process waits.
+void EndDebuggerWait(u64 process_id) noexcept;
+[[nodiscard]] bool WaitsForDebugger() noexcept;
+
 /// A named set of counters that an audio stream or a video decoder keeps while it lives.
 class Meter {
 public:

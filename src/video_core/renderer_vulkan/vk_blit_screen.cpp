@@ -6,6 +6,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
 #include <vulkan/vulkan_core.h>
 #include "common/settings.h"
 #include "video_core/framebuffer_config.h"
@@ -19,12 +20,16 @@
 
 namespace Vulkan {
 
-BlitScreen::BlitScreen(Tegra::MaxwellDeviceMemoryManager& device_memory_, const Device& device_, MemoryAllocator& memory_allocator_, PresentManager& present_manager_, Scheduler& scheduler_, const PresentFilters& filters_)
+BlitScreen::BlitScreen(Tegra::MaxwellDeviceMemoryManager& device_memory_, const Device& device_,
+                       MemoryAllocator& memory_allocator_, PresentManager& present_manager_,
+                       Scheduler& scheduler_, const PresentFilters& filters_,
+                       ScalingFilterFallback& filter_fallback_)
     : device_memory{device_memory_}
     , memory_allocator{memory_allocator_}
     , present_manager{present_manager_}
     , scheduler{scheduler_}
     , filters{filters_}
+    , filter_fallback{filter_fallback_}
     , image_count{1}
     , image_index{0}
     , swapchain_view_format{VK_FORMAT_B8G8R8A8_UNORM}
@@ -35,12 +40,15 @@ BlitScreen::~BlitScreen() = default;
 void BlitScreen::WaitIdle(const Device& device) {
     present_manager.WaitPresent();
     scheduler.Finish();
+    std::scoped_lock lock{scheduler.submit_mutex};
     device.GetLogical().WaitIdle();
 }
 
 void BlitScreen::SetWindowAdaptPass(const Device& device) {
     layers.clear();
     scaling_filter = filters.get_scaling_filter();
+    // A new selection clears an earlier refusal, including on the HDR paths below.
+    (void)filter_fallback.Resolve(scaling_filter);
 
     hdr10_encode.reset();
     hdr10_composite.clear();
@@ -56,51 +64,8 @@ void BlitScreen::SetWindowAdaptPass(const Device& device) {
         return;
     }
 
-    switch (scaling_filter) {
-    case Settings::ScalingFilter::NearestNeighbor:
-        window_adapt = MakeNearestNeighbor(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::Bicubic:
-        window_adapt = MakeBicubic(device, swapchain_view_format, VK_CUBIC_FILTER_WEIGHTS_CATMULL_ROM_QCOM);
-        break;
-    case Settings::ScalingFilter::ZeroTangent:
-        window_adapt = MakeBicubic(device, swapchain_view_format, VK_CUBIC_FILTER_WEIGHTS_ZERO_TANGENT_CARDINAL_QCOM);
-        break;
-    case Settings::ScalingFilter::BSpline:
-        window_adapt = MakeBicubic(device, swapchain_view_format, VK_CUBIC_FILTER_WEIGHTS_B_SPLINE_QCOM);
-        break;
-    case Settings::ScalingFilter::Mitchell:
-        window_adapt = MakeBicubic(device, swapchain_view_format, VK_CUBIC_FILTER_WEIGHTS_MITCHELL_NETRAVALI_QCOM);
-        break;
-    case Settings::ScalingFilter::Spline1:
-        window_adapt = MakeSpline1(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::Gaussian:
-        window_adapt = MakeGaussian(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::Lanczos:
-        window_adapt = MakeLanczos(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::ScaleForce:
-        window_adapt = MakeScaleForce(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::Area:
-        window_adapt = MakeArea(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::Mmpx:
-        window_adapt = MakeMmpx(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::Fsr:
-    case Settings::ScalingFilter::Fsr3:
-        window_adapt = MakeFsr(device, swapchain_view_format);
-        break;
-    case Settings::ScalingFilter::Sgsr:
-    case Settings::ScalingFilter::SgsrEdge:
-    case Settings::ScalingFilter::Bilinear:
-    default:
-        window_adapt = MakeBilinear(device, swapchain_view_format);
-        break;
-    }
+    window_adapt = MakeWindowAdaptPass(device, swapchain_view_format, scaling_filter,
+                                       filter_fallback);
 }
 
 void BlitScreen::PrepareFrame(const Device& device, Frame* frame,
@@ -169,10 +134,27 @@ void BlitScreen::DrawToFrame(const Device& device, RasterizerVulkan& rasterizer,
     };
 
     if (layers.size() != framebuffers.size()) {
-        layers.clear();
-        for (size_t i = 0; i < framebuffers.size(); ++i) {
-            layers.emplace_back(device, memory_allocator, scheduler, device_memory, image_count,
-                                window_size, window_adapt->GetDescriptorSetLayout(), filters);
+        const Settings::ScalingFilter layer_filter = filter_fallback.Resolve(scaling_filter);
+        const auto create_layers = [&](Settings::ScalingFilter filter) {
+            layers.clear();
+            for (size_t i = 0; i < framebuffers.size(); ++i) {
+                layers.emplace_back(device, memory_allocator, scheduler, device_memory, image_count,
+                                    window_size, window_adapt->GetDescriptorSetLayout(), filters,
+                                    filter, filter_fallback);
+                if (layers.back().ScalingFilterFailed()) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (create_layers(layer_filter)) {
+            WaitIdle(device);
+            layers.clear();
+            if (WindowAdaptUsesFilterPass(layer_filter) && !hdr10_encode &&
+                swapchain_view_format != VK_FORMAT_R16G16B16A16_SFLOAT) {
+                window_adapt = MakeBilinear(device, swapchain_view_format);
+            }
+            create_layers(Settings::ScalingFilter::Bilinear);
         }
     }
 

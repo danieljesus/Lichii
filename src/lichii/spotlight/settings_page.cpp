@@ -2547,6 +2547,13 @@ int SettingsPage::AddSubPage(int parent, const QString& title, const QString& su
     return index;
 }
 
+void SettingsPage::SetTitle(int category, const QString& title) {
+    categories[category].title = title;
+    if (category == current_category && !filtering) {
+        heading->setText(title);
+    }
+}
+
 void SettingsPage::SyncFrameEdges() {
     if (edges == nullptr) {
         return;

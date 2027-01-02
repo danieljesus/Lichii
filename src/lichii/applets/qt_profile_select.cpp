@@ -25,7 +25,6 @@
 #include "core/hle/service/acc/profile_manager.h"
 #include "lichii/applets/qt_profile_select.h"
 #include "lichii/game_dialog_layout.h"
-#include "lichii/main_window.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/spotlight/dialog.h"
 #include "lichii/spotlight/theme.h"
@@ -410,31 +409,51 @@ void QtProfileSelectionDialog::SetDialogPurpose(
     }
 }
 
-QtProfileSelector::QtProfileSelector(MainWindow& parent) {
-    connect(this, &QtProfileSelector::MainWindowSelectProfile, &parent,
-            &MainWindow::ProfileSelectorSelectProfile, Qt::QueuedConnection);
-    connect(this, &QtProfileSelector::MainWindowRequestExit, &parent,
-            &MainWindow::ProfileSelectorRequestExit, Qt::QueuedConnection);
-    connect(&parent, &MainWindow::ProfileSelectorFinishedSelection, this,
-            &QtProfileSelector::MainWindowFinishedSelection, Qt::DirectConnection);
+QtProfileSelector::QtProfileSelector(QWidget& parent, Core::System& system) {
+    connect(this, &QtProfileSelector::SelectRequested, this,
+            [this, &parent, &system](const Core::Frontend::ProfileSelectParameters& parameters,
+                                    SelectProfileCallback callback) {
+                if (stopped || system.IsShuttingDown()) {
+                    return;
+                }
+                QtProfileSelectionDialog dialog(system, &parent, parameters);
+                dialog.setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint |
+                                      Qt::WindowStaysOnTopHint | Qt::WindowTitleHint |
+                                      Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint);
+                dialog.setWindowModality(Qt::WindowModal);
+                bool dismissed = false;
+                const auto dismiss = [&] {
+                    dismissed = true;
+                    dialog.reject();
+                };
+                connect(this, &QtProfileSelector::Dismiss, &dialog, dismiss);
+                connect(this, &QObject::destroyed, &dialog, dismiss);
+                const int result = dialog.exec();
+                if (dismissed) {
+                    return;
+                }
+                const auto index = static_cast<std::size_t>(dialog.GetIndex());
+                callback(result == QDialog::Accepted ? system.GetProfileManager().GetUser(index)
+                                                     : std::nullopt);
+            },
+            Qt::QueuedConnection);
+    connect(this, &QtProfileSelector::ExitRequested, this, &QtProfileSelector::Dismiss,
+            Qt::QueuedConnection);
 }
 
 QtProfileSelector::~QtProfileSelector() = default;
 
+void QtProfileSelector::Stop() {
+    stopped = true;
+    emit Dismiss();
+}
+
 void QtProfileSelector::Close() const {
-    callback = {};
-    emit MainWindowRequestExit();
+    emit ExitRequested();
 }
 
 void QtProfileSelector::SelectProfile(
-    SelectProfileCallback callback_,
+    SelectProfileCallback callback,
     const Core::Frontend::ProfileSelectParameters& parameters) const {
-    callback = std::move(callback_);
-    emit MainWindowSelectProfile(parameters);
-}
-
-void QtProfileSelector::MainWindowFinishedSelection(std::optional<Common::UUID> uuid) {
-    if (callback) {
-        callback(uuid);
-    }
+    emit SelectRequested(parameters, std::move(callback));
 }

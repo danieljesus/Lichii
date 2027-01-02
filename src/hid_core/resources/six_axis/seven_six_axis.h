@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <mutex>
+
 #include "common/common_types.h"
 #include "common/vector_math.h"
 #include "common/typed_address.h"
@@ -41,6 +43,10 @@ public:
     // Called on InitializeSevenSixAxisSensor
     void SetTransferMemoryAddress(Common::ProcessAddress t_mem, Kernel::KProcess* owner);
 
+    // Called on FinalizeSevenSixAxisSensor, and when an applet goes away without it. Once it
+    // returns, nothing is written to memory of the applet, whose id is its process's.
+    void ClearTransferMemoryAddress(u64 aruid);
+
     // Called on ResetSevenSixAxisSensorTimestamp
     void ResetTimestamp();
 
@@ -56,6 +62,9 @@ private:
     };
     static_assert(sizeof(SevenSixAxisState) == 0x48, "SevenSixAxisState is an invalid size");
 
+    // The timing thread updates while the service is called.
+    std::mutex mutex;
+
     Lifo<SevenSixAxisState, 0x21> seven_sixaxis_lifo{};
     static_assert(sizeof(seven_sixaxis_lifo) == 0xA70, "SevenSixAxisState is an invalid size");
 
@@ -64,7 +73,7 @@ private:
 
     SevenSixAxisState next_seven_sixaxis_state{};
     Common::ProcessAddress transfer_memory{};
-    Kernel::KProcess* transfer_memory_owner{};
+    u64 transfer_memory_owner_id{};
     Core::HID::EmulatedConsole* console = nullptr;
 
     Core::System& system;

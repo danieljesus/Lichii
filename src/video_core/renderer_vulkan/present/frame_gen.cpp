@@ -394,7 +394,7 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format, VkEx
 
     if (use_optical_flow && optical_flow_chain) {
         scheduler.RequestOutsideRenderPassOperationContext();
-        optical_flow_chain->Process(device, scheduler, *frame->image, *frame->storage_view, count);
+        optical_flow_chain->Process(scheduler, *frame->image, count, generated);
 #ifdef HAS_LSFG4
     } else if (lsfg4) {
         lsfg4->Process(scheduler, *frame->image, count, generated);

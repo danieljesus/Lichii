@@ -94,7 +94,7 @@ u64 DynarmicCallbacks64::MemoryRead(u64 vaddr, size_t size) {
 }
 Dynarmic::A64::Vector DynarmicCallbacks64::MemoryRead128(u64 vaddr) {
     CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Read);
-    return {m_memory.Read64(vaddr), m_memory.Read64(vaddr + 8)};
+    return m_memory.Read128(vaddr);
 }
 
 std::optional<u32> DynarmicCallbacks64::MemoryReadCode(u64 vaddr) {
@@ -143,42 +143,55 @@ std::optional<u32> DynarmicCallbacks64::MemoryReadCode(u64 vaddr) {
 }
 
 void DynarmicCallbacks64::MemoryWrite(Dynarmic::A64::VAddr vaddr, u64 value, std::size_t size) {
-    if (CheckMemoryAccess(vaddr, size, Kernel::DebugWatchpointType::Write)) {
-        switch (size) {
-        case sizeof(u64): return m_memory.Write64(vaddr, u64(value));
-        case sizeof(u32): return m_memory.Write32(vaddr, u32(value));
-        case sizeof(u16): return m_memory.Write16(vaddr, u16(value));
-        case sizeof(u8): return m_memory.Write8(vaddr, u8(value));
-        default: UNREACHABLE();
-        }
+    if (CheckMemoryAccess(vaddr, size, Kernel::DebugWatchpointType::Write)) [[likely]] {
+        m_memory.WriteCore(vaddr, value, size, m_parent.m_core_index);
+        NoteNullWrite(vaddr, size);
     }
 }
 void DynarmicCallbacks64::MemoryWrite128(u64 vaddr, Dynarmic::A64::Vector value) {
-    if (CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Write)) {
-        m_memory.Write64(vaddr, value[0]);
-        m_memory.Write64(vaddr + 8, value[1]);
+    if (CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Write)) [[likely]] {
+        m_memory.Write128Core(vaddr, value, m_parent.m_core_index);
+        NoteNullWrite(vaddr, 16);
     }
+}
+
+void DynarmicCallbacks64::NoteNullWrite(u64 vaddr, size_t size) {
+    if (vaddr >= Kernel::Nx2MemoryTrace::NullPageSize) {
+        return;
+    }
+    m_process->MemoryTrace().AddNullWrite(*m_process, vaddr, size, [this] {
+        Kernel::Svc::ThreadContext context{};
+        m_parent.GetContext(context);
+        return context;
+    });
+}
+
+bool DynarmicCallbacks64::NoteExclusiveWrite(bool written, u64 vaddr, size_t size) {
+    if (written) {
+        NoteNullWrite(vaddr, size);
+    }
+    return written;
 }
 
 bool DynarmicCallbacks64::MemoryWriteExclusive8(u64 vaddr, std::uint8_t value, std::uint8_t expected) {
     return CheckMemoryAccess(vaddr, 1, Kernel::DebugWatchpointType::Write) &&
-            m_memory.WriteExclusive8(vaddr, value, expected);
+            NoteExclusiveWrite(m_memory.WriteExclusive8(vaddr, value, expected), vaddr, 1);
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive16(u64 vaddr, std::uint16_t value, std::uint16_t expected) {
     return CheckMemoryAccess(vaddr, 2, Kernel::DebugWatchpointType::Write) &&
-            m_memory.WriteExclusive16(vaddr, value, expected);
+            NoteExclusiveWrite(m_memory.WriteExclusive16(vaddr, value, expected), vaddr, 2);
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive32(u64 vaddr, std::uint32_t value, std::uint32_t expected) {
     return CheckMemoryAccess(vaddr, 4, Kernel::DebugWatchpointType::Write) &&
-            m_memory.WriteExclusive32(vaddr, value, expected);
+            NoteExclusiveWrite(m_memory.WriteExclusive32(vaddr, value, expected), vaddr, 4);
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive64(u64 vaddr, std::uint64_t value, std::uint64_t expected) {
     return CheckMemoryAccess(vaddr, 8, Kernel::DebugWatchpointType::Write) &&
-            m_memory.WriteExclusive64(vaddr, value, expected);
+            NoteExclusiveWrite(m_memory.WriteExclusive64(vaddr, value, expected), vaddr, 8);
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive128(u64 vaddr, Dynarmic::A64::Vector value, Dynarmic::A64::Vector expected) {
     return CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Write) &&
-            m_memory.WriteExclusive128(vaddr, value, expected);
+            NoteExclusiveWrite(m_memory.WriteExclusive128(vaddr, value, expected), vaddr, 16);
 }
 
 void DynarmicCallbacks64::InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) {
@@ -364,7 +377,7 @@ u64 DynarmicCallbacks64::GetCNTPCT() {
     return ticks;
 }
 
-bool DynarmicCallbacks64::CheckMemoryAccess(u64 addr, u64 size, Kernel::DebugWatchpointType type) {
+bool DynarmicCallbacks64::CheckMemoryAccessSlow(u64 addr, u64 size, Kernel::DebugWatchpointType type) {
     if (!m_check_memory_access) {
         return true;
     }
@@ -741,15 +754,11 @@ u32 ArmDynarmic64::GetSvcNumber() const {
 }
 
 void ArmDynarmic64::GetSvcArguments(std::span<uint64_t, 8> args) const {
-    Dynarmic::A64::Jit const& j = *m_jit;
-    for (size_t i = 0; i < 8; i++)
-        args[i] = j.GetRegister(i);
+    m_jit->GetFirstRegisters(args);
 }
 
 void ArmDynarmic64::SetSvcArguments(std::span<const uint64_t, 8> args) {
-    Dynarmic::A64::Jit& j = *m_jit;
-    for (size_t i = 0; i < 8; i++)
-        j.SetRegister(i, args[i]);
+    m_jit->SetFirstRegisters(args);
 }
 
 const Kernel::DebugWatchpoint* ArmDynarmic64::HaltedWatchpoint() const {
