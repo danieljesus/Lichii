@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <random>
+#include "common/nx2_activity.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
@@ -522,6 +523,7 @@ void KProcess::FinishTermination(KernelCore& kernel) {
             KScopedSchedulerLock sl(kernel);
             this->ChangeState(kernel, State::Terminated);
         }
+        Common::Nx2Activity::EndDebuggerWait(m_process_id);
 
         // Close.
         this->Close(kernel);
@@ -1047,6 +1049,7 @@ Result KProcess::Run(KernelCore& kernel, s32 priority, size_t stack_size) {
         LOG_INFO(Debug_GDBStub,
                  "GDB stub enabled; suspending guest process until a debugger continues execution on port {}",
                  Settings::GdbStubPort());
+        Common::Nx2Activity::BeginDebuggerWait(m_process_id);
         main_thread->RequestSuspend(kernel, SuspendType::Debug);
     }
 

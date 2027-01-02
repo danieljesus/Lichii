@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <functional>
@@ -47,9 +48,17 @@ struct Delta;
 
 namespace Vulkan {
 
+inline u32 SampleShadingPercent(const Shader::Info& fragment, u32 requested) {
+    return fragment.uses_sample_mask ? 0U : requested;
+}
+
 struct GraphicsPipelineCacheKey {
     std::array<u64, 6> unique_hashes;
     FixedPipelineState state;
+
+    void SetPostDepthCoverage(bool reads_mask, u32 post_z_pixel_imask) {
+        state.post_depth_coverage.Assign(reads_mask ? post_z_pixel_imask & 1U : 0U);
+    }
 
     size_t Hash() const noexcept;
 
@@ -61,6 +70,19 @@ struct GraphicsPipelineCacheKey {
 
     size_t Size() const noexcept {
         return sizeof(unique_hashes) + state.Size();
+    }
+
+    [[nodiscard]] std::optional<float> VertexPointSize(const Shader::Info& vertex,
+                                                       bool maintenance5) const {
+        if (state.topology == Maxwell::PrimitiveTopology::Points) {
+            return std::bit_cast<float>(state.point_size);
+        }
+        if (state.topology == Maxwell::PrimitiveTopology::Patches && !maintenance5 &&
+            unique_hashes[2] == 0 && unique_hashes[3] == 0 && unique_hashes[4] == 0 &&
+            !vertex.requires_layer_emulation && !vertex.stores[Shader::IR::Attribute::PointSize]) {
+            return 1.0f;
+        }
+        return std::nullopt;
     }
 };
 static_assert(std::has_unique_object_representations_v<GraphicsPipelineCacheKey>);
@@ -226,6 +248,10 @@ public:
         return stage_infos[0].is_task || stage_infos[0].is_mesh;
     }
 
+    [[nodiscard]] bool HasTessellation() const noexcept {
+        return !IsMeshPipeline() && (key.unique_hashes[2] != 0 || key.unique_hashes[3] != 0);
+    }
+
     /// Mesh pipeline drawn through the compute emulation (MeshEmulationSetup).
     [[nodiscard]] bool IsEmulatedMesh() const noexcept {
         return mesh_emulation.has_value();
@@ -315,7 +341,7 @@ public:
         /// Buffer descriptor entries, stage by stage.
         boost::container::small_vector<DescriptorUpdateEntry, 24> entries;
         /// Clean small uniform binds deferred from GPUBack to GPURender (zero payload copy).
-        boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> stream_uniforms;
+        VideoCommon::DeferredUniformList stream_uniforms;
         /// Snapshotted slices of hot stream-written handle cbufs & small UBOs in the SPSC ring.
         struct InlineCbufSlice {
             GPUVAddr gpu_begin;
@@ -403,6 +429,14 @@ public:
 
     [[nodiscard]] u64 LastUse() const noexcept {
         return last_use_frame;
+    }
+
+    [[nodiscard]] bool WaitTimedOut() const noexcept {
+        return wait_timed_out;
+    }
+
+    void MarkWaitTimedOut() noexcept {
+        wait_timed_out = true;
     }
 
     /// Whether the cache has handed this pipeline out at all (frame 0 included), as opposed to a
@@ -672,6 +706,8 @@ private:
         u8 stage{};
         u8 slot{};
         bool single_page{};
+        bool tracked_at_capture{};
+        bool cached_at_capture{};
         GPUVAddr gpu_addr{};
         DAddr dev_addr{};
         u32 size{};
@@ -691,6 +727,7 @@ private:
         u64 draw_generation{};
         u64 cb_write_serial{};
         u64 root_tables_serial{};
+        u64 uncache_gen{};
         boost::container::small_vector<BackCacheCbuf, 4> cbufs;
         bool valid{};
     };
@@ -709,6 +746,7 @@ private:
         u64 draw_generation{};
         u64 cb_write_serial{};
         u64 root_tables_serial{};
+        u64 uncache_gen{};
         boost::container::small_vector<BackCacheCbuf, 8> cbufs;
         boost::container::small_vector<u32, 24> handles;
         bool valid{};
@@ -827,9 +865,9 @@ private:
     vk::DescriptorUpdateTemplate descriptor_update_template;
     GraphicsPipelineLibraryCache* const library_cache;
     std::array<u128, NUM_STAGES> spirv_hashes{};
-    std::array<vk::Pipeline, 2> interface_libraries;
-    std::array<std::shared_ptr<const GplLibrary>, 2> shader_libraries;
+    std::array<std::shared_ptr<const GplLibrary>, 4> gpl_libraries;
     vk::Pipeline pipeline;
+    bool wait_timed_out{false};
 
     DescriptorBufferLayout descriptor_buffer_layout;
     std::vector<DescriptorUpdateEntry> last_descriptor_payload;

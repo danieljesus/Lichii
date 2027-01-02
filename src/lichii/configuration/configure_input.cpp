@@ -517,11 +517,11 @@ QWidget* ConfigureInput::MappingPage() {
 /// Apply all Controls pages, including the saved microphone device and gain.
 void ConfigureInput::ApplyConfiguration() {
     const bool was_global = Settings::values.players.UsingGlobal();
-    Settings::values.players.SetGlobal(true);
     for (auto* controller : player_controllers) {
         controller->ApplyConfiguration();
     }
 
+    Settings::values.players.SetGlobal(true);
     advanced->ApplyConfiguration();
     microphone->ApplyConfiguration();
 

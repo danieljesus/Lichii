@@ -11,6 +11,7 @@
 #include <array>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -212,10 +213,9 @@ try
     , swapchain(PresentationSurface(),
                 device,
                 scheduler,
-               render_window.GetFramebufferLayout().width,
-               render_window.GetFramebufferLayout().height,
-               ChooseOutputFormat(device.GetPhysical(), *surface,
-                                  render_window.GetWindowInfo().render_surface))
+                render_window.GetFramebufferLayout(),
+                ChooseOutputFormat(device.GetPhysical(), *surface,
+                                   render_window.GetWindowInfo().render_surface))
     , present_manager(instance,
                       render_window,
                       device,
@@ -228,19 +228,22 @@ try
                    memory_allocator,
                    present_manager,
                    scheduler,
-                   PresentFiltersForDisplay)
+                   PresentFiltersForDisplay,
+                   display_filter_fallback)
     , blit_capture(device_memory,
                    device,
                    memory_allocator,
                    present_manager,
                    scheduler,
-                   PresentFiltersForDisplay)
+                   PresentFiltersForDisplay,
+                   display_filter_fallback)
     , blit_applet(device_memory,
                   device,
                   memory_allocator,
                   present_manager,
                   scheduler,
-                  PresentFiltersForAppletCapture)
+                  PresentFiltersForAppletCapture,
+                  applet_filter_fallback)
     , rasterizer(render_window, gpu, device_memory, device, memory_allocator, state_tracker, scheduler)
 #ifdef HAS_LSFG
     , frame_gen(memory_allocator, scheduler)
@@ -350,6 +353,7 @@ RendererVulkan::~RendererVulkan() {
 #ifdef HAS_LSFG
     frame_gen.DrainSubmissions();
 #endif
+    std::scoped_lock lock{scheduler.submit_mutex};
     void(device.GetLogical().WaitIdle());
 }
 

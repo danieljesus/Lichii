@@ -824,7 +824,6 @@ QFuture<QString> GRenderWindow::CaptureScreenshot(const QString& screenshot_path
         finish(tr("Rendering is turned off."));
         return result->future();
     }
-    auto& renderer = QtCommon::system->Renderer();
 
     const Layout::FramebufferLayout layout{[]() {
         u32 height = UISettings::values.screenshot_height.GetValue();
@@ -843,7 +842,14 @@ QFuture<QString> GRenderWindow::CaptureScreenshot(const QString& screenshot_path
         finish(tr("Not enough memory for this screenshot size."));
         return result->future();
     }
-    const bool requested = renderer.RequestScreenshot(
+    // The game may have stopped since the button was pressed, for instance while the "save as"
+    // window was open.
+    const auto renderer = QtCommon::system->HoldRenderer();
+    if (!renderer) {
+        finish(tr("The game has stopped."));
+        return result->future();
+    }
+    const bool requested = renderer->RequestScreenshot(
         buffer->bits(),
         [buffer, screenshot_path, finish](bool invert_y) {
             auto image = std::move(*buffer);

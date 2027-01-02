@@ -247,13 +247,13 @@ struct TranslatorVisitor final {
     bool arm_LDMDA(Cond cond, bool W, Reg n, RegList list);
     bool arm_LDMDB(Cond cond, bool W, Reg n, RegList list);
     bool arm_LDMIB(Cond cond, bool W, Reg n, RegList list);
-    bool arm_LDM_usr();
-    bool arm_LDM_eret();
+    bool arm_LDM_usr(Cond cond);
+    bool arm_LDM_eret(Cond cond);
     bool arm_STM(Cond cond, bool W, Reg n, RegList list);
     bool arm_STMDA(Cond cond, bool W, Reg n, RegList list);
     bool arm_STMDB(Cond cond, bool W, Reg n, RegList list);
     bool arm_STMIB(Cond cond, bool W, Reg n, RegList list);
-    bool arm_STM_usr();
+    bool arm_STM_usr(Cond cond);
 
     // Miscellaneous instructions
     bool arm_BFC(Cond cond, Imm<5> msb, Reg d, Imm<5> lsb);

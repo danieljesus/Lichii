@@ -4,7 +4,7 @@ import { clean, h, icon } from "./dom.js";
 import { bytes, count, dayTime, plural } from "./format.js";
 import { logViewer } from "./log.js";
 import { numberRows } from "./numbers.js";
-import { button, buttonLink, copy, happened, iconButton, meter, openMenu, row, tile, time } from "./parts.js";
+import { button, buttonLink, copy, happened, iconButton, meter, openMenu, replies, row, tile, time } from "./parts.js";
 import { uploadState } from "./reports.js";
 import { buildDetail, buildName, findBuild, gameName, gpuName, quote, reportKind } from "./words.js";
 
@@ -195,6 +195,7 @@ export async function reportPage(ctx, id) {
       h("div", { class: "actions" }, download, button("Copy ID", { icon: "copy", on: { click: () => copy(report.id, "Copied the report ID") } }), pin, menu,
         iconButton("trash", "Delete this report", { on: { click: () => deleteReport(ctx, report) } }))),
       long && h("section", { class: "written card" }, h("h2", { class: "sr" }, "What the player wrote"), h("p", { class: "body untrusted lines" }, written)),
+      replies(report.replies),
       automatic ? [h("div", { class: "overview" }, automaticFailure(report), summary(ctx, report)), h("div", { class: "lower" }, automaticSettings(report))] : !ready ? h("div", { class: "overview" }, waiting(ctx, report), summary(ctx, report)) : [
         h("div", { class: "overview" }, screenshotOf(report), summary(ctx, report)),
         frameCapture(report),

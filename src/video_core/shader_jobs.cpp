@@ -605,15 +605,20 @@ void ShaderJobScheduler::Finish(ShaderJobState& job, ShaderJobStatus status,
     }
     ReleaseBytes(job);
     dead.push_back(TakeStages(job));
-    if (job.batch) {
-        std::scoped_lock batch_lock{job.batch->mutex};
-        if (--job.batch->pending == 0) {
+    {
+        // Both under the batch's mutex: who sees the batch idle sees the job ready, and the other
+        // way round.
+        std::unique_lock<std::mutex> batch_lock;
+        if (job.batch) {
+            batch_lock = std::unique_lock{job.batch->mutex};
+        }
+        {
+            std::scoped_lock job_lock{job.mutex};
+            job.status = status;
+        }
+        if (job.batch && --job.batch->pending == 0) {
             job.batch->condition.notify_all();
         }
-    }
-    {
-        std::scoped_lock job_lock{job.mutex};
-        job.status = status;
     }
     job.condition.notify_all();
 }

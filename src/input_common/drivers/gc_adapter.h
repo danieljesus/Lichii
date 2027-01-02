@@ -39,6 +39,9 @@ public:
     bool IsStickInverted(const Common::ParamPackage& params) override;
 
 private:
+    friend class GCAdapterTestAccess;
+    GCAdapter();
+
     enum class PadButton {
         Undefined = 0x0000,
         ButtonLeft = 0x0001,

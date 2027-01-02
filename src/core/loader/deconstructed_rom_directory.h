@@ -16,6 +16,10 @@ namespace Core {
 class System;
 }
 
+namespace FileSys {
+class ManualContentProvider;
+}
+
 namespace Loader {
 
 FileSys::VirtualFile ResolveLooseProgram(const FileSys::VirtualDir& directory);
@@ -66,6 +70,9 @@ public:
 
     ResultStatus ReadNSOModules(Modules& out_modules) override;
     ResultStatus ReadMainBuildId(Core::System& system, std::array<u8, 0x20>& build_id) override;
+
+    /// Adds the dump's own add-ons, dlc/<title ID>/<n>/romfs, as the NUP packer reads them.
+    void RegisterContent(FileSys::ManualContentProvider& provider) const;
 
 private:
     using ExeFSModules = std::array<FileSys::VirtualFile, 13>;

@@ -1066,6 +1066,11 @@ bool Room::Create(const std::string& name, const std::string& description,
     }
     address.port = server_port;
 
+    // The loop of a room that is still open uses the host until it ends
+    if (room_impl->room_thread) {
+        Destroy();
+    }
+
     // In order to send the room is full message to the connecting client, we need to leave one
     // slot open so enet won't reject the incoming connection without telling us
     room_impl->server = CreateRoomHost(&address, max_connections + 1);

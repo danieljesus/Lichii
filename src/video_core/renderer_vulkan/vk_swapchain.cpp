@@ -9,6 +9,7 @@
 #include <limits>
 #include <mutex>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -23,6 +24,7 @@
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/thread.h"
+#include "core/frontend/framebuffer_layout.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
@@ -219,14 +221,13 @@ Swapchain::Swapchain(
     VkSurfaceKHR_T* surface_,
     const Device& device_,
     Scheduler& scheduler_,
-    u32 width_,
-    u32 height_,
+    const Layout::FramebufferLayout& layout,
     VkSurfaceFormatKHR requested)
     : surface(surface_)
     , device{device_}
     , scheduler{scheduler_}
 {
-    if (!Create(surface, width_, height_, requested.format, requested.colorSpace)) {
+    if (!Create(surface, layout.width, layout.height, requested.format, requested.colorSpace)) {
         LOG_ERROR(Render_Vulkan, "Initial swapchain creation failed: surface has zero extent");
         throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
     }
@@ -477,12 +478,32 @@ void Swapchain::WatchWaits(std::stop_token token) {
     }
 }
 
-bool Swapchain::SurfaceExtentChanged() const {
+bool Swapchain::SurfaceExtentChanged() {
     if (!swapchain) {
         return false;
     }
-    const auto capabilities = device.GetPhysical().GetSurfaceCapabilitiesKHR(VkSurfaceKHR(surface));
-    return Vulkan::SurfaceExtentChanged(capabilities.currentExtent, extent);
+    try {
+        const auto capabilities =
+            device.GetPhysical().GetSurfaceCapabilitiesKHR(VkSurfaceKHR(surface));
+        extent_check_result = VK_SUCCESS;
+        return Vulkan::SurfaceExtentChanged(capabilities.currentExtent, extent);
+    } catch (const vk::Exception& exception) {
+        const VkResult result = exception.GetResult();
+        if (result == VK_ERROR_DEVICE_LOST) {
+            device.ReportLoss();
+        }
+        if (RecoverableAtPresent(result)) {
+            throw;
+        }
+        // Only the size is unknown: the acquire and the present tell whether the swapchain still
+        // works.
+        if (std::exchange(extent_check_result, result) != result) {
+            LOG_WARNING(Render_Vulkan,
+                        "The surface's size check returned {}, keeping the {}x{} swapchain",
+                        string_VkResult(result), extent.width, extent.height);
+        }
+        return false;
+    }
 }
 
 void Swapchain::ReportRecovery(VkResult result, std::string_view what,
