@@ -35,9 +35,14 @@ namespace VideoCommon {
 /// between its store and its look at the peer's flag (Fritchii 3cc04f7e6, the lost wake-up).
 class Nx2RenderFollower {
 public:
-    static constexpr std::chrono::nanoseconds DefaultSpin = std::chrono::microseconds{30};
+    static constexpr std::chrono::nanoseconds DefaultSpin = std::chrono::microseconds{250};
     static constexpr std::chrono::nanoseconds DefaultRenderSpin = std::chrono::microseconds{40};
+    static constexpr std::chrono::nanoseconds DefaultActiveRenderSpin =
+        std::chrono::microseconds{500};
+    static constexpr std::chrono::nanoseconds DefaultQuietRenderSpin =
+        std::chrono::microseconds{750};
     static constexpr size_t DefaultBytes = size_t{8} << 20;
+    static constexpr size_t HotRingWindow = size_t{256} << 10;
     static constexpr size_t Align = 16;
 
     enum class Kind : u8 { Pad, Packet, Lent, Stop, Wake };
@@ -95,6 +100,17 @@ public:
     bool Wait(WaitSample& sample) {
         sample = {};
         return WaitImpl<true>(&sample);
+    }
+
+    /// Waits only until R played packet `target_packet` (not packets pushed after it).
+    bool WaitUntil(u64 target_packet) {
+        return WaitUntilImpl<false>(target_packet, nullptr);
+    }
+
+    /// As WaitUntil(), and fills `sample` with waits that did not end at once.
+    bool WaitUntil(u64 target_packet, WaitSample& sample) {
+        sample = {};
+        return WaitUntilImpl<true>(target_packet, &sample);
     }
 
     /// Posts a packet for the ring position "position": R calls it once, then destroys it.
@@ -159,7 +175,40 @@ public:
         r_sleeping_ptr = sleep_var != nullptr ? sleep_var : &r_sleeping;
     }
 
+    /// Binds GPUBack's quiet flag so GPURender avoids parking into futex mid-frame while GPUBack
+    /// is actively producing packets (preventing GPUBack from paying FUTEX_WAKE syscalls).
+    void BindBackQuiet(const std::atomic<bool>* quiet_var,
+                       std::chrono::nanoseconds extra_spin = DefaultActiveRenderSpin) noexcept {
+        back_quiet_ptr = quiet_var;
+        active_render_spin = extra_spin;
+    }
+
     // R's side.
+
+    /// Whether PlayNext would play a packet without waiting for one. Retires a pad in front of it.
+    [[nodiscard]] bool HasPacket() {
+        while (sent.load(std::memory_order_acquire) != read_at) {
+            Header header;
+            std::memcpy(&header, Base() + RingOffset(read_at), sizeof(header));
+            if (header.kind != Kind::Pad) {
+                return true;
+            }
+            read_at += header.bytes;
+            freed.store(read_at, std::memory_order_seq_cst);
+            WakeEngine();
+        }
+        return false;
+    }
+
+    /// Waits as PlayNext does, but plays nothing: returns once there is a packet or wake_flag is
+    /// set.
+    void WaitForPacket(std::atomic<bool>* wake_flag = nullptr,
+                       void (*before_sleep)(void*) = nullptr, void* before_sleep_arg = nullptr) {
+        while (!HasPacket() &&
+               (wake_flag == nullptr || !wake_flag->load(std::memory_order_acquire))) {
+            RenderWait(wake_flag, before_sleep, before_sleep_arg);
+        }
+    }
 
     /// Takes the next packet (waiting for one), plays it and retires it. Returns its kind.
     Kind PlayNext(std::atomic<bool>* wake_flag = nullptr, void (*before_sleep)(void*) = nullptr,
@@ -168,7 +217,7 @@ public:
             if (wake_flag != nullptr && wake_flag->load(std::memory_order_acquire)) [[unlikely]] {
                 return Kind::Wake;
             }
-            if (sent.load(std::memory_order_acquire) == read_at) {
+            if (!HasPacket()) {
                 if (RenderWait(wake_flag, before_sleep, before_sleep_arg)) {
                     return Kind::Wake;
                 }
@@ -177,12 +226,6 @@ public:
             std::byte* const at = Base() + RingOffset(read_at);
             Header header;
             std::memcpy(&header, at, sizeof(header));
-            if (header.kind == Kind::Pad) {
-                read_at += header.bytes;
-                freed.store(read_at, std::memory_order_seq_cst);
-                WakeEngine();
-                continue;
-            }
             out_of_order += header.number != played.load(std::memory_order_relaxed) + 1 ? 1 : 0;
             void* const payload = at + sizeof(Header);
             if (header.kind == Kind::Packet) {
@@ -277,6 +320,13 @@ private:
     }
 
     template <bool Measure>
+    bool WaitUntilImpl(u64 target_packet, WaitSample* sample) {
+        return EngineWait<Measure>(
+                   [&] { return played.load(std::memory_order_acquire) >= target_packet; },
+                   sample) == Waited::Parked;
+    }
+
+    template <bool Measure>
     bool LendImpl(u64 position, void (*call)(void*), void* argument, WaitSample* sample) {
         constexpr u32 bytes = static_cast<u32>(PacketBytes(sizeof(void*)));
         std::byte* at;
@@ -316,6 +366,20 @@ private:
             sent.store(write, std::memory_order_seq_cst);
             WakeRender();
             ++wraps;
+        } else if (capacity >= 2 * HotRingWindow && offset >= HotRingWindow &&
+                   capacity - offset >= sizeof(Header)) {
+            // Rewind back to offset 0 only when GPURender is fully caught up so both threads keep
+            // their packet working set L2-hot (256 KiB) without causing spurious room waits.
+            if (freed_cache != write) {
+                freed_cache = freed.load(std::memory_order_acquire);
+            }
+            if (freed_cache == write && bytes <= offset) {
+                const u64 pad = capacity - offset;
+                const Header header{static_cast<u32>(pad), Kind::Pad, 0, 0, nullptr};
+                std::memcpy(Base() + offset, &header, sizeof(header));
+                write += pad;
+                sent.store(write, std::memory_order_release);
+            }
         }
         if (!ahead) {
             waited |= EngineWait<Measure>(
@@ -410,6 +474,15 @@ private:
         if (before_sleep != nullptr) {
             before_sleep(before_sleep_arg);
         }
+        if (active_render_spin.count() > 0) {
+            const bool quiet =
+                back_quiet_ptr != nullptr && back_quiet_ptr->load(std::memory_order_relaxed);
+            const auto extra_spin = quiet ? DefaultQuietRenderSpin : active_render_spin;
+            if (Poll(ready, extra_spin)) {
+                return wake_flag != nullptr && wake_flag->load(std::memory_order_acquire) &&
+                       sent.load(std::memory_order_acquire) == read_at;
+            }
+        }
         r_sleeping_ptr->store(true, std::memory_order_seq_cst);
         const u32 seen = r_wake_ptr->load(std::memory_order_seq_cst);
         const bool is_ready = sent.load(std::memory_order_seq_cst) != read_at ||
@@ -423,14 +496,14 @@ private:
     }
 
     void WakeRender() {
-        if (r_sleeping_ptr->load(std::memory_order_seq_cst)) {
+        if (r_sleeping_ptr->load(std::memory_order_seq_cst)) [[unlikely]] {
             r_wake_ptr->fetch_add(1, std::memory_order_seq_cst);
             r_wake_ptr->notify_one();
         }
     }
 
     void WakeEngine() {
-        if (e_waiting.load(std::memory_order_seq_cst)) {
+        if (e_waiting.load(std::memory_order_seq_cst)) [[unlikely]] {
             e_wake.fetch_add(1, std::memory_order_seq_cst);
             e_wake.notify_one();
         }
@@ -454,6 +527,13 @@ private:
         if (duration.count() <= 0) {
             return ready();
         }
+        // Short spin before querying the clock: avoids steady_clock::now() on micro-gaps.
+        for (u32 i = 0; i < 16; ++i) {
+            if (ready()) {
+                return true;
+            }
+            Relax();
+        }
         const auto deadline = std::chrono::steady_clock::now() + duration;
         for (;;) {
             for (u32 i = 0; i < 64; ++i) {
@@ -474,6 +554,8 @@ private:
     const size_t slot_mask;
     const std::chrono::nanoseconds engine_spin;
     const std::chrono::nanoseconds render_spin;
+    std::chrono::nanoseconds active_render_spin{0};
+    const std::atomic<bool>* back_quiet_ptr{};
     const bool ahead;
     std::unique_ptr<Block[]> ring;
     /// The ring position of packet n at n % slots: fewer than "slots" packets fit in the ring.

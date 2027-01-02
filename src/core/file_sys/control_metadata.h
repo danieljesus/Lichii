@@ -278,6 +278,8 @@ public:
     [[nodiscard]] std::string GetDeveloperName() const;
     [[nodiscard]] u64 GetTitleId() const;
     [[nodiscard]] u64 GetDLCBaseTitleId() const;
+    /// The add-on indices that unlock a Switch 2 Edition, its upgrade packs.
+    [[nodiscard]] std::vector<u16> GetUpgradePackIndices() const;
     [[nodiscard]] std::string GetVersionString() const;
     [[nodiscard]] u64 GetDefaultNormalSaveSize() const;
     [[nodiscard]] u64 GetDefaultJournalSaveSize() const;

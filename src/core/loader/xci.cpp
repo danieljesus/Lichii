@@ -31,6 +31,8 @@ AppLoader_XCI::AppLoader_XCI(FileSys::VirtualFile file_,
         return;
     }
 
+    nca_loader->SetPackedUpdateVersion(ReadPackedUpdateVersion());
+
     const auto control_nca = xci->GetNCAByType(FileSys::NCAContentType::Control);
     if (control_nca == nullptr || control_nca->GetStatus() != ResultStatus::Success) {
         return;
@@ -149,6 +151,17 @@ ResultStatus AppLoader_XCI::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
 
     out_file = read;
     return ResultStatus::Success;
+}
+
+std::optional<u32> AppLoader_XCI::ReadPackedUpdateVersion() const {
+    if (xci->GetStatus() != ResultStatus::Success) {
+        return std::nullopt;
+    }
+    const auto secure = xci->GetSecurePartitionNSP();
+    if (secure == nullptr) {
+        return std::nullopt;
+    }
+    return secure->GetPackedUpdateVersion(xci->GetProgramTitleID());
 }
 
 ResultStatus AppLoader_XCI::ReadProgramId(u64& out_program_id) {

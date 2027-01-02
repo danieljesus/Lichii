@@ -1057,7 +1057,8 @@ struct System::Impl {
     std::optional<Tools::RenderdocAPI> renderdoc_api;
     std::optional<Tegra::GPU> gpu_core;
 
-    std::array<Core::GPUDirtyMemoryManager, Core::Hardware::NUM_CPU_CORES> gpu_dirty_memory_managers;
+    std::array<Core::GPUDirtyMemoryManager, Core::Hardware::NUM_CPU_CORES + 1>
+        gpu_dirty_memory_managers;
     std::vector<std::vector<u8>> user_channel;
     std::vector<std::vector<u8>> general_channel;
 
@@ -1309,6 +1310,14 @@ VideoCore::RendererBase& System::Renderer() {
 
 const VideoCore::RendererBase& System::Renderer() const {
     return impl->gpu_core->Renderer();
+}
+
+std::shared_ptr<VideoCore::RendererBase> System::HoldRenderer() {
+    const auto use = Nx2Debug::SessionUse::Begin();
+    if (!use || !IsPoweredOn()) {
+        return {};
+    }
+    return {use, &Renderer()};
 }
 
 Kernel::KernelCore& System::Kernel() {

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <memory>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/input.h"
 #include "common/param_package.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "hid_core/frontend/emulated_controller.h"
 
@@ -75,4 +79,53 @@ TEST_CASE("An applied 0% deadzone is saved and reloaded", "[hid][emulated_contro
     EmulatedController restarted(NpadIdType::Player1);
     restarted.ReloadFromSettings();
     REQUIRE(Deadzone(restarted) == 0.0f);
+}
+
+TEST_CASE("A press from a binding that is being replaced does not stay held",
+          "[hid][emulated_controller]") {
+    // Stands in for an input thread that delivers a press just before its device goes away.
+    class LatePress final : public Common::Input::InputDevice {
+    public:
+        ~LatePress() override {
+            TriggerOnChange({.type = Common::Input::InputType::Button,
+                             .button_status = {.value = true}});
+        }
+    };
+    class Factory final : public Common::Input::Factory<Common::Input::InputDevice> {
+        std::unique_ptr<Common::Input::InputDevice> Create(const Common::ParamPackage&) override {
+            return std::make_unique<LatePress>();
+        }
+    };
+    Common::Input::RegisterInputFactory("late_press", std::make_shared<Factory>());
+    SCOPE_EXIT {
+        Common::Input::UnregisterInputFactory("late_press");
+    };
+    constexpr auto A = Settings::NativeButton::A;
+    const auto old_binding = "engine:late_press,guid:00000000000000000000000000000001";
+    const SavedPlayer player;
+    auto& saved = Settings::values.players.GetValue()[0];
+    saved.buttons[A] = old_binding;
+    EmulatedController controller(NpadIdType::Player1);
+    controller.ReloadFromSettings();
+    REQUIRE(controller.GetButtonParam(A).Get("engine", "") == "late_press");
+
+    const Common::ParamPackage next{"engine:none,guid:00000000000000000000000000000002"};
+    SECTION("for a temporary controller") {
+        Core::HID::ButtonParams buttons;
+        buttons[A] = next;
+        controller.SetTemporaryInputParams(buttons, {}, {});
+    }
+    SECTION("by the saved controller") {
+        saved.buttons[A] = next.Serialize();
+        controller.RestoreSavedInputParams();
+    }
+    SECTION("by a settings reload") {
+        saved.buttons[A] = next.Serialize();
+        controller.ReloadFromSettings();
+    }
+    SECTION("by an edit") {
+        controller.SetButtonParam(A, next);
+    }
+    CHECK_FALSE(controller.GetButtonsValues()[A].value);
+    CHECK(controller.GetNpadButtons().a == 0);
 }

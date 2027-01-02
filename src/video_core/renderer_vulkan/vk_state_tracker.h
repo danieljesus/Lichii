@@ -319,9 +319,11 @@ public:
         }
     }
 
-    bool ChangePrimitiveTopology(Maxwell::PrimitiveTopology new_topology) {
-        const bool has_changed = current_topology != new_topology;
+    bool ChangePrimitiveTopology(Maxwell::PrimitiveTopology new_topology, bool tessellated) {
+        const bool has_changed =
+            current_topology != new_topology || current_tessellated != tessellated;
         current_topology = new_topology;
+        current_tessellated = tessellated;
         return has_changed;
     }
 
@@ -370,6 +372,7 @@ private:
     Tegra::Engines::Maxwell3D::DirtyState::Flags default_flags;
     Tegra::Engines::Maxwell3D::DirtyState::Flags invalidation_flags;
     Maxwell::PrimitiveTopology current_topology = INVALID_TOPOLOGY;
+    bool current_tessellated = false;
     bool two_sided_stencil = false;
     StencilProperties front{};
     StencilProperties back{};

@@ -20,10 +20,13 @@
 
 #include "common/fs/path_util.h"
 #include "common/hex_util.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
+#include "core/file_sys/decrypted_nca.h"
 #include "core/file_sys/fssystem/fssystem_nca_header.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/registered_cache.h"
+#include "core/file_sys/romfs.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -1302,6 +1305,41 @@ TEST_CASE("Normal update, same-version reinstall and DLC keep the same installed
     CHECK(SnapshotFiles(test.root) == dlc_files);
     CHECK(SnapshotEntries(test.cache) == dlc_entries);
     CheckNoTemporaryEntries(test.root);
+}
+
+TEST_CASE("An add-on without files is listed from an NSP and once installed",
+          "[core][file_sys][nand_install]") {
+    constexpr u64 ProgramId = 0x0400ABCD00010000ULL;
+    constexpr u64 Pack = 0x0100ABCD00011384ULL; // add-on 900
+    auto title = MakeInstallTitle(Pack, TitleType::AOC, 0, 'c', '3');
+    title.content_bytes =
+        BuildAddOnContentNca(Pack, CreateRomFS(std::make_shared<VectorVfsDirectory>()))
+            ->ReadAllBytes();
+    const auto nsp = std::make_shared<VectorVfsFile>(
+        MakePfs0WithFiles({{title.meta_name, title.meta_bytes},
+                           {title.content_name, title.content_bytes}}),
+        "pack.nsp");
+    const auto check = [](const ContentProvider& provider) {
+        const auto entries = provider.ListEntriesFilter(TitleType::AOC, ContentRecordType::Data);
+        REQUIRE(entries.size() == 1);
+        CHECK(GetAddOnContent(ProgramId, std::array{entries[0].title_id}) ==
+              std::vector<u64>{Pack});
+        const auto nca = provider.GetEntry(Pack, ContentRecordType::Data);
+        REQUIRE(nca != nullptr);
+        REQUIRE(nca->GetStatus() == Loader::ResultStatus::Success);
+        REQUIRE(nca->GetRomFS() != nullptr);
+        CHECK(ExtractRomFS(nca->GetRomFS()) != nullptr);
+    };
+
+    ManualContentProvider provider;
+    REQUIRE(provider.AddEntriesFromContainer(nsp, true, ProgramId));
+    check(provider);
+
+    const Tests::TempDir temp{"lichii-registered-empty-add-on"};
+    TestCache test{temp};
+    REQUIRE(ContentManager::InstallContainer(test.cache, nsp, &VfsRawCopy) ==
+            ContentManager::InstallResult::Success);
+    check(test.cache);
 }
 
 TEST_CASE("A successful retry removes metadata left by an interrupted install",

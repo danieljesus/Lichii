@@ -437,6 +437,334 @@ TEST_CASE("NUP loader registers a Switch 2 Edition's add-ons kept under the Swit
     CHECK(FileSys::GetAddOnApplicationID(ProgramId, {}) == TitleId);
 }
 
+namespace {
+
+// The add-on indices a program is told it has, as aoc lists them.
+std::vector<u64> ListedAddOns(const FileSys::ManualContentProvider& provider, u64 program_id) {
+    std::vector<u64> ids;
+    for (const auto& entry : provider.ListEntriesFilter(FileSys::TitleType::AOC,
+                                                        FileSys::ContentRecordType::Data, {})) {
+        const auto nca = provider.GetEntry(entry.title_id, entry.type);
+        REQUIRE(nca != nullptr);
+        REQUIRE(nca->GetStatus() == Loader::ResultStatus::Success);
+        // What fsp hands out when the program mounts it.
+        REQUIRE(nca->GetRomFS() != nullptr);
+        REQUIRE(FileSys::ExtractRomFS(nca->GetRomFS()) != nullptr);
+        ids.push_back(entry.title_id);
+    }
+    std::vector<u64> out;
+    for (const u64 id : FileSys::GetAddOnContent(program_id, ids)) {
+        out.push_back(FileSys::GetAOCID(id));
+    }
+    return out;
+}
+
+std::vector<u64> ListedNupAddOns(const std::string& bytes, u64 program_id) {
+    const auto file = std::make_shared<FileSys::VectorVfsFile>(
+        std::vector<u8>(bytes.begin(), bytes.end()), "game.nup");
+    Loader::AppLoader_NUP loader{file};
+    u64 booted{};
+    REQUIRE(loader.ReadProgramId(booted) == Loader::ResultStatus::Success);
+    REQUIRE(booted == program_id);
+    FileSys::ManualContentProvider provider;
+    loader.RegisterContent(provider);
+    return ListedAddOns(provider, program_id);
+}
+
+} // namespace
+
+TEST_CASE("An upgrade pack without files is listed from every loose and NUP form",
+          "[nup][nup-content][nup-upgrade]") {
+    // As Animal Crossing: New Horizons - Nintendo Switch 2 Edition: program 04006F8002326000, and
+    // the pack 01006F8002327384 (index 900), which holds no files.
+    constexpr u64 ProgramId = TitleId;
+    TempDir tmp;
+    const auto root = tmp.path / "dump";
+    Put(root / "base/exefs/main", "main");
+    Put(root / "base/exefs/main.npdm", EditionNpdm(ProgramId, true));
+    Put(root / "base/romfs/base.bin", "base");
+    Put(root / "dlc/0100ABCD0001112C/0/romfs/ticket.bin", "300");
+    Put(root / "dlc/0100ABCD000113E8/0/romfs/addon.bin", "1000");
+    fs::create_directories(root / "dlc/0100ABCD00021384/0/romfs"); // another application's pack
+
+    std::vector<u64> expected{300, 1000};
+    SECTION("the pack is there") {
+        fs::create_directories(root / "dlc/0100ABCD00011384/0/romfs");
+        expected = {300, 900, 1000};
+    }
+    SECTION("the pack is the only add-on") {
+        fs::remove_all(root / "dlc/0100ABCD0001112C");
+        fs::remove_all(root / "dlc/0100ABCD000113E8");
+        fs::create_directories(root / "dlc/0100ABCD00011384/0/romfs");
+        expected = {900};
+    }
+    SECTION("the pack is missing") {}
+    SECTION("no add-on at all") {
+        fs::remove_all(root / "dlc");
+        expected.clear();
+    }
+
+    const auto check_loose = [&](const fs::path& dump) {
+        FileSys::RealVfsFilesystem vfs;
+        const Loader::AppLoader_DeconstructedRomDirectory loader{
+            vfs.OpenFile((dump / "base/exefs/main").string(), FileSys::OpenMode::Read)};
+        FileSys::ManualContentProvider provider;
+        loader.RegisterContent(provider);
+        CHECK(ListedAddOns(provider, ProgramId) == expected);
+    };
+    check_loose(root);
+
+    const auto archive = tmp.path / "game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+    const auto bytes = ReadAll(archive);
+    CHECK(ListedNupAddOns(bytes, ProgramId) == expected);
+
+    if (!expected.empty()) {
+        // Packers that record no RomFS folder for a package: the add-ons keep their files.
+        auto unindexed = bytes;
+        const auto toc = Le(unindexed, 8, 8);
+        for (u64 i = 1; i < Le(unindexed, toc + 4, 4); ++i) {
+            const auto romfs_dir = toc + 0x30 + i * 0x40 + 0x10;
+            std::fill_n(unindexed.begin() + romfs_dir, 4, static_cast<char>(0xFF));
+        }
+        const auto hash =
+            Sha256(std::string_view{unindexed}.substr(toc, Le(unindexed, 0x10, 8)));
+        std::copy(hash.begin(), hash.end(), unindexed.begin() + 0x18);
+        CHECK(ListedNupAddOns(unindexed, ProgramId) == expected);
+        NupContainer container{std::make_shared<FileSys::VectorVfsFile>(
+            std::vector<u8>(unindexed.begin(), unindexed.end()), "game.nup")};
+        for (std::size_t i = 1; i < container.GetPackages().size(); ++i) {
+            CHECK(container.GetRomFSDir(i) != nullptr);
+        }
+
+        const auto extracted = tmp.path / "extracted";
+        REQUIRE(FileSys::Nup::ExtractNup(archive, extracted) ==
+                FileSys::Nup::ExtractResult::Success);
+        check_loose(extracted);
+    }
+}
+
+TEST_CASE("An empty copy of an add-on does not hide the one with files",
+          "[nup][nup-content][nup-upgrade]") {
+    TempDir tmp;
+    const auto root = tmp.path / "dump";
+    Put(root / "base/exefs/main", "main");
+    Put(root / "base/exefs/main.npdm", EditionNpdm(TitleId, true));
+    Put(root / "base/romfs/base.bin", "base");
+    fs::create_directories(root / "dlc/0100ABCD00011384/0/romfs");
+    Put(root / "dlc/0100ABCD00011384/1/romfs/pack.bin", "pack");
+    fs::create_directories(root / "dlc/0100ABCD00011384/2/romfs");
+
+    const auto check = [](const FileSys::ManualContentProvider& provider) {
+        const auto nca = provider.GetEntry(0x0100ABCD00011384ULL, FileSys::ContentRecordType::Data);
+        REQUIRE(nca != nullptr);
+        const auto romfs = FileSys::ExtractRomFS(nca->GetRomFS());
+        REQUIRE(romfs != nullptr);
+        CHECK(Read(romfs->GetFile("pack.bin")) == "pack");
+    };
+    FileSys::RealVfsFilesystem vfs;
+    const Loader::AppLoader_DeconstructedRomDirectory loose{
+        vfs.OpenFile((root / "base/exefs/main").string(), FileSys::OpenMode::Read)};
+    FileSys::ManualContentProvider loose_provider;
+    loose.RegisterContent(loose_provider);
+    check(loose_provider);
+
+    const auto archive = tmp.path / "game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+    FileSys::ManualContentProvider nup_provider;
+    REQUIRE(nup_provider.AddEntriesFromContainer(
+        vfs.OpenFile(archive.string(), FileSys::OpenMode::Read), true, TitleId));
+    check(nup_provider);
+}
+
+TEST_CASE("A NUP add-on package without any folder is still listed",
+          "[nup][nup-content][nup-upgrade]") {
+    constexpr u64 ProgramId = TitleId;
+    TempDir tmp;
+    const auto root = tmp.path / "dump";
+    Put(root / "base/exefs/main", "main");
+    Put(root / "base/exefs/main.npdm", EditionNpdm(ProgramId, true));
+    Put(root / "base/romfs/base.bin", "base");
+    Put(root / "dlc/0100ABCD00011384/0/romfs/pack.bin", "pack");
+    const auto archive = tmp.path / "game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+    auto bytes = ReadAll(archive);
+    const auto toc = Le(bytes, 8, 8);
+    const auto package_count = Le(bytes, toc + 4, 4);
+    REQUIRE(package_count == 2);
+    const auto record = toc + 0x30 + 0x40;
+    const auto root_dir = toc + 0x30 + package_count * 0x40 + Le(bytes, record + 8, 4) * 0x18;
+    std::fill_n(bytes.begin() + root_dir + 12, 4, '\0');
+    std::fill_n(bytes.begin() + record + 0x10, 4, static_cast<char>(0xFF));
+    const auto hash = Sha256(std::string_view{bytes}.substr(toc, Le(bytes, 0x10, 8)));
+    std::copy(hash.begin(), hash.end(), bytes.begin() + 0x18);
+    CHECK(ListedNupAddOns(bytes, ProgramId) == std::vector<u64>{900});
+}
+
+namespace {
+
+// A package record of a packed NUP, for the layouts that other packers write.
+size_t PackageRecord(const std::string& bytes, u64 title_id, u32 version = 0) {
+    const auto toc = Le(bytes, 8, 8);
+    for (u64 i = 0; i < Le(bytes, toc + 4, 4); ++i) {
+        const auto record = toc + 0x30 + i * 0x40;
+        if (Le(bytes, record, 8) == title_id && Le(bytes, record + 0x14, 4) == version) {
+            return record;
+        }
+    }
+    FAIL("no such package");
+    return 0;
+}
+
+void SealToc(std::string& bytes) {
+    const auto hash =
+        Sha256(std::string_view{bytes}.substr(Le(bytes, 8, 8), Le(bytes, 0x10, 8)));
+    std::copy(hash.begin(), hash.end(), bytes.begin() + 0x18);
+}
+
+std::vector<std::string> DescribedPackages(const std::string& bytes) {
+    return Loader::AppLoader_NUP{std::make_shared<FileSys::VectorVfsFile>(
+                                     std::vector<u8>(bytes.begin(), bytes.end()), "game.nup")}
+        .DescribePackages();
+}
+
+} // namespace
+
+TEST_CASE("Every NUP package is logged with its use, and an add-on goes by its ID",
+          "[nup][nup-content][nup-upgrade]") {
+    constexpr u64 Switch1Application = 0x0100ABCD00010000ULL;
+    constexpr u64 Pack = Switch1Application + 0x1000 + 900;
+    TempDir tmp;
+    const auto root = tmp.path / "dump";
+    Put(root / "base/exefs/main", "main");
+    Put(root / "base/exefs/main.npdm", EditionNpdm(TitleId, true));
+    Put(root / "base/romfs/base.bin", "base");
+    Put(root / "updates/65536/exefs/main", "old");
+    Put(root / "updates/65536/exefs/main.npdm", EditionNpdm(TitleId, true));
+    Put(root / "updates/131072/exefs/main", "new");
+    Put(root / "updates/131072/exefs/main.npdm", EditionNpdm(TitleId, true));
+    Put(root / "dlc/0100ABCD0001112C/0/romfs/a.bin", "300");
+    Put(root / "dlc/0100ABCD00011384/0/romfs/pack.bin", "pack");
+    Put(root / "dlc/0100ABCD00021384/0/romfs/pack.bin", "other");
+    const auto archive = tmp.path / "game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+    auto bytes = ReadAll(archive);
+    const auto restore = Settings::values.disabled_addons;
+    SCOPE_EXIT {
+        Settings::values.disabled_addons = restore;
+    };
+    const auto line_of = [&](std::string_view package) {
+        std::vector<std::string> found;
+        for (const auto& line : DescribedPackages(bytes)) {
+            if (line.find(package) != std::string::npos) {
+                found.push_back(line);
+            }
+        }
+        REQUIRE(found.size() == 1);
+        return found[0];
+    };
+    const auto ends_with = [&](std::string_view package, std::string_view use) {
+        const auto line = line_of(package);
+        INFO(line);
+        CHECK(line.ends_with(use));
+    };
+
+    SECTION("as packed") {
+        CHECK(DescribedPackages(bytes).size() == 6);
+        ends_with("base 0400ABCD00010000 v0", ": used: the base of the program that boots");
+        ends_with("update 0400ABCD00010000 v65536", ": not used: update v131072 is");
+        ends_with("update 0400ABCD00010000 v131072", ": used: its program boots");
+        ends_with("add-on 0100ABCD0001112C", ": used as add-on 300");
+        ends_with("add-on 0100ABCD00011384 v0, ExeFS: none, RomFS: 1 file(s), 4 bytes, "
+                  "in all: 1 file(s), 4 bytes in [romfs]",
+                  ": used as add-on 900");
+        ends_with("add-on 0100ABCD00021384",
+                  ": not used: it is not an add-on of 0400ABCD00010000");
+        CHECK(ListedNupAddOns(bytes, TitleId) == std::vector<u64>{300, 900});
+    }
+    SECTION("stored under another kind, as nupmngr splits them") {
+        const auto record = PackageRecord(bytes, Pack);
+        for (const char kind : {'\0', '\1', '\3', '\5'}) {
+            bytes[record + 0x18] = kind;
+            SealToc(bytes);
+            CHECK(ListedNupAddOns(bytes, TitleId) == std::vector<u64>{300, 900});
+            const auto line = line_of("0100ABCD00011384");
+            CHECK(line.find(fmt::format("add-on (stored as kind {}) 0100ABCD00011384",
+                                        static_cast<int>(kind))) != std::string::npos);
+        }
+    }
+    SECTION("a package of an unknown kind is no add-on") {
+        bytes[PackageRecord(bytes, TitleId, 65536) + 0x18] = 3;
+        SealToc(bytes);
+        NupContainer container{std::make_shared<FileSys::VectorVfsFile>(
+            std::vector<u8>(bytes.begin(), bytes.end()), "game.nup")};
+        CHECK(container.GetStatus() != Loader::ResultStatus::Success);
+        CHECK(DescribedPackages(bytes).empty());
+    }
+    SECTION("files beside the RomFS folder") {
+        const auto packed = PackageRecord(bytes, Pack);
+        const auto toc = Le(bytes, 8, 8);
+        const auto romfs = toc + 0x30 + Le(bytes, toc + 4, 4) * 0x40 +
+                           Le(bytes, packed + 0x10, 4) * 0x18;
+        const auto pool = toc + Le(bytes, toc + 0x18, 8);
+        // Names are shared, so the folder gets that of the file next to it.
+        for (const auto& file : RawFiles(bytes)) {
+            if (file.name == "pack.bin") {
+                const auto name = bytes.find("pack.bin", pool) - pool;
+                std::memcpy(bytes.data() + romfs, &name, 4);
+                const u32 length = 8;
+                std::memcpy(bytes.data() + romfs + 4, &length, 4);
+            }
+        }
+        std::fill_n(bytes.begin() + static_cast<std::ptrdiff_t>(packed) + 0x10, 4,
+                    static_cast<char>(0xFF));
+        SealToc(bytes);
+        ends_with("add-on 0100ABCD00011384 v0, ExeFS: none, RomFS: none, "
+                  "in all: 1 file(s), 4 bytes in [pack.bin]",
+                  ": used as add-on 900");
+        CHECK(ListedNupAddOns(bytes, TitleId) == std::vector<u64>{300, 900});
+    }
+    SECTION("under the Switch 2 program's own ID") {
+        bytes[PackageRecord(bytes, Pack) + 7] = 4;
+        SealToc(bytes);
+        ends_with("add-on 0400ABCD00011384", ": used as add-on 900");
+        ends_with("add-on 0100ABCD0001112C",
+                  ": not used: the add-ons under 0400ABCD00010000 come first");
+    }
+    SECTION("the same title ID twice") {
+        const auto record = PackageRecord(bytes, Switch1Application + 0x1000 + 300);
+        std::memcpy(bytes.data() + record, &Pack, sizeof(Pack));
+        SealToc(bytes);
+        const auto lines = DescribedPackages(bytes);
+        CHECK(std::ranges::count_if(lines, [](const std::string& line) {
+                  return line.ends_with("has the same title ID");
+              }) == 1);
+    }
+    SECTION("DLC switched off") {
+        Settings::values.disabled_addons[TitleId] = {"DLC"};
+        ends_with("add-on 0100ABCD00011384", ": not used: DLC is switched off in Add-Ons");
+    }
+    SECTION("the newest update switched off") {
+        Settings::values.disabled_addons[TitleId] = {"Update@131072"};
+        ends_with("v131072", ": not used: switched off in Add-Ons");
+        ends_with("v65536", ": used: its program boots");
+    }
+}
+
+TEST_CASE("Control data names a Switch 2 Edition's upgrade packs", "[file_sys][aoc]") {
+    // Animal Crossing: New Horizons - Nintendo Switch 2 Edition 3.0.3 has these bytes at 0x3448.
+    std::vector<u8> bytes(sizeof(FileSys::RawNACP));
+    CHECK(FileSys::NACP{std::make_shared<FileSys::VectorVfsFile>(bytes)}
+              .GetUpgradePackIndices()
+              .empty());
+    bytes[0x3448] = 1;
+    bytes[0x3450] = 1;
+    bytes[0x3458] = 0x84;
+    bytes[0x3459] = 0x03;
+    CHECK(FileSys::NACP{std::make_shared<FileSys::VectorVfsFile>(bytes)}.GetUpgradePackIndices() ==
+          std::vector<u16>{900});
+}
+
 TEST_CASE("NUP only layers an enabled upgrade pack onto the selected Edition program",
           "[nup][nup-content][nup-upgrade]") {
     constexpr u64 ProgramId = TitleId + 1;
@@ -2872,6 +3200,319 @@ TEST_CASE("NUP mounts sibling program/1/romfs when exefs_dir already points to p
     REQUIRE(tree != nullptr);
     REQUIRE(tree->GetFile("dummy.bin") != nullptr);
     CHECK(Read(tree->GetFile("dummy.bin")) == "dummy");
+}
+
+TEST_CASE("NUP mounts the romfs beside a base program's ExeFS", "[nup][boot-inputs]") {
+    constexpr u64 Switch1Id = 0x0100ABCD00010000ULL;
+    constexpr u64 EditionId = 0x0400ABCD00010001ULL;
+    TempDir t;
+    const auto root = t.path / "Game";
+    std::string main(0x100, '\0');
+    main.replace(0, 4, "NSO0");
+    main[0x40] = '0';
+    Put(root / "base/exefs/main", main);
+    Put(root / "base/exefs/main.npdm", BootNpdm(Switch1Id, false));
+    Put(root / "base/romfs/game.bin", "game data");
+    main[0x40] = '1';
+    Put(root / "updates/65536/program/1/exefs/main", main);
+    Put(root / "updates/65536/program/1/exefs/main.npdm", BootNpdm(EditionId, true));
+    Put(root / "updates/65536/program/1/romfs/Empty", "empty");
+    Put(root / "dlc/0100ABCD00011001/0/romfs/addon.bin", "addon data");
+
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    FileSys::RealVfsFilesystem vfs;
+    FileSys::NupContainer packed{vfs.OpenFile(archive.string(), FileSys::OpenMode::Read)};
+    REQUIRE(packed.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(packed.GetPackages().size() == 3);
+    const auto exefs_index = packed.FindPackageSubdirectoryIndex(1, "program/1/exefs");
+    REQUIRE(exefs_index.has_value());
+
+    // A multi-program Switch 2 Edition NUP: the Switch 2 program is a Base package that records
+    // program/1/exefs but no RomFS, while program/1/romfs sits next to that ExeFS.
+    const auto patched = PatchArchive(ReadAll(archive), [&](std::string& bytes, u64 toc) {
+        const auto edition = toc + 0x30 + 0x40;
+        SetLe(bytes, edition + 0x00, EditionId, 8);
+        SetLe(bytes, edition + 0x14, 0, 4);
+        bytes[edition + 0x18] = 0; // PackageKind::Base
+        SetLe(bytes, edition + 0x0C, *exefs_index, 4);
+        SetLe(bytes, edition + 0x10, 0xFFFFFFFFULL, 4);
+    });
+
+    FileSys::NupContainer container{patched};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    const auto& packages = container.GetPackages();
+    REQUIRE(packages.size() == 3);
+    CHECK(packages[1].kind == FileSys::NupContainer::PackageKind::Base);
+    CHECK(packages[1].title_id == EditionId);
+    CHECK(packages[1].version == 0);
+
+    Loader::AppLoader_NUP loader{patched};
+    u64 program_id{};
+    REQUIRE(loader.ReadProgramId(program_id) == Loader::ResultStatus::Success);
+    CHECK(program_id == EditionId);
+    std::string display_version;
+    (void)loader.ReadDisplayVersion(display_version);
+    CHECK(display_version.empty());
+
+    FileSys::VirtualFile romfs;
+    REQUIRE(loader.ReadRomFS(romfs) == Loader::ResultStatus::Success);
+    const auto tree = FileSys::ExtractRomFS(romfs);
+    REQUIRE(tree != nullptr);
+    REQUIRE(tree->GetFile("Empty") != nullptr);
+    CHECK(Read(tree->GetFile("Empty")) == "empty");
+
+    Core::System system{Service::Account::ProfileStorage::Scratch};
+    system.SetFilesystem(std::make_shared<FileSys::RealVfsFilesystem>());
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
+    FileSys::RomFSFactory factory{loader, system.GetContentProvider(),
+                                  system.GetFileSystemController()};
+    constexpr auto type = FileSys::ContentRecordType::Program;
+    const auto program0 = factory.OpenPatchedRomFSWithProgramIndex(EditionId, 0, type);
+    REQUIRE(program0 != nullptr);
+    const auto tree0 = FileSys::ExtractRomFS(program0);
+    REQUIRE(tree0 != nullptr);
+    REQUIRE(tree0->GetFile("game.bin") != nullptr);
+    CHECK(Read(tree0->GetFile("game.bin")) == "game data");
+    const auto program1 = factory.OpenPatchedRomFSWithProgramIndex(EditionId, 1, type);
+    REQUIRE(program1 != nullptr);
+    const auto tree1 = FileSys::ExtractRomFS(program1);
+    REQUIRE(tree1 != nullptr);
+    REQUIRE(tree1->GetFile("Empty") != nullptr);
+    CHECK(Read(tree1->GetFile("Empty")) == "empty");
+    CHECK(tree1->GetFile("game.bin") == nullptr);
+}
+
+TEST_CASE("NUP resolves a shared ExeFS's romfs inside each package", "[nup]") {
+    constexpr u64 BaseId = 0x0100ABCD00010000ULL;
+    TempDir t;
+    const auto root = t.path / "Game";
+    Put(root / "base/exefs/main", "base main");
+    Put(root / "base/exefs/main.npdm", Npdm(BaseId));
+    Put(root / "base/romfs/a.bin", "package A romfs");
+    Put(root / "updates/65536/exefs/main", "update main");
+    Put(root / "updates/65536/exefs/main.npdm", Npdm(BaseId));
+    Put(root / "updates/65536/romfs/b.bin", "package B romfs");
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    FileSys::RealVfsFilesystem vfs;
+    FileSys::NupContainer packed{vfs.OpenFile(archive.string(), FileSys::OpenMode::Read)};
+    REQUIRE(packed.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(packed.GetPackages().size() == 2);
+    const auto exefs_a = packed.FindPackageSubdirectoryIndex(0, "exefs");
+    const auto exefs_b = packed.FindPackageSubdirectoryIndex(1, "exefs");
+    REQUIRE(exefs_a.has_value());
+    REQUIRE(exefs_b.has_value());
+    const auto root_b = packed.GetPackages()[1].root_dir;
+
+    const auto patched = PatchArchive(ReadAll(archive), [&](std::string& bytes, u64 toc) {
+        const u64 packages = Le(bytes, toc + 0x04, 4);
+        const u64 dirs = Le(bytes, toc + 0x08, 8);
+        const u64 files = Le(bytes, toc + 0x10, 8);
+        const u64 dir_records = toc + 0x30 + packages * 0x40;
+        const u64 children = dir_records + dirs * 0x18 + files * 0x50;
+        // Both packages list the first package's ExeFS, but keep their own romfs.
+        const auto root_b_record = dir_records + root_b * 0x18;
+        const u64 first = Le(bytes, root_b_record + 0x08, 4);
+        const u64 count = Le(bytes, root_b_record + 0x0C, 4);
+        for (u64 slot = 0; slot < count; ++slot) {
+            const u64 at = children + (first + slot) * sizeof(u32);
+            if (Le(bytes, at, 4) == *exefs_b) {
+                SetLe(bytes, at, *exefs_a, 4);
+            }
+        }
+        SetLe(bytes, toc + 0x30 + 0x10, 0xFFFFFFFFULL, 4);
+        SetLe(bytes, toc + 0x30 + 0x40 + 0x0C, *exefs_a, 4);
+        SetLe(bytes, toc + 0x30 + 0x40 + 0x10, 0xFFFFFFFFULL, 4);
+    });
+
+    FileSys::NupContainer container{patched};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    const auto first_romfs = container.GetRomFSDir(0);
+    REQUIRE(first_romfs != nullptr);
+    REQUIRE(first_romfs->GetFile("a.bin") != nullptr);
+    CHECK(Read(first_romfs->GetFile("a.bin")) == "package A romfs");
+    CHECK(first_romfs->GetFile("b.bin") == nullptr);
+    const auto second_romfs = container.GetRomFSDir(1);
+    REQUIRE(second_romfs != nullptr);
+    REQUIRE(second_romfs->GetFile("b.bin") != nullptr);
+    CHECK(Read(second_romfs->GetFile("b.bin")) == "package B romfs");
+    CHECK(second_romfs->GetFile("a.bin") == nullptr);
+}
+
+TEST_CASE("NUP resolves a shared ExeFS only when its parents agree on romfs", "[nup]") {
+    constexpr u64 BaseId = 0x0100ABCD00010000ULL;
+    bool same_romfs = false;
+    SECTION("parents with different romfs leave the package without one") {}
+    SECTION("parents with the same romfs resolve it") {
+        same_romfs = true;
+    }
+    TempDir t;
+    const auto root = t.path / "Game";
+    Put(root / "base/exefs/main", "base main");
+    Put(root / "base/exefs/main.npdm", Npdm(BaseId));
+    Put(root / "base/romfs/top.bin", "top romfs");
+    Put(root / "base/left/exefs/main", "shared main");
+    Put(root / "base/left/exefs/main.npdm", Npdm(BaseId));
+    Put(root / "base/left/romfs/a.bin", "shared romfs");
+    Put(root / "base/right/exefs/main", "other main");
+    Put(root / "base/right/romfs/b.bin", "other romfs");
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    FileSys::RealVfsFilesystem vfs;
+    FileSys::NupContainer packed{vfs.OpenFile(archive.string(), FileSys::OpenMode::Read)};
+    REQUIRE(packed.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(packed.GetPackages().size() == 1);
+    const auto left_exefs = packed.FindPackageSubdirectoryIndex(0, "left/exefs");
+    const auto right_exefs = packed.FindPackageSubdirectoryIndex(0, "right/exefs");
+    const auto left_romfs = packed.FindPackageSubdirectoryIndex(0, "left/romfs");
+    const auto right_romfs = packed.FindPackageSubdirectoryIndex(0, "right/romfs");
+    REQUIRE(left_exefs.has_value());
+    REQUIRE(right_exefs.has_value());
+    REQUIRE(left_romfs.has_value());
+    REQUIRE(right_romfs.has_value());
+
+    const auto patched = PatchArchive(ReadAll(archive), [&](std::string& bytes, u64 toc) {
+        const u64 packages = Le(bytes, toc + 0x04, 4);
+        const u64 dirs = Le(bytes, toc + 0x08, 8);
+        const u64 files = Le(bytes, toc + 0x10, 8);
+        const u64 dir_records = toc + 0x30 + packages * 0x40;
+        const u64 children = dir_records + dirs * 0x18 + files * 0x50;
+        for (u64 dir = 0; dir < dirs; ++dir) {
+            const auto dir_record = dir_records + dir * 0x18;
+            const u64 first = Le(bytes, dir_record + 0x08, 4);
+            const u64 count = Le(bytes, dir_record + 0x0C, 4);
+            for (u64 slot = 0; slot < count; ++slot) {
+                const u64 at = children + (first + slot) * sizeof(u32);
+                const u32 child = static_cast<u32>(Le(bytes, at, 4));
+                if (child == *right_exefs) {
+                    SetLe(bytes, at, *left_exefs, 4);
+                } else if (same_romfs && child == *right_romfs) {
+                    SetLe(bytes, at, *left_romfs, 4);
+                }
+            }
+        }
+        SetLe(bytes, toc + 0x30 + 0x0C, *left_exefs, 4);
+        SetLe(bytes, toc + 0x30 + 0x10, 0xFFFFFFFFULL, 4);
+    });
+
+    FileSys::NupContainer container{patched};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    const auto romfs = container.GetRomFSDir(0);
+    if (same_romfs) {
+        REQUIRE(romfs != nullptr);
+        REQUIRE(romfs->GetFile("a.bin") != nullptr);
+        CHECK(Read(romfs->GetFile("a.bin")) == "shared romfs");
+    } else {
+        CHECK(romfs == nullptr);
+    }
+}
+
+TEST_CASE("NUP prefers an exact romfs sibling over case variants", "[nup]") {
+    constexpr u64 BaseId = 0x0100ABCD00010000ULL;
+    enum class Names { Exact, CaseOnly, Repeated };
+    Names names = Names::Exact;
+    SECTION("exact romfs wins over a case variant") {}
+    SECTION("case-only variants without an exact match stay unresolved") {
+        names = Names::CaseOnly;
+    }
+    SECTION("repeated references to one directory resolve") {
+        names = Names::Repeated;
+    }
+    TempDir t;
+    const auto root = t.path / "Game";
+    Put(root / "base/exefs/main", "base main");
+    Put(root / "base/exefs/main.npdm", Npdm(BaseId));
+    Put(root / "base/romfs/top.bin", "top romfs");
+    Put(root / "base/parent/exefs/main", "parent main");
+    Put(root / "base/parent/exefs/main.npdm", Npdm(BaseId));
+    if (names == Names::Exact) {
+        Put(root / "base/parent/aaaaa/upper.bin", "upper romfs");
+        Put(root / "base/parent/zzzzz/lower.bin", "lower romfs");
+    } else if (names == Names::CaseOnly) {
+        Put(root / "base/parent/aaaaa/first.bin", "first romfs");
+        Put(root / "base/parent/bbbbb/second.bin", "second romfs");
+    } else {
+        Put(root / "base/parent/RomFS/shared.bin", "shared romfs");
+        Put(root / "base/parent/other/placeholder", "placeholder");
+    }
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    FileSys::RealVfsFilesystem vfs;
+    FileSys::NupContainer packed{vfs.OpenFile(archive.string(), FileSys::OpenMode::Read)};
+    REQUIRE(packed.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(packed.GetPackages().size() == 1);
+    const auto exefs = packed.FindPackageSubdirectoryIndex(0, "parent/exefs");
+    REQUIRE(exefs.has_value());
+    const auto first_dir = packed.FindPackageSubdirectoryIndex(0, "parent/aaaaa");
+    const auto second_dir = packed.FindPackageSubdirectoryIndex(
+        0, names == Names::Exact ? "parent/zzzzz" : "parent/bbbbb");
+    const auto shared = packed.FindPackageSubdirectoryIndex(0, "parent/RomFS");
+    const auto other = packed.FindPackageSubdirectoryIndex(0, "parent/other");
+    if (names == Names::Exact || names == Names::CaseOnly) {
+        REQUIRE(first_dir.has_value());
+        REQUIRE(second_dir.has_value());
+    }
+    if (names == Names::Repeated) {
+        REQUIRE(shared.has_value());
+        REQUIRE(other.has_value());
+    }
+
+    const auto patched = PatchArchive(ReadAll(archive), [&](std::string& bytes, u64 toc) {
+        const u64 packages = Le(bytes, toc + 0x04, 4);
+        const u64 dirs = Le(bytes, toc + 0x08, 8);
+        const u64 files = Le(bytes, toc + 0x10, 8);
+        const u64 dir_records = toc + 0x30 + packages * 0x40;
+        const u64 children = dir_records + dirs * 0x18 + files * 0x50;
+        const u64 pool = toc + Le(bytes, toc + 0x18, 8);
+        const auto rename = [&](u32 dir, std::string_view name) {
+            const auto record = dir_records + dir * 0x18;
+            const u64 name_offset = Le(bytes, record, 4);
+            REQUIRE(Le(bytes, record + 0x04, 4) == name.size());
+            bytes.replace(pool + name_offset, name.size(), std::string(name));
+        };
+        if (names == Names::Exact) {
+            rename(*first_dir, "ROMFS");
+            rename(*second_dir, "romfs");
+        } else if (names == Names::CaseOnly) {
+            rename(*first_dir, "ROMFS");
+            rename(*second_dir, "RomFS");
+        } else {
+            for (u64 dir = 0; dir < dirs; ++dir) {
+                const auto dir_record = dir_records + dir * 0x18;
+                const u64 first = Le(bytes, dir_record + 0x08, 4);
+                const u64 count = Le(bytes, dir_record + 0x0C, 4);
+                for (u64 slot = 0; slot < count; ++slot) {
+                    const u64 at = children + (first + slot) * sizeof(u32);
+                    if (Le(bytes, at, 4) == *other) {
+                        SetLe(bytes, at, *shared, 4);
+                    }
+                }
+            }
+        }
+        SetLe(bytes, toc + 0x30 + 0x0C, *exefs, 4);
+        SetLe(bytes, toc + 0x30 + 0x10, 0xFFFFFFFFULL, 4);
+    });
+
+    FileSys::NupContainer container{patched};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    const auto romfs = container.GetRomFSDir(0);
+    if (names == Names::Exact) {
+        REQUIRE(romfs != nullptr);
+        REQUIRE(romfs->GetFile("lower.bin") != nullptr);
+        CHECK(Read(romfs->GetFile("lower.bin")) == "lower romfs");
+        CHECK(romfs->GetFile("upper.bin") == nullptr);
+    } else if (names == Names::CaseOnly) {
+        CHECK(romfs == nullptr);
+    } else {
+        REQUIRE(romfs != nullptr);
+        REQUIRE(romfs->GetFile("shared.bin") != nullptr);
+        CHECK(Read(romfs->GetFile("shared.bin")) == "shared romfs");
+    }
 }
 
 TEST_CASE("Jamboree Edition starts its pipe launcher and follows ExecuteProgram",

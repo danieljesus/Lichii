@@ -308,12 +308,14 @@ bool ForEachContainerEntry(const std::shared_ptr<NSP>& nsp, bool only_content,
 
     bool added_entries = false;
     for (const auto& [title_id, nca_map] : ncas) {
-        if (base_program_id.has_value() && GetBaseTitleID(title_id) != *base_program_id) {
-            continue;
-        }
+        const bool own_title = !base_program_id || GetBaseTitleID(title_id) == *base_program_id;
 
         for (const auto& [type_pair, nca] : nca_map) {
             const auto& [title_type, content_type] = type_pair;
+            if (!own_title &&
+                (title_type != TitleType::AOC || !IsAddOnOf(title_id, *base_program_id))) {
+                continue;
+            }
             if (only_content && title_type != TitleType::Update && title_type != TitleType::AOC) {
                 continue;
             }
@@ -1817,6 +1819,15 @@ void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRec
     }
 }
 
+VirtualFile ManualContentProvider::AddLooseAddOn(u64 title_id, VirtualDir romfs) {
+    if (romfs == nullptr) {
+        romfs = std::make_shared<VectorVfsDirectory>();
+    }
+    auto content = BuildAddOnContentNca(title_id, CreateRomFS(std::move(romfs)));
+    AddEntry(TitleType::AOC, ContentRecordType::Data, title_id, content);
+    return content;
+}
+
 bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_content,
                                                     std::optional<u64> base_program_id,
                                                     const ScanObserver* observer) {
@@ -1829,38 +1840,15 @@ bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_
         if (nup.GetStatus() != Loader::ResultStatus::Success) {
             return false;
         }
-        const auto& packages = nup.GetPackages();
-        std::map<u64, std::size_t> newest;
-        for (std::size_t i = 0; i < packages.size(); ++i) {
-            const auto& package = packages[i];
-            const u64 base = GetBaseTitleID(package.title_id);
-            if (package.kind != NupContainer::PackageKind::Addon ||
-                (base_program_id && base != GetBaseTitleID(*base_program_id) &&
-                 base != GetSwitch1ApplicationID(GetBaseTitleID(*base_program_id)))) {
-                continue;
-            }
-            const auto [it, inserted] = newest.try_emplace(package.title_id, i);
-            if (!inserted && package.version > packages[it->second].version) {
-                it->second = i;
-            }
-        }
-        bool added = false;
+        const auto newest = nup.FindAddOns(base_program_id);
         for (const auto& [title_id, index] : newest) {
-            const auto romfs_dir = nup.GetRomFSDir(index);
-            const auto romfs = romfs_dir != nullptr ? CreateRomFS(romfs_dir) : nullptr;
-            if (romfs == nullptr) {
-                LOG_WARNING(Loader, "NUP add-on {:016X} has no RomFS", title_id);
-                continue;
-            }
-            auto content = BuildAddOnContentNca(title_id, romfs);
-            AddEntry(TitleType::AOC, ContentRecordType::Data, title_id, content);
+            const auto content = AddLooseAddOn(title_id, nup.GetRomFSDir(index));
             if (observer && observer->entry) {
                 observer->entry(TitleType::AOC, ContentRecordType::Data, title_id, 0, {},
                                 content);
             }
-            added = true;
         }
-        return added;
+        return !newest.empty();
     }
 
     const auto nsp = OpenExternalContainer(file, Loader::FileType::Unknown);

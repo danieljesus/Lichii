@@ -297,6 +297,9 @@ public:
                   VirtualFile file);
     void AddEntryWithVersion(TitleType title_type, ContentRecordType content_type, u64 title_id,
                              u32 version, const std::string& version_string, VirtualFile file);
+    /// Serves a loose add-on as a decrypted NCA and returns it. Without a RomFS the add-on is
+    /// empty: owning it can be all it is for, as with Animal Crossing's Switch 2 Edition pack.
+    VirtualFile AddLooseAddOn(u64 title_id, VirtualDir romfs);
     bool AddEntriesFromContainer(VirtualFile file, bool only_content = false,
                                  std::optional<u64> base_program_id = std::nullopt,
                                  const ScanObserver* observer = nullptr);

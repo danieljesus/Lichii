@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -80,6 +81,9 @@ private:
 
 public:
     bool ComposeOnDisplay(s32* out_swap_interval, f32* out_compose_speed_scale, u64 display_id);
+    [[nodiscard]] bool HasOpenLayers() const noexcept {
+        return m_open_layers.load(std::memory_order_acquire) != 0;
+    }
 
 private:
     std::mutex m_lock{};
@@ -89,6 +93,7 @@ private:
     std::shared_ptr<Nvnflinger::SurfaceFlinger> m_surface_flinger{};
     std::optional<SharedBufferManager> m_shared_buffer_manager{};
     std::optional<Conductor> m_conductor{};
+    std::atomic<u32> m_open_layers{0};
     bool m_is_shut_down{};
 };
 

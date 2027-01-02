@@ -94,3 +94,12 @@ TEST_CASE("Unused pipelines leave the game's graphics their commit",
     REQUIRE_FALSE(RoomForUnusedPipeline(5 * GiB, 3 * GiB - 1));
     REQUIRE_FALSE(RoomForUnusedPipeline(0, 0));
 }
+
+TEST_CASE("Graphics usage cannot spend the host commit reserve on unused pipelines",
+          "[video_core][pipeline_eviction]") {
+    constexpr u64 GiB = u64{1} << 30;
+    CHECK_FALSE(RoomForUnusedPipeline(8 * GiB, 0));
+    CHECK_FALSE(RoomForUnusedPipeline(7 * GiB, 2 * GiB - 1));
+    CHECK(RoomForUnusedPipeline(7 * GiB, 2 * GiB));
+    CHECK_FALSE(RoomForUnusedPipeline(6 * GiB - 1, 2 * GiB));
+}

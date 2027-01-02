@@ -354,6 +354,9 @@ public:
     [[nodiscard]] bool SoftReleasesEnabled() const noexcept {
         return soft_release_e;
     }
+    [[nodiscard]] bool IsBackQuiet() const noexcept {
+        return BackQuiet();
+    }
     void NoteSoftRelease() {
         ++soft_releases;
     }
@@ -587,10 +590,14 @@ public:
         ++posted[static_cast<size_t>(kind)];
         const u64 position = back_entry_start;
         // Taken before the back publishes the entry as consumed: until GPURender ran the op, the
-        // writes its fence makes have not landed.
+        // writes its fence makes have not landed. When `two_positions` is enabled, FencedLanded()
+        // already clamps by FrontPosition() (which render_follower->Floor() bounds <= position
+        // until GPURender finishes playing this packet), so only async holds that outlive op()
+        // need to enter fenced_entries on GPURender — avoiding ~18k/s fenced_mutex locks.
         FencedHold hold;
-        if (kind == PostedOp::Fence || kind == PostedOp::SignalFence ||
-            kind == PostedOp::FenceReport || kind == PostedOp::QueryReport) {
+        if (!two_positions &&
+            (kind == PostedOp::Fence || kind == PostedOp::SignalFence ||
+             kind == PostedOp::FenceReport || kind == PostedOp::QueryReport)) {
             hold = TrackFencedWrite();
         }
         if (render_follower->Post(position, [position, hold = std::move(hold),
@@ -726,20 +733,34 @@ public:
             return;
         }
         const u64 seq = render_follower->Pushed() + 1;
-        const u64 first = device_addr >> 12;
-        const u64 last = (device_addr + size - 1) >> 12;
-        PendingPayloadSlot* const slots = pending_payload_pkt.get();
-        for (u64 p = first; p <= last; ++p) {
-            auto& slot = slots[p & DeferredReadMask];
-            if (slot.packet > cached_played_pkt && slot.page != p) {
-                slot.page = ~u64{0};
-            } else {
-                slot.page = p;
+        const DAddr end = size > (~DAddr{0} - device_addr) ? ~DAddr{0} : device_addr + size;
+        if (max_pending_payload_pkt <= cached_played_pkt) {
+            pending_payload_range_count = 0;
+            pending_payload_min = device_addr;
+            pending_payload_max = end;
+        } else {
+            if (device_addr < pending_payload_min) {
+                pending_payload_min = device_addr;
             }
-            slot.packet = seq;
+            if (end > pending_payload_max) {
+                pending_payload_max = end;
+            }
         }
         max_pending_payload_pkt = seq;
+        if (pending_payload_range_count > 0) {
+            auto& last = pending_payload_ranges[pending_payload_range_count - 1];
+            if (last.begin == device_addr && last.end == end) {
+                last.packet = seq;
+                return;
+            }
+        }
+        if (pending_payload_range_count < PendingPayloadRanges) [[likely]] {
+            pending_payload_ranges[pending_payload_range_count++] = {device_addr, end, seq};
+            return;
+        }
+        NotePendingPayloadWriteOverflow(device_addr, end, seq);
     }
+    void NotePendingPayloadWriteOverflow(DAddr device_addr, DAddr end, u64 seq) noexcept;
     /// Whether the current thread holds any cache lock that GPURender packets may take.
     [[nodiscard]] bool HoldsRenderLock() const noexcept {
         for (const auto* const lock : render_locks) {
@@ -761,6 +782,10 @@ public:
         if (!HasPendingPayload() || size == 0 || HoldsRenderLock()) [[likely]] {
             return;
         }
+        const DAddr end = size > (~DAddr{0} - device_addr) ? ~DAddr{0} : device_addr + size;
+        if (device_addr >= pending_payload_max || end <= pending_payload_min) [[likely]] {
+            return;
+        }
         GuardPendingPayloadSlow(device_addr, size);
     }
     void GuardPendingPayloadSlow(DAddr device_addr, u64 size);
@@ -776,9 +801,9 @@ public:
             size == 0) {
             return;
         }
-        if (device_addr < large_deferred_max && device_addr + size > large_deferred_min &&
+        const DAddr end = size > (~DAddr{0} - device_addr) ? ~DAddr{0} : device_addr + size;
+        if (device_addr < large_deferred_max && end > large_deferred_min &&
             max_large_deferred_pkt > cached_played_pkt) [[unlikely]] {
-            const DAddr end = device_addr + size;
             for (const auto& r : large_deferred_ranges) {
                 if (r.packet > cached_played_pkt && device_addr < r.end && end > r.begin)
                     [[unlikely]] {
@@ -787,16 +812,14 @@ public:
                 }
             }
         }
+        if (max_pending_payload_pkt > cached_played_pkt && device_addr < pending_payload_max &&
+            end > pending_payload_min) [[unlikely]] {
+            GuardPendingPayloadSlow(device_addr, size);
+        }
         const u64 first = device_addr >> 12;
-        const u64 last = (device_addr + size - 1) >> 12;
+        const u64 last = (end - 1) >> 12;
         if (first == last) [[likely]] {
             const size_t slot = static_cast<size_t>(first & DeferredReadMask);
-            if (max_pending_payload_pkt > cached_played_pkt &&
-                pending_payload_pkt[slot].packet > cached_played_pkt &&
-                (pending_payload_pkt[slot].page == first ||
-                 pending_payload_pkt[slot].page == ~u64{0})) [[unlikely]] {
-                GuardPendingPayloadSlow(device_addr, size);
-            }
             const u64 req = deferred_read_pkt[slot];
             if (req <= cached_played_pkt) [[likely]] {
                 return;
@@ -813,9 +836,6 @@ public:
                 hot_stream_written_pages->Mark(device_addr, size);
             }
             return;
-        }
-        if (max_pending_payload_pkt > cached_played_pkt) [[unlikely]] {
-            GuardPendingPayloadSlow(device_addr, size);
         }
         u64 max_req = 0;
         for (u64 p = first; p <= last; ++p) {
@@ -867,8 +887,10 @@ public:
     }
     /// The back's direct guest writes, by path, as CheckRenderRead names them.
     enum class Writer : u8 { Word, Block, ConstantData, Payload, Gather, Count };
-#ifdef _MSC_VER
+#if defined(_MSC_VER)
     __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
 #endif
     void StampWrite(DAddr device_addr, u64 size, Writer writer) {
         if (!on_back_thread || !render_unlend) [[unlikely]] {
@@ -878,28 +900,16 @@ public:
         const u64 first_page = device_addr >> 12;
         const u64 last_page = (device_addr + (std::max)(size, u64{1}) - 1) >> 12;
         if (first_page == last_page && first_page == last_stamp_page &&
-            seq == last_stamp_seq && writer == last_stamp_writer) [[likely]] {
+            seq == last_stamp_seq && writer == last_stamp_writer &&
+            (writer == Writer::Gather ||
+             (max_pending_payload_pkt <= cached_played_pkt &&
+              max_large_deferred_pkt <= cached_played_pkt))) [[likely]] {
             return;
         }
-        if (writer != Writer::Gather) {
-            NoteStreamWritten(device_addr, size);
-        }
-        if (seq == last_quiet_seq) {
-            return;
-        }
-        if (!render_follower->Pending()) {
-            last_quiet_seq = seq;
-            return;
-        }
-        Stamp(device_addr, size, writer);
-        if (first_page == last_page) {
-            last_stamp_page = first_page;
-            last_stamp_seq = seq;
-            last_stamp_writer = writer;
-        } else {
-            last_stamp_page = ~u64{0};
-        }
+        StampWriteSlow(device_addr, size, writer, seq, first_page, last_page);
     }
+    void StampWriteSlow(DAddr device_addr, u64 size, Writer writer, u64 seq, u64 first_page,
+                        u64 last_page);
     /// GPURender reading guest memory for an unlent draw (image uploads): bytes the back wrote
     /// after it posted the draw are counted (texture reads ahead, must be 0; Fritchii c389ff6cb).
     void CheckRenderRead(DAddr device_addr, u64 size);
@@ -1112,6 +1122,9 @@ public:
     }
     void WaitRender(std::source_location site = std::source_location::current(),
                     Nx2LendStats::WaitKind kind = Nx2LendStats::WaitKind::Join);
+    void WaitRenderUntil(u64 target_packet,
+                         std::source_location site = std::source_location::current(),
+                         Nx2LendStats::WaitKind kind = Nx2LendStats::WaitKind::Guard);
 
     /// What the sender of an entry tells about the guest memory the back writes running it, for
     /// the front's reads of guest memory (WaitForWrites, MemoryWritesTarget).
@@ -1185,8 +1198,10 @@ public:
     /// `flags`: the dirty flags the register sets; `breaks`: changing it ends fast draw reuse;
     /// `anywhere`: the back may issue a deferred draw with it, which can write guest memory
     /// anywhere. Port of Damfortx's state blocks (76548f0bf1), after #717's StateDelta.
-#ifdef _MSC_VER
+#if defined(_MSC_VER)
     __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
 #endif
     void StateWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 value,
                     std::array<u8, 2> flags, bool breaks, bool anywhere) {
@@ -1198,20 +1213,21 @@ public:
             state_engine = engine;
         }
         state_writes[state_count++] = u64{method} | (u64{value} << 32);
-        for (const u8 flag : flags) {
-            state_flags[flag / 64] |= u64{1} << (flag % 64);
-        }
+        state_flags[flags[0] >> 6] |= u64{1} << (flags[0] & 63);
+        state_flags[flags[1] >> 6] |= u64{1} << (flags[1] & 63);
         if (breaks) {
             state_break = method;
             state_breaks = true;
         }
-        state_anywhere = state_anywhere || anywhere;
+        state_anywhere |= anywhere;
     }
 
     /// Consecutive Maxwell3D const_buffer.buffer[0..15] writes from the front (not in replay),
     /// coalesced into one CbData entry (WriteConstBufferBlock) and one NoteWrite on flush.
-#ifdef _MSC_VER
+#if defined(_MSC_VER)
     __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
 #endif
     void CbDataWrite(Tegra::Engines::EngineInterface* engine, Tegra::MemoryManager& memory,
                      u32 slot, GPUVAddr gpu_addr, u32 value, bool anywhere) {
@@ -1458,7 +1474,7 @@ public:
     }
     /// Whether every release NoteUnnotedReleases told of landed.
     [[nodiscard]] bool UnnotedReleasesLanded() const {
-        return fenced_landed.load(std::memory_order_acquire) >= unnoted_releases_landed;
+        return FencedLanded() >= unnoted_releases_landed;
     }
 
     /// The front let an acquire pass on a release whose fence has yet to run (`entry`,
@@ -1473,8 +1489,7 @@ public:
         }
     }
     [[nodiscard]] bool AcquiredReleasesLanded() const {
-        return fenced_landed.load(std::memory_order_acquire) >=
-               acquired_release.load(std::memory_order_relaxed);
+        return FencedLanded() >= acquired_release.load(std::memory_order_relaxed);
     }
     /// The back: returns once the releases NoteAcquiredRelease told of landed.
     template <typename Rasterizer>
@@ -1699,6 +1714,19 @@ private:
     [[nodiscard]] static u64 SetTarget(const WriteSet& set, u64 granule);
     void NoteDeviceWriteAt(DAddr address, u64 size, u64 position);
     void NoteCoarseDeviceWriteAt(DAddr address, u64 size, u64 position);
+    /// Front-only single-page GPU->device TLB (64 entries, keyed by MemoryManager ID + RemapSerial).
+    struct FrontPageTlbEntry {
+        size_t memory_id{~size_t{0}};
+        u64 remap_serial{};
+        GPUVAddr gpu_page{~GPUVAddr{0}};
+        DAddr device_page{};
+    };
+    [[nodiscard]] std::optional<DAddr> LookupFrontDeviceAddress(
+        const Tegra::MemoryManager& memory, GPUVAddr address) const;
+    template <typename Func>
+    void ForEachFrontDeviceRange(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                                 Func&& func) const;
+
     /// The position WaitForWrites waits for.
     [[nodiscard]] u64 WritesTarget(const Tegra::MemoryManager& memory, GPUVAddr address,
                                    u64 size) const;
@@ -1812,6 +1840,8 @@ private:
     }
     /// The back after storing "consumed", GPURender after each packet: raises "played".
     void RaisePlayed();
+    /// Variant called on GPURender immediately after PlayNext's seq_cst store to follower->played.
+    void RaisePlayedAfterPacket();
     /// Variant called on the back immediately after a seq_cst store of `pos` to `consumed`.
     bool RaisePlayedAfterConsumed(u64 pos);
 
@@ -1840,6 +1870,7 @@ private:
     u64 synced_writer_position{};
     u64 queued_sync_release{}; ///< NoteSync: the queued release that met the last acquire
     u64 last_entry_start{}; ///< Where the last entry sent starts
+    mutable std::array<FrontPageTlbEntry, 64> front_page_tlb{};
     struct SemaphoreWrite {
         u64 position; ///< write_position once it was sent
         /// Where `fenced`: the entry (EntryTag) whose fenced writes must have landed
@@ -1929,11 +1960,31 @@ private:
     [[nodiscard]] u64 EntryTag(u64 position) const {
         return (u64{starts} << 48) | position;
     }
+    /// Upper bound of entries whose fenced writes have landed. When two_positions is active,
+    /// FrontPosition() is read before fenced_landed so any TrackFencedWrite() made by an op on
+    /// GPURender before PlayNext() raises `played` is guaranteed visible here.
+    [[nodiscard]] u64 FencedLanded() const {
+        if (two_positions) {
+            const u64 front_pos = FrontPosition(std::memory_order_acquire);
+            return std::min(fenced_landed.load(std::memory_order_acquire), EntryTag(front_pos));
+        }
+        return fenced_landed.load(std::memory_order_acquire);
+    }
     /// Whether the word holds `write`, as far as no other write changed it since: the back ran
     /// it, and a fenced one landed.
     [[nodiscard]] bool InMemory(const SemaphoreWrite& write) const {
-        return write.position <= FrontPosition(std::memory_order_acquire) &&
-               (!write.fenced || fenced_landed.load(std::memory_order_acquire) > write.entry);
+        const u64 front_pos = FrontPosition(std::memory_order_acquire);
+        if (write.position > front_pos) {
+            return false;
+        }
+        if (!write.fenced) {
+            return true;
+        }
+        const u64 landed = two_positions
+                               ? std::min(fenced_landed.load(std::memory_order_acquire),
+                                          EntryTag(front_pos))
+                               : fenced_landed.load(std::memory_order_acquire);
+        return landed > write.entry;
     }
     struct HeldEntry {
         u64 tag;
@@ -2085,10 +2136,25 @@ private:
     u32 last_pool_tsc_slot{~u32{0}};
     static constexpr size_t DeferredReadSlots = 4096;
     static constexpr u64 DeferredReadMask = DeferredReadSlots - 1;
+    static constexpr u32 PendingPayloadShift = 4; // 16-byte query/semaphore granule
+    static constexpr size_t PendingPayloadSlots = 8192;
+    static constexpr u64 PendingPayloadMask = PendingPayloadSlots - 1;
+    static constexpr size_t PendingPayloadRanges = 64;
     struct PendingPayloadSlot {
-        u64 page{};
+        u64 granule{};
         u64 packet{};
     };
+    struct PendingPayloadRange {
+        DAddr begin{};
+        DAddr end{};
+        u64 packet{};
+    };
+    std::array<PendingPayloadRange, PendingPayloadRanges> pending_payload_ranges{};
+    u32 pending_payload_range_count{};
+    DAddr pending_payload_min{~DAddr{0}};
+    DAddr pending_payload_max{0};
+    u64 pending_payload_exact_overflow_pkt{};
+    u64 pending_payload_overflow_pkt{};
     std::unique_ptr<FastPageBitmap> hot_stream_written_pages;
     std::unique_ptr<u64[]> deferred_read_pkt;
     std::unique_ptr<PendingPayloadSlot[]> pending_payload_pkt;

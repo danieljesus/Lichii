@@ -5,6 +5,10 @@
 
 #pragma once
 
+#include <optional>
+#include <utility>
+#include <vector>
+
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
@@ -42,7 +46,11 @@ public:
         OutInterface<IPurchaseEventManager> out_interface);
 
 private:
+    /// The indices of the add-ons the calling program has, the same list for every query.
+    std::vector<u32> ListCallerAddOns(const ClientProcessId& process_id);
+
     std::vector<u64> add_on_content;
+    std::optional<std::pair<u64, std::vector<u32>>> logged_add_ons;
     KernelHelpers::ServiceContext service_context;
 
     Kernel::KEvent* aoc_change_event;

@@ -20,6 +20,7 @@
 #include <QVBoxLayout>
 #include <QVector>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <vector>
 #include <QWidget>
@@ -102,6 +103,7 @@ public:
 
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void SetScanEnabled(bool enabled, bool stop_worker = true);
+    std::function<void()> PauseScanAndWait();
     bool IsScanEnabled() const;
     void SetReportableProgramId(u64 program_id);
     /// The File menu's NAND install action: while it is disabled an install is running.
@@ -195,6 +197,7 @@ signals:
                         const QtCommon::Game::ShortcutTarget target);
     void OpenPerGameGeneralRequested(u64 program_id, const std::string& file);
     void OpenGameModsRequested(u64 program_id, const std::string& file);
+    void OpenGameSavesRequested(u64 program_id, const std::string& file);
     void LinkToRyujinxRequested(const u64& program_id);
     void OpenDirectory(const QString& directory);
     void AddDirectory();

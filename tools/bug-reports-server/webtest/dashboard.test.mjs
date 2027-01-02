@@ -594,7 +594,7 @@ describe("automatic reports", () => {
     };
     crash = await send({});
     launch = await send({ kind: "launch_failed", state: "loading", failure: { code: "video_core", where: "", thread: "", frames: [] }, settings: {}, graphics_start: { error: "VK_ERROR_INITIALIZATION_FAILED", cards: 0 } });
-    memory = await send({ kind: "out_of_memory", memory: { pc_limit_mib: 46080, pc_left_mib: 430, pc_lichii_mib: 26624, graphics_used_mib: 7801, graphics_available_mib: 8064, refused_graphics_kib: 65536 } });
+    memory = await send({ kind: "out_of_memory", memory: { pc_limit_mib: 46080, pc_left_mib: 430, pc_lichii_mib: 26624, guest_memory_committed_mib: 10240, graphics_used_mib: 7801, graphics_available_mib: 8064, refused_graphics_kib: 65536 } });
   });
   after(() => server?.stop());
 
@@ -634,7 +634,7 @@ describe("automatic reports", () => {
     const { problem } = await api(server, `/reports/${memory}`);
     const { problem: unstarted } = await api(server, `/reports/${launch}`);
     const { problem: plain } = await api(server, `/reports/${crash}`);
-    const full = ["PC memory430.0 MiB left45.0 GiB limit, Lichii used 26.0 GiB", "Graphics memory7.6 GiB usedLichii may use 7.9 GiB", "Refused request64.0 MiB of graphics memory"];
+    const full = ["PC memory430.0 MiB left45.0 GiB limit, Lichii used 26.0 GiB, 10.0 GiB guest committed", "Graphics memory7.6 GiB usedLichii may use 7.9 GiB", "Refused request64.0 MiB of graphics memory"];
     const noStart = ["Graphics startVK_ERROR_INITIALIZATION_FAILED0 graphics cards found"];
     for (const [path, want] of [[`/reports/${memory}`, full], [`/problems/${problem.id}`, full], [`/reports/${launch}`, noStart], [`/problems/${unstarted.id}`, noStart], [`/reports/${crash}`, []], [`/problems/${plain.id}`, []]]) {
       for (const viewport of [DESKTOP, PHONE]) {

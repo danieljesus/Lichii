@@ -1104,8 +1104,8 @@ Ce logiciel ne doit pas être utilisé pour jouer à des jeux que vous n&apos;av
     </message>
     <message>
         <location filename="../../src/lichii/automatic_reports_dialog.cpp" line="161"/>
-        <source>How much PC and graphics memory was used and left, and how much more was refused</source>
-        <translation>La mémoire du PC et de la carte graphique utilisée et restante, et la quantité supplémentaire refusée</translation>
+        <source>How much PC and graphics memory was used and left, how much of it was the game&apos;s, and how much more was refused</source>
+        <translation>La mémoire du PC et de la carte graphique utilisée et restante, la part du jeu, et la quantité supplémentaire refusée</translation>
     </message>
     <message>
         <location filename="../../src/lichii/automatic_reports_dialog.cpp" line="163"/>
@@ -1142,8 +1142,8 @@ Ce logiciel ne doit pas être utilisé pour jouer à des jeux que vous n&apos;av
     </message>
     <message>
         <location filename="../../src/lichii/automatic_reports_dialog.cpp" line="306"/>
-        <source>When something goes wrong, they now also say how much memory was used and left, and the size of a request for more that was refused. If graphics can’t start, they also say the name of the error and the number of graphics cards. They are still anonymous.</source>
-        <translation>En cas de problème, ils indiquent maintenant aussi la mémoire utilisée et restante, et la taille d&apos;une demande de mémoire refusée. Si l&apos;affichage ne peut pas démarrer, ils indiquent aussi le nom de l&apos;erreur et le nombre de cartes graphiques. Ils restent anonymes.</translation>
+        <source>When something goes wrong, they now also say how much memory was used and left, how much of it was the game’s, and the size of a request for more that was refused. If graphics can’t start, they also say the name of the error and the number of graphics cards. They are still anonymous.</source>
+        <translation>En cas de problème, ils indiquent maintenant aussi la mémoire utilisée et restante, la part du jeu, et la taille d&apos;une demande de mémoire refusée. Si l&apos;affichage ne peut pas démarrer, ils indiquent aussi le nom de l&apos;erreur et le nombre de cartes graphiques. Ils restent anonymes.</translation>
     </message>
     <message>
         <location filename="../../src/lichii/automatic_reports_dialog.cpp" line="313"/>

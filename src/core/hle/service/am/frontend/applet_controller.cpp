@@ -258,7 +258,7 @@ void Controller::Execute() {
             const auto caller = controller_applet ? controller_applet->caller_applet.lock() : nullptr;
             const auto hid = system.ServiceManager().GetService<HID::IHidServer>("hid");
             if (!caller || !hid) {
-                ConfigurationComplete(false);
+                ConfigurationComplete(ControllerSupportResult::NotSupportedNpadStyle);
                 break;
             }
             caller_aruid = caller->aruid.pid;
@@ -266,35 +266,37 @@ void Controller::Execute() {
         }
 
         frontend.ReconfigureControllers(
-            WindowReply([this, require_complete_pair, caller_hid, caller_aruid](bool is_success) {
-                if (is_success && require_complete_pair) {
+            WindowReply([this, require_complete_pair, caller_hid,
+                         caller_aruid](ControllerSupportResult result) {
+                if (result == ControllerSupportResult::Success && require_complete_pair) {
                     const auto resources = caller_hid.lock();
-                    is_success = resources &&
-                                 resources->GetNpad()->CompleteJoyDualPairsForTakeover(
-                                     system.Kernel(), caller_aruid);
+                    if (!resources || !resources->GetNpad()->CompleteJoyDualPairsForTakeover(
+                                          system.Kernel(), caller_aruid)) {
+                        result = ControllerSupportResult::NotSupportedNpadStyle;
+                    }
                 }
-                ConfigurationComplete(is_success);
+                ConfigurationComplete(result);
             }),
             parameters);
         break;
     }
     case ControllerSupportMode::ShowControllerStrapGuide:
-        ConfigurationComplete(true);
+        ConfigurationComplete(ControllerSupportResult::Success);
         break;
     case ControllerSupportMode::ShowControllerFirmwareUpdate:
     case ControllerSupportMode::ShowControllerKeyRemappingForSystem:
         UNIMPLEMENTED_MSG("ControllerSupportMode={} is not implemented",
                           controller_private_arg.mode);
-        ConfigurationComplete(true);
+        ConfigurationComplete(ControllerSupportResult::Success);
         break;
     default: {
-        ConfigurationComplete(true);
+        ConfigurationComplete(ControllerSupportResult::Success);
         break;
     }
     }
 }
 
-void Controller::ConfigurationComplete(bool is_success) {
+void Controller::ConfigurationComplete(ControllerSupportResult result) {
     ControllerSupportResultInfo result_info{};
 
     // If enable_single_mode is enabled, player_count is 1 regardless of any other parameters.
@@ -303,8 +305,7 @@ void Controller::ConfigurationComplete(bool is_success) {
 
     result_info.selected_id = static_cast<u32>(system.HIDCore().GetFirstNpadId());
 
-    result_info.result =
-        is_success ? ControllerSupportResult::Success : ControllerSupportResult::Cancel;
+    result_info.result = result;
 
     LOG_DEBUG(Service_HID, "Result Info: player_count={}, selected_id={}, result={}",
               result_info.player_count, result_info.selected_id, result_info.result);

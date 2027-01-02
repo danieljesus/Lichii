@@ -14,6 +14,10 @@ void ExitProcess(Core::System& system) {
     auto* current_process = GetCurrentProcessPointer(system.Kernel());
 
     LOG_INFO(Kernel_SVC, "Process {} exiting", current_process->GetProcessId());
+    if (const auto trace = current_process->MemoryTrace().Describe(*current_process);
+        !trace.empty()) {
+        LOG_ERROR(Kernel_SVC, "The process exits after {}", trace);
+    }
     ASSERT_MSG(current_process->GetState() == KProcess::State::Running,
                "Process has already exited");
 
