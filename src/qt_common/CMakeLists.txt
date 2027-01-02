@@ -51,10 +51,24 @@ add_library(qt_common STATIC
 
     discord/discord.h
     render/context.h
+    render/ncz_cache_notice.h
     render/emu_thread.h render/emu_thread.cpp)
 set_target_properties(qt_common PROPERTIES AUTOGEN_ORIGIN_DEPENDS OFF)
 
 if (LICHII_TESTS)
+    add_executable(emu_thread_tests
+        ../tests/qt_common/emu_thread.cpp
+        ../tests/core/scoped_system_test_context.cpp)
+    target_include_directories(emu_thread_tests PRIVATE ..)
+    target_link_libraries(emu_thread_tests PRIVATE qt_common core frontend_common video_core
+        Qt6::Widgets Catch2::Catch2WithMain ${PLATFORM_LIBRARIES})
+    if (NOT MSVC)
+        target_compile_options(emu_thread_tests PRIVATE
+            -Wno-unused-variable -Wno-missing-field-initializers)
+    endif()
+    add_test(NAME emu_thread_tests COMMAND emu_thread_tests)
+    set_tests_properties(emu_thread_tests PROPERTIES TIMEOUT 30)
+
     add_executable(game_list_patch_cache_tests
         ../../tools/integration/game_list_patch_cache_test.cpp)
     target_include_directories(game_list_patch_cache_tests PRIVATE ..)

@@ -923,6 +923,8 @@
     <string name="loader_error_video_core">Une erreur s\'est produite lors de l\'initialisation du noyau vidéo</string>
     <string name="loader_error_memory">Mémoire insuffisante pour lancer le jeu</string>
     <string name="loader_error_memory_description">Lichii n\'a pas pu allouer la mémoire du jeu. Fermez d\'autres applications pour libérer de la mémoire, puis réessayez.</string>
+    <string name="loader_error_restart">Redémarrez Lichii pour lancer un jeu</string>
+    <string name="loader_error_restart_description">Le dernier jeu ne s\'est pas fermé complètement. Forcez l\'arrêt de Lichii dans les paramètres d\'Android, puis relancez le jeu.</string>
     <string name="loader_error_video_core_description">Cela est généralement dû à un pilote GPU incompatible. L\'installation d\'un pilote GPU personnalisé peut résoudre ce problème.</string>
     <string name="loader_error_file_not_found">Le fichier ROM n\'existe pas</string>
 

@@ -1016,9 +1016,7 @@ void TextureCache<P>::FinishAsyncOverlapDownloads(bool wait_all) {
             // Its address space, not the bound channel's: another one may be bound by now.
             const auto memory = AddressSpaceMemory(download.address_space);
             if (!download.cancelled && memory == nullptr) {
-                download.cancelled = true;
-                ++async_overlap_cancels;
-                NoteWritebackLost(download.cpu_addr, download.size, download.tick);
+                CancelOverlapDownload(download);
             }
             if (!download.cancelled) {
                 const DAddr end = download.cpu_addr + download.size;
@@ -1033,8 +1031,10 @@ void TextureCache<P>::FinishAsyncOverlapDownloads(bool wait_all) {
                 ReloadUnderLanded(download.cpu_addr, download.size, download.tick);
             }
             runtime.FreeDeferredStagingBuffer(download.map);
-            device_memory.UpdatePagesCachedCount(download.cpu_addr, download.size, -1);
-            ForgetReadTraps(download.cpu_addr, download.size);
+            if (!download.cancelled) {
+                device_memory.UpdatePagesCachedCount(download.cpu_addr, download.size, -1);
+                ForgetReadTraps(download.cpu_addr, download.size);
+            }
             async_overlap_downloads.pop_front();
         }
     }
@@ -1232,11 +1232,18 @@ void TextureCache<P>::KeepGuestWrite(DAddr cpu_addr, u64 size) {
                                  download_end <= keep.front().second;
         if (all_written || keep.size() > MaxGuestKeeps) {
             // Nothing (or too scattered a rest) to land: as before, a write-back that never lands.
-            download.cancelled = true;
-            ++async_overlap_cancels;
-            NoteWritebackLost(download.cpu_addr, download.size, download.tick);
+            CancelOverlapDownload(download);
         }
     }
+}
+
+template <class P>
+void TextureCache<P>::CancelOverlapDownload(AsyncOverlapDownload& download) {
+    download.cancelled = true;
+    ++async_overlap_cancels;
+    NoteWritebackLost(download.cpu_addr, download.size, download.tick);
+    device_memory.UpdatePagesCachedCount(download.cpu_addr, download.size, -1);
+    ForgetReadTraps(download.cpu_addr, download.size);
 }
 
 template <class P>
@@ -1244,9 +1251,7 @@ void TextureCache<P>::CancelAsyncOverlapDownloads(DAddr cpu_addr, u64 size) {
     for (auto& download : async_overlap_downloads) {
         if (!download.cancelled && download.cpu_addr < cpu_addr + size &&
             cpu_addr < download.cpu_addr + download.size) {
-            download.cancelled = true;
-            ++async_overlap_cancels;
-            NoteWritebackLost(download.cpu_addr, download.size, download.tick);
+            CancelOverlapDownload(download);
         }
     }
 }
@@ -1257,9 +1262,7 @@ void TextureCache<P>::CancelAsyncOverlapDownloadsGpu(size_t as_id, GPUVAddr gpu_
         if (!download.cancelled && download.address_space == as_id &&
             download.gpu_addr < gpu_addr + size &&
             gpu_addr < download.gpu_addr + download.size) {
-            download.cancelled = true;
-            ++async_overlap_cancels;
-            NoteWritebackLost(download.cpu_addr, download.size, download.tick);
+            CancelOverlapDownload(download);
         }
     }
 }
@@ -2363,6 +2366,12 @@ void TextureCache<P>::TickFrame() {
     sentenced_image_bytes[sentenced_image_index] = 0;
     sentenced_framebuffers.Tick();
     sentenced_image_view.Tick();
+    // A draw holds the lock while it uses its views. One that waits for a fence can present, and
+    // end the frame, inside it: the next frame sweeps.
+    if (buffer_views.size() >= buffer_view_limit + BUFFER_VIEW_BATCH &&
+        !mutex.HeldTwiceByCurrentThread()) {
+        SweepBufferViews();
+    }
     TickAsyncDecode();
     TickAsyncUnswizzle();
     if (frame_tick % 600 == 0 && !uploaded_ranges.empty()) {
@@ -2665,6 +2674,12 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
                                                  native_tiling);
             }
             previous = &view;
+            if (view.atomic64 && view.id != NULL_IMAGE_VIEW_ID) {
+                PrepareAtomic64(slot_image_views[view.id].image_id);
+                if (has_deleted_images) {
+                    continue;
+                }
+            }
             if (blacklist) {
                 if (view.blacklist && view.id != NULL_IMAGE_VIEW_ID) {
                     const ImageViewBase& image_view = slot_image_views[view.id];
@@ -2743,8 +2758,12 @@ bool TextureCache<P>::ResolveMemoizedTextures(SampledTextureMemo& memo,
             continue;
         }
         prev_view = entry.view;
+        ImageViewBase& view = slot_image_views[entry.view];
+        if (view.IsBuffer()) {
+            view.last_used_frame = frame_tick;
+        }
         if (PreparesImage(slot_image_views, entry.view)) {
-            const ImageId image_id = slot_image_views[entry.view].image_id;
+            const ImageId image_id = view.image_id;
             Image& image = slot_images[image_id];
             if (prepare_log == nullptr &&
                 False(image.flags &
@@ -3590,6 +3609,9 @@ ImageViewId TextureCache<P>::VisitImageViewPrepared(u32 index, bool compute, boo
             // sampling the copy at the old scale, which is no longer written.
             const ImageViewId view_id = pair->second;
             BindImageViewTicSlot(table, index, view_id, compute);
+            if (ImageViewBase& view = slot_image_views[view_id]; view.IsBuffer()) {
+                view.last_used_frame = frame_tick;
+            }
             PrepareImageView(view_id, false, false);
             return view_id;
         }
@@ -3600,7 +3622,10 @@ ImageViewId TextureCache<P>::VisitImageViewPrepared(u32 index, bool compute, boo
     if (id == NULL_IMAGE_VIEW_ID) {
         return NULL_IMAGE_VIEW_ID;
     }
-    const ImageView& view = slot_image_views[id];
+    ImageView& view = slot_image_views[id];
+    if (view.IsBuffer()) {
+        view.last_used_frame = frame_tick;
+    }
     const ImageId image_id = view.image_id;
     if (image_id) {
         Image& image = slot_images[image_id];
@@ -5915,8 +5940,9 @@ void TextureCache<P>::RefreshSparseTiles(Image& image) {
             discovered_ranges = Tegra::Nx2SparseDataRanges(image.gpu_addr, image.guest_size_bytes);
             ranges = discovered_ranges;
         }
-        const std::vector<LevelRect> rects =
-            SparseTileRects(image.info, ranges, image.SparseTileWidth(), image.SparseTileHeight(),
+        const u32 tile_width = image.SparseTileWidth();
+        std::vector<LevelRect> rects =
+            SparseTileRects(image.info, ranges, tile_width, image.SparseTileHeight(),
                             image.SparseTailLevel());
         if (!rects.empty() && !BindSparseTiles(image, rects)) {
             runtime.TransitionImageLayout(image);
@@ -5926,10 +5952,36 @@ void TextureCache<P>::RefreshSparseTiles(Image& image) {
             runtime.TransitionImageLayout(image);
         } else {
             const size_t bytes = UnswizzledRectsBytes(image.info, rects);
-            auto staging = runtime.UploadStagingBuffer(bytes);
-            const std::vector<BufferImageCopy> copies = UnswizzleImageRects(
-                *gpu_memory, image.gpu_addr, image.info, rects, staging.mapped_span);
-            image.UploadMemory(staging, copies);
+            const auto upload = [&](std::span<const LevelRect> batch, const auto& staging) {
+                const auto copies = UnswizzleImageRects(*gpu_memory, image.gpu_addr, image.info,
+                                                        batch, staging.mapped_span);
+                image.UploadMemory(staging, copies);
+            };
+            if (True(image.flags & ImageFlagBits::Rescaled) ||
+                (rects.size() == 1 && rects.front().width <= tile_width)) {
+                upload(rects, runtime.UploadStagingBuffer(bytes));
+            } else if (const auto staging = runtime.TryUploadStagingBuffer(bytes)) {
+                upload(rects, *staging);
+            } else {
+                if (rects.size() == 1) {
+                    auto& left = rects.front();
+                    LevelRect right = left;
+                    left.width = (Common::DivCeil(left.width, tile_width) / 2) * tile_width;
+                    right.x += left.width;
+                    right.width -= left.width;
+                    rects.push_back(right);
+                }
+                const std::span<const LevelRect> all{rects};
+                const auto first = all.first(all.size() / 2);
+                const auto second = all.subspan(first.size());
+                const auto first_staging =
+                    runtime.UploadStagingBuffer(UnswizzledRectsBytes(image.info, first));
+                const auto second_staging =
+                    runtime.UploadStagingBuffer(UnswizzledRectsBytes(image.info, second));
+                runtime.TransitionImageLayout(image);
+                upload(first, first_staging);
+                upload(second, second_staging);
+            }
             runtime.InsertUploadMemoryBarrier();
             ++images_uploaded;
             uploaded_bytes += bytes;
@@ -5975,7 +6027,7 @@ template <class P>
 bool TextureCache<P>::UploadWrittenLayers(Image& image) {
     if constexpr (requires { &Runtime::AccelerateImageUploadLayers; }) {
         const bool accelerated = True(image.flags & ImageFlagBits::AcceleratedUpload);
-        if (!accelerated && !UploadsByLayer(image)) {
+        if (accelerated ? !runtime.CanAccelerateImageUploadLayers(image) : !UploadsByLayer(image)) {
             return false;
         }
         const u32 num_layers = static_cast<u32>(image.info.resources.layers);
@@ -6357,7 +6409,10 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config, bool& r
     ImageInfo info(config);
     if (info.type == ImageType::Buffer) {
         const ImageViewInfo view_info(config, 0);
-        return slot_image_views.insert(runtime, info, view_info, config.Address());
+        const ImageViewId view_id =
+            slot_image_views.insert(runtime, info, view_info, config.Address());
+        buffer_views.push_back(view_id);
+        return view_id;
     }
     const u64 layer_offset = u64{config.BaseLayer()} * info.layer_stride;
     const GPUVAddr image_gpu_addr = config.Address() - layer_offset;
@@ -7078,6 +7133,24 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
     }
     slot_image_allocs[it->second].images.push_back(image_id);
     return image_id;
+}
+
+template <class P>
+void TextureCache<P>::PrepareAtomic64(ImageId image_id) {
+    if (image_id == NULL_IMAGE_ID) {
+        return;
+    }
+    const ImageBase& image = slot_images[image_id];
+    if (image.info.format == PixelFormat::R32G32_UINT || image.info.type == ImageType::Linear ||
+        image.info.num_samples != 1 || True(image.flags & ImageFlagBits::CompactLayers) ||
+        !IsViewCompatible(image.info.format, PixelFormat::R32G32_UINT, false, true)) {
+        return;
+    }
+    // The game used this memory as another 64-bit format first. The new image takes over its
+    // contents, and views of the old format work on it.
+    ImageInfo info = image.info;
+    info.format = PixelFormat::R32G32_UINT;
+    static_cast<void>(InsertImage(info, image.gpu_addr, RelaxedOptions{}));
 }
 
 template <class P>
@@ -8788,6 +8861,41 @@ void TextureCache<P>::EvictImageViewTicSlots(std::span<const ImageViewId> remove
             channel_info.compute_image_table.Invalidate();
         }
     }
+}
+
+template <class P>
+void TextureCache<P>::SweepBufferViews() {
+    std::vector<ImageViewId> idle;
+    for (size_t left = buffer_views.size();
+         left != 0 && buffer_views.size() > buffer_view_limit; --left) {
+        const ImageViewId id = buffer_views.front();
+        buffer_views.pop_front();
+        if (frame_tick - slot_image_views[id].last_used_frame < BUFFER_VIEW_IDLE_FRAMES) {
+            buffer_views.push_back(id);
+        } else {
+            idle.push_back(id);
+        }
+    }
+    if (buffer_views.size() > buffer_view_limit) {
+        // The game uses more than that at once: looking through them every frame finds nothing.
+        buffer_view_limit = buffer_views.size() * 2;
+    }
+    if (idle.empty()) {
+        return;
+    }
+    RemoveImageViewReferences(idle);
+    EvictImageViewTicSlots(idle);
+    for (const ImageViewId id : idle) {
+        // Holds no host handle: the buffer cache makes and frees those.
+        slot_image_views.erase(id);
+    }
+    ++image_view_removal_serial;
+    // The next views take the freed ids: a texture memo must not take one for the view it kept.
+    for (const size_t channel : active_channel_ids) {
+        ++channel_storage[channel].graphics_image_table.changes;
+        ++channel_storage[channel].compute_image_table.changes;
+    }
+    VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
 }
 
 template <class P>

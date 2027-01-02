@@ -314,9 +314,9 @@ public:
     /// Waits for a submitted tick without flushing: safe on threads other than the GPU thread.
     void WaitSubmittedTick(u64 tick);
 
-    void Finish();
+    void Finish(std::source_location location = std::source_location::current());
 
-    void FinishForHostRead();
+    void FinishForHostRead(std::source_location location = std::source_location::current());
 
     /// FinishForHostRead without the wait: submits, and returns the tick to wait for.
     u64 SubmitForHostRead();
@@ -744,6 +744,7 @@ private:
         return upload_pool ? *upload_pool : staging_pool;
     }
 
+    vk::Buffer CreateBuffer(u64 size, VkDeviceSize sparse_alignment);
     void ReserveNullBuffer();
     vk::Buffer CreateNullBuffer();
     VkDeviceSize NullBufferSize() const;

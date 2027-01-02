@@ -42,9 +42,10 @@ void DeviceSinkCommand::Process(const AudioRenderer::CommandListProcessor& proce
     std::array<s16, TargetSampleCount * MaxChannels> samples{};
     for (u32 channel = 0; channel < input_count; channel++) {
         // inputs comes from guest s8 values (offset by the mix buffer base), so it can be
-        // negative or past the end of the sample buffer.
+        // negative or past the end of the sample buffer. With an upsampler the span is as long as
+        // the highest input, so only the number of mix buffers tells which ones exist.
         const s32 input_index{inputs[channel]};
-        if (input_index < 0 ||
+        if (input_index < 0 || static_cast<u32>(input_index) >= processor.buffer_count ||
             (u64{static_cast<u32>(input_index)} + 1) * out_buffer.frames > sample_buffer.size()) {
             continue;
         }

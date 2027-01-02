@@ -6,7 +6,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "shader_recompiler/frontend/ir/program.h"
+#include "shader_recompiler/runtime_info.h"
+#include "tests/video_core/vulkan_test_device.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/transform_feedback.h"
 
 namespace {
@@ -78,4 +82,74 @@ TEST_CASE("Transform feedback keeps a layout that fits its registers", "[video_c
     CHECK(varyings[Generic0X].components == 4);
     CHECK(varyings[Generic1X].offset == 16);
     CHECK(varyings[Generic1X].components == 1);
+}
+
+TEST_CASE("Transform feedback only captures a full position in XYZW order", "[video_core]") {
+    constexpr u32 position = 28;
+    VideoCommon::TransformFeedbackState state{};
+    state.layouts[0] = {.stream = 0, .varying_count = 4, .stride = 16};
+    auto& layout = state.varyings[0][0];
+    layout.attribute0.Assign(position);
+    layout.attribute1.Assign(position + 1);
+    layout.attribute2.Assign(position + 2);
+    layout.attribute3.Assign(position + 3);
+    CHECK(VideoCommon::MakeTransformFeedbackVaryings(state).first[position].components == 4);
+    layout.attribute1.Assign(position + 2);
+    layout.attribute2.Assign(position + 1);
+    CHECK(VideoCommon::MakeTransformFeedbackVaryings(state).first[position].components == 0);
+}
+
+TEST_CASE("Only the last stage before rasterization converts depth and captures the position",
+          "[video_core][vulkan][xfb_position]") {
+    using Shader::Stage;
+    constexpr size_t position = 28;
+    constexpr size_t vertex = 1;
+    constexpr size_t evaluation = 3;
+    constexpr size_t geometry = 4;
+    VideoCore::Tests::VulkanTestDevice test;
+    if (!test.device->IsExtTransformFeedbackSupported()) {
+        SKIP("No transform feedback");
+    }
+    std::array<Shader::IR::Program, 6> programs{};
+    programs[vertex].stage = Stage::VertexB;
+    programs[evaluation].stage = Stage::TessellationEval;
+    programs[geometry].stage = Stage::Geometry;
+    programs[geometry].output_vertices = 3;
+    Vulkan::GraphicsPipelineCacheKey key{};
+    key.unique_hashes[vertex] = 1;
+    key.state.ndc_minus_one_to_one.Assign(1);
+    key.state.xfb_enabled.Assign(1);
+    key.state.xfb_state.layouts[0] = {.stream = 0, .varying_count = 4, .stride = 16};
+    auto& layout = key.state.xfb_state.varyings[0][0];
+    layout.attribute0.Assign(position);
+    layout.attribute1.Assign(position + 1);
+    layout.attribute2.Assign(position + 2);
+    layout.attribute3.Assign(position + 3);
+    const auto last = [&](size_t index, const Shader::IR::Program* previous) {
+        const auto info =
+            Vulkan::MakeRuntimeInfo(programs, key, programs[index], previous, *test.device);
+        const bool captures =
+            info.xfb_count > 0 && info.xfb_varyings[position].components == 4;
+        CHECK(info.convert_depth_mode == captures);
+        return info.convert_depth_mode;
+    };
+    SECTION("A vertex shader alone") {
+        CHECK(last(vertex, nullptr));
+    }
+    SECTION("The game's geometry shader") {
+        key.unique_hashes[geometry] = 2;
+        CHECK_FALSE(last(vertex, nullptr));
+        CHECK(last(geometry, &programs[vertex]));
+    }
+    SECTION("A geometry shader generated to write the vertex shader's layer") {
+        programs[vertex].info.requires_layer_emulation = true;
+        CHECK_FALSE(last(vertex, nullptr));
+        CHECK(last(geometry, &programs[vertex]));
+    }
+    SECTION("A geometry shader generated to write the evaluation shader's layer") {
+        key.unique_hashes[evaluation] = 3;
+        programs[evaluation].info.requires_layer_emulation = true;
+        CHECK_FALSE(last(vertex, nullptr));
+        CHECK(last(geometry, &programs[evaluation]));
+    }
 }

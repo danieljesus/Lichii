@@ -86,10 +86,10 @@ struct Generator {
         return Count([&](auto& generator) { generator.GenerateDataSourceCommand(voice, state, 0); });
     }
 
-    u32 MixCommands(s32 mix_id, s32 splitter_id) {
+    u32 MixCommands(s32 mix_id, s32 splitter_id, s16 buffer_count = 1) {
         MixInfo mix{{}, 0, behavior};
         mix.volume = 1.0f;
-        mix.buffer_count = 1;
+        mix.buffer_count = buffer_count;
         mix.mix_volumes[0].fill(1.0f);
         mix.dst_mix_id = mix_id;
         mix.dst_splitter_id = splitter_id;
@@ -139,6 +139,11 @@ TEST_CASE("Audio commands are made for the mixes and splitters that exist",
         CHECK(generator.VoiceCommands(UnusedMixId, 0) == 0);
         CHECK(generator.MixCommands(mix_id, UnusedSplitterId) == 0);
         CHECK(generator.MixCommands(UnusedMixId, 0) == 0);
+    }
+    SECTION("a mix without buffers has nothing to send") {
+        generator.SetDestination(0);
+        CHECK(generator.MixCommands(0, UnusedSplitterId, 0) == 0);
+        CHECK(generator.MixCommands(UnusedMixId, 0, 0) == 0);
     }
     SECTION("no destination") {
         CHECK(generator.VoiceCommands(UnusedMixId, UnusedSplitterId) == 0);

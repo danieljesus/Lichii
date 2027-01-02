@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/hle/service/nx2_frames_ahead.h"
+#include "video_core/nx2_render_progress.h"
 
 namespace {
 using Service::Nx2FramesAhead;
@@ -143,4 +145,54 @@ TEST_CASE("NX2 the two frame waits of one present share the minute", "[core][nx2
     REQUIRE(Waits(true, still, 45s) == 4s);
     // Every other game keeps 4 s for each wait.
     REQUIRE(Waits(false, busy, 45s) == 4s);
+}
+
+TEST_CASE("NX2 a wait on a pipeline build counts as progress", "[core][nx2_frames_ahead]") {
+    using namespace std::chrono_literals;
+    using VideoCommon::g_nx2_render_progress;
+    const auto activity = [] {
+        return Activity{
+            .building = g_nx2_render_progress.building.load() != 0,
+            .suspended = false,
+            .built = g_nx2_render_progress.built.load(),
+            .chunks = g_nx2_render_progress.chunks.load(),
+        };
+    };
+    const Limit::Clock::time_point start{std::chrono::hours{1}};
+    const u64 built_before = g_nx2_render_progress.built.load();
+    Limit limit{true, start, start, activity()};
+    bool held{};
+    std::optional<std::chrono::milliseconds> expired_at;
+    VideoCommon::WaitForPipeline([&] {
+        held = g_nx2_render_progress.building.load() != 0;
+        for (auto t = 0ms; t <= 5000ms; t += 50ms) {
+            if (limit.Expired(start + t, activity())) {
+                expired_at = t;
+                break;
+            }
+        }
+    });
+    REQUIRE(held);
+    // The build took longer than the 4 s quiet window, so the wait must not have expired.
+    REQUIRE_FALSE(expired_at.has_value());
+    REQUIRE(g_nx2_render_progress.building.load() == 0);
+    REQUIRE(g_nx2_render_progress.built.load() == built_before + 1);
+    // Once the build ends, the quiet window starts again.
+    REQUIRE_FALSE(limit.Expired(start + 9000ms, activity()));
+    REQUIRE(limit.Expired(start + 13000ms, activity()));
+    // A wait with no pipeline build still ends after 4 s of quiet.
+    Limit quiet{true, start, start, activity()};
+    REQUIRE_FALSE(quiet.Expired(start + 3950ms, activity()));
+    REQUIRE(quiet.Expired(start + 4000ms, activity()));
+    // The same 5 s wait without WaitForPipeline gives up at 4 s.
+    Limit plain{true, start, start, activity()};
+    std::optional<std::chrono::milliseconds> plain_expired_at;
+    for (auto t = 0ms; t <= 5000ms; t += 50ms) {
+        if (plain.Expired(start + t, activity())) {
+            plain_expired_at = t;
+            break;
+        }
+    }
+    REQUIRE(plain_expired_at == 4000ms);
+    REQUIRE(VideoCommon::WaitForPipeline([] { return 42; }) == 42);
 }

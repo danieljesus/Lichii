@@ -113,6 +113,32 @@ TEST_CASE("Legacy pending draws retain the async heuristic", "[video_core][async
     REQUIRE_FALSE(Vulkan::CanDiscardPendingDraw(false, false, 0, 0));
 }
 
+TEST_CASE("Pending draws that exist for their data wait for their pipeline",
+          "[video_core][async_draw]") {
+    REQUIRE_FALSE(Vulkan::CanDiscardPendingDraw(false, true, 0, 0, false, true));
+    REQUIRE_FALSE(Vulkan::CanDiscardPendingDraw(false, false, 1024, 1024, false, true));
+    REQUIRE(Vulkan::CanDiscardPendingDraw(false, false, 1024, 1024, false, false));
+    REQUIRE_FALSE(Vulkan::CanDiscardPendingDraw(true, true, 0, 0, true, true));
+    REQUIRE(Vulkan::CanDiscardPendingDraw(true, true, 0, 0, true, false));
+}
+
+TEST_CASE("A native draw with the Z-pass counter always on keeps bounded pending waits",
+          "[video_core][async_draw][native_pending]") {
+    // Ocarina of Time enables the Z-pass counter for every draw. Counting samples is not a
+    // reason to wait, so its depth-tested native draws still use the bounded wait.
+    const bool data_draw = Vulkan::DrawExistsForItsData(true, false);
+    REQUIRE_FALSE(data_draw);
+    REQUIRE(Vulkan::DrawExistsForItsData(false, false));
+    REQUIRE(Vulkan::DrawExistsForItsData(true, true));
+    const bool can_discard =
+        Vulkan::CanDiscardPendingDraw(true, true, 4096, 4096, true, data_draw);
+    REQUIRE(can_discard);
+    REQUIRE(Vulkan::DecideNativePending(Vulkan::NativePendingMode::Bounded, can_discard, 8000) ==
+            Vulkan::NativeDrawAction::WaitTimed);
+    REQUIRE(Vulkan::DecideNativePending(Vulkan::NativePendingMode::Bounded, can_discard, 0) ==
+            Vulkan::NativeDrawAction::Skip);
+}
+
 TEST_CASE("Pending mesh draws keep storage writes, occlusion counts and emulated draws",
           "[video_core][async_draw][native_pending]") {
     REQUIRE(Vulkan::NativeMeshAllowsSkip(false, false, false));

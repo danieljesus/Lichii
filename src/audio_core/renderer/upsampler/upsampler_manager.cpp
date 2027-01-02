@@ -30,7 +30,9 @@ UpsamplerInfo* UpsamplerManager::Allocate() {
     auto& upsampler{upsampler_infos[free_index]};
     upsampler.manager = this;
     upsampler.sample_count = TargetSampleCount;
-    upsampler.samples_pos = CpuAddr(&workbuffer[upsampler.sample_count * MaxChannels]);
+    // The samples of a channel are at its mix buffer index, voice channels included, and the
+    // workbuffer has room for that many from its start.
+    upsampler.samples_pos = CpuAddr(workbuffer.data());
     upsampler.enabled = true;
     return &upsampler;
 }

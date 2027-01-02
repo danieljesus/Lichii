@@ -1312,6 +1312,14 @@ const VideoCore::RendererBase& System::Renderer() const {
     return impl->gpu_core->Renderer();
 }
 
+std::shared_ptr<VideoCore::RendererBase> System::HoldRenderer() {
+    const auto use = Nx2Debug::SessionUse::Begin();
+    if (!use || !IsPoweredOn()) {
+        return {};
+    }
+    return {use, &Renderer()};
+}
+
 Kernel::KernelCore& System::Kernel() {
     return impl->kernel;
 }

@@ -102,6 +102,8 @@ struct ImageViewInOut {
     /// The image takes the resolution scale of the render targets bound now, which the caller
     /// updates before (Shader::ImageDescriptor::is_pixel_state).
     bool follow_targets{};
+    /// The shader has 64-bit atomics on it, which only an R32G32_UINT image can take.
+    bool atomic64{};
     ImageViewId id{};
 };
 
@@ -150,6 +152,8 @@ struct SampledTextureMemo {
 };
 
 struct AsyncDecodeContext {
+    virtual ~AsyncDecodeContext() = default;
+
     ImageId image_id;
     Common::ScratchBuffer<u8> decoded_data;
     boost::container::small_vector<BufferImageCopy, 16> copies;
@@ -849,6 +853,9 @@ private:
     [[nodiscard]] ImageId InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
                                       RelaxedOptions options);
 
+    /// Replaces an image of another 64-bit format with an R32G32_UINT one, for 64-bit atomics.
+    void PrepareAtomic64(ImageId image_id);
+
     /// Create a new image and join perfectly matching existing images
     /// Remove joined images from the cache
     [[nodiscard]] ImageId JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr);
@@ -969,6 +976,9 @@ private:
                               ImageViewId view_id, bool compute);
     void EvictImageViewTicSlots(std::span<const ImageViewId> removed_views);
 
+    /// Drops the oldest idle texture buffer views, down to buffer_view_limit.
+    void SweepBufferViews();
+
     /// Remove framebuffers using the given image views from the cache
     void RemoveFramebuffers(std::span<const ImageViewId> removed_views);
 
@@ -1083,6 +1093,13 @@ private:
     bool alias_refusals_stale = false;
     Churn churn;
     u64 image_view_removal_serial = 0;
+    /// The views CreateImageView made for texture buffers, oldest first. They have no image to go
+    /// with, so SweepBufferViews drops those above the limit, BUFFER_VIEW_BATCH or more at a time:
+    /// each sweep makes the texture memos resolve again.
+    static constexpr size_t BUFFER_VIEW_BATCH = 1024;
+    static constexpr u64 BUFFER_VIEW_IDLE_FRAMES = 32;
+    std::deque<ImageViewId> buffer_views;
+    size_t buffer_view_limit = 16384;
     u64 image_structure_serial = 0;
     u64 feedback_render_targets_serial = 0;
     bool feedback_depth_dirty = true;
@@ -1232,6 +1249,10 @@ private:
     /// Whether a write-back still waiting writes to [cpu_addr, cpu_addr + size): its GPU data
     /// is not in guest memory yet.
     [[nodiscard]] bool WritebackPendingOver(DAddr cpu_addr, u64 size) const;
+    /// The write-back won't land. Its pages' count and read traps go now: the pages can lose their
+    /// device address before the GPU is done with the copy. A count taken off then is lost, and
+    /// traps still noted there would keep the next image's from being set.
+    void CancelOverlapDownload(AsyncOverlapDownload& download);
     void CancelAsyncOverlapDownloads(DAddr cpu_addr, u64 size);
     /// The guest wrote [cpu_addr, cpu_addr + size): waiting write-backs keep those bytes (they
     /// are newer) and still land the rest; one written all over is cancelled.
@@ -1489,9 +1510,10 @@ private:
     std::vector<u32> view_header_scratch;
     u64 next_fill_serial{};
 
+    std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
+    // After async_decodes, whose buffers it writes: destroyed first, which waits for the running job.
     Common::ThreadWorker texture_decode_worker{1, "TextureDecoder", {},
                                                Common::ThreadPlacement::Efficiency};
-    std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
     /// Guest memory images were uploaded from since the last cold hint (device address, size).
     std::vector<std::pair<DAddr, u64>> uploaded_ranges;
 

@@ -395,6 +395,26 @@ VkPrimitiveTopology PrimitiveTopology([[maybe_unused]] const Device& device,
     return {};
 }
 
+VkPrimitiveTopology PipelineTopology(const Device& device, Maxwell::PrimitiveTopology topology,
+                                     bool has_tessellation) {
+    if (has_tessellation) {
+        return VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    }
+    const VkPrimitiveTopology host_topology = PrimitiveTopology(device, topology);
+    return host_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
+                                                             : host_topology;
+}
+
+VkPrimitiveTopology DynamicTopology(const Device& device, VkDriverId driver_id,
+                                    Maxwell::PrimitiveTopology topology, bool has_tessellation) {
+    // NVIDIA's driver has no report of a fault with the guest's topology, and points could look
+    // different there.
+    if (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY) {
+        return PrimitiveTopology(device, topology);
+    }
+    return PipelineTopology(device, topology, has_tessellation);
+}
+
 VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
                       Maxwell::VertexAttribute::Size size) {
     if (device.MustEmulateScaledFormats()) {

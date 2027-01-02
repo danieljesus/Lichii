@@ -16,6 +16,7 @@
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
 
+#include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/line_rasterization.h"
 #include "video_core/renderer_vulkan/pipeline_build_failure.h"
 #include "video_core/renderer_vulkan/pipeline_build_trace.h"
@@ -1150,6 +1151,18 @@ GraphicsPipeline::GraphicsPipeline(
                                          : nullptr,
                 emit_stages = std::move(emit_stages)] {
         const auto begin = std::chrono::steady_clock::now();
+        // A pipeline whose build failed is never evicted: it doesn't hold them either, nor what the
+        // build had made. Nothing uses that before the build ends, and draws skip a failed one.
+        bool succeeded = false;
+        SCOPE_EXIT {
+            for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+                spv_modules[stage].reset();
+                spirv[stage] = std::vector<u32>{};
+            }
+            if (!succeeded) {
+                ReleaseFailedBuild();
+            }
+        };
         try {
             if (emit_stages) {
                 spirv = emit_stages();
@@ -1199,6 +1212,7 @@ GraphicsPipeline::GraphicsPipeline(
                 spirv[stage] = std::vector<u32>{};
             }
         }
+        succeeded = true;
         if (worker_only_build) {
             const auto elapsed = std::chrono::steady_clock::now() - begin;
             static std::atomic<u32> logged{};
@@ -2180,6 +2194,7 @@ bool GraphicsPipeline::ConfigureRender(BackHalf& half,
                         .index = TexturePair(*handle, via_header_index).first,
                         .blacklist = desc.is_written && !desc.is_pixel_state,
                         .follow_targets = desc.is_pixel_state,
+                        .atomic64 = desc.format == Shader::ImageFormat::R64_UINT,
                         .id = {},
                     });
                 }
@@ -2668,13 +2683,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
             return true;
         }};
         const auto add_image{[&](const auto& desc, bool blacklist,
-                                 bool follow_targets = false) LAMBDA_FORCEINLINE {
+                                 bool follow_targets = false,
+                                 bool atomic64 = false) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
                 const auto handle{read_handle(desc, index)};
                 views.push_back({
                     .index = handle.first,
                     .blacklist = blacklist,
                     .follow_targets = follow_targets,
+                    .atomic64 = atomic64,
                     .id = {}
                 });
             }
@@ -2752,7 +2769,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, std::optional<PreparedBind
         }
         if constexpr (Spec::has_images) {
             for (const auto& desc : info.image_descriptors) {
-                add_image(desc, desc.is_written && !desc.is_pixel_state, desc.is_pixel_state);
+                add_image(desc, desc.is_written && !desc.is_pixel_state, desc.is_pixel_state,
+                          desc.format == Shader::ImageFormat::R64_UINT);
             }
         }
 
@@ -4282,20 +4300,15 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
     }
     const bool is_mesh{IsMeshPipeline()};
     const bool has_tess_stages = !is_mesh && !mesh_emulation && (spv_modules[1] || spv_modules[2]);
-    auto input_assembly_topology = MaxwellToVK::PrimitiveTopology(device, key.state.topology);
-    if (input_assembly_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
-        if (!has_tess_stages) {
-            LOG_WARNING(Render_Vulkan, "Patch topology used without tessellation, using points");
-            input_assembly_topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
-        }
-    } else {
-        if (has_tess_stages) {
-            // The Vulkan spec requires patch list IA topology be used with tessellation
-            // shader stages. Forcing it fixes a crash on some drivers
-            LOG_WARNING(Render_Vulkan,
-                        "Patch topology not used with tessellation, using patch list");
-            input_assembly_topology = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
-        }
+    const auto input_assembly_topology =
+        MaxwellToVK::PipelineTopology(device, key.state.topology, has_tess_stages);
+    const bool is_patches = key.state.topology == Maxwell::PrimitiveTopology::Patches;
+    if (is_patches && !has_tess_stages) {
+        LOG_WARNING(Render_Vulkan, "Patch topology used without tessellation, using points");
+    } else if (!is_patches && has_tess_stages) {
+        // The Vulkan spec requires patch list IA topology be used with tessellation
+        // shader stages. Forcing it fixes a crash on some drivers
+        LOG_WARNING(Render_Vulkan, "Patch topology not used with tessellation, using patch list");
     }
     const VkPipelineInputAssemblyStateCreateInfo input_assembly_ci{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -4426,13 +4439,15 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
 
     const bool supports_alpha_output = fragment_has_color0_output;
     const bool alpha_to_one_supported = device.SupportsAlphaToOne();
+    const u32 sample_shading =
+        SampleShadingPercent(stage_infos.back(), Settings::values.sample_shading.GetValue());
     const VkPipelineMultisampleStateCreateInfo multisample_ci{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
         .rasterizationSamples = MaxwellToVK::MsaaMode(key.state.msaa_mode),
-        .sampleShadingEnable = Settings::values.sample_shading.GetValue() > 0 ? VK_TRUE : VK_FALSE,
-        .minSampleShading = f32(Settings::values.sample_shading.GetValue()) / 100.0f,
+        .sampleShadingEnable = sample_shading > 0 ? VK_TRUE : VK_FALSE,
+        .minSampleShading = f32(sample_shading) / 100.0f,
         .pSampleMask = nullptr,
         .alphaToCoverageEnable =
             supports_alpha_output && key.state.alpha_to_coverage_enabled != 0 ? VK_TRUE : VK_FALSE,
@@ -4762,6 +4777,17 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
         );
         GPU::Logging::GPULogger::GetInstance().LogPipelineStateChange(pipeline_info);
     }
+}
+
+void GraphicsPipeline::ReleaseFailedBuild() noexcept {
+    pipeline.reset();
+    gpl_libraries = {};
+    mesh_compute_pipeline.reset();
+    task_compute_pipeline.reset();
+    distribution_pipeline.reset();
+    mesh_vertex_module.reset();
+    distribution_module.reset();
+    kept_spirv = {}; // Keeping a later stage's can fail
 }
 
 void GraphicsPipeline::Validate() {

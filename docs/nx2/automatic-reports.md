@@ -15,6 +15,8 @@ On Windows `std::set_terminate` applies only to the calling thread, so Lichii in
 
 A lost device has the code `queries_missing` when no driver call returned the loss: the GPU passed the work that writes occlusion queries, but their results were still missing 1 s later (`SamplesQueryBank::Sync`).
 
+A submit that the driver refuses ends Lichii through `Device::ReportRefusedSubmit`. Its code is the name of the `VkResult` in lower case, such as `vk_error_unknown`. It counts as out of memory when that is the reason, and as a crash otherwise.
+
 A missing key and a bad game file are not reported. Freezes are only measured for now: see [Freezes](#freezes).
 
 Players who said yes before reports had these see a notice once, `AutomaticReportsNotice` or the same text on the card. It waits while a game runs. Until they close it, `BugReports::Sendable` leaves the numbers out (`automatic_reports_numbers_told`).

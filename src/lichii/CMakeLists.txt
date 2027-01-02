@@ -31,6 +31,7 @@ if(LICHII_TESTS)
         add_subdirectory(../tests/qt_mod_store ${CMAKE_BINARY_DIR}/qt_mod_store_tests)
         add_subdirectory(../tests/qt_lobby_span ${CMAKE_BINARY_DIR}/qt_lobby_span_tests)
         add_subdirectory(../tests/qt_nup ${CMAKE_BINARY_DIR}/qt_nup_tests)
+        add_subdirectory(../tests/qt_profile_select ${CMAKE_BINARY_DIR}/qt_profile_select_tests)
         add_subdirectory(../tests/qt_save_backups ${CMAKE_BINARY_DIR}/qt_save_backups_tests)
         add_subdirectory(../tests/qt_sgdb ${CMAKE_BINARY_DIR}/qt_sgdb_tests)
         add_subdirectory(../tests/qt_settings ${CMAKE_BINARY_DIR}/qt_settings_tests)
@@ -565,6 +566,9 @@ if (APPLE)
 
     set_target_properties(lichii PROPERTIES MACOSX_BUNDLE TRUE)
     set_target_properties(lichii PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist)
+    set_target_properties(lichii PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_VERSION "${LICHII_VERSION_NUMBER}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${LICHII_VERSION_STRING}")
 
     if (HAS_HYPERVISOR)
         set_target_properties(lichii PROPERTIES

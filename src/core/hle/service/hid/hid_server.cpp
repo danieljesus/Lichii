@@ -1396,8 +1396,9 @@ Result IHidServer::InitializeSevenSixAxisSensor(ClientAppletResourceUserId aruid
 }
 
 Result IHidServer::FinalizeSevenSixAxisSensor(ClientAppletResourceUserId aruid) {
-    LOG_WARNING(Service_HID, "(STUBBED) called, applet_resource_user_id={}", aruid.pid);
+    LOG_WARNING(Service_HID, "called, applet_resource_user_id={}", aruid.pid);
 
+    GetResourceManager()->GetSevenSixAxis()->ClearTransferMemoryAddress(aruid.pid);
     R_SUCCEED();
 }
 

@@ -252,6 +252,57 @@ TEST_CASE("Stopping a public room ends the wait for a retry", "[web_service]") {
     CHECK(std::chrono::steady_clock::now() - start < 5s);
 }
 
+TEST_CASE("The account can change while the public rooms are listed", "[web_service]") {
+    struct Listing {
+        std::atomic<bool> started{};
+        std::atomic<bool> go_on{};
+        std::atomic<bool> destroyed{};
+    };
+    /// Its GetRoomList takes until it is told to go on
+    class SlowBackend final : public AnnounceMultiplayerRoom::NullBackend {
+    public:
+        explicit SlowBackend(Listing& listing_) : listing{listing_} {}
+        ~SlowBackend() override {
+            listing.destroyed = true;
+        }
+        AnnounceMultiplayerRoom::RoomList GetRoomList() override {
+            listing.started = true;
+            WaitUntil([this] { return listing.go_on.load(); });
+            return AnnounceMultiplayerRoom::RoomList(listing.destroyed ? 0 : 1);
+        }
+
+    private:
+        Listing& listing;
+    };
+
+    Listing listing;
+    Core::AnnounceMultiplayerSession session{std::make_unique<SlowBackend>(listing), 1h};
+    std::size_t rooms{};
+    std::jthread lobby{[&] { rooms = session.GetRoomList().size(); }};
+    REQUIRE(WaitUntil([&] { return listing.started.load(); }));
+    const auto start = std::chrono::steady_clock::now();
+    session.UpdateCredentials();
+    CHECK(std::chrono::steady_clock::now() - start < 5s);
+    CHECK_FALSE(listing.destroyed);
+    listing.go_on = true;
+    lobby.join();
+    CHECK(rooms == 1);
+    CHECK(listing.destroyed);
+}
+
+TEST_CASE("The account of an announced room does not change", "[web_service]") {
+    OpenRoom room;
+    Script script{.registers = {Success}, .updates = {Success}};
+    Core::AnnounceMultiplayerSession session{std::make_unique<ScriptedBackend>(script), 10ms};
+    session.Start();
+    REQUIRE(WaitUntil([&] { return script.Updated() >= 1; }));
+    session.UpdateCredentials();
+    const auto updated = script.Updated();
+    CHECK(WaitUntil([&] { return script.Updated() >= updated + 2; }));
+    session.Stop();
+    CHECK(script.Deleted() == 1);
+}
+
 TEST_CASE("Accounts are verified once the service gives its key", "[web_service]") {
     const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key{EVP_RSA_gen(2048),
                                                                   &EVP_PKEY_free};

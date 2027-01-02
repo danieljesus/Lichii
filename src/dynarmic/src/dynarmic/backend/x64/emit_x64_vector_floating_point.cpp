@@ -1926,13 +1926,34 @@ void EmitX64::EmitFPVectorRecipEstimate64(EmitContext& ctx, IR::Inst* inst) {
     EmitRecipEstimate<64>(code, ctx, inst);
 }
 
-template<size_t fsize>
+template<bool a32, typename FPT, typename Step>
+static FPT ReciprocalStep(Step step, FPT lhs, FPT rhs, FP::FPCR fpcr, FP::FPSR& fpsr) {
+    if constexpr (a32) {
+        if (!FP::IsInf(lhs) && !FP::IsInf(rhs)) {
+            lhs = FP::FPMulAdd<FPT>(0, lhs, rhs, fpcr, fpsr);
+            rhs = FP::FPValue<FPT, false, 0, 1>();
+        }
+    }
+    return step(lhs, rhs, fpcr, fpsr);
+}
+
+template<size_t fsize, bool a32>
+static void EmitStepSubtract(BlockOfCode& code, Xbyak::Xmm result, Xbyak::Xmm lhs, Xbyak::Xmm rhs) {
+    if constexpr (a32) {
+        code.vmulps(xmm0, lhs, rhs);
+        code.vsubps(result, result, xmm0);
+    } else {
+        FCODE(vfnmadd231p)(result, lhs, rhs);
+    }
+}
+
+template<size_t fsize, bool a32 = false>
 static void EmitRecipStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
 
     const auto fallback_fn = [](VectorArray<FPT>& result, const VectorArray<FPT>& op1, const VectorArray<FPT>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
         for (size_t i = 0; i < result.size(); i++) {
-            result[i] = FP::FPRecipStepFused<FPT>(op1[i], op2[i], fpcr, fpsr);
+            result[i] = ReciprocalStep<a32>(FP::FPRecipStepFused<FPT>, op1[i], op2[i], fpcr, fpsr);
         }
     };
 
@@ -1947,7 +1968,7 @@ static void EmitRecipStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.movaps(result, GetVectorOf<fsize, false, 0, 2>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
             });
 
             ctx.reg_alloc.DefineValue(code, inst, result);
@@ -1967,7 +1988,7 @@ static void EmitRecipStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.movaps(result, GetVectorOf<fsize, false, 0, 2>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
 
                 FCODE(vcmpunordp)(tmp, result, result);
                 code.vptest(tmp, tmp);
@@ -2013,6 +2034,9 @@ void EmitX64::EmitFPVectorRecipStepFused16(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitFPVectorRecipStepFused32(EmitContext& ctx, IR::Inst* inst) {
+    if (!inst->GetArg(2).GetU1()) {
+        return EmitRecipStepFused<32, true>(code, ctx, inst);
+    }
     EmitRecipStepFused<32>(code, ctx, inst);
 }
 
@@ -2317,13 +2341,13 @@ void EmitX64::EmitFPVectorRSqrtEstimate64(EmitContext& ctx, IR::Inst* inst) {
     EmitRSqrtEstimate<64>(code, ctx, inst);
 }
 
-template<size_t fsize>
+template<size_t fsize, bool a32 = false>
 static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
     using FPT = mcl::unsigned_integer_of_size<fsize>;
 
     const auto fallback_fn = [](VectorArray<FPT>& result, const VectorArray<FPT>& op1, const VectorArray<FPT>& op2, FP::FPCR fpcr, FP::FPSR& fpsr) {
         for (size_t i = 0; i < result.size(); i++) {
-            result[i] = FP::FPRSqrtStepFused<FPT>(op1[i], op2[i], fpcr, fpsr);
+            result[i] = ReciprocalStep<a32>(FP::FPRSqrtStepFused<FPT>, op1[i], op2[i], fpcr, fpsr);
         }
     };
 
@@ -2338,7 +2362,7 @@ static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.vmovaps(result, GetVectorOf<fsize, false, 0, 3>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
                 FCODE(vmulp)(result, result, GetVectorOf<fsize, false, -1, 1>(code));
             });
 
@@ -2360,7 +2384,7 @@ static void EmitRSqrtStepFused(BlockOfCode& code, EmitContext& ctx, IR::Inst* in
 
             MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
                 code.vmovaps(result, GetVectorOf<fsize, false, 0, 3>(code));
-                FCODE(vfnmadd231p)(result, operand1, operand2);
+                EmitStepSubtract<fsize, a32>(code, result, operand1, operand2);
 
                 // An explanation for this is given in EmitFPRSqrtStepFused.
                 code.vmovaps(mask, GetVectorOf<fsize, (fsize == 32 ? 0x7f000000 : 0x7fe0000000000000)>(code));
@@ -2412,6 +2436,9 @@ void EmitX64::EmitFPVectorRSqrtStepFused16(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitFPVectorRSqrtStepFused32(EmitContext& ctx, IR::Inst* inst) {
+    if (!inst->GetArg(2).GetU1()) {
+        return EmitRSqrtStepFused<32, true>(code, ctx, inst);
+    }
     EmitRSqrtStepFused<32>(code, ctx, inst);
 }
 

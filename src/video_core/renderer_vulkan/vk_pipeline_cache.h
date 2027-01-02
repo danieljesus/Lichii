@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -50,6 +51,10 @@
 
 namespace Core {
 class System;
+}
+
+namespace Shader {
+struct RuntimeInfo;
 }
 
 namespace Shader::IR {
@@ -197,6 +202,14 @@ class PipelineStatistics;
 class RenderPassCache;
 class Scheduler;
 
+/// The state a stage of a graphics pipeline is emitted with. previous_program is the stage before
+/// it, or null.
+[[nodiscard]] Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> programs,
+                                                  const GraphicsPipelineCacheKey& key,
+                                                  const Shader::IR::Program& program,
+                                                  const Shader::IR::Program* previous_program,
+                                                  const Device& device);
+
 using VideoCommon::ShaderInfo;
 
 using VideoCommon::ShaderPools;
@@ -287,6 +300,8 @@ public:
                            const VideoCore::DiskResourceLoadCallback& callback);
 
 private:
+    friend struct PipelineCacheTestAccess;
+
     /// In-flight asynchronous runtime graphics pipeline translation submitted from the GPU thread
     /// when the current draw may be skipped or timed-wait while unbuilt.
     struct AsyncRuntimeBuild {
@@ -307,7 +322,9 @@ private:
         bool wait_timed_out{false};
     };
 
-    [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
+    /// synchronous_retry: a pipeline to build is built at once, not in the background.
+    [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath(bool synchronous_retry = false);
+    void RefreshCoverage();
 
     /// CurrentGraphicsPipeline by the key alone.
     [[nodiscard]] GraphicsPipeline* LookupGraphicsPipeline(bool key_unchanged);

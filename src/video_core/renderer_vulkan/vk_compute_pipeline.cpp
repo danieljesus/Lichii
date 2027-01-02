@@ -376,6 +376,7 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
             LOG_CRITICAL(Render_Vulkan, "Driver rejected compute shader {:016X}: {}", shader_hash,
                          exception.what());
             ReportPipelineBuildFailure(exception.GetResult());
+            spv_module.reset();
             std::scoped_lock lock{build_mutex};
             is_built = true;
             build_condvar.notify_all();
@@ -610,12 +611,13 @@ ComputePipeline::ConfigureResult ComputePipeline::Configure(
         }
         return TexturePair(read_u32(addr), via_header_index);
     }};
-    const auto add_image{[&](const auto& desc, bool blacklist) {
+    const auto add_image{[&](const auto& desc, bool blacklist, bool atomic64 = false) {
         for (u32 index = 0; index < desc.count; ++index) {
             const auto handle{read_handle(desc, index)};
             views.push_back({
                 .index = handle.first,
                 .blacklist = blacklist,
+                .atomic64 = atomic64,
                 .id = {},
             });
         }
@@ -667,7 +669,7 @@ ComputePipeline::ConfigureResult ComputePipeline::Configure(
         ++texture;
     }
     for (const auto& desc : info.image_descriptors) {
-        add_image(desc, desc.is_written);
+        add_image(desc, desc.is_written, desc.format == Shader::ImageFormat::R64_UINT);
     }
     texture_cache.FillImageViews(std::span(views.data(), views.size()), true);
     if (auto& trace{GetUpscalerTrace()}; trace.enabled && kepler_compute.IsNativeMode()) {
@@ -1016,6 +1018,7 @@ bool ComputePipeline::ConfigureRender(BackHalf& half, const VideoCommon::Compute
             views.push_back({
                 .index = TexturePair(*handle, pools.linked_tsc).first,
                 .blacklist = desc.is_written,
+                .atomic64 = desc.format == Shader::ImageFormat::R64_UINT,
                 .id = {},
             });
         }

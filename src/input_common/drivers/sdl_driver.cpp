@@ -1100,8 +1100,18 @@ void SDLDriver::InitJoystick(SDL_JoystickID joystick_id) {
     const char* const path = SDL_GetJoystickPath(sdl_joystick);
     std::string joystick_path = path != nullptr ? path : "";
 
-    std::scoped_lock lock{joystick_map_mutex};
+    std::unique_lock lock{joystick_map_mutex};
     auto& joystick_guid_list = joystick_map[guid];
+    if (std::ranges::find(joystick_guid_list, sdl_joystick, &SDLJoystick::GetSDLJoystick) !=
+        joystick_guid_list.end()) {
+        lock.unlock();
+        if (sdl_gamecontroller) {
+            SDL_CloseGamepad(sdl_gamecontroller);
+        }
+        SDL_CloseJoystick(sdl_joystick);
+        return;
+    }
+
     const auto joystick_it =
         std::find_if(joystick_guid_list.begin(), joystick_guid_list.end(),
                      [](const auto& joystick) { return !joystick->GetSDLJoystick(); });
