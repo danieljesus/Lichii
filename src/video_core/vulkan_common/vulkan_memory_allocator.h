@@ -160,6 +160,11 @@ void NoteImageFreed(VmaAllocator allocator, VmaAllocation allocation) noexcept;
         /// Returns a backed image, or a null image when memory is unavailable.
         vk::Image TryCreateImage(const VkImageCreateInfo &ci, bool dedicated = false) const;
 
+        /// Returns a device-local image within the device memory budget, or a null image without
+        /// falling back to host memory or recording memory pressure / host spill.
+        vk::Image TryCreateDeviceLocalImage(const VkImageCreateInfo& ci,
+                                            bool dedicated = false) const;
+
         /// A sparse resident image with nothing bound (reads return zero, writes are dropped), or
         /// a null image when the device can't make one.
         /// aliased: its sparse blocks may share memory (VK_IMAGE_CREATE_SPARSE_ALIASED_BIT).

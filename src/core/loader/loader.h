@@ -328,6 +328,15 @@ public:
     }
 
     /**
+     * Get the title version of the container's packed update, when it carries one.
+     *
+     * @return The update's numeric version, or std::nullopt when there is no packed update.
+     */
+    [[nodiscard]] virtual std::optional<u32> ReadPackedUpdateVersion() const {
+        return std::nullopt;
+    }
+
+    /**
      * Get whether or not updates can be applied to the RomFS.
      * By default, this is true, however for formats where it cannot be guaranteed that the RomFS is
      * the base game it should be set to false.

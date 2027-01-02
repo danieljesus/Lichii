@@ -357,6 +357,23 @@ std::optional<u64> GenericEnvironment::Analyze() {
     return Common::CityHash64(reinterpret_cast<const char*>(code.data()), *size);
 }
 
+bool GenericEnvironment::HasCoverageMask() const {
+    if (stage != Shader::Stage::Fragment || native_source_size) {
+        return false;
+    }
+    constexpr u64 PixldCovMask = 0xefe8000080000000ULL;
+    constexpr u64 OpcodeAndMode = 0xfff8000380000000ULL;
+    const size_t end = cached_lowest == start_address ? cached_highest : read_highest + INST_SIZE;
+    const size_t words = (std::min)((end - start_address) / INST_SIZE, code.size());
+    for (size_t index = initial_offset / INST_SIZE; index < words; ++index) {
+        if ((code[index] & OpcodeAndMode) == PixldCovMask &&
+            (start_address + index * INST_SIZE) % 32 != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void GenericEnvironment::SetCachedSize(size_t size_bytes) {
     if (native_source_size) {
         if (size_bytes != CachedSizeBytes()) {

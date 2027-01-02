@@ -14,8 +14,9 @@ namespace Dynarmic::A32 {
 
 // CPS<effect> <iflags>{, #<mode>}
 // CPS #<mode>
+// A CPS is treated as a NOP in User mode.
 bool TranslatorVisitor::arm_CPS() {
-    UNREACHABLE();
+    return true;
 }
 
 // MRS<c> <Rd>, <spec_reg>
@@ -106,8 +107,9 @@ bool TranslatorVisitor::arm_MSR_reg(Cond cond, unsigned mask, Reg n) {
 }
 
 // RFE{<amode>} <Rn>{!}
+// Unpredictable in User mode.
 bool TranslatorVisitor::arm_RFE() {
-    UNREACHABLE();
+    return UnpredictableInstruction();
 }
 
 // SETEND <endian_specifier>
@@ -117,8 +119,9 @@ bool TranslatorVisitor::arm_SETEND(bool E) {
 }
 
 // SRS{<amode>} SP{!}, #<mode>
+// Unpredictable in User mode.
 bool TranslatorVisitor::arm_SRS() {
-    UNREACHABLE();
+    return UnpredictableInstruction();
 }
 
 }  // namespace Dynarmic::A32

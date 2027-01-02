@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <vector>
 #include "common/common_types.h"
@@ -57,6 +58,7 @@ public:
     VirtualFile GetNCAFile(u64 title_id, ContentRecordType type,
                            TitleType title_type = TitleType::Application) const;
     VirtualFile GetPackedUpdateFile(u64 program_id) const;
+    std::optional<u32> GetPackedUpdateVersion(u64 program_id) const;
     VirtualFile GetNCAFileById(const std::array<u8, 16>& id) const;
 
     std::vector<VirtualFile> GetFiles() const override;
@@ -87,6 +89,8 @@ private:
     mutable std::map<std::array<u8, 16>, VirtualFile> resolved_nca_files;
     // Map title id -> {map type -> NCA}
     std::map<u64, std::map<std::pair<TitleType, ContentRecordType>, std::shared_ptr<NCA>>> ncas;
+    // Version of the CNMT that supplied each selected update Program NCA.
+    std::map<std::pair<u64, TitleType>, u32> update_program_versions;
     std::set<u64> program_ids;
     std::set<u64> application_program_ids;
     std::vector<VirtualFile> ticket_files;

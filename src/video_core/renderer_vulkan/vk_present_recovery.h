@@ -49,6 +49,7 @@ constexpr AcquireAction ClassifyAcquire(VkResult result) {
     case VK_NOT_READY:
     case VK_ERROR_OUT_OF_DATE_KHR:
     case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT:
+    case VK_ERROR_UNKNOWN:
         return AcquireAction::Recreate;
     default:
         return AcquireAction::Throw;
@@ -59,8 +60,9 @@ enum class PresentResult {
     Shown,       ///< VK_SUCCESS or VK_SUBOPTIMAL_KHR: the present id can be waited for.
     OutOfDate,   ///< Refused: recreate the swapchain for the next frame.
     SurfaceLost, ///< Refused: recreate the surface and the swapchain for the next frame.
-    NotQueued,   ///< Out of memory: the present may not have been queued at all, leaving its
-                 ///< semaphore signalled and its image acquired. Recreate for the next frame.
+    NotQueued,   ///< Out of memory or an unknown error: the present may not have been queued at
+                 ///< all, leaving its semaphore signalled and its image acquired. Recreate for the
+                 ///< next frame.
     Failed,      ///< Anything else: logged, the frame counts as not shown.
 };
 
@@ -77,6 +79,7 @@ constexpr PresentResult ClassifyPresent(VkResult result) {
         return PresentResult::SurfaceLost;
     case VK_ERROR_OUT_OF_HOST_MEMORY:
     case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+    case VK_ERROR_UNKNOWN:
         return PresentResult::NotQueued;
     default:
         return PresentResult::Failed;
@@ -101,6 +104,14 @@ constexpr bool RecoverableAtPresent(VkResult result) {
     default:
         return false;
     }
+}
+
+/// The window system refused the surface without saying that it is lost. AMD's driver reports a
+/// removed screen or an incompatible screen mode as VK_ERROR_UNKNOWN. No swapchain can be made for
+/// this frame, but one can be once the screen is back. Only for surface and swapchain calls: a
+/// queue submit that returns these is not recoverable.
+constexpr bool SurfaceRefused(VkResult result) {
+    return result == VK_ERROR_UNKNOWN || result == VK_ERROR_INITIALIZATION_FAILED;
 }
 
 /// The swapchain has to be recreated before the next acquire.

@@ -162,7 +162,7 @@ public:
 
     void InitChannel(Control::ChannelState& to_init, u64 program_id);
 
-    void BindChannel(s32 channel_id);
+    void BindChannel(Control::ChannelState& channel);
 
     void ReleaseChannel(Control::ChannelState& to_release);
 

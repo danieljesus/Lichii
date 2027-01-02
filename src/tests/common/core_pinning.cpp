@@ -324,7 +324,7 @@ TEST_CASE("Core pinning: dual-CCD 12 cores keeps GPU threads on CCD0 and spans g
 
 // The two CCDs of a Ryzen 9 5900X as Linux lists them: the first siblings of all cores, then the
 // second ones, with core ids 0-5 and 8-13.
-std::vector<LogicalProcessor> Ryzen5900X() {
+static std::vector<LogicalProcessor> Ryzen5900X() {
     std::vector<LogicalProcessor> processors;
     for (u32 cpu = 0; cpu < 24; ++cpu) {
         const u32 core = cpu % 12;

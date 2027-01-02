@@ -7,6 +7,7 @@
 
 #include <boost/container/static_vector.hpp>
 
+#include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
 #include "video_core/surface.h"
@@ -138,6 +139,10 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
     if (!is_new) {
         return *pair->second;
     }
+    // If it can't be made, the next one to ask for it tries again.
+    auto forget = SCOPE_GUARD {
+        cache.erase(key);
+    };
     static constexpr size_t MAX_ATTACHMENTS =
         2 * std::tuple_size_v<decltype(RenderPassKey::color_formats)> + 2;
     boost::container::static_vector<VkAttachmentDescription, MAX_ATTACHMENTS> descriptions;
@@ -323,6 +328,7 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
             .correlatedViewMaskCount = 0,
             .pCorrelatedViewMasks = nullptr,
         });
+        forget.Cancel();
         return *pair->second;
     }
 
@@ -337,6 +343,7 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
         .dependencyCount = 1,
         .pDependencies = &dependency,
     });
+    forget.Cancel();
     return *pair->second;
 }
 

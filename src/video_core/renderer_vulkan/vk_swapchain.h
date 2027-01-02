@@ -59,8 +59,7 @@ public:
         VkSurfaceKHR_T* surface,
         const Device& device,
         Scheduler& scheduler,
-        u32 width,
-        u32 height,
+        const Layout::FramebufferLayout& layout,
         VkSurfaceFormatKHR requested = {VK_FORMAT_B8G8R8A8_UNORM,
                                         VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
     ~Swapchain();
@@ -87,7 +86,8 @@ public:
 #endif
 
     /// The surface reports another size than the swapchain has (a display that changed under it).
-    bool SurfaceExtentChanged() const;
+    /// False when the surface can't tell its size.
+    bool SurfaceExtentChanged();
 
     /// Logs the first failure of a recovery (once per event, with its VkResult and how long the
     /// failed call took); Present logs the end of the event.
@@ -320,6 +320,7 @@ private:
     bool surface_lost{};
 
     PresentRecovery recovery;
+    VkResult extent_check_result{VK_SUCCESS}; ///< Of the last SurfaceExtentChanged
 
     /// Held for each use of the swapchain handle that Vulkan wants synchronized: acquires,
     /// presents, present waits and its destruction.

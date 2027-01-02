@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include "video_core/fire_emblem_upscale.h"
 #include "video_core/surface.h"
 
 namespace VideoCommon::DlssContract {
@@ -81,6 +82,14 @@ constexpr bool IsUpscalerDepthFormat(VideoCore::Surface::PixelFormat format) {
     using VideoCore::Surface::PixelFormat;
     return format == PixelFormat::D32_FLOAT || format == PixelFormat::D24_UNORM_S8_UINT ||
            format == PixelFormat::S8_UINT_D24_UNORM || format == PixelFormat::X8_D24_UNORM;
+}
+
+// Whether near is large in the depth FSR 3.1 and DLSS read. The format alone doesn't tell for 24-bit
+// depth: The Duskbloods' is reversed and Fast Fusion's is standard.
+constexpr bool IsUpscalerDepthReversed(u64 program_id, VideoCore::Surface::PixelFormat format,
+                                       bool output_motion) {
+    return output_motion || format == VideoCore::Surface::PixelFormat::D32_FLOAT ||
+           program_id == FireEmblemUpscale::DuskbloodsProgramId;
 }
 
 constexpr std::uint64_t FastFusionProgramId = 0x040041E0212AE000ULL;

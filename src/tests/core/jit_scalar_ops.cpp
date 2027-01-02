@@ -3,8 +3,9 @@
 
 // Scalar saturating and half-precision instructions against the software model the x64 backend
 // falls back to (dynarmic's FP:: operations): result and FPSR, for random operands, special values
-// and FPCR settings. On an arm64 host these go through native instructions, and the random-block
-// test cannot tell a wrong one apart: both of its JITs use the same backend there.
+// and FPCR settings. On an arm64 host with FEAT_FP16 these go through native instructions, and the
+// random-block test cannot tell a wrong one apart: both of its JITs use the same backend there.
+// Without FEAT_FP16 the arm64 backend falls back to the same software model.
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +19,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
-#include "tests/core/host_cpu_features.h"
 
 #ifdef __GNUC__
 #pragma GCC diagnostic push
@@ -28,7 +28,12 @@
 #include "dynarmic/common/fp/fpsr.h"
 #include "dynarmic/common/fp/op/FPMulAdd.h"
 #include "dynarmic/common/fp/op/FPNeg.h"
+#include "dynarmic/common/fp/op/FPRecipEstimate.h"
+#include "dynarmic/common/fp/op/FPRecipExponent.h"
+#include "dynarmic/common/fp/op/FPRecipStepFused.h"
 #include "dynarmic/common/fp/op/FPRoundInt.h"
+#include "dynarmic/common/fp/op/FPRSqrtEstimate.h"
+#include "dynarmic/common/fp/op/FPRSqrtStepFused.h"
 #include "dynarmic/common/fp/op/FPToFixed.h"
 #include "dynarmic/common/fp/rounding_mode.h"
 #include "dynarmic/interface/A64/a64.h"
@@ -310,11 +315,6 @@ TEST_CASE("JIT: scalar SQDMULH matches the reference", "[jit][scalar_ops]") {
 }
 
 TEST_CASE("JIT: half-precision scalar arithmetic matches the reference", "[jit][scalar_ops][fp16]") {
-#if defined(__aarch64__) || defined(_M_ARM64)
-    if (!Tests::HostHasScalarFP16()) {
-        SKIP("No FEAT_FP16: the arm64 backend's scalar half-precision emitters would assert");
-    }
-#endif
     ScalarRunner runner;
     // Every pair of special values as n and m, then random ones.
     constexpr int special_pairs = static_cast<int>(SpecialHalves.size() * SpecialHalves.size());
@@ -381,11 +381,6 @@ TEST_CASE("JIT: half-precision scalar arithmetic matches the reference", "[jit][
 }
 
 TEST_CASE("JIT: half-precision to integer and fixed point matches the reference", "[jit][scalar_ops][fp16]") {
-#if defined(__aarch64__) || defined(_M_ARM64)
-    if (!Tests::HostHasScalarFP16()) {
-        SKIP("No FEAT_FP16: the arm64 backend's scalar half-precision emitters would assert");
-    }
-#endif
     ScalarRunner runner;
     struct ConvertCase {
         u32 base;
@@ -440,5 +435,54 @@ TEST_CASE("JIT: half-precision to integer and fixed point matches the reference"
                 REQUIRE(result.fpsr == arm_flags.value_or(fpsr.Value() & FpsrFlags));
             }
         }
+    }
+}
+
+TEST_CASE("JIT: half-precision reciprocal estimates and steps match the reference",
+          "[jit][scalar_ops][fp16]") {
+    ScalarRunner runner;
+    constexpr int special_pairs = static_cast<int>(SpecialHalves.size() * SpecialHalves.size());
+    for (int i = 0; i < special_pairs + RandomHalfCases; ++i) {
+        const bool special = i < special_pairs;
+        const u16 n = special ? SpecialHalves[i / SpecialHalves.size()] : RandomHalf();
+        const u16 m = special ? SpecialHalves[i % SpecialHalves.size()] : RandomHalf();
+        const u32 fpcr_bits = RandomFpcr();
+        const FP::FPCR fpcr{fpcr_bits};
+        INFO("n=0x" << std::hex << n << " m=0x" << m << " fpcr=0x" << fpcr_bits);
+
+        FP::FPSR fpsr;
+        const u16 expected_recip = FP::FPRecipEstimate<u16>(n, fpcr, fpsr);
+        Result result = runner.Run(0x5EF9'D800 | (1u << 5), n, 0, 0, fpcr_bits);
+        REQUIRE(result.v0[0] == expected_recip);
+        REQUIRE(result.v0[1] == 0);
+        REQUIRE(result.fpsr == (fpsr.Value() & FpsrFlags));
+
+        FP::FPSR fpsr_exponent;
+        const u16 expected_exponent = FP::FPRecipExponent<u16>(n, fpcr, fpsr_exponent);
+        result = runner.Run(0x5EF9'F800 | (1u << 5), n, 0, 0, fpcr_bits);
+        REQUIRE(result.v0[0] == expected_exponent);
+        REQUIRE(result.v0[1] == 0);
+        REQUIRE(result.fpsr == (fpsr_exponent.Value() & FpsrFlags));
+
+        FP::FPSR fpsr_step;
+        const u16 expected_step = FP::FPRecipStepFused<u16>(n, m, fpcr, fpsr_step);
+        result = runner.Run(0x5E40'3C00 | (2u << 16) | (1u << 5), n, m, 0, fpcr_bits);
+        REQUIRE(result.v0[0] == expected_step);
+        REQUIRE(result.v0[1] == 0);
+        REQUIRE(result.fpsr == (fpsr_step.Value() & FpsrFlags));
+
+        FP::FPSR fpsr_rsqrt;
+        const u16 expected_rsqrt = FP::FPRSqrtEstimate<u16>(n, fpcr, fpsr_rsqrt);
+        result = runner.Run(0x7EF9'D800 | (1u << 5), n, 0, 0, fpcr_bits);
+        REQUIRE(result.v0[0] == expected_rsqrt);
+        REQUIRE(result.v0[1] == 0);
+        REQUIRE(result.fpsr == (fpsr_rsqrt.Value() & FpsrFlags));
+
+        FP::FPSR fpsr_rsqrt_step;
+        const u16 expected_rsqrt_step = FP::FPRSqrtStepFused<u16>(n, m, fpcr, fpsr_rsqrt_step);
+        result = runner.Run(0x5EC0'3C00 | (2u << 16) | (1u << 5), n, m, 0, fpcr_bits);
+        REQUIRE(result.v0[0] == expected_rsqrt_step);
+        REQUIRE(result.v0[1] == 0);
+        REQUIRE(result.fpsr == (fpsr_rsqrt_step.Value() & FpsrFlags));
     }
 }

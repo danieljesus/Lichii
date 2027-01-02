@@ -37,6 +37,7 @@ public:
     }
     u64 ReadInstruction(u32) override {
         FAIL("Native VTX translation must not fetch Maxwell instructions");
+        return 0;
     }
     u32 ReadCbufValue(u32, u32) override {
         return 0;

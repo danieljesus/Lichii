@@ -27,6 +27,7 @@ class KProcess;
 namespace AudioCore {
 namespace Sink {
 class Sink;
+class SinkStream;
 }
 
 namespace ADSP::AudioRenderer {
@@ -78,6 +79,8 @@ public:
     void SetCommandBuffer(s32 session_id, CpuAddr buffer, u64 size, u64 time_limit,
                           u64 applet_resource_user_id, Kernel::KProcess* process,
                           bool reset) noexcept;
+    /// The session's process is suspended: output silence instead of a command list this time.
+    void SetSuspended(s32 session_id, bool reset) noexcept;
     u32 GetRemainCommandCount(s32 session_id) const noexcept;
     void ClearRemainCommandCount(s32 session_id) noexcept;
     u64 GetRenderingStartTick(s32 session_id) const noexcept;
@@ -92,6 +95,8 @@ private:
      * Creates the streams which will receive the processed samples.
      */
     void CreateSinkStreams();
+
+    static void AppendSilence(Sink::SinkStream& stream);
 
     void PostDSPClearCommandBuffer() noexcept;
 

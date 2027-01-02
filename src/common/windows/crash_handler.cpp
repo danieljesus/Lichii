@@ -175,6 +175,8 @@ LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* pointers) {
 // std::terminate (an uncaught C++ exception, also on a noexcept thread entry) and failed fatal
 // asserts end in abort(), which the C runtime turns into a fail-fast that skips the filter above.
 void OnAbort(int) {
+    // std::set_terminate is per thread on Windows, and abort() runs this handler on every thread.
+    CrashRecord::NoteTerminatingException();
     if (BeginReport()) {
         ReportFailFast("abort()", CRASH_RETURN_ADDRESS());
     }
