@@ -67,26 +67,24 @@ bool SplitterContext::Initialize(const BehaviorInfo& behavior,
         params.splitter_destinations > 0) {
         splitter_infos = allocator.Allocate<SplitterInfo>(params.splitter_infos, 0x10);
 
-        for (u32 i = 0; i < params.splitter_infos; i++) {
-            std::construct_at<SplitterInfo>(&splitter_infos[i], static_cast<s32>(i));
+        if (splitter_infos.empty()) {
+            return false;
         }
 
-        if (splitter_infos.size() == 0) {
-            splitter_infos = {};
-            return false;
+        for (u32 i = 0; i < params.splitter_infos; i++) {
+            std::construct_at<SplitterInfo>(&splitter_infos[i], static_cast<s32>(i));
         }
 
         splitter_destinations =
             allocator.Allocate<SplitterDestinationData>(params.splitter_destinations, 0x10).data();
 
-        for (s32 i = 0; i < params.splitter_destinations; i++) {
-            std::construct_at<SplitterDestinationData>(&splitter_destinations[i], i);
+        if (splitter_destinations == nullptr) {
+            splitter_infos = {};
+            return false;
         }
 
-        if (params.splitter_destinations <= 0) {
-            splitter_infos = {};
-            splitter_destinations = nullptr;
-            return false;
+        for (s32 i = 0; i < params.splitter_destinations; i++) {
+            std::construct_at<SplitterDestinationData>(&splitter_destinations[i], i);
         }
 
         Setup(splitter_infos, params.splitter_infos, splitter_destinations,

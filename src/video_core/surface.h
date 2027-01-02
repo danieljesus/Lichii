@@ -223,6 +223,9 @@ bool IsPixelFormatASTC(PixelFormat format);
 bool IsPixelFormatBCn(PixelFormat format);
 bool IsPixelFormatETC2(PixelFormat format);
 bool IsPixelFormatSRGB(PixelFormat format);
+/// The format a shader's formatted image loads and stores see. The guest GPU converts no sRGB
+/// there, unlike when it samples or renders: the texels go through as the linear twin's.
+PixelFormat StorageImageFormat(PixelFormat format);
 bool IsPixelFormatInteger(PixelFormat format);
 bool IsPixelFormatSignedInteger(PixelFormat format);
 size_t PixelComponentSizeBitsInteger(PixelFormat format);

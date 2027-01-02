@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <limits>
 #include <type_traits>
 #include "core/file_sys/errors.h"
 #include "core/file_sys/fssystem/fssystem_bucket_tree.h"
@@ -51,6 +52,7 @@ Result BucketTree::ScanContinuousReading(ContinuousReadingInfo* out_info,
     // Calculate extents.
     const auto end_offset = cur_offset + s64(param.size);
     s64 phys_offset = entry.GetPhysicalOffset();
+    bool phys_past_end = false;
 
     // Start merge tracking.
     s64 merge_size = 0;
@@ -106,7 +108,7 @@ Result BucketTree::ScanContinuousReading(ContinuousReadingInfo* out_info,
             merge_size += read_size;
         } else {
             //  If we can't merge, stop looping.
-            if (phys_offset != entry.GetPhysicalOffset()) {
+            if (phys_past_end || phys_offset != entry.GetPhysicalOffset()) {
                 break;
             }
 
@@ -123,7 +125,12 @@ Result BucketTree::ScanContinuousReading(ContinuousReadingInfo* out_info,
         cur_offset += read_size;
         ASSERT(cur_offset <= end_offset);
 
-        phys_offset += next_entry_offset - entry_offset;
+        // No entry continues one that ends past the largest physical offset.
+        const s64 entry_size = next_entry_offset - entry_offset;
+        phys_past_end |= phys_offset > std::numeric_limits<s64>::max() - entry_size;
+        if (!phys_past_end) {
+            phys_offset += entry_size;
+        }
         entry = next_entry;
     }
 

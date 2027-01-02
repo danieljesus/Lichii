@@ -118,7 +118,6 @@ void AppletResource::UnregisterAppletResourceUserId(u64 aruid) {
     }
 
     FreeAppletResourceId(aruid);
-    DestroySevenSixAxisTransferMemory();
     data[index].flag.raw = 0;
     data[index].aruid = 0;
 
@@ -194,11 +193,6 @@ u64 AppletResource::GetIndexFromAruid(u64 aruid) {
         }
     }
     return AruidIndexMax;
-}
-
-Result AppletResource::DestroySevenSixAxisTransferMemory() {
-    // TODO
-    return ResultSuccess;
 }
 
 void AppletResource::EnableInput(u64 aruid, bool is_enabled) {

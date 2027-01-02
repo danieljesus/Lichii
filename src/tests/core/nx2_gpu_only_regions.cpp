@@ -365,6 +365,8 @@ TEST_CASE("nx2:gpu signals an unmap job whose session the game closed meanwhile"
         std::this_thread::yield();
     }
     CHECK(signaled());
+    // The GPU thread may still hold the job, whose event belongs to the process.
+    CHECK(system.GPU().WaitForIdle());
 }
 
 namespace {
@@ -461,6 +463,11 @@ void WithGpuOnlyRegion(u64 program_id, const auto& exercise) {
         process.Close(kernel);
         kernel.SetCurrentEmuThread(&bootstrap);
         kernel.UnregisterKernelObject(&client);
+    };
+    // Jobs still queued hold events that belong to the process.
+    SCOPE_EXIT {
+        system.GPU().Start();
+        CHECK(system.GPU().WaitForIdle());
     };
 
     // Map one guest heap page to hold the 216 request A-buffer.

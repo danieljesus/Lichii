@@ -12,6 +12,7 @@
 
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/layer.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -55,7 +56,8 @@ class BlitScreen {
 public:
     explicit BlitScreen(Tegra::MaxwellDeviceMemoryManager& device_memory, const Device& device,
                         MemoryAllocator& memory_allocator, PresentManager& present_manager,
-                        Scheduler& scheduler, const PresentFilters& filters);
+                        Scheduler& scheduler, const PresentFilters& filters,
+                        ScalingFilterFallback& filter_fallback);
     ~BlitScreen();
 
     /// Composites layers into a frame presented as output (SDR for captures).
@@ -87,6 +89,7 @@ private:
     PresentManager& present_manager;
     Scheduler& scheduler;
     const PresentFilters& filters;
+    ScalingFilterFallback& filter_fallback;
     std::size_t image_count{};
     std::size_t image_index{};
     VkFormat swapchain_view_format{};

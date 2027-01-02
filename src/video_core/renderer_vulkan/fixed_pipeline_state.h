@@ -238,6 +238,7 @@ struct FixedPipelineState {
         BitField<16, 1, u32> alpha_to_one_enabled;
         BitField<17, 3, Tegra::Engines::Maxwell3D::EngineHint> app_stage;
         BitField<20, 1, u32> viewport_relative_layer;
+        BitField<21, 1, u32> post_depth_coverage;
     };
     std::array<u8, Maxwell::NumRenderTargets> color_formats;
 

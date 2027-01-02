@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <utility>
 
 #include "common/common_types.h"
 
@@ -32,5 +33,13 @@ public:
     Nx2PipelineHold(const Nx2PipelineHold&) = delete;
     Nx2PipelineHold& operator=(const Nx2PipelineHold&) = delete;
 };
+
+/// Runs `wait` while the GPU's work is marked as held up by a pipeline build, so a frame wait that
+/// looks at Nx2RenderProgress sees the build as movement for as long as it runs.
+template <typename Wait>
+decltype(auto) WaitForPipeline(Wait&& wait) {
+    const Nx2PipelineHold hold;
+    return std::forward<Wait>(wait)();
+}
 
 } // namespace VideoCommon

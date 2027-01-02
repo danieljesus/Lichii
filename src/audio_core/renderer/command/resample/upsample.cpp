@@ -86,7 +86,10 @@ static void SrcProcessFrame(std::span<s32> output, std::span<const s32> input,
     u32 read_index{0};
 
     auto increment = [&]() -> void {
-        state->history[state->history_input_index] = input[read_index++];
+        // A block shorter than the ratio asks for is followed by silence.
+        state->history[state->history_input_index] =
+            read_index < input.size() ? input[read_index] : 0;
+        read_index++;
         state->history_input_index =
             static_cast<u16>((state->history_input_index + 1) % UpsamplerState::HistorySize);
         state->history_output_index =

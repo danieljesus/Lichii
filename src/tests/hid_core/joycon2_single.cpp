@@ -308,17 +308,19 @@ TEST_CASE("Single Joy-Con 2 input reaches only its own guest rings", "[hid][npad
     }
 
     const Core::Frontend::DefaultControllerApplet frontend{hid};
+    using Core::Frontend::ControllerSupportResult;
     const auto select = [&](u32 mask) {
-        bool accepted = false;
-        frontend.ReconfigureControllers([&](bool success) { accepted = success; }, Request(mask));
-        return accepted;
+        auto result = ControllerSupportResult::Cancel;
+        frontend.ReconfigureControllers([&](ControllerSupportResult value) { result = value; },
+                                        Request(mask));
+        return result;
     };
     REQUIRE(npad->SetSupportedNpadStyleSet(kernel, aruid, NpadStyleSet::Fullkey).IsSuccess());
-    CHECK_FALSE(select(0x18));
+    CHECK(select(0x18) == ControllerSupportResult::NotSupportedNpadStyle);
     const auto right_only = static_cast<NpadStyleSet>(0x4000);
     REQUIRE(npad->SetSupportedNpadStyleSet(kernel, aruid, right_only).IsSuccess());
-    CHECK_FALSE(select(0x2000));
-    REQUIRE(select(0x6000));
+    CHECK(select(0x2000) == ControllerSupportResult::NotSupportedNpadStyle);
+    REQUIRE(select(0x6000) == ControllerSupportResult::Success);
     CHECK(controller->GetNpadStyleIndex() == NpadStyleIndex::JoyconRight);
     sample();
     nmouse->Finalize(aruid);
@@ -350,7 +352,7 @@ TEST_CASE("Single Joy-Con 2 input reaches only its own guest rings", "[hid][npad
     CHECK(hid.GetJoycon2SensorsPlaced() == 2);
     CHECK(state.joy_right_lifo.ReadCurrentEntry().state.npad_buttons.raw == NpadButton::R);
     REQUIRE(npad->SetSupportedNpadStyleSet(kernel, aruid, NpadStyleSet::JoyDual2).IsSuccess());
-    REQUIRE(select(0x1000));
+    REQUIRE(select(0x1000) == ControllerSupportResult::Success);
     sample();
     CHECK(state.style_tag.raw == (NpadStyleSet::JoyDual | NpadStyleSet::JoyDual2));
     CHECK(hid.GetJoycon2SensorsPlaced() == 1);

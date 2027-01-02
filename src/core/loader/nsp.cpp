@@ -48,8 +48,10 @@ AppLoader_NSP::AppLoader_NSP(FileSys::VirtualFile file_,
             return pm.ParseControlNCA(*control_nca);
         }();
 
-        secondary_loader = std::make_unique<AppLoader_NCA>(
+        auto program_loader = std::make_unique<AppLoader_NCA>(
             nsp->GetNCAFile(nsp->GetProgramTitleID(), FileSys::ContentRecordType::Program));
+        program_loader->SetPackedUpdateVersion(ReadPackedUpdateVersion());
+        secondary_loader = std::move(program_loader);
     }
 }
 
@@ -217,6 +219,13 @@ ResultStatus AppLoader_NSP::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
 
     out_file = read;
     return ResultStatus::Success;
+}
+
+std::optional<u32> AppLoader_NSP::ReadPackedUpdateVersion() const {
+    if (nsp->IsExtractedType()) {
+        return std::nullopt;
+    }
+    return nsp->GetPackedUpdateVersion(nsp->GetProgramTitleID());
 }
 
 ResultStatus AppLoader_NSP::ReadProgramId(u64& out_program_id) {

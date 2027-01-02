@@ -7,9 +7,9 @@
 
 namespace Core::Nx2Debug {
 
-/// Held by a bug report's capture and by each of its parts while they use the running game's
-/// kernel, GPU and loader. System's teardown frees those only after every hold is gone, also when a
-/// part outlived its report.
+/// Held by a bug report's capture, by each of its parts and by System::HoldRenderer while they use
+/// the running game's kernel, GPU and loader. System's teardown frees those only after every hold is
+/// gone, also when a part outlived its report.
 class SessionUse {
 public:
     /// Empty while a game is being torn down.

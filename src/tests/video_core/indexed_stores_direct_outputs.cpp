@@ -119,8 +119,9 @@ public:
     bool IsTexturePixelFormatInteger(u32) override {
         return false;
     }
+    u32 viewport_transform{};
     u32 ReadViewportTransformState() override {
-        return 0;
+        return viewport_transform;
     }
     u32 TextureBoundBuffer() const override {
         return 0;
@@ -377,6 +378,157 @@ bool HasDecoration(const std::vector<u32>& code, u32 id, u32 decoration) {
     return false;
 }
 } // Anonymous namespace
+
+TEST_CASE("Transform feedback captures Position before the host converts depth",
+          "[shader][indexed_stores][xfb_position]") {
+    constexpr u32 position = static_cast<u32>(Attribute::PositionX);
+    constexpr u32 DecorationOffset = 35;
+    constexpr u32 DecorationXfbStride = 37;
+    constexpr u32 OpStore = 62;
+    constexpr u32 OpFAdd = 129;
+    HandWrittenEnvironment env{
+        Stage::VertexB, false,
+        {StoreAttribute(Generic0Address), StoreAttribute(PositionXAddress),
+         StoreAttribute(PositionXAddress + 4), StoreAttribute(PositionXAddress + 8),
+         StoreAttribute(PositionXAddress + 12), Exit}};
+    env.viewport_transform = 1;
+    Translation translation;
+    auto program = translation.Translate(env);
+    Shader::RuntimeInfo runtime{};
+    runtime.xfb_count = position + 1;
+    runtime.xfb_output_components = 128;
+    runtime.xfb_varyings[position] = {
+        .buffer = 1, .stream = 0, .stride = 32, .offset = 16, .components = 4};
+    auto profile = DefaultProfile();
+    const auto capture = [&](Shader::IR::Program& shader, const char* name, bool copied) {
+        const auto code = EmitSpirv(shader, name, runtime, profile);
+        const auto outputs = Decorated(code, DecorationXfbBuffer, 1);
+        REQUIRE(outputs.size() == 1);
+        const u32 id = outputs[0];
+        CHECK(Contains(Decorated(code, DecorationOffset, 16), id));
+        CHECK(Contains(Decorated(code, DecorationXfbStride, 32), id));
+        CHECK(Contains(Decorated(code, DecorationBuiltIn, BuiltInPosition), id) == !copied);
+        if (copied) {
+            CHECK(Contains(Decorated(code, DecorationLocation, 1), id));
+            bool stored = false;
+            bool converted = false;
+            for (size_t i = 5; i < code.size(); i += code[i] >> 16) {
+                const u32 op = code[i] & 0xffff;
+                if (op == OpStore && code[i + 1] == id) {
+                    stored = true;
+                }
+                if (op == OpFAdd) {
+                    CHECK(stored);
+                    converted = true;
+                }
+            }
+            CHECK(converted);
+        }
+    };
+    SECTION("The original Position needs no new location") {
+        capture(program, "xfb_position", false);
+    }
+    SECTION("Native negative-one-to-one depth leaves the position unchanged") {
+        profile.support_native_ndc = true;
+        runtime.convert_depth_mode = true;
+        capture(program, "xfb_position_native", false);
+    }
+    SECTION("Software conversion captures an unmodified copy") {
+        runtime.convert_depth_mode = true;
+        capture(program, "xfb_position_copy", true);
+    }
+    SECTION("A geometry shader captures before converting each emitted position") {
+        constexpr u64 EmitVertex = 0xfbe000800ff70002ULL;
+        HandWrittenEnvironment geometry{
+            Stage::Geometry, false,
+            {StoreAttribute(Generic0Address), StoreAttribute(PositionXAddress),
+             StoreAttribute(PositionXAddress + 4), StoreAttribute(PositionXAddress + 8),
+             StoreAttribute(PositionXAddress + 12), EmitVertex, Exit}};
+        auto gs = translation.Translate(geometry);
+        runtime.convert_depth_mode = true;
+        runtime.xfb_output_components = 12;
+        capture(gs, "xfb_geometry_copy", true);
+        runtime.xfb_output_components = 8;
+        const auto code = EmitSpirv(gs, "xfb_geometry_limit", runtime);
+        CHECK(Decorated(code, DecorationXfbBuffer, 1).empty());
+    }
+    /// Emitted vertices whose raw position is put back before the shader goes on
+    const auto restored = [](const std::vector<u32>& code) {
+        constexpr u32 OpEmitVertex = 218;
+        const auto copies = Decorated(code, DecorationXfbBuffer, 1);
+        REQUIRE(copies.size() == 1);
+        const auto positions = Decorated(code, DecorationBuiltIn, BuiltInPosition);
+        std::vector<u32> outputs;
+        u32 raw{};
+        bool emitted = false;
+        std::pair<size_t, size_t> vertices{};
+        for (size_t i = 5; i < code.size(); i += code[i] >> 16) {
+            const u32 op = code[i] & 0xffff;
+            if (op == OpVariable && code[i + 3] == StorageClassOutput) {
+                outputs.push_back(code[i + 2]);
+            } else if (op == OpEmitVertex) {
+                ++vertices.first;
+                emitted = true;
+            } else if (op == OpStore && code[i + 1] == copies[0]) {
+                raw = code[i + 2];
+            } else if (op == OpStore && emitted && Contains(positions, code[i + 1]) &&
+                       Contains(outputs, code[i + 1])) {
+                vertices.second += code[i + 2] == raw;
+                emitted = false;
+            }
+        }
+        return vertices;
+    };
+    SECTION("A geometry shader keeps the raw depth it does not write again") {
+        constexpr u64 EmitVertex = 0xfbe000800ff70002ULL;
+        HandWrittenEnvironment geometry{
+            Stage::Geometry, false,
+            {StoreAttribute(PositionXAddress), StoreAttribute(PositionXAddress + 4),
+             StoreAttribute(PositionXAddress + 8), StoreAttribute(PositionXAddress + 12),
+             EmitVertex, StoreAttribute(PositionXAddress), EmitVertex, Exit}};
+        auto gs = translation.Translate(geometry);
+        runtime.convert_depth_mode = true;
+        const auto code = EmitSpirv(gs, "xfb_geometry_emit_twice", runtime);
+        CHECK(restored(code) == std::pair<size_t, size_t>{2, 2});
+    }
+    SECTION("A generated layer stage captures the vertex shader's own position") {
+        HandWrittenEnvironment layered{
+            Stage::VertexB, false,
+            {StoreAttribute(LayerAddress), StoreAttribute(PositionXAddress),
+             StoreAttribute(PositionXAddress + 4), StoreAttribute(PositionXAddress + 8),
+             StoreAttribute(PositionXAddress + 12), Exit}};
+        layered.viewport_transform = 1;
+        auto vs = translation.Translate(layered);
+        REQUIRE(vs.info.requires_layer_emulation);
+        auto gs = Shader::Maxwell::GenerateGeometryPassthrough(
+            translation.inst_pool, translation.block_pool, {}, vs,
+            Shader::OutputTopology::TriangleStrip);
+        runtime.convert_depth_mode = true;
+        const auto code = EmitSpirv(gs, "xfb_generated_layer", runtime);
+        CHECK(restored(code) == std::pair<size_t, size_t>{3, 3});
+        const Shader::RuntimeInfo unconverted{};
+        const auto vertex = EmitSpirv(vs, "xfb_layer_source", unconverted);
+        CHECK(Decorated(vertex, DecorationXfbBuffer, 1).empty());
+    }
+    SECTION("A stride too short for XYZW leaves the capture untouched") {
+        runtime.xfb_varyings[position].stride = 28;
+        const auto code = EmitSpirv(program, "xfb_short_stride", runtime);
+        CHECK(Decorated(code, DecorationXfbBuffer, 1).empty());
+    }
+    SECTION("Capturing XYZ alone must not overwrite the next varying with W") {
+        runtime.xfb_varyings[position].components = 3;
+        const auto code = EmitSpirv(program, "xfb_position_xyz", runtime);
+        CHECK(Decorated(code, DecorationXfbBuffer, 1).empty());
+    }
+    SECTION("A full interface cannot capture the converted Position instead") {
+        runtime.convert_depth_mode = true;
+        for (u32 index = 0; index < 32; ++index) {
+            program.info.stores.Set(Attribute::Generic0X + index * 4);
+        }
+        const auto code = EmitSpirv(program, "xfb_no_location", runtime);
+        CHECK(Decorated(code, DecorationXfbBuffer, 1).empty());
+    }
+}
 
 TEST_CASE("Indexed stores address only the outputs the map lists", "[shader][indexed_stores]") {
     // The indexed store reaches generic 0. Generic 2, which the map leaves out, is stored

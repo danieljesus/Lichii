@@ -53,6 +53,13 @@ public:
     static void SaveGameValue(const std::string& config_name, const Settings::BasicSetting& setting,
                               const std::string& value);
 
+    /// The save folder that the player chose but that can't be found, such as on an unplugged drive.
+    /// Lichii uses the default one meanwhile and keeps the choice. Otherwise empty.
+    static const std::string& MissingSaveDirectory();
+    /// Goes back to that folder if it is there again.
+    static bool FindSaveDirectoryAgain();
+    static void SetSaveDirectory(const std::string& path);
+
     static void LoadGameNetworkBlock(u64 title_id, const std::string& filepath);
 
     /// Switchable settings that desktop Game settings has no row for. A desktop game config
@@ -265,6 +272,8 @@ private:
                               const std::optional<std::string>& adjusted_default_value,
                               const std::optional<bool>& use_global);
     void WriteString(const std::string& key, const std::string& value);
+
+    inline static std::string missing_save_directory;
 
     inline static std::array<char, 18> special_characters = {
         '!', '#', '$', '%', '^', '&', '*', '|', ';', '\'', '\"', ',', '<', '>', '?', '`', '~', '='};

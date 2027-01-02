@@ -26,8 +26,7 @@ public:
                                  VkExtent2D extent, VkFormat format);
     ~OpticalFlowFrameGen();
 
-    void Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
-                 VkImageView current_view, u64 frame_count);
+    void Process(Scheduler& scheduler, VkImage current_frame, u64 frame_count, bool generate);
 
     void Generate(const Device& device, Scheduler& scheduler, VkImage destination,
                   VkImageView destination_storage_view, float blend_factor, float flow_scale);

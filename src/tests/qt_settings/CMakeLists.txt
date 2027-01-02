@@ -10,7 +10,9 @@ add_executable(qt_settings_tests
     ../../lichii/hotkeys.cpp
     ../../lichii/configuration/configuration_shared.cpp
     ../../lichii/configuration/configure_audio.cpp
+    ../../lichii/configuration/configure_filesystem.cpp
     ../../lichii/configuration/configure_input_advanced.cpp
+    ../../lichii/configuration/configure_input_per_game.cpp
     ../../lichii/configuration/configure_input_player.cpp
     ../../lichii/configuration/configure_input_player_widget.cpp
     ../../lichii/configuration/configure_mouse_panning.cpp
@@ -37,6 +39,7 @@ add_executable(qt_settings_tests
     ../../lichii/spotlight/theme.cpp
     ../../lichii/spotlight/top_bar.cpp
     ../../lichii/spotlight/widgets.cpp
+    ../../lichii/unpack_progress.cpp
     ../../lichii/updater/update_dialog.cpp
     ../../lichii/util/controller_navigation.cpp
     ../../lichii/util/limitable_input_dialog.cpp
