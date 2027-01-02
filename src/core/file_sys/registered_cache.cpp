@@ -187,7 +187,12 @@ static std::string GetCNMTName(TitleType type, u64 title_id) {
         index -= static_cast<std::size_t>(TitleType::Application) -
                  static_cast<std::size_t>(TitleType::FirmwarePackageB);
     }
-    return fmt::format("{}_{:016x}.cnmt", TITLE_TYPE_NAMES[index], title_id);
+    // The type comes from the metadata of a file, so it can be anything.
+    const char* name = index < TITLE_TYPE_NAMES.size() ? TITLE_TYPE_NAMES[index] : "Unknown";
+    if (type == TitleType::DataPatch) {
+        name = "DataPatch";
+    }
+    return fmt::format("{}_{:016x}.cnmt", name, title_id);
 }
 
 static std::shared_ptr<NSP> OpenExternalContainer(const VirtualFile& file, Loader::FileType type) {
@@ -308,12 +313,14 @@ bool ForEachContainerEntry(const std::shared_ptr<NSP>& nsp, bool only_content,
 
     bool added_entries = false;
     for (const auto& [title_id, nca_map] : ncas) {
-        if (base_program_id.has_value() && GetBaseTitleID(title_id) != *base_program_id) {
-            continue;
-        }
+        const bool own_title = !base_program_id || GetBaseTitleID(title_id) == *base_program_id;
 
         for (const auto& [type_pair, nca] : nca_map) {
             const auto& [title_type, content_type] = type_pair;
+            if (!own_title &&
+                (title_type != TitleType::AOC || !IsAddOnOf(title_id, *base_program_id))) {
+                continue;
+            }
             if (only_content && title_type != TitleType::Update && title_type != TitleType::AOC) {
                 continue;
             }
@@ -1109,14 +1116,8 @@ InstallResult RegisteredCache::InstallMeta(const NSP& nsp, const NCA& meta_nca,
         return result;
     };
 
-    // Install Metadata File
-    const auto meta_result = install_nca(meta_nca, meta_id_data);
-    if (meta_result != InstallResult::Success) {
-        rollback();
-        return meta_result;
-    }
-
-    // Install all the other NCAs
+    // Install the NCAs that the metadata names
+    std::vector<std::pair<u64, ContentRecord>> sub_patches;
     for (const auto& record : cnmt.GetContentRecords()) {
         // Ignore DeltaFragments, they are not useful to us
         if (record.type == ContentRecordType::DeltaFragment) {
@@ -1127,72 +1128,79 @@ InstallResult RegisteredCache::InstallMeta(const NSP& nsp, const NCA& meta_nca,
             rollback();
             return InstallResult::ErrorCopyFailed;
         }
-        if (nca->GetStatus() == Loader::ResultStatus::ErrorMissingBKTRBaseRomFS &&
-            nca->GetTitleId() != title_id) {
-            // Create fake cnmt for patch to multiprogram application
-            const bool preexisting = FindExistingNca(dir, record.nca_id).has_value();
-            const std::string sub_meta_name =
-                GetCNMTName(cnmt.GetType(), nca->GetTitleId());
-            const bool first_for_sub_title =
-                std::ranges::find(written_meta_files, sub_meta_name) == written_meta_files.end();
-            if (first_for_sub_title) {
-                SubPatchMeta snapshot;
-                snapshot.name = sub_meta_name;
-                snapshot.backup_name = sub_meta_name + ".bak";
-                if (const auto meta_dir = dir->GetDirectoryRelative("yuzu_meta")) {
-                    if (const auto file = meta_dir->GetFile(snapshot.name)) {
-                        const CNMT old_sub_cnmt{file};
-                        for (const auto& old_record : old_sub_cnmt.GetContentRecords()) {
-                            old_ids.push_back(old_record.nca_id);
-                        }
-                        if (meta_dir->GetFile(snapshot.backup_name) != nullptr &&
-                            !meta_dir->DeleteFile(snapshot.backup_name)) {
-                            LOG_ERROR(Loader, "Could not remove the stale metadata backup {}",
-                                      snapshot.backup_name);
-                            rollback();
-                            return InstallResult::ErrorMetaFailed;
-                        }
-                        if (!file->Rename(snapshot.backup_name)) {
-                            LOG_ERROR(Loader, "Could not move the replaced metadata {} aside",
-                                      snapshot.name);
-                            rollback();
-                            return InstallResult::ErrorMetaFailed;
-                        }
-                        snapshot.had_old = true;
-                    } else if (const auto backup = meta_dir->GetFile(snapshot.backup_name)) {
-                        const CNMT old_sub_cnmt{backup};
-                        for (const auto& old_record : old_sub_cnmt.GetContentRecords()) {
-                            old_ids.push_back(old_record.nca_id);
-                        }
-                        snapshot.had_old = true;
-                    }
-                }
-                sub_meta_snapshots.push_back(std::move(snapshot));
-            }
-            const auto sub_nca_result =
-                InstallEntry(*nca, cnmt.GetHeader(), record, overwrite_if_exists, copy);
-            if (sub_nca_result != InstallResult::Success) {
-                rollback();
-                return sub_nca_result;
-            }
-            installed.push_back({record.nca_id, preexisting});
-            if (first_for_sub_title) {
-                written_meta_files.push_back(sub_meta_name);
-            }
-            continue;
-        }
         const auto nca_result = install_nca(*nca, record.nca_id);
         if (nca_result != InstallResult::Success) {
             rollback();
             return nca_result;
         }
+        if (nca->GetStatus() == Loader::ResultStatus::ErrorMissingBKTRBaseRomFS &&
+            nca->GetTitleId() != title_id) {
+            sub_patches.emplace_back(nca->GetTitleId(), record);
+        }
+    }
+
+    // Create fake cnmts for patches to multiprogram applications
+    for (const auto& [sub_title_id, record] : sub_patches) {
+        const std::string sub_meta_name = GetCNMTName(cnmt.GetType(), sub_title_id);
+        const bool first_for_sub_title =
+            std::ranges::find(written_meta_files, sub_meta_name) == written_meta_files.end();
+        if (first_for_sub_title) {
+            SubPatchMeta snapshot;
+            snapshot.name = sub_meta_name;
+            snapshot.backup_name = sub_meta_name + ".bak";
+            if (const auto meta_dir = dir->GetDirectoryRelative("yuzu_meta")) {
+                if (const auto file = meta_dir->GetFile(snapshot.name)) {
+                    const CNMT old_sub_cnmt{file};
+                    for (const auto& old_record : old_sub_cnmt.GetContentRecords()) {
+                        old_ids.push_back(old_record.nca_id);
+                    }
+                    if (meta_dir->GetFile(snapshot.backup_name) != nullptr &&
+                        !meta_dir->DeleteFile(snapshot.backup_name)) {
+                        LOG_ERROR(Loader, "Could not remove the stale metadata backup {}",
+                                  snapshot.backup_name);
+                        rollback();
+                        return InstallResult::ErrorMetaFailed;
+                    }
+                    if (!file->Rename(snapshot.backup_name)) {
+                        LOG_ERROR(Loader, "Could not move the replaced metadata {} aside",
+                                  snapshot.name);
+                        rollback();
+                        return InstallResult::ErrorMetaFailed;
+                    }
+                    snapshot.had_old = true;
+                } else if (const auto backup = meta_dir->GetFile(snapshot.backup_name)) {
+                    const CNMT old_sub_cnmt{backup};
+                    for (const auto& old_record : old_sub_cnmt.GetContentRecords()) {
+                        old_ids.push_back(old_record.nca_id);
+                    }
+                    snapshot.had_old = true;
+                }
+            }
+            sub_meta_snapshots.push_back(std::move(snapshot));
+        }
+        if (!RawInstallSubPatchMeta(sub_title_id, cnmt.GetHeader(), record)) {
+            rollback();
+            return InstallResult::ErrorMetaFailed;
+        }
+        if (first_for_sub_title) {
+            written_meta_files.push_back(sub_meta_name);
+        }
+    }
+
+    // Install the metadata file last: if the process ends before that, a new start doesn't list
+    // this version without its content.
+    const auto meta_result = install_nca(meta_nca, meta_id_data);
+    if (meta_result != InstallResult::Success) {
+        rollback();
+        return meta_result;
     }
 
     if (const auto it = meta_ids.find(title_id); it != meta_ids.end()) {
         for (const auto& id : it->second) {
-            if (id == meta_id_data || std::ranges::find(old_ids, id) != old_ids.end()) {
+            if (id == meta_id_data) {
                 continue;
             }
+            // Also for one that is in old_ids: only the content of its first program is there.
             std::vector<NcaID> content_ids;
             if (!CollectMetaContentIds(title_id, id, content_ids)) {
                 continue;
@@ -1279,11 +1287,10 @@ InstallResult RegisteredCache::InstallEntry(const NCA& nca, TitleType type,
     return RawInstallNCA(nca, copy, overwrite_if_exists, c_rec.nca_id);
 }
 
-InstallResult RegisteredCache::InstallEntry(const NCA& nca, const CNMTHeader& base_header,
-                                            const ContentRecord& base_record,
-                                            bool overwrite_if_exists, const VfsCopyFunction& copy) {
+bool RegisteredCache::RawInstallSubPatchMeta(u64 title_id, const CNMTHeader& base_header,
+                                             const ContentRecord& base_record) {
     const CNMTHeader header{
-        .title_id = nca.GetTitleId(),
+        .title_id = title_id,
         .title_version = base_header.title_version,
         .type = base_header.type,
         .reserved = {},
@@ -1298,10 +1305,7 @@ InstallResult RegisteredCache::InstallEntry(const NCA& nca, const CNMTHeader& ba
     };
     const OptionalHeader opt_header{0, 0};
     const CNMT new_cnmt(header, opt_header, {base_record}, {});
-    if (!RawInstallMeta(new_cnmt)) {
-        return InstallResult::ErrorMetaFailed;
-    }
-    return RawInstallNCA(nca, copy, overwrite_if_exists, base_record.nca_id);
+    return RawInstallMeta(new_cnmt);
 }
 
 bool RegisteredCache::RemoveExistingEntry(u64 title_id) const {
@@ -1817,6 +1821,15 @@ void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRec
     }
 }
 
+VirtualFile ManualContentProvider::AddLooseAddOn(u64 title_id, VirtualDir romfs) {
+    if (romfs == nullptr) {
+        romfs = std::make_shared<VectorVfsDirectory>();
+    }
+    auto content = BuildAddOnContentNca(title_id, CreateRomFS(std::move(romfs)));
+    AddEntry(TitleType::AOC, ContentRecordType::Data, title_id, content);
+    return content;
+}
+
 bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_content,
                                                     std::optional<u64> base_program_id,
                                                     const ScanObserver* observer) {
@@ -1829,38 +1842,15 @@ bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_
         if (nup.GetStatus() != Loader::ResultStatus::Success) {
             return false;
         }
-        const auto& packages = nup.GetPackages();
-        std::map<u64, std::size_t> newest;
-        for (std::size_t i = 0; i < packages.size(); ++i) {
-            const auto& package = packages[i];
-            const u64 base = GetBaseTitleID(package.title_id);
-            if (package.kind != NupContainer::PackageKind::Addon ||
-                (base_program_id && base != GetBaseTitleID(*base_program_id) &&
-                 base != GetSwitch1ApplicationID(GetBaseTitleID(*base_program_id)))) {
-                continue;
-            }
-            const auto [it, inserted] = newest.try_emplace(package.title_id, i);
-            if (!inserted && package.version > packages[it->second].version) {
-                it->second = i;
-            }
-        }
-        bool added = false;
+        const auto newest = nup.FindAddOns(base_program_id);
         for (const auto& [title_id, index] : newest) {
-            const auto romfs_dir = nup.GetRomFSDir(index);
-            const auto romfs = romfs_dir != nullptr ? CreateRomFS(romfs_dir) : nullptr;
-            if (romfs == nullptr) {
-                LOG_WARNING(Loader, "NUP add-on {:016X} has no RomFS", title_id);
-                continue;
-            }
-            auto content = BuildAddOnContentNca(title_id, romfs);
-            AddEntry(TitleType::AOC, ContentRecordType::Data, title_id, content);
+            const auto content = AddLooseAddOn(title_id, nup.GetRomFSDir(index));
             if (observer && observer->entry) {
                 observer->entry(TitleType::AOC, ContentRecordType::Data, title_id, 0, {},
                                 content);
             }
-            added = true;
         }
-        return added;
+        return !newest.empty();
     }
 
     const auto nsp = OpenExternalContainer(file, Loader::FileType::Unknown);

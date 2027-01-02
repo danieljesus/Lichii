@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "hid_core/hid_core.h"
@@ -65,8 +66,8 @@ void HidbusBase::DisablePollingMode() {
 }
 
 void HidbusBase::SetTransferMemoryAddress(Common::ProcessAddress t_mem, Kernel::KProcess* owner) {
-    transfer_memory = t_mem;
-    transfer_memory_owner = owner;
+    transfer_memory = owner != nullptr ? t_mem : Common::ProcessAddress{};
+    transfer_memory_owner_id = owner != nullptr ? owner->GetProcessId() : 0;
 }
 
 Kernel::KReadableEvent& HidbusBase::GetSendCommandAsycEvent() const {

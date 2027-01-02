@@ -66,6 +66,17 @@ public:
     static u64 GetWorkBufferSize(const AudioRendererParameterInternal& params);
 
     /**
+     * Check that a system can be initialized with the given parameters and memory.
+     *
+     * @param params                      - Input parameters to initialize the system with.
+     * @param transfer_memory_size        - Size of the transfer memory, as given by the game.
+     * @param transfer_memory_object_size - Real size of the transfer memory.
+     * @return Result code.
+     */
+    static Result CheckParameters(const AudioRendererParameterInternal& params,
+                                  u64 transfer_memory_size, u64 transfer_memory_object_size);
+
+    /**
      * Initialize the renderer system.
      * Allocates workbuffers and initializes everything to a default state, ready to receive a
      * RequestUpdate.

@@ -8,8 +8,10 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "core/hle/service/mii/mii_manager.h"
 #include "core/hle/service/mii/mii_result.h"
@@ -219,4 +221,49 @@ TEST_CASE("A later save cannot publish a rejected Mii edit", "[core][mii]") {
     CHECK(reopened.GetCount(session, SourceFlag::Database) == 2);
     CHECK(reopened.FindIndex(first.GetCreateId(), false) == 0);
     CHECK(reopened.FindIndex(second.GetCreateId(), false) == 1);
+}
+
+TEST_CASE("UpdateLatest answers with the Mii it was asked for", "[core][mii]") {
+    ScopedSystemTestContext environment;
+    MiiManager manager;
+    DatabaseSessionMetadata session{};
+    REQUIRE(manager.Initialize(session).IsSuccess());
+    const auto add = [&](u32 look, bool special) {
+        StoreData mii{};
+        mii.BuildDefault(look);
+        mii.SetType(special ? 1 : 0);
+        mii.SetChecksum();
+        DatabaseSessionMetadata editor{.magic = special ? MiiMagic : 0};
+        REQUIRE(manager.AddOrReplace(editor, mii).IsSuccess());
+        return mii;
+    };
+    // A special Mii, which the session can't see, before the others or between them
+    const u32 special = GENERATE(0U, 1U, 2U, 3U);
+    std::vector<StoreData> miis;
+    for (u32 i = 0; i < 4; ++i) {
+        if (const auto mii = add(i, i == special); i != special) {
+            miis.push_back(mii);
+        }
+    }
+
+    for (StoreData& mii : miis) {
+        CharInfo known{};
+        known.SetFromStoreData(mii);
+        CharInfo latest{};
+        CHECK(manager.UpdateLatest(session, latest, known, SourceFlag::Database) ==
+              ResultNotUpdated);
+        CHECK(latest.GetCreateId() == mii.GetCreateId());
+        StoreData latest_data{};
+        CHECK(manager.UpdateLatest(session, latest_data, mii, SourceFlag::Database) ==
+              ResultNotUpdated);
+        CHECK(latest_data.GetCreateId() == mii.GetCreateId());
+
+        // Edited since the game read it
+        mii.SetNickname({u'E', u'd', u'i', u't'});
+        mii.SetChecksum();
+        REQUIRE(manager.AddOrReplace(session, mii).IsSuccess());
+        CHECK(manager.UpdateLatest(session, latest, known, SourceFlag::Database).IsSuccess());
+        CHECK(latest.GetCreateId() == mii.GetCreateId());
+        CHECK(latest.GetNickname().data == mii.GetNickname().data);
+    }
 }

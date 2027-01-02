@@ -81,12 +81,39 @@ public:
     }
     /// The channel's device asked for the Tegra X1's GOB order on all its block-linear surfaces.
     void UseMaxwellGobOrder() {
-        maxwell_gob_order = true;
+        maxwell_gob_order.store(true, std::memory_order_relaxed);
+        gob_order_state.store(GobOrderState::Settled, std::memory_order_release);
     }
+    /// The order is a flag of the game's device, which the GPU only sees as a bit of the texture
+    /// headers. Until the first one (SettleGobOrder), surfaces are taken to be in the console's
+    /// own order.
+    void AwaitGobOrder(u64 program_id);
+    bool AwaitsGobOrder() const {
+        return gob_order_state.load(std::memory_order_acquire) == GobOrderState::Awaited;
+    }
+    u64 GobOrderProgram() const {
+        return gob_order_program.load(std::memory_order_relaxed);
+    }
+    /// A copy of lines the CPU wrote to a block-linear surface.
+    struct BlockLinearWrite {
+        GPUVAddr address;
+        u32 bytes_per_pixel;
+        u32 width, height, depth;
+        u32 origin_x, origin_y, origin_z;
+        u32 extent_x, extent_y;
+        u32 block_height, block_depth;
+
+        bool operator==(const BlockLinearWrite&) const = default;
+    };
+    /// Notes a copy written in the console's own order, for SettleGobOrder to write again.
+    void NoteNativeGobWrite(const BlockLinearWrite& write);
+    /// Ends AwaitGobOrder. With the X1's order, rewrites the noted copies that are still there, without
+    /// telling the caches: the texture cache, which calls this, loads its images again.
+    void SettleGobOrder(bool maxwell);
     /// Whether block-linear surfaces are in the console's own GOB order. UsesNativeTiling is true
     /// for every Switch 2 channel, whichever order its surfaces have.
     bool UsesNativeGobOrder() const {
-        return native_tiling && !maxwell_gob_order;
+        return native_tiling && !maxwell_gob_order.load(std::memory_order_relaxed);
     }
     bool IsShuttingDown() const;
 
@@ -200,6 +227,11 @@ public:
         return memory.IsRangeCached(device_addr, size);
     }
 
+    /// Bumped whenever any device page's cached count is decremented.
+    [[nodiscard]] u64 DeviceUncacheGeneration() const noexcept {
+        return memory.UncacheGeneration();
+    }
+
     /// Whether [gpu_addr, gpu_addr + size) maps only to unbacked-zero device pages or unmapped
     /// GMMU gaps (so reading the whole range is guaranteed to yield all zeros without faulting).
     [[nodiscard]] bool IsRangeUnbackedZero(GPUVAddr gpu_addr, std::size_t size) const;
@@ -256,6 +288,17 @@ public:
 
     [[nodiscard]] u64 MapSerial() const {
         return map_serial.load(std::memory_order_acquire);
+    }
+
+    /// Changes only when an existing GPU mapping is unmapped, reserved, or overwritten (not when
+    /// fresh unmapped GPU virtual addresses are mapped for the first time).
+    [[nodiscard]] u64 RemapSerial() const {
+        return remap_serial.load(std::memory_order_acquire);
+    }
+
+    /// Changes whenever an existing GPU mapping is changed or host device memory translations move.
+    [[nodiscard]] u64 RemapHostSerial() const {
+        return RemapSerial() + memory.TranslationGeneration();
     }
 
     /// Changes whenever this address space or the device memory behind it is mapped or unmapped:
@@ -390,7 +433,7 @@ private:
         Mapped = 2,
     };
 
-    std::vector<u64> entries;
+    Common::SparseLargeVector<u64> entries;
     std::vector<u64> big_entries;
 
     void NotifyMappingChanges(GPUVAddr gpu_addr, DAddr dev_addr, size_t size, EntryType entry_type,
@@ -413,12 +456,27 @@ private:
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> page_stash2{};
 
     bool native_tiling{};
-    bool maxwell_gob_order{};
+    enum class GobOrderState : u8 { Assumed, Awaited, Settled };
+    struct NotedWrite {
+        BlockLinearWrite write;
+        u64 hash; ///< Of the lines: memory that was given other contents since is left alone
+    };
+    std::vector<u8> ReadNativeLines(const BlockLinearWrite& write);
+    void WriteMaxwellLines(const BlockLinearWrite& write, std::span<const u8> lines,
+                           bool invalidate);
+
+    std::atomic<bool> maxwell_gob_order{};
+    std::atomic<GobOrderState> gob_order_state{GobOrderState::Assumed};
+    std::mutex gob_order_mutex;
+    std::atomic<u64> gob_order_program{};
+    std::vector<NotedWrite> native_gob_writes;
+    u64 native_gob_write_bytes{};
     /// What this address space maps, for a GPU trace that starts later (gpu_trace/recorder.h).
     VideoCommon::GpuTrace::MapLog trace_maps;
     mutable std::mutex guard;
     /// Bumped after each page table change; readers keep their MappingSnapshot until then.
     alignas(64) std::atomic<u64> map_serial{};
+    std::atomic<u64> remap_serial{};
 
     struct ContinuousRun {
         GPUVAddr end;

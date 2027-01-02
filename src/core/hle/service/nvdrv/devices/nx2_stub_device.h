@@ -361,7 +361,7 @@ public:
             shared_ranges.clear();
         }
         std::scoped_lock lk{mutex};
-        mappings.clear();
+        std::vector<Mapping>{}.swap(mappings);
         sparse_regions.clear();
     }
 
@@ -504,24 +504,34 @@ private:
     // Drops [gpu_address, +size) from the recorded mappings, keeping the parts outside it.
     void TrimMappings(u64 gpu_address, u64 size) {
         const u64 end = gpu_address + size;
-        std::vector<Mapping> kept;
-        kept.reserve(mappings.size() + 1);
-        for (const auto& m : mappings) {
+        auto kept = mappings.begin();
+        for (auto it = mappings.begin(); it != mappings.end(); ++it) {
+            const auto& m = *it;
             const u64 m_end = m.gpu_address + m.size;
             if (m_end <= gpu_address || m.gpu_address >= end) {
-                kept.push_back(m);
+                if (kept != it) {
+                    *kept = m;
+                }
+                ++kept;
                 continue;
             }
-            if (m.gpu_address < gpu_address) {
-                kept.push_back({m.gpu_address, m.cpu_address, gpu_address - m.gpu_address, m.handle,
-                                m.offset, m.image_alias});
-            }
             if (m_end > end) {
-                kept.push_back({end, m.cpu_address + (end - m.gpu_address), m_end - end, m.handle,
-                                m.offset + (end - m.gpu_address), m.image_alias});
+                const u64 skip = end - m.gpu_address;
+                const Mapping tail{end, m.cpu_address + skip, m_end - end, m.handle,
+                                   m.offset + skip, m.image_alias};
+                if (m.gpu_address < gpu_address) {
+                    const u64 head_size = gpu_address - m.gpu_address;
+                    const auto inserted = mappings.insert(std::next(it), tail);
+                    std::prev(inserted)->size = head_size;
+                    return;
+                }
+                *kept++ = tail;
+            } else if (m.gpu_address < gpu_address) {
+                *kept++ = {m.gpu_address, m.cpu_address, gpu_address - m.gpu_address, m.handle,
+                           m.offset, m.image_alias};
             }
         }
-        mappings = std::move(kept);
+        mappings.erase(kept, mappings.end());
     }
 
     std::mutex mutex;

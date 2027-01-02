@@ -13,8 +13,8 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
-#include "common/fs/fs.h"
 #include "common/fs/file.h"
+#include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 
@@ -136,15 +136,16 @@ void SaveLaunchTimestamp(u64 title_id) {
     Save();
 }
 
-s64 GetLaunchTimestamp(u64 title_id) {
+std::optional<s64> FindLaunchTimestamp(u64 title_id) {
     std::scoped_lock lk{g_mutex};
     Load();
     const auto it = g_cache.find(title_id);
-    if (it != g_cache.end()) {
-        return it->second;
-    }
+    return it != g_cache.end() ? std::optional{it->second} : std::nullopt;
+}
+
+s64 GetLaunchTimestamp(u64 title_id) {
     // we need a timestamp, i decided on 01/01/2026 00:00
-    return 1767225600;
+    return FindLaunchTimestamp(title_id).value_or(1767225600);
 }
 
 u64 GetLaunchCount(u64 title_id) {

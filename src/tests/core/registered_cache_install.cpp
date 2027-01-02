@@ -10,6 +10,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,10 +21,13 @@
 
 #include "common/fs/path_util.h"
 #include "common/hex_util.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
+#include "core/file_sys/decrypted_nca.h"
 #include "core/file_sys/fssystem/fssystem_nca_header.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/registered_cache.h"
+#include "core/file_sys/romfs.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -688,8 +692,8 @@ TEST_CASE("A container install keeps the installed title until the replacement s
         DYNAMIC_SECTION(layout_name) {
             for (const int fail_at : {0, 1, 2}) {
                 const auto outcome_name = fail_at == 0   ? "the container install succeeds"
-                                          : fail_at == 1 ? "the metadata copy fails"
-                                                         : "the content copy fails";
+                                          : fail_at == 1 ? "the content copy fails"
+                                                         : "the metadata copy fails";
                 DYNAMIC_SECTION(outcome_name) {
                     const Tests::TempDir temp{"lichii-registered-container"};
                     TestCache test{temp};
@@ -772,6 +776,161 @@ TEST_CASE("A container install keeps the installed title until the replacement s
                     }
                     CheckNoTemporaryEntries(test.root);
                 }
+            }
+        }
+    }
+}
+
+namespace {
+
+struct InterruptedInstall {
+    const char* name;
+    VirtualFile old_container;
+    VirtualFile new_container;
+    std::vector<u64> shown_ids;
+};
+
+VirtualFile MakeContainer(u64 title_id, TitleType type, u32 version, char meta_digit,
+                          char first_digit, char second_digit, bool two_programs = false) {
+    CNMTHeader header{};
+    header.title_id = title_id;
+    header.title_version = version;
+    header.type = type;
+    header.table_offset = sizeof(OptionalHeader);
+    header.number_content_entries = 2;
+    std::vector<ContentRecord> records;
+    std::vector<std::pair<std::string, std::vector<u8>>> files;
+    for (const char digit : {first_digit, second_digit}) {
+        const bool program = digit == first_digit && type != TitleType::AOC;
+        ContentRecord record{};
+        record.nca_id = Common::HexStringToArray<16>(std::string(32, digit));
+        record.type = program                ? ContentRecordType::Program
+                      : digit == first_digit ? ContentRecordType::Data
+                                             : ContentRecordType::HtmlDocument;
+        if (two_programs && digit == second_digit) {
+            // A patch for the second program of the game
+            record.type = ContentRecordType::Program;
+            record.id_offset = 1;
+            records.push_back(record);
+            files.emplace_back(std::string(32, digit) + ".nca",
+                               MakeSubPatchNca(title_id + 1, NcaHeader::ContentType::Program,
+                                               static_cast<u8>(digit)));
+            continue;
+        }
+        records.push_back(record);
+        files.emplace_back(
+            std::string(32, digit) + ".nca",
+            MakeDiscoveryNca(
+                title_id, program ? NcaHeader::ContentType::Program : NcaHeader::ContentType::Data,
+                MakePfs0WithFiles({{"main", {static_cast<u8>(digit)}}})));
+    }
+    const CNMT cnmt{header, {}, records, {}};
+    files.emplace_back(std::string(32, meta_digit) + ".cnmt.nca",
+                       MakeDiscoveryNca(title_id, NcaHeader::ContentType::Meta,
+                                        MakePfs0WithFiles({{"title.cnmt", cnmt.Serialize()}})));
+    return std::make_shared<VectorVfsFile>(MakePfs0WithFiles(files), "title.nsp");
+}
+
+// What a cache shows of a title: its version, and each kind of content with its bytes.
+std::pair<std::optional<u32>, std::vector<std::vector<u8>>> ShownOf(const RegisteredCache& cache,
+                                                                    u64 title_id) {
+    std::vector<std::vector<u8>> contents;
+    for (const auto type :
+         {ContentRecordType::Program, ContentRecordType::Data, ContentRecordType::HtmlDocument}) {
+        const auto entry = cache.GetEntryRaw(title_id, type);
+        contents.push_back(entry != nullptr ? entry->ReadAllBytes() : std::vector<u8>{});
+    }
+    return {cache.GetEntryVersion(title_id), std::move(contents)};
+}
+
+} // namespace
+
+TEST_CASE("A container install that ends during a copy keeps showing the installed version",
+          "[core][file_sys][nand_install]") {
+    constexpr u64 Update = 0x0100ABCD00010800ULL;
+    constexpr u64 SubTitle = Update + 1;
+    constexpr u64 AddOn = 0x0100ABCD00011001ULL;
+    const std::vector<InterruptedInstall> installs{
+        {"first install",
+         nullptr,
+         MakeContainer(Update, TitleType::Update, 0x20000, 'd', '4', '5'),
+         {Update}},
+        {"newer version",
+         MakeContainer(Update, TitleType::Update, 0x10000, 'b', '2', '3'),
+         MakeContainer(Update, TitleType::Update, 0x20000, 'd', '4', '5'),
+         {Update}},
+        {"add-on",
+         MakeContainer(AddOn, TitleType::AOC, 1, 'b', '2', '3'),
+         MakeContainer(AddOn, TitleType::AOC, 2, 'd', '4', '5'),
+         {AddOn}},
+        {"newer version for two programs",
+         MakeContainer(Update, TitleType::Update, 0x10000, 'b', '2', '3', true),
+         MakeContainer(Update, TitleType::Update, 0x20000, 'd', '4', '5', true),
+         {Update, SubTitle}},
+    };
+    constexpr int NumCopies = 3;
+    for (const auto& install : installs) {
+        for (int at = 1; at <= NumCopies; ++at) {
+            DYNAMIC_SECTION(install.name << ", copy " << at) {
+                const Tests::TempDir temp{"lichii-registered-interrupted"};
+                TestCache test{temp};
+                if (install.old_container != nullptr) {
+                    REQUIRE(ContentManager::InstallContainer(test.cache, install.old_container,
+                                                             &VfsRawCopy) ==
+                            ContentManager::InstallResult::Success);
+                }
+                const auto files_before = SnapshotFiles(test.root);
+                std::vector<std::pair<std::optional<u32>, std::vector<std::vector<u8>>>> before;
+                for (const u64 id : install.shown_ids) {
+                    before.push_back(ShownOf(test.cache, id));
+                }
+                REQUIRE(before.front().first.has_value() == (install.old_container != nullptr));
+
+                // Half of this copy gets there. What is on the disk then is all that is left if
+                // the process ends, and if it goes on, the copy fails.
+                int copies = 0;
+                std::vector<std::pair<std::string, std::vector<u8>>> left;
+                const VfsCopyFunction copy = [&](const VirtualFile& src, const VirtualFile& dest,
+                                                 std::size_t block_size) {
+                    if (++copies != at) {
+                        return VfsRawCopy(src, dest, block_size);
+                    }
+                    auto half = src->ReadAllBytes();
+                    half.resize(half.size() / 2);
+                    WriteBytes(dest, half);
+                    left = SnapshotFiles(test.root);
+                    return false;
+                };
+                CHECK(ContentManager::InstallContainer(test.cache, install.new_container, copy) ==
+                      ContentManager::InstallResult::Failure);
+                REQUIRE(copies == at);
+                CHECK(SnapshotFiles(test.root) == files_before);
+
+                const Tests::TempDir next_temp{"lichii-registered-next-start"};
+                TestCache next{next_temp};
+                for (const auto& [path, bytes] : left) {
+                    WriteFile(next.root, path, bytes);
+                }
+                next.cache.Refresh();
+                for (std::size_t i = 0; i < install.shown_ids.size(); ++i) {
+                    CHECK(ShownOf(test.cache, install.shown_ids[i]) == before[i]);
+                    // The records of other programs are written just before the metadata.
+                    if (at < NumCopies || i == 0) {
+                        CHECK(ShownOf(next.cache, install.shown_ids[i]) == before[i]);
+                    }
+                }
+
+                // Installing it again leaves nothing of the first try.
+                CHECK(ContentManager::InstallContainer(next.cache, install.new_container,
+                                                       &VfsRawCopy) ==
+                      (install.old_container != nullptr ? ContentManager::InstallResult::Overwrite
+                                                        : ContentManager::InstallResult::Success));
+                const Tests::TempDir clean_temp{"lichii-registered-clean"};
+                TestCache clean{clean_temp};
+                REQUIRE(ContentManager::InstallContainer(clean.cache, install.new_container,
+                                                         &VfsRawCopy) ==
+                        ContentManager::InstallResult::Success);
+                CHECK(SnapshotFiles(next.root) == SnapshotFiles(clean.root));
             }
         }
     }
@@ -876,7 +1035,7 @@ TEST_CASE("Multiprogram update upgrade replaces the sub-patch record and restore
     }
 }
 
-TEST_CASE("A failed multiprogram update restores the sub-patch record when later content fails",
+TEST_CASE("A failed multiprogram update restores the sub-patch record when its metadata fails",
           "[core][file_sys][nand_install]") {
     constexpr u64 Base = 0x0100ABCD00010000ULL;
     constexpr u64 Update = Base | 0x800;
@@ -980,7 +1139,7 @@ TEST_CASE("Two patch NCAs of one sub-title keep both records and restore the old
         CHECK(test.root->GetFileRelative(data_path) != nullptr);
         CheckNoTemporaryEntries(test.root);
     }
-    SECTION("a later content failure restores the old file") {
+    SECTION("a metadata failure restores the old file") {
         int copies = 0;
         const auto fail_fourth_copy = [&copies](const VirtualFile& src, const VirtualFile& dest,
                                                 std::size_t block_size) {
@@ -1013,7 +1172,20 @@ TEST_CASE("Two patch NCAs of one sub-title keep both records and restore the old
         CHECK(test.root->GetFileRelative(extra_path) == nullptr);
         CheckNoTemporaryEntries(test.root);
     }
-    SECTION("a failure on the second patch restores the old file") {
+    SECTION("a failure to write the second record restores the old file") {
+        const auto files_before = SnapshotFiles(test.root);
+        // The first record is moved to this name before the two are written as one file.
+        const auto blocked = new_update.record_name + ".meta.bak";
+        REQUIRE(meta_dir->CreateSubdirectory(blocked) != nullptr);
+        CHECK(ContentManager::InstallContainer(test.cache, new_update.container, &VfsRawCopy) ==
+              ContentManager::InstallResult::Failure);
+        CHECK(SnapshotFiles(test.root) == files_before);
+        const auto program = test.cache.GetEntryRaw(SubTitle, ContentRecordType::Program);
+        REQUIRE(program != nullptr);
+        CHECK(program->ReadAllBytes() == old_update.sub_nca);
+        REQUIRE(meta_dir->DeleteSubdirectory(blocked));
+    }
+    SECTION("a failure on later content keeps the old file") {
         int copies = 0;
         const auto fail_third_copy = [&copies](const VirtualFile& src, const VirtualFile& dest,
                                                std::size_t block_size) {
@@ -1211,6 +1383,31 @@ TEST_CASE("A metadata write failure keeps the installed metadata and NCA intact"
     CheckNoTemporaryEntries(test.root);
 }
 
+TEST_CASE("The record of an installed NCA gets a name for any title type",
+          "[core][file_sys][nand_install]") {
+    constexpr u64 TitleId = 0x0100ABCD00010000ULL;
+    const auto nca = MakeSyntheticNca(TitleId, 0x11);
+    const std::vector<std::pair<TitleType, std::string>> types{
+        {TitleType::Application, "Application"},   {TitleType::Update, "Patch"},
+        {TitleType::AOC, "AddOnContent"},          {TitleType::DeltaTitle, ""},
+        {TitleType::DataPatch, "DataPatch"},       {static_cast<TitleType>(9), "Unknown"},
+        {static_cast<TitleType>(0x40), "Unknown"}, {static_cast<TitleType>(0xFF), "Unknown"},
+    };
+    for (const auto& [type, name] : types) {
+        DYNAMIC_SECTION("type " << static_cast<int>(type)) {
+            const Tests::TempDir temp{"lichii-registered-types"};
+            TestCache test{temp};
+            const NCA install{std::make_shared<VectorVfsFile>(nca.bytes, "loose.nca")};
+            CHECK(test.cache.InstallEntry(install, type, true, &VfsRawCopy) ==
+                  InstallResult::Success);
+            const auto meta_dir = test.root->GetDirectoryRelative("yuzu_meta");
+            REQUIRE(meta_dir != nullptr);
+            CHECK(meta_dir->GetFile(fmt::format("{}_{:016x}.cnmt", name, TitleId)) != nullptr);
+            CHECK(meta_dir->GetFiles().size() == 1);
+        }
+    }
+}
+
 TEST_CASE("Normal update, same-version reinstall and DLC keep the same installed files and records",
           "[core][file_sys][nand_install]") {
     constexpr u64 Base = 0x0100ABCD00010000ULL;
@@ -1302,6 +1499,41 @@ TEST_CASE("Normal update, same-version reinstall and DLC keep the same installed
     CHECK(SnapshotFiles(test.root) == dlc_files);
     CHECK(SnapshotEntries(test.cache) == dlc_entries);
     CheckNoTemporaryEntries(test.root);
+}
+
+TEST_CASE("An add-on without files is listed from an NSP and once installed",
+          "[core][file_sys][nand_install]") {
+    constexpr u64 ProgramId = 0x0400ABCD00010000ULL;
+    constexpr u64 Pack = 0x0100ABCD00011384ULL; // add-on 900
+    auto title = MakeInstallTitle(Pack, TitleType::AOC, 0, 'c', '3');
+    title.content_bytes =
+        BuildAddOnContentNca(Pack, CreateRomFS(std::make_shared<VectorVfsDirectory>()))
+            ->ReadAllBytes();
+    const auto nsp = std::make_shared<VectorVfsFile>(
+        MakePfs0WithFiles({{title.meta_name, title.meta_bytes},
+                           {title.content_name, title.content_bytes}}),
+        "pack.nsp");
+    const auto check = [](const ContentProvider& provider) {
+        const auto entries = provider.ListEntriesFilter(TitleType::AOC, ContentRecordType::Data);
+        REQUIRE(entries.size() == 1);
+        CHECK(GetAddOnContent(ProgramId, std::array{entries[0].title_id}) ==
+              std::vector<u64>{Pack});
+        const auto nca = provider.GetEntry(Pack, ContentRecordType::Data);
+        REQUIRE(nca != nullptr);
+        REQUIRE(nca->GetStatus() == Loader::ResultStatus::Success);
+        REQUIRE(nca->GetRomFS() != nullptr);
+        CHECK(ExtractRomFS(nca->GetRomFS()) != nullptr);
+    };
+
+    ManualContentProvider provider;
+    REQUIRE(provider.AddEntriesFromContainer(nsp, true, ProgramId));
+    check(provider);
+
+    const Tests::TempDir temp{"lichii-registered-empty-add-on"};
+    TestCache test{temp};
+    REQUIRE(ContentManager::InstallContainer(test.cache, nsp, &VfsRawCopy) ==
+            ContentManager::InstallResult::Success);
+    check(test.cache);
 }
 
 TEST_CASE("A successful retry removes metadata left by an interrupted install",

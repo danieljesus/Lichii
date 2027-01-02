@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <mutex>
 #include <span>
 
 #include "common/typed_address.h"
@@ -47,6 +48,9 @@ public:
     // Transfer memory where the image data will be stored
     void SetTransferMemoryAddress(Common::ProcessAddress t_mem, Kernel::KProcess* owner);
 
+    // Ends the writes to memory that the applet lent
+    void ClearTransferMemoryAddress(u64 aruid) override;
+
     Core::IrSensor::ImageTransferProcessorState GetState(std::span<u8> data) const;
 
 private:
@@ -73,6 +77,8 @@ private:
 
     void OnControllerUpdate(Core::HID::ControllerTriggerType type);
 
+    // The controller's thread reports a picture while the service is called.
+    mutable std::mutex mutex;
     ImageTransferProcessorExConfig current_config{};
     Core::IrSensor::ImageTransferProcessorState processor_state{};
     Core::IrSensor::DeviceFormat& device;
@@ -81,6 +87,6 @@ private:
 
     Core::System& system;
     Common::ProcessAddress transfer_memory{};
-    Kernel::KProcess* transfer_memory_owner{};
+    u64 transfer_memory_owner_id{};
 };
 } // namespace Service::IRS

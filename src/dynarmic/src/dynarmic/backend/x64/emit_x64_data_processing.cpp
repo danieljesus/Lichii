@@ -227,7 +227,7 @@ static void EmitConditionalSelect(BlockOfCode& code, EmitContext& ctx, IR::Inst*
             code.cmc();
         }
     } else {
-        code.mov(nzcv, dword[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
+        code.mov(nzcv, dword[code.JIT_STATE + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
         code.LoadRequiredFlagsForCondFromRax(cond);
     }
 

@@ -109,6 +109,7 @@ struct RuntimeInfo {
 
     bool convert_depth_mode{};
     bool force_early_z{};
+    bool post_depth_coverage{};
     /// Fragment stage: the guest depth buffer is 24-bit UNORM but the host stores it as a float,
     /// so FragDepth is rounded to the 24-bit values the guest would store.
     bool quantize_frag_depth_d24{};
@@ -129,6 +130,7 @@ struct RuntimeInfo {
     /// Transform feedback state for each varying
     std::array<TransformFeedbackVarying, 256> xfb_varyings{};
     u32 xfb_count{0};
+    u32 xfb_output_components{};
 
     /// Output types for each color attachment
     std::array<AttributeType, 8> color_output_types{};

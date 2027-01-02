@@ -194,7 +194,19 @@ static void EmitAddCycles(oaknut::CodeGenerator& code, EmitContext& ctx, std::si
     }
 }
 
-EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& conf, FastmemManager& fastmem_manager) {
+EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& conf,
+                           FastmemManager& fastmem_manager, std::size_t max_size) {
+    constexpr std::ptrdiff_t deferred_flush_interval = 64 * 1024;
+    constexpr std::size_t emit_reserve = 512 * 1024;
+    const std::ptrdiff_t start_offset = code.offset();
+    const auto check_space = [&] {
+        const auto used = static_cast<std::size_t>(code.offset() - start_offset);
+        if (used + emit_reserve > max_size) {
+            throw CodeBufferExhausted{};
+        }
+    };
+    check_space();
+
     if (conf.very_verbose_debugging_output) {
         std::puts(IR::DumpBlock(block).c_str());
     }
@@ -204,6 +216,13 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
     FpsrManager fpsr_manager{code, conf.state_fpsr_offset};
     RegAlloc reg_alloc{code, fpsr_manager, GPR_ORDER, FPR_ORDER};
     EmitContext ctx{block, reg_alloc, conf, ebi, fpsr_manager, fastmem_manager, {}};
+    const auto emit_deferred = [&] {
+        for (const auto& deferred_emit : ctx.deferred_emits) {
+            check_space();
+            deferred_emit();
+        }
+        ctx.deferred_emits.clear();
+    };
 
     ebi.entry_point = code.xptr<CodePtr>();
 
@@ -220,7 +239,9 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         code.l(pass);
     }
 
+    std::ptrdiff_t deferred_window_start = code.offset();
     for (auto iter = block.instructions.begin(); iter != block.instructions.end(); ++iter) {
+        check_space();
         IR::Inst* inst = &*iter;
 
         switch (inst->GetOpcode()) {
@@ -250,8 +271,20 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         if (conf.very_verbose_debugging_output) {
             EmitVerboseDebuggingOutput(code, ctx);
         }
+
+        if (ctx.deferred_emits.empty()) {
+            deferred_window_start = code.offset();
+        } else if (code.offset() - deferred_window_start >= deferred_flush_interval) {
+            check_space();
+            oaknut::Label skip;
+            code.B(skip);
+            emit_deferred();
+            code.l(skip);
+            deferred_window_start = code.offset();
+        }
     }
 
+    check_space();
     fpsr_manager.Spill();
 
     reg_alloc.AssertNoMoreUses();
@@ -260,9 +293,7 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
     conf.emit_terminal(code, ctx);
     code.BRK(0);
 
-    for (const auto& deferred_emit : ctx.deferred_emits) {
-        deferred_emit();
-    }
+    emit_deferred();
     code.BRK(0);
 
     ebi.size = code.xptr<CodePtr>() - ebi.entry_point;

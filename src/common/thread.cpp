@@ -16,6 +16,7 @@
 #include "common/adpf.h"
 #include "common/assert.h"
 #include "common/core_pinning.h"
+#include "common/crash_record.h"
 #include "common/error.h"
 #include "common/event_wait.h"
 #include "common/logging.h"
@@ -882,6 +883,7 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 }
 
 void SetCurrentThreadName(const char* name) {
+    CrashRecord::InstallThreadHandler();
 #ifdef _WIN32
     // Sets the debugger-visible name of the current thread (Windows 10+). Looked up at run time,
     // which also covers MinGW, whose headers may not declare it.
@@ -1787,14 +1789,10 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
     bool expected = true;
     return is_set.compare_exchange_strong(expected, false, std::memory_order_release);
 #else
-    std::unique_lock lk{mutex};
     const auto now = std::chrono::steady_clock::now();
     const auto deadline = std::chrono::steady_clock::time_point{EventWaitDeadline(
         std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()), time)};
-    if (!condvar.wait_until(lk, deadline, [this] { return is_set.load(); }))
-        return false;
-    is_set = false;
-    return true;
+    return WaitUntil(deadline);
 #endif
 }
 #else
@@ -1807,14 +1805,10 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
         Reset();
     return true;
 #else
-    std::unique_lock lk{mutex};
     const auto now = std::chrono::steady_clock::now();
     const auto deadline = std::chrono::steady_clock::time_point{EventWaitDeadline(
         std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()), time)};
-    if (!condvar.wait_until(lk, deadline, [this] { return is_set.load(); }))
-        return false;
-    is_set = false;
-    return true;
+    return WaitUntil(deadline);
 #endif
 }
 #endif
@@ -1853,8 +1847,33 @@ bool WaitForFlag(const std::atomic<bool>& flag, std::chrono::steady_clock::time_
         }
     }
 #endif
-    while (!flag.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::yield();
+    if (flag.load(std::memory_order_acquire)) {
+        return true;
+    }
+    u32 batches = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        for (u32 outer = 0; outer < 4; ++outer) {
+            for (u32 i = 0; i < 4; ++i) {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+                _mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#elif defined(__aarch64__)
+                asm volatile("yield");
+#else
+                std::this_thread::yield();
+#endif
+            }
+            if (flag.load(std::memory_order_acquire)) {
+                return true;
+            }
+        }
+        if ((++batches & 7U) == 0) {
+            std::this_thread::yield();
+            if (flag.load(std::memory_order_acquire)) {
+                return true;
+            }
+        }
     }
     return flag.load(std::memory_order_acquire);
 }
@@ -1922,7 +1941,9 @@ bool Event::SleepFor(const std::chrono::nanoseconds time) {
         due.QuadPart = -std::chrono::ceil<TimerTicks>(remaining).count();
         if (!sleep_wake || !timer.handle ||
             !SetWaitableTimerEx(timer.handle, &due, 0, nullptr, nullptr, nullptr, 0)) {
+            ++cv_waiters;
             condvar.wait_until(lk, deadline, [this] { return is_set.load(); });
+            --cv_waiters;
             continue;
         }
         // Set() signals sleep_wake while a sleeper waits; the timeout only backs up the timer.
@@ -1935,7 +1956,9 @@ bool Event::SleepFor(const std::chrono::nanoseconds time) {
         lk.lock();
         --sleepers;
         if (result == WAIT_FAILED) {
+            ++cv_waiters;
             condvar.wait_until(lk, deadline, [this] { return is_set.load(); });
+            --cv_waiters;
         }
     }
     is_set = false;

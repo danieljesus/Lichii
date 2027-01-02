@@ -5,6 +5,7 @@
 
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
@@ -48,11 +49,18 @@ void ImageTransferProcessor::OnControllerUpdate(Core::HID::ControllerTriggerType
     if (type != Core::HID::ControllerTriggerType::IrSensor) {
         return;
     }
-    if (transfer_memory == 0 || transfer_memory_owner == nullptr) {
+    std::scoped_lock lock{mutex};
+    if (transfer_memory == 0) {
+        return;
+    }
+    // Look the owner up each time, it may have closed without stopping the camera.
+    auto owner = system.Kernel().GetProcessByProcessId(transfer_memory_owner_id);
+    if (owner.IsNull()) {
+        transfer_memory = 0;
         return;
     }
 
-    auto& memory = transfer_memory_owner->GetMemory();
+    auto& memory = owner->GetMemory();
 
     const auto& camera_data = npad_device->GetCamera();
 
@@ -110,6 +118,7 @@ void ImageTransferProcessor::OnControllerUpdate(Core::HID::ControllerTriggerType
 }
 
 void ImageTransferProcessor::SetConfig(Core::IrSensor::PackedImageTransferProcessorConfig config) {
+    std::unique_lock lock{mutex};
     current_config.camera_config.exposure_time = config.camera_config.exposure_time;
     current_config.camera_config.gain = config.camera_config.gain;
     current_config.camera_config.is_negative_used = config.camera_config.is_negative_used;
@@ -122,11 +131,15 @@ void ImageTransferProcessor::SetConfig(Core::IrSensor::PackedImageTransferProces
     current_config.trimming_start_x = 0;
     current_config.trimming_start_y = 0;
 
-    npad_device->SetCameraFormat(current_config.origin_format);
+    // The controller can report a picture while its format is set, which takes the lock.
+    const auto origin_format = current_config.origin_format;
+    lock.unlock();
+    npad_device->SetCameraFormat(origin_format);
 }
 
 void ImageTransferProcessor::SetConfig(
     Core::IrSensor::PackedImageTransferProcessorExConfig config) {
+    std::unique_lock lock{mutex};
     current_config.camera_config.exposure_time = config.camera_config.exposure_time;
     current_config.camera_config.gain = config.camera_config.gain;
     current_config.camera_config.is_negative_used = config.camera_config.is_negative_used;
@@ -139,22 +152,39 @@ void ImageTransferProcessor::SetConfig(
     current_config.trimming_start_x = config.trimming_start_x;
     current_config.trimming_start_y = config.trimming_start_y;
 
-    npad_device->SetCameraFormat(current_config.origin_format);
+    // The controller can report a picture while its format is set, which takes the lock.
+    const auto origin_format = current_config.origin_format;
+    lock.unlock();
+    npad_device->SetCameraFormat(origin_format);
 }
 
 void ImageTransferProcessor::SetTransferMemoryAddress(Common::ProcessAddress t_mem,
                                                       Kernel::KProcess* owner) {
-    transfer_memory = t_mem;
-    transfer_memory_owner = owner;
+    std::scoped_lock lock{mutex};
+    transfer_memory = owner != nullptr ? t_mem : Common::ProcessAddress{};
+    transfer_memory_owner_id = owner != nullptr ? owner->GetProcessId() : 0;
+}
+
+void ImageTransferProcessor::ClearTransferMemoryAddress(u64 aruid) {
+    std::scoped_lock lock{mutex};
+    if (transfer_memory_owner_id == aruid) {
+        transfer_memory = 0;
+    }
 }
 
 Core::IrSensor::ImageTransferProcessorState ImageTransferProcessor::GetState(
     std::span<u8> data) const {
-    if (transfer_memory_owner == nullptr)
+    std::scoped_lock lock{mutex};
+    if (transfer_memory == 0) {
         return processor_state;
+    }
+    auto owner = system.Kernel().GetProcessByProcessId(transfer_memory_owner_id);
+    if (owner.IsNull()) {
+        return processor_state;
+    }
 
     const auto size = (std::min)(GetDataSize(current_config.trimming_format), data.size());
-    transfer_memory_owner->GetMemory().ReadBlock(transfer_memory, data.data(), size);
+    owner->GetMemory().ReadBlock(transfer_memory, data.data(), size);
     return processor_state;
 }
 

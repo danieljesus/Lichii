@@ -790,6 +790,7 @@ struct JoyconCallbacks {
     std::function<void(f32)> on_ring_data;
     std::function<void(const Joycon::TagInfo&)> on_amiibo_data;
     std::function<void(const std::vector<u8>&, IrsResolution)> on_camera_data;
+    std::function<void()> on_disconnect;
 };
 
 } // namespace InputCommon::Joycon

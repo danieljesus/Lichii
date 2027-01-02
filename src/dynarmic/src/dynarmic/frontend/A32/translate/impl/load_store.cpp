@@ -869,12 +869,24 @@ bool TranslatorVisitor::arm_LDMIB(Cond cond, bool W, Reg n, RegList list) {
     return LDMHelper(ir, W, n, list, start_address, writeback_address);
 }
 
-bool TranslatorVisitor::arm_LDM_usr() {
-    UNREACHABLE();
+// LDM{<amode>}<c> <Rn>, <registers_without_pc>^
+// Unpredictable in User mode.
+bool TranslatorVisitor::arm_LDM_usr(Cond cond) {
+    if (!ArmConditionPassed(cond)) {
+        return true;
+    }
+
+    return UnpredictableInstruction();
 }
 
-bool TranslatorVisitor::arm_LDM_eret() {
-    UNREACHABLE();
+// LDM{<amode>}<c> <Rn>{!}, <registers_with_pc>^
+// Unpredictable in User mode.
+bool TranslatorVisitor::arm_LDM_eret(Cond cond) {
+    if (!ArmConditionPassed(cond)) {
+        return true;
+    }
+
+    return UnpredictableInstruction();
 }
 
 static bool STMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address) {
@@ -954,8 +966,14 @@ bool TranslatorVisitor::arm_STMIB(Cond cond, bool W, Reg n, RegList list) {
     return STMHelper(ir, W, n, list, start_address, writeback_address);
 }
 
-bool TranslatorVisitor::arm_STM_usr() {
-    UNREACHABLE();
+// STM{<amode>}<c> <Rn>, <registers>^
+// Unpredictable in User mode.
+bool TranslatorVisitor::arm_STM_usr(Cond cond) {
+    if (!ArmConditionPassed(cond)) {
+        return true;
+    }
+
+    return UnpredictableInstruction();
 }
 
 }  // namespace Dynarmic::A32

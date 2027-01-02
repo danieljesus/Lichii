@@ -83,7 +83,7 @@ struct RestoreGlobals {
 /// Shows pictures from guest memory in a window of any size through the Vulkan renderer.
 class Presenter {
 public:
-    Presenter() {
+    explicit Presenter(u64 split_at = MemorySize) {
         Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
         Settings::values.use_asynchronous_gpu_emulation.SetValue(false);
         Settings::values.anti_aliasing.SetValue(Settings::AntiAliasing::None);
@@ -99,13 +99,17 @@ public:
         process->GetMemory().SetCurrentPageTable(*process);
         auto* const base = system.DeviceMemory().buffer.BackingBasePointer();
         for (u64 offset = 0; offset < MemorySize; offset += u64{1} << PageBits) {
+            const auto* const backing = offset < split_at ? base : base + MemorySize;
             table.entries.GetAndFault((Address + offset) >> PageBits)
-                .Store(false, Common::PageType::Memory, 1, reinterpret_cast<uintptr_t>(base));
+                .Store(false, Common::PageType::Memory, 1, reinterpret_cast<uintptr_t>(backing));
         }
         auto& smmu = system.Host1x().MemoryManager();
         const Core::Asid asid = smmu.RegisterProcess(&process->GetMemory());
         smmu.AllocateFixed(Address, MemorySize);
         smmu.Map(Address, Address, MemorySize, asid);
+        if (split_at < MemorySize) {
+            REQUIRE(smmu.GetSpan(Address, split_at + 1) == nullptr);
+        }
     }
 
     ~Presenter() {
@@ -122,9 +126,10 @@ public:
         const size_t size = Tegra::Texture::CalculateSize(true, 4, picture.width, picture.height, 1,
                                                           BlockHeight, 0);
         REQUIRE(size <= MemorySize);
-        Tegra::Texture::SwizzleTexture(
-            {system.DeviceMemory().buffer.BackingBasePointer() + Address, size}, picture.pixels, 4,
-            picture.width, picture.height, 1, BlockHeight, 0);
+        std::vector<u8> tiled(size);
+        Tegra::Texture::SwizzleTexture(tiled, picture.pixels, 4, picture.width, picture.height, 1,
+                                       BlockHeight, 0);
+        system.Host1x().MemoryManager().WriteBlockUnsafe(Address, tiled.data(), tiled.size());
 
         Settings::values.scaling_filter.SetValue(filter);
         Tegra::FramebufferConfig config{};
@@ -198,6 +203,18 @@ int LargestDifference(const Picture& a, const Picture& b) {
 }
 
 } // Anonymous namespace
+
+TEST_CASE("A raw framebuffer shows both parts of a split image",
+          "[video_core][vulkan][window_filter]") {
+    Presenter presenter{64 * 1024};
+    for (const u8 shade : {64, 192}) {
+        const auto picture = Draw(256, 128, [shade](u32, u32) { return Grey(shade); });
+        const auto shown = presenter.Show(picture, ScalingFilter::NearestNeighbor, 256, 128);
+        const auto [low, high] = GreenRange(shown);
+        CHECK(low >= shade - 1);
+        CHECK(high <= shade + 1);
+    }
+}
 
 TEST_CASE("FSR leaves no false pattern in a picture larger than the window",
           "[video_core][vulkan][window_filter]") {
@@ -273,4 +290,57 @@ TEST_CASE("The Area filter averages the pixels it covers", "[video_core][vulkan]
         GreenRange(presenter.Show(picture, ScalingFilter::Area, 320, 180));
     CHECK(low == 120);
     CHECK(high == 120);
+}
+
+TEST_CASE("Bilinear enlargement samples only the visible picture",
+          "[video_core][vulkan][window_filter]") {
+    Presenter presenter;
+    const Picture expected = Draw(240, 135, [](u32, u32) { return Grey(180); });
+    const auto check = [&](u32 width, u32 height, Common::Rectangle<int> crop,
+                           BufferTransformFlags transform = {}) {
+        const Picture picture = Draw(width, height, [&](int x, int y) {
+            const bool inside =
+                x >= crop.left && x < crop.right && y >= crop.top && y < crop.bottom;
+            return Grey(inside ? 180 : 60);
+        });
+        const Picture shown = presenter.Show(picture, ScalingFilter::Bilinear, expected.width,
+                                             expected.height, crop, transform);
+        CHECK(LargestDifference(shown, expected) <= 1);
+    };
+    check(160, 90, {0, 0, 160, 90});
+    check(320, 180, {0, 0, 160, 90});
+    check(320, 180, {32, 18, 192, 108}, BufferTransformFlags::FlipH | BufferTransformFlags::FlipV);
+}
+
+TEST_CASE("FSR samples the image produced by antialiasing at its actual size",
+          "[video_core][vulkan][window_filter]") {
+    const auto previous = Settings::values.resolution_setup.GetValue();
+    const auto info = Settings::values.resolution_info;
+    SCOPE_EXIT {
+        Settings::values.resolution_setup.SetValue(previous);
+        Settings::values.resolution_info = info;
+    };
+    Settings::values.resolution_setup.SetValue(Settings::ResolutionSetup::Res2X);
+    Presenter presenter;
+    const auto filter = GENERATE(ScalingFilter::Fsr, ScalingFilter::Fsr3);
+    const auto aa = GENERATE(Settings::AntiAliasing::Fxaa, Settings::AntiAliasing::Smaa);
+    CAPTURE(filter, aa);
+    Settings::values.anti_aliasing.SetValue(aa);
+    const Picture board = Draw(96, 64, [](u32 x, u32 y) {
+        return Grey((x / 2 + y / 2) % 2 == 0 ? 255 : 0);
+    });
+    for (const u32 cell : {3U, 6U}) {
+        CAPTURE(cell);
+        const Picture shown =
+            presenter.Show(board, filter, board.width / 2 * cell, board.height / 2 * cell);
+        int wrong = 0;
+        for (u32 y = 1; y + 1 < board.height / 2; ++y) {
+            for (u32 x = 1; x + 1 < board.width / 2; ++x) {
+                const u32 center = (cell * y + cell / 2) * shown.width + cell * x + cell / 2;
+                const bool light = shown.pixels[center * 4 + 1] >= 128;
+                wrong += light != ((x + y) % 2 == 0);
+            }
+        }
+        CHECK(wrong == 0);
+    }
 }
