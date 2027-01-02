@@ -3,6 +3,7 @@
 #include <mutex>
 #include <set>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -136,6 +137,20 @@ struct SubSurface {
     u32 height;    ///< Lines the part has
     u32 origin_y;  ///< The blit's first line in it
 };
+
+bool IsPackedSurface(const Fermi2D::Surface& surface, u32 width, u32 height, u32 bytes_per_pixel) {
+    if (surface.height != height || surface.depth != 1 || surface.layer != 0) {
+        return false;
+    }
+    const size_t row_bytes = size_t{width} * bytes_per_pixel;
+    if (surface.linear == Fermi2D::MemoryLayout::Pitch) {
+        return surface.pitch == row_bytes;
+    }
+    return surface.linear == Fermi2D::MemoryLayout::BlockLinear && surface.width == width &&
+           surface.block_width == 0 && surface.block_depth == 0 &&
+           std::has_single_bit(bytes_per_pixel) && row_bytes % GOB_SIZE_X == 0 &&
+           height % (GOB_SIZE_Y << surface.block_height) == 0;
+}
 
 // The part of a surface a blit covers: the rows of blocks (block linear) or the lines (pitch) from
 // its first line to its last. A tile copied into a layer of a large texture used to read and write
@@ -279,6 +294,28 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
                   src_extent_x, src_extent_y, dst_extent_x, dst_extent_y);
         return false;
     }
+    const size_t src_copy_size = size_t{src_extent_x} * src_extent_y * src_bytes_per_pixel;
+    const size_t dst_copy_size = size_t{dst_extent_x} * dst_extent_y * dst_bytes_per_pixel;
+    const bool no_passthrough =
+        src.format != dst.format || src_extent_x != dst_extent_x || src_extent_y != dst_extent_y;
+    if (!no_passthrough && config.operation == Fermi2D::Operation::SrcCopy &&
+        config.src_x0 == 0 && config.src_y0 == 0 && config.dst_x0 == 0 && config.dst_y0 == 0 &&
+        src.linear == dst.linear &&
+        (src.linear == Fermi2D::MemoryLayout::Pitch || src.block_height == dst.block_height) &&
+        IsPackedSurface(src, src_extent_x, src_extent_y, src_bytes_per_pixel) &&
+        IsPackedSurface(dst, dst_extent_x, dst_extent_y, dst_bytes_per_pixel)) {
+        impl->src_buffer.resize_destructive(src_copy_size);
+        memory_manager.ReadBlock(src.Address(), impl->src_buffer.data(), src_copy_size);
+        memory_manager.FlushRegion(dst.Address(), dst_copy_size);
+        memory_manager.WriteBlock(dst.Address(), impl->src_buffer.data(), dst_copy_size);
+        if (written_native_range != nullptr && dst.linear == Fermi2D::MemoryLayout::BlockLinear &&
+            memory_manager.UsesNativeGobOrder()) {
+            *written_native_range = {dst.Address(), dst_copy_size};
+        }
+        impl->ReleaseLargeBuffers();
+        return true;
+    }
+
     const size_t src_size = get_surface_size(src, src_bytes_per_pixel);
     const SubSurface src_part = CoveredRows(src, src_bytes_per_pixel, config.src_x0, config.src_y0,
                                             src_extent_x, src_extent_y, src_size);
@@ -286,13 +323,7 @@ bool SoftwareBlitEngine::Blit(Fermi2D::Surface& src, Fermi2D::Surface& dst,
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_buffer(
         memory_manager, src.Address() + src_part.offset, src_part.size, &impl->tmp_buffer);
 
-    const size_t src_copy_size = size_t{src_extent_x} * src_extent_y * src_bytes_per_pixel;
-    const size_t dst_copy_size = size_t{dst_extent_x} * dst_extent_y * dst_bytes_per_pixel;
-
     impl->src_buffer.resize_destructive(src_copy_size);
-
-    const bool no_passthrough =
-        src.format != dst.format || src_extent_x != dst_extent_x || src_extent_y != dst_extent_y;
 
     const auto conversion_phase_same_format = [&]() {
         NearestNeighbor(impl->src_buffer, impl->dst_buffer, src_extent_x, src_extent_y,

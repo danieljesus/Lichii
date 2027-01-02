@@ -279,9 +279,16 @@ public:
         }
     }
 
+    /// OnCacheInvalidation for a guest write that faulted. The guest gets its pages back, so the
+    /// caches have to stop watching them: otherwise the next upload wouldn't protect them again.
+    virtual void OnFaultedWrite(DAddr addr, u64 size) {
+        OnCacheInvalidation(addr, size);
+    }
+
+    /// OnFaultedWrite from the thread that faulted, unless the GPU thread has to do it
     virtual bool TryCacheInvalidation(DAddr addr, u64 size) {
         if (MustFlushRegion(addr, size, VideoCommon::CacheType::BufferCache)) return false;
-        OnCacheInvalidation(addr, size);
+        OnFaultedWrite(addr, size);
         return true;
     }
 

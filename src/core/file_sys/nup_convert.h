@@ -34,7 +34,7 @@ struct SourcePackage {
     u32 version{};
     VirtualDir exefs;
     // The whole tree. An update's is the base with the update applied; only the files that
-    // differ from the base are written.
+    // differ from the base are written, except for a Switch 2 update of a Switch 1 base.
     VirtualDir romfs;
     VirtualFile nacp;
     std::vector<u8> icon;
@@ -61,9 +61,9 @@ std::optional<GameSource> ReadGameSource(const ContentProvider& provider,
                                          std::string* error_out = nullptr);
 
 // Writes the packages as a loose dump PackDump reads: base/{exefs,romfs}, updates/<version>/
-// with only the RomFS files that differ from the base, and dlc/<title id>/0/romfs. Control data
-// and the icon go next to each program's ExeFS. out_dir must not exist; it is removed again when
-// the dump is not complete.
+// with only the RomFS files that differ from the base (all of them for a Switch 2 update of a
+// Switch 1 base), and dlc/<title id>/0/romfs. Control data and the icon go next to each program's
+// ExeFS. out_dir must not exist; it is removed again when the dump is not complete.
 ExtractResult WriteDump(const GameSource& source, const std::filesystem::path& out_dir,
                         const std::function<void(const PackProgress&)>& progress = {},
                         const std::atomic_bool* cancel = nullptr,

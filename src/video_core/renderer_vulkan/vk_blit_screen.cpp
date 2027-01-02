@@ -6,6 +6,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
 #include <vulkan/vulkan_core.h>
 #include "common/settings.h"
 #include "video_core/framebuffer_config.h"
@@ -39,6 +40,7 @@ BlitScreen::~BlitScreen() = default;
 void BlitScreen::WaitIdle(const Device& device) {
     present_manager.WaitPresent();
     scheduler.Finish();
+    std::scoped_lock lock{scheduler.submit_mutex};
     device.GetLogical().WaitIdle();
 }
 

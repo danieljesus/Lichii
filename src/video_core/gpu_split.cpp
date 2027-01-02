@@ -339,7 +339,6 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         dispatches.unlent = dispatches.indirect = dispatches.list_slots = dispatches.tails = 0;
         dispatches.lent = {};
         dispatches.failed.store(0, std::memory_order_relaxed);
-        dispatches.slots_unheld.store(0, std::memory_order_relaxed);
         if (dispatch_wanted && !unlend_dispatch) {
             LOG_WARNING(HW_GPU,
                         "EDEN_NX2_RENDER_UNLEND_DISPATCH needs EDEN_NX2_RENDER_UNLEND=1: ignored");
@@ -1704,6 +1703,7 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
                 maxwell3d->CallMethod(*system, method, argument, true);
             } else if (!maxwell3d->execution_mask[method]) {
                 maxwell3d->method_sink.emplace_back(method, argument);
+                maxwell3d->LimitSink(*system);
             } else {
                 maxwell3d->ConsumeSink(*system);
                 if ((head & HasSegment) != 0) {
@@ -1722,6 +1722,7 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
             engine->CallMethod(*system, method, argument, true);
         } else if (!engine->execution_mask[method]) {
             engine->method_sink.emplace_back(method, argument);
+            engine->LimitSink(*system);
         } else {
             Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
             engine->ConsumeSink(*system);
@@ -2080,6 +2081,7 @@ void GpuSplit::SiteCounts::Log(const char* what) const {
 }
 
 void GpuSplit::RenderLoop() {
+    const StutterTrace::ThreadScope stutter_thread{StutterTrace::Thread::Render};
     Common::SetCurrentThreadName("GPURender");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
@@ -2106,10 +2108,12 @@ void GpuSplit::RenderLoop() {
             render_flush_hook != nullptr) [[unlikely]] {
             run_flush(this);
         }
-        const auto kind = [&] {
+        if (!render_follower->HasPacket()) {
+            // Only the wait: what the packets do outside the zones is this thread's own time.
             const Nx2Profile::Scope scope{Nx2Profile::Zone::SplitWait};
-            return render_follower->PlayNext(&render_flush_requested, run_flush, this);
-        }();
+            render_follower->WaitForPacket(&render_flush_requested, run_flush, this);
+        }
+        const auto kind = render_follower->PlayNext(&render_flush_requested, run_flush, this);
         if (kind == Nx2RenderFollower::Kind::Wake) {
             run_flush(this);
             continue;
@@ -2282,14 +2286,13 @@ void GpuSplit::RenderLoop() {
                  "tails (list copies, early downloads); lent: {} diagnostics, {} lookup not a "
                  "plain hit, {} not built or unsupported bindings, {} Ocarina hooks, {} grid over "
                  "the limit, {} list slot not held, {} list owes, {} gathers, {} no 3D engine; "
-                 "must be 0: {} GPURender could not configure, {} list slots not held at play",
+                 "must be 0: {} GPURender could not configure",
                  dispatches.unlent, dispatches.indirect, dispatches.list_slots, dispatches.tails,
                  lent(DispatchLent::Diagnostics), lent(DispatchLent::Lookup),
                  lent(DispatchLent::NotBuilt), lent(DispatchLent::Hook), lent(DispatchLent::Grid),
                  lent(DispatchLent::SlotUnheld), lent(DispatchLent::ListOwed),
                  lent(DispatchLent::Gather), lent(DispatchLent::NoView),
-                 dispatches.failed.load(std::memory_order_relaxed),
-                 dispatches.slots_unheld.load(std::memory_order_relaxed));
+                 dispatches.failed.load(std::memory_order_relaxed));
     }
     if (query_flush_e) {
         LOG_INFO(HW_GPU,

@@ -10,6 +10,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include <ranges>
+#include "shader_recompiler/frontend/ir/attribute.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/transform_feedback.h"
 
@@ -17,8 +18,9 @@ namespace VideoCommon {
 
 std::pair<std::array<Shader::TransformFeedbackVarying, 256>, u32> MakeTransformFeedbackVaryings(
     const TransformFeedbackState& state) {
+    constexpr u32 position = static_cast<u32>(Shader::IR::Attribute::PositionX);
     static constexpr std::array VECTORS{
-        28U,  // gl_Position
+        position,
         32U,  // Generic 0
         36U,  // Generic 1
         40U,  // Generic 2
@@ -108,9 +110,15 @@ std::pair<std::array<Shader::TransformFeedbackVarying, 256>, u32> MakeTransformF
                     ++varying.components;
                 }
             }
+            highest = (std::max)(highest, (base_offset + varying.components) * 4);
+            if (attribute == position && varying.components == 4 &&
+                (get_attribute(base_offset + 1) != position + 1 ||
+                 get_attribute(base_offset + 2) != position + 2 ||
+                 get_attribute(base_offset + 3) != position + 3)) {
+                varying.components = 0;
+            }
             xfb[attribute] = varying;
             count = (std::max)(count, attribute);
-            highest = (std::max)(highest, (base_offset + varying.components) * 4);
         }
         UNIMPLEMENTED_IF(highest != layout.stride);
     }

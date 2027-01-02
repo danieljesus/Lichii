@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -132,6 +133,14 @@ public:
     /// A system data archive the program failed to open since the content was last scanned.
     std::optional<u64> GetMissingSystemData(ProgramId program_id) const;
 
+    void NoteNczCacheFailure(u64 size) {
+        failed_ncz_cache_size.store(size, std::memory_order_relaxed);
+    }
+    u64 FailedNczCacheSize() const {
+        return failed_ncz_cache_size.load(std::memory_order_relaxed);
+    }
+    u64 TakeStoppedNczCacheSize();
+
     // Creates the SaveData, SDMC, and BIS Factories. Should be called once and before any function
     // above is called.
     void CreateFactories(FileSys::VfsFilesystem& vfs, bool overwrite = true);
@@ -151,9 +160,11 @@ private:
 
     std::mutex registration_lock;
     std::map<ProcessId, Registration> registrations;
+    u64 stopped_ncz_cache_size{};
 
     mutable std::mutex missing_system_data_lock;
     std::map<ProgramId, u64> missing_system_data;
+    std::atomic<u64> failed_ncz_cache_size{};
 
     std::unique_ptr<FileSys::SDMCFactory> sdmc_factory;
     std::unique_ptr<FileSys::BISFactory> bis_factory;

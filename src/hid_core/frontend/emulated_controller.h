@@ -298,6 +298,19 @@ public:
     /// Overrides current mapped devices with the stored configuration and reloads all input devices
     void ReloadFromSettings();
 
+    /// Replaces the live bindings without changing the saved configuration.
+    void SetTemporaryInputParams(const ButtonParams& buttons, const StickParams& sticks,
+                                 const ControllerMotionParams& motions);
+
+    /// Loads the saved bindings into the live controller, dropping a temporary assignment.
+    void RestoreSavedInputParams();
+
+    /// Returns true while the live bindings are a temporary assignment not saved to settings.
+    bool HasTemporaryInputParams() const;
+
+    /// Makes a temporary assignment the one SaveCurrentConfig saves.
+    void KeepTemporaryInputParams();
+
     /// Updates current colors with the ones stored in the configuration
     void ReloadColorsFromSettings();
 
@@ -525,6 +538,10 @@ private:
     /// creates input devices from params
     void LoadDevices();
 
+    /// Releases the buttons, sticks and triggers held by bindings that LoadDevices replaced. Runs
+    /// after it, once the old devices are gone: none of their callbacks can press anything again.
+    void ReleaseReplacedInput();
+
     /// The motion device at `index` and the output devices, for a call from any thread. The call
     /// is made outside device_mutex: the callbacks it can reach take other locks.
     std::shared_ptr<Common::Input::InputDevice> LoadMotionDevice(std::size_t index) const;
@@ -682,12 +699,16 @@ private:
     std::atomic<bool> tmp_is_connected{false};
     std::atomic<bool> is_connected{false};
     std::atomic<bool> is_configuring{false};
+    std::atomic<bool> temporary_input{false};
     std::atomic<bool> is_initialized{false};
     std::atomic<bool> system_buttons_enabled{true};
 
     ButtonParams button_params;
     StickParams stick_params;
     ControllerMotionParams motion_params;
+    /// The params the devices in use were made from
+    ButtonParams loaded_button_params;
+    StickParams loaded_stick_params;
     TriggerParams trigger_params;
     BatteryParams battery_params;
     ColorParams color_params;

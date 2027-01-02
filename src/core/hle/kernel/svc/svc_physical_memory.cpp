@@ -156,6 +156,9 @@ static bool MemTrace() {
 
 Result SetHeapSize64(Core::System& system, uint64_t* out_address, uint64_t size) {
     const Result result = SetHeapSize(system, out_address, size);
+    GetCurrentProcess(system.Kernel())
+        .MemoryTrace()
+        .AddRequest(Nx2MemoryTrace::Request::SetHeapSize, *out_address, size, result);
     if (MemTrace()) {
         LOG_INFO(Kernel_SVC, "mem trace: SetHeapSize {:#x} -> {:#x} at {:#x}", size, result.raw,
                  *out_address);
@@ -165,6 +168,9 @@ Result SetHeapSize64(Core::System& system, uint64_t* out_address, uint64_t size)
 
 Result MapPhysicalMemory64(Core::System& system, uint64_t address, uint64_t size) {
     const Result result = MapPhysicalMemory(system, address, size);
+    GetCurrentProcess(system.Kernel())
+        .MemoryTrace()
+        .AddRequest(Nx2MemoryTrace::Request::MapPhysicalMemory, address, size, result);
     static u64 total{};
     if (MemTrace()) {
         if (result.IsSuccess()) {
@@ -181,6 +187,9 @@ Result MapPhysicalMemory64(Core::System& system, uint64_t address, uint64_t size
 
 Result UnmapPhysicalMemory64(Core::System& system, uint64_t address, uint64_t size) {
     const Result result = UnmapPhysicalMemory(system, address, size);
+    GetCurrentProcess(system.Kernel())
+        .MemoryTrace()
+        .AddRequest(Nx2MemoryTrace::Request::UnmapPhysicalMemory, address, size, result);
     if (MemTrace()) {
         static u32 logs{};
         if (result.IsError() || logs++ < 400) {

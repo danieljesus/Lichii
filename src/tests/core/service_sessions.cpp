@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -16,16 +19,21 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "common/scope_exit.h"
+#include "common/settings.h"
 #include "core/hle/ipc.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_resource_limit.h"
 #include "core/hle/kernel/k_server_port.h"
 #include "core/hle/kernel/k_session.h"
 #include "core/hle/kernel/svc_results.h"
+#include "core/hle/service/am/applet_manager.h"
+#include "core/hle/service/am/event_observer.h"
+#include "core/hle/service/am/window_system.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nx2_gsv.h"
+#include "core/hle/service/os/process.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/sm/sm.h"
@@ -189,6 +197,17 @@ public:
         return {Result{tls[6]}, tls[3]};
     }
 
+    void SendTipc(Service::ServiceFrameworkBase& service, u32 command,
+                  std::initializer_list<u32> data) {
+        IPC::CommandHeader header{};
+        header.raw_low = static_cast<u32>(IPC::CommandType::TIPC_CommandRegion) + command;
+        header.data_size.Assign(static_cast<u32>(data.size()));
+        std::array<u32_le, IPC::COMMAND_BUFFER_LENGTH> words{};
+        std::memcpy(words.data(), &header, sizeof(header));
+        std::copy(data.begin(), data.end(), words.begin() + 2);
+        Send(words, [&](auto& request) { service.InvokeRequestTipc(request); });
+    }
+
     /// A command that replies with two handles.
     Reply CallCmifPair(Service::ServiceFrameworkBase& service, u32 command) {
         SendCmif(service, command);
@@ -345,6 +364,93 @@ TEST_CASE("A closed Switch 2 graphics session returns to the kernel", "[core][se
         REQUIRE(client.Close(reply.handle));
         REQUIRE(client.SessionsReturn());
     }
+}
+
+TEST_CASE("VI2 notifies a bound slot when the maximum buffer resolution changes",
+          "[core][service][nx2_gsv]") {
+    using Settings::ConsoleMode;
+    const bool docked = GENERATE(false, true);
+    CAPTURE(docked);
+    constexpr auto ResolutionOverride = "EDEN_VI2_MAX_RESOLUTION_MODE";
+    std::optional<std::string> forced;
+    if (const char* value = std::getenv(ResolutionOverride)) {
+        forced = value;
+#ifdef _WIN32
+        REQUIRE(_putenv_s(ResolutionOverride, "") == 0);
+#else
+        REQUIRE(unsetenv(ResolutionOverride) == 0);
+#endif
+    }
+    SCOPE_EXIT {
+        if (forced) {
+#ifdef _WIN32
+            _putenv_s(ResolutionOverride, forced->c_str());
+#else
+            setenv(ResolutionOverride, forced->c_str(), 1);
+#endif
+        }
+    };
+    auto& mode = Settings::values.use_docked_mode;
+    const auto previous = mode.GetValue();
+    SCOPE_EXIT { mode.SetValue(previous); };
+    mode.SetValue(docked ? ConsoleMode::Docked : ConsoleMode::Handheld);
+    Client client;
+    auto& system = client.context.system;
+    auto& manager = system.GetAppletManager();
+    manager.CreateAndInsertByFrontendAppletParameters(
+        std::make_unique<Service::Process>(system), {.applet_id = Service::AM::AppletId::Application});
+    Service::AM::WindowSystem windows{system};
+    Service::AM::EventObserver observer{system, windows};
+    auto vi2 = std::make_unique<Service::INx2Vi2Session>(
+        system, std::make_shared<Service::Nx2NativeObjects>());
+    constexpr u32 DefaultLow = 0x61666564, DefaultHigh = 0x00746c75, Slot = 3;
+    const auto query = [&] {
+        client.SendTipc(*vi2, 106, {DefaultLow, DefaultHigh});
+        REQUIRE(client.Message()[2] == ResultSuccess.raw);
+        return client.Message()[3];
+    };
+    const auto bind = [&](u32 command) {
+        client.SendTipc(*vi2, command, {DefaultLow, DefaultHigh, Slot});
+        REQUIRE(client.Message()[2] == ResultSuccess.raw);
+    };
+    const auto toggle = [&] {
+        mode.SetValue(Settings::IsDockedMode() ? ConsoleMode::Handheld : ConsoleMode::Docked);
+        manager.OperationModeChanged();
+    };
+    client.SendTipc(*vi2, 31, {Slot});
+    REQUIRE(client.Message()[4] == ResultSuccess.raw);
+    auto event = client.context.process->GetHandleTable().GetObject<Kernel::KReadableEvent>(
+        client.kernel, client.Message()[3]);
+    REQUIRE(event.IsNotNull());
+    const auto notified = [&] { return event->Reset(client.kernel).IsSuccess(); };
+
+    bind(269);
+    REQUIRE(notified());
+    CHECK(query() == (docked ? 4 : 2));
+    manager.OperationModeChanged();
+    CHECK_FALSE(notified());
+    toggle();
+    CHECK(notified());
+    CHECK(query() == (docked ? 2 : 4));
+    manager.OperationModeChanged();
+    CHECK_FALSE(notified());
+    toggle();
+    CHECK(notified());
+    CHECK(query() == (docked ? 4 : 2));
+    bind(270);
+    toggle();
+    CHECK_FALSE(notified());
+    bind(269);
+    REQUIRE(notified());
+    bind(263);
+    REQUIRE(notified());
+    toggle();
+    CHECK_FALSE(notified());
+    bind(269);
+    REQUIRE(notified());
+    vi2.reset();
+    toggle();
+    CHECK_FALSE(notified());
 }
 
 TEST_CASE("A failed service command leaves no session behind", "[core][service][sessions]") {

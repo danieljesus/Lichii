@@ -147,6 +147,22 @@ TEST_CASE("NX2 vsync timer steps in only when the display stops", "[core][nx2_pr
     REQUIRE(TimerVsyncSignals(Start, 20, Start + 101ms, OneVblank));
 }
 
+TEST_CASE("NX2 frame time counts the interval across present windows",
+          "[core][nx2_present_pacer]") {
+    Service::Nx2PresentIntervals first;
+    Service::Nx2PresentIntervals next;
+    for (int i = 0; i < 599; ++i) {
+        first.Add(20'000);
+        next.Add(20'000);
+    }
+    REQUIRE(first.MeanUs() == 20'000);
+    next.Add(140'000);
+    REQUIRE(next.MeanUs() == 20'200);
+    REQUIRE(next.total_us == 12'120'000);
+    REQUIRE(next.max_us == 140'000);
+    REQUIRE(next.hitches == 1);
+}
+
 TEST_CASE("NX2 display refresh rate follows 120 Hz capability and caps",
           "[core][nx2_present_pacer]") {
     using Service::Nx2DisplayRefreshRateHz;

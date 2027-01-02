@@ -819,7 +819,8 @@ TEST_CASE("Packed NSP update input uses the CNMT update type", "[core][file_sys]
 }
 
 TEST_CASE("A secondary update program keeps its package's CNMT version", "[boot-version]") {
-    constexpr u64 Update = GetUpdateTitleID(0x0400ABCD00010000ULL);
+    constexpr u64 Base = 0x0400ABCD00010000ULL;
+    constexpr u64 Update = GetUpdateTitleID(Base);
     CNMTHeader header{};
     header.title_id = Update;
     header.title_version = 0x90000;
@@ -848,6 +849,9 @@ TEST_CASE("A secondary update program keeps its package's CNMT version", "[boot-
     const auto versions = provider.ListUpdateVersions(Update + 1);
     REQUIRE(versions.size() == 1);
     CHECK(versions.front().version == 0x90000);
+    const NSP container{nsp};
+    CHECK(container.GetPackedUpdateVersion(Base) == 0x90000);
+    CHECK(container.GetPackedUpdateVersion(Base + 1) == 0x90000);
 }
 
 TEST_CASE("Manual update registration ignores unsupported content record types", "[boot-version]") {

@@ -367,6 +367,7 @@ bool SupportedSolidFrame(const FileSys::VirtualFile& source, u64 offset, u64 nca
 }
 
 thread_local SolidDecodeLimit* decode_limit{};
+thread_local u64* failed_cache_size{};
 thread_local SolidDecodeProgress* decode_progress{};
 
 bool DecodeCancelled() {
@@ -429,15 +430,17 @@ public:
 
     std::size_t Read(u8* out, std::size_t len, std::size_t off) const override {
         std::scoped_lock lock{mutex};
-        const auto read = ReadLocked(out, len, off);
-        if (!std::exchange(retry_moved, false))
-            return read;
+        auto read = ReadLocked(out, len, off);
         // The cache moves once in the reader's life. If the other folder fails too, the reader
         // goes on as if it had never moved, with all its tries left.
-        const auto moved_read = ReadLocked(out, len, off);
-        if (moved_read == 0)
-            header_faults = 0;
-        return moved_read;
+        if (std::exchange(retry_moved, false)) {
+            read = ReadLocked(out, len, off);
+            if (read == 0)
+                header_faults = 0;
+        }
+        if (!read && cache_unavailable && failed_cache_size && len && off < nca_size)
+            *failed_cache_size = (std::max)(*failed_cache_size, nca_size);
+        return read;
     }
 
     std::size_t Write(const u8*, std::size_t, std::size_t) override { return 0; }
@@ -506,6 +509,7 @@ private:
 
     // The header comes from the source, so a short read is a data error, not a cache fault.
     bool WriteHeader() const {
+        cache_unavailable = false;
         const auto raw_header = source->ReadBytes(HeaderSize, 0);
         if (raw_header.size() != HeaderSize)
             return Fail("source read failed");
@@ -570,11 +574,15 @@ private:
         if (retry_delay.count() == 0)
             LOG_ERROR(Crypto, "Solid NCZ {}: {} ({}); retrying on later reads", name, reason,
                       folder);
+        cache_unavailable = true;
         Backoff();
         return 0;
     }
 
     bool FailCache() const {
+        cache_unavailable = true;
+        if (failed_cache_size)
+            *failed_cache_size = (std::max)(*failed_cache_size, nca_size);
         return Fail(fmt::format("cannot create/write private temporary cache ({})",
                                 cache->DescribeFolder())
                         .c_str());
@@ -775,6 +783,7 @@ private:
     mutable std::size_t section_index{};
     mutable bool frame_ended{};
     mutable bool failed{};
+    mutable bool cache_unavailable{};
     mutable bool budget_retry{};
     mutable bool limit_logged{};
     mutable bool moved{};
@@ -827,6 +836,12 @@ FileSys::VirtualFile OpenNcz(const FileSys::VirtualFile& f, std::string_view nam
 }
 
 } // Anonymous namespace
+
+NczCacheErrorScope::NczCacheErrorScope() : previous{std::exchange(failed_cache_size, &size)} {}
+
+NczCacheErrorScope::~NczCacheErrorScope() {
+    failed_cache_size = previous;
+}
 
 SolidDecodeLimit::SolidDecodeLimit(const std::atomic_bool& cancel_, u64 bytes_)
     : cancel{cancel_}, bytes{bytes_}, previous{decode_limit} {

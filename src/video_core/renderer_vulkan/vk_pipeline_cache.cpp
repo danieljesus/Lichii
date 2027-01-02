@@ -247,6 +247,8 @@ void PruneUnreadGeometryOutputs(Shader::IR::Program& geometry, const Shader::IR:
     }
 }
 
+} // Anonymous namespace
+
 Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> programs,
                                     const GraphicsPipelineCacheKey& key,
                                     const Shader::IR::Program& program,
@@ -272,6 +274,11 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
     }
     const Shader::Stage stage{program.stage};
     const bool has_geometry{key.unique_hashes[4] != 0 && !programs[4].is_geometry_passthrough};
+    // The geometry stage GenerateGeometryPassthrough adds: it converts depth and captures
+    const bool generates_geometry{
+        key.unique_hashes[4] == 0 &&
+        std::ranges::any_of(programs.first((std::min)(programs.size(), size_t{4})),
+                            [](const auto& p) { return p.info.requires_layer_emulation; })};
     const bool gl_ndc{key.state.ndc_minus_one_to_one != 0};
     const float point_size{std::bit_cast<float>(key.state.point_size)};
     if (stage != Shader::Stage::Fragment && key.state.viewport_relative_layer != 0) {
@@ -282,10 +289,9 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
     switch (stage) {
     case Shader::Stage::VertexB:
         if (!has_geometry) {
-            if (key.state.topology == Maxwell::PrimitiveTopology::Points) {
-                info.fixed_state_point_size = point_size;
-            }
-            if (key.state.xfb_enabled) {
+            info.fixed_state_point_size =
+                key.VertexPointSize(program.info, device.IsKhrMaintenance5Supported());
+            if (key.state.xfb_enabled && !generates_geometry) {
                 if (device.IsExtTransformFeedbackSupported()) {
                     auto [varyings, count] =
                         VideoCommon::MakeTransformFeedbackVaryings(key.state.xfb_state);
@@ -295,7 +301,7 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                     LOG_WARNING(Render_Vulkan, "XFB requested in pipeline key but device lacks VK_EXT_transform_feedback; ignoring XFB decorations");
                 }
             }
-            info.convert_depth_mode = gl_ndc;
+            info.convert_depth_mode = gl_ndc && !generates_geometry;
         }
         if (key.state.dynamic_vertex_input) {
             for (size_t index = 0; index < Maxwell::NumVertexAttributes; ++index) {
@@ -424,12 +430,33 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
         break;
     }
     info.force_early_z = key.state.early_z != 0;
+    if (stage == Shader::Stage::Fragment && program.info.uses_sample_mask) {
+        if (program.info.uses_sample_id &&
+            MaxwellToVK::MsaaMode(key.state.msaa_mode) != VK_SAMPLE_COUNT_1_BIT) {
+            throw Shader::NotImplementedException("PIXLD.COVMASK with per-sample MSAA invocations");
+        }
+        info.post_depth_coverage = key.state.post_depth_coverage != 0;
+    }
     info.y_negate = key.state.y_negate != 0;
     // Transform feedback would capture the scaled values, a passthrough geometry shader doesn't
     // scale the outputs it writes itself, and indexed attribute reads in the fragment stage don't
     // undo the scaling, so all three keep native noperspective interpolation.
     const bool geometry_passthrough{key.unique_hashes[4] != 0 &&
                                     programs[4].is_geometry_passthrough};
+    constexpr size_t position = static_cast<size_t>(Shader::IR::Attribute::PositionX);
+    if (info.xfb_count > position && info.xfb_varyings[position].components == 4) {
+        if (stage == Shader::Stage::VertexB && (key.unique_hashes[3] || key.unique_hashes[4])) {
+            info.xfb_varyings[position] = {};
+        } else if (info.convert_depth_mode && !device.IsExtDepthClipControlSupported()) {
+            const auto& limits = device.GetPhysical().GetProperties().limits;
+            info.xfb_output_components =
+                stage == Shader::Stage::Geometry
+                    ? (std::min)(limits.maxGeometryOutputComponents,
+                                 limits.maxGeometryTotalOutputComponents /
+                                     (std::max)(program.output_vertices, 1U))
+                    : limits.maxVertexOutputComponents;
+        }
+    }
     if (key.unique_hashes[5] != 0 && !geometry_passthrough && key.state.xfb_enabled == 0 &&
         !programs[5].info.loads_indexed_attributes) {
         const bool has_tess{key.unique_hashes[3] != 0};
@@ -455,6 +482,7 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
     return info;
 }
 
+namespace {
 /// SPIR-V emission of run-time pipelines: graphics on the GPU thread, graphics on workers and
 /// compute on workers (shader cache v2)
 std::array<std::atomic<std::chrono::nanoseconds::rep>, 3> runtime_spirv_ns{};
@@ -828,6 +856,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_workgroup_layout_16bit_access =
             device.IsWorkgroupMemoryExplicitLayout16BitAccessSupported(),
         .support_shader_quad_control = device.IsKhrShaderQuadControlSupported(),
+        .support_post_depth_coverage = device.IsExtPostDepthCoverageSupported(),
         .support_maximal_reconvergence = device.IsKhrShaderMaximalReconvergenceSupported(),
         .support_quad_shuffles = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_QUAD_BIT),
         .support_vote = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_VOTE_BIT),
@@ -978,6 +1007,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_storage_image_extended_formats = device.IsStorageImageExtendedFormatsSupported(),
         .index_storage_buffer_array = profile.select_global_memory_buffer &&
                                       device.IsStorageBufferArrayNonUniformIndexingSupported(),
+        .support_image_int64_atomics = device.IsImageInt64AtomicsSupported(),
     };
     // MoltenVK allows 16 samplers a stage, but more in sets from update-after-bind pools, which
     // it puts in Metal argument buffers. Layouts over the core limits take such a pool
@@ -1331,6 +1361,13 @@ GraphicsPipeline* PipelineCache::PipelineForRectTextures(GraphicsPipeline* pipel
     return variant->IsBuilt() ? variant : BuiltPipeline(variant);
 }
 
+void PipelineCache::RefreshCoverage() {
+    constexpr size_t pixel = static_cast<size_t>(Maxwell::ShaderType::Pixel);
+    const bool reads_mask = graphics_key.unique_hashes[pixel] != 0 &&
+                            shader_infos[pixel]->has_coverage_mask;
+    graphics_key.SetPostDepthCoverage(reads_mask, maxwell3d->regs.post_z_pixel_imask);
+}
+
 GraphicsPipeline* PipelineCache::LookupGraphicsPipeline(bool key_unchanged) {
     VideoCommon::GpuSplit::BackOwned("PipelineCache::CurrentGraphicsPipeline");
 
@@ -1377,6 +1414,7 @@ GraphicsPipeline* PipelineCache::LookupGraphicsPipeline(bool key_unchanged) {
         maxwell3d->dirty.flags[Dirty::VertexInput] = true;
     }
     graphics_key.state.Refresh(*maxwell3d, dynamic_features);
+    RefreshCoverage();
     if (mesh_draw) {
         // Before the transitions, which hold the lender's key
         if (!mesh_vertex_inputs_seeded) {
@@ -3190,7 +3228,7 @@ void LogSkippedPipelineLookup(bool mesh) {
 }
 } // Anonymous namespace
 
-GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
+GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath(bool synchronous_retry) {
     namespace StutterTrace = VideoCommon::StutterTrace;
     const auto bind_pipeline = [this](GraphicsPipeline* pipeline) noexcept -> GraphicsPipeline* {
         if (!pipeline) {
@@ -3216,6 +3254,16 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
         async_runtime_builds.erase(async_it);
         return entry;
     };
+    // The programs written over the ones this lookup began with can have a pipeline already, or
+    // one being built. Replacing it would destroy it under the draws that use it.
+    const auto retry_with_new_stages = [this]() -> GraphicsPipeline* {
+        if (!RefreshStages(graphics_key.unique_hashes)) {
+            current_pipeline = nullptr;
+            return nullptr;
+        }
+        RefreshCoverage();
+        return CurrentGraphicsPipelineSlowPath(true);
+    };
 
     if (const auto cache_it = graphics_cache.find(graphics_key);
         cache_it != graphics_cache.end()) {
@@ -3226,7 +3274,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
         return bind_pipeline(pipeline);
     }
 
-    bool synchronous_retry = synchronous_runtime_retries.erase(graphics_key.Hash()) != 0;
+    synchronous_retry |= synchronous_runtime_retries.erase(graphics_key.Hash()) != 0;
     if (const auto async_it = async_runtime_builds.find(graphics_key);
         async_it != async_runtime_builds.end()) {
         const auto wait_for_translation = [&] {
@@ -3250,7 +3298,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
                     async_it->second->wait_timed_out = true;
                 }
             } else {
-                shader_jobs->RunOrWait(job);
+                VideoCommon::WaitForPipeline([&] { shader_jobs->RunOrWait(job); });
             }
             async_it->second->translate_wait += std::chrono::steady_clock::now() - begin;
             return ready;
@@ -3268,9 +3316,8 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
         if (!invalidated && !entry->requires_synchronous_retry && !failed_exception) {
             return bind_pipeline(pipeline);
         }
-        if (invalidated && !RefreshStages(graphics_key.unique_hashes)) {
-            current_pipeline = nullptr;
-            return nullptr;
+        if (invalidated) {
+            return retry_with_new_stages();
         }
     }
 
@@ -3357,9 +3404,8 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
                 if (!invalidated && !entry->requires_synchronous_retry && !failed_exception) {
                     return bind_pipeline(pipeline);
                 }
-                if (invalidated && !RefreshStages(graphics_key.unique_hashes)) {
-                    current_pipeline = nullptr;
-                    return nullptr;
+                if (invalidated) {
+                    return retry_with_new_stages();
                 }
                 const auto retry_keep = evicted_pointer_slots.Take(graphics_key.Hash());
                 const bool retry_evicted = evicted_hashes.erase(graphics_key.Hash()) != 0;
@@ -3670,10 +3716,14 @@ NativeDrawAction PipelineCache::EvaluatePendingDrawAction(
         native ? mode != NativePendingMode::Wait && regs.zeta_enable != 0 &&
                      regs.depth_test_enable != 0 && has_target_history()
                : regs.zeta_enable != 0;
+    // Super Mario Party Jamboree's vertex allocation passes stretch character meshes for the
+    // session when one is dropped.
+    const bool data_draw =
+        DrawExistsForItsData(regs.rasterize_enable != 0, regs.transform_feedback_enabled != 0);
     // Native draws are judged by the heuristic only when a mode other than Wait is chosen.
     const bool can_discard = CanDiscardPendingDraw(
         native, depth_tested, draw_state.draw_element_count, draw_state.draw_element_count,
-        native && mode != NativePendingMode::Wait);
+        native && mode != NativePendingMode::Wait, data_draw);
     if (!native) {
         return can_discard ? NativeDrawAction::Skip : NativeDrawAction::Wait;
     }

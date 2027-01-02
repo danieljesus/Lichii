@@ -936,7 +936,8 @@ struct Memory::Impl {
     /// for the pages to become (un)cached. A page the guest keeps writing between GPU uses would
     /// change twice per use, so after a few times it stays protected while uncached. The page
     /// table already lets accesses through then, and one that goes through fastmem faults once and
-    /// is recompiled to use the page table, as for any cached page.
+    /// is recompiled to use the page table, as for any cached page. NCE recompiles nothing: the
+    /// same instruction would fault forever, so there every page gets its protection back.
     template <typename Protect>
     void ForEachRegionToProtect(u64 vaddr, u64 size, bool cached, Protect&& protect) {
         const u64 page_begin = vaddr >> LICHII_PAGEBITS;
@@ -965,6 +966,8 @@ struct Memory::Impl {
             protect_run(change_begin, change_end);
             return;
         }
+        // A larger host page would keep the neighbours of a held one protected too.
+        const bool can_hold = Common::HostPageSize == LICHII_PAGESIZE && !Settings::IsNceEnabled();
         u64 run_begin = page_begin;
         for (u64 page = page_begin; page != page_end; ++page) {
             auto& state = page_watch_states.GetUnchecked(page);
@@ -979,8 +982,7 @@ struct Memory::Impl {
                     state.store(value + 1, std::memory_order_relaxed);
                     continue;
                 }
-                if (Common::HostPageSize != LICHII_PAGESIZE) {
-                    // It would keep its neighbours in the same host page protected too.
+                if (!can_hold) {
                     continue;
                 }
                 state.store(value | WatchHeld, std::memory_order_relaxed);

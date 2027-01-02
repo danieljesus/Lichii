@@ -147,6 +147,7 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case Opcode::GlobalAtomicOr64:
     case Opcode::GlobalAtomicXor64:
     case Opcode::GlobalAtomicExchange64:
+    case Opcode::GlobalAtomicCompareExchange64:
     case Opcode::GlobalAtomicIAdd32x2:
     case Opcode::GlobalAtomicSMin32x2:
     case Opcode::GlobalAtomicUMin32x2:
@@ -184,6 +185,7 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case Opcode::StorageAtomicOr64:
     case Opcode::StorageAtomicXor64:
     case Opcode::StorageAtomicExchange64:
+    case Opcode::StorageAtomicCompareExchange64:
     case Opcode::StorageAtomicIAdd32x2:
     case Opcode::StorageAtomicSMin32x2:
     case Opcode::StorageAtomicUMin32x2:
@@ -208,6 +210,7 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case IR::Opcode::BindlessImageAtomicUMin32:
     case IR::Opcode::BindlessImageAtomicSMax32:
     case IR::Opcode::BindlessImageAtomicUMax32:
+    case IR::Opcode::BindlessImageAtomicUMax64:
     case IR::Opcode::BindlessImageAtomicInc32:
     case IR::Opcode::BindlessImageAtomicDec32:
     case IR::Opcode::BindlessImageAtomicAnd32:
@@ -219,6 +222,7 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case IR::Opcode::BoundImageAtomicUMin32:
     case IR::Opcode::BoundImageAtomicSMax32:
     case IR::Opcode::BoundImageAtomicUMax32:
+    case IR::Opcode::BoundImageAtomicUMax64:
     case IR::Opcode::BoundImageAtomicInc32:
     case IR::Opcode::BoundImageAtomicDec32:
     case IR::Opcode::BoundImageAtomicAnd32:
@@ -230,6 +234,7 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case IR::Opcode::ImageAtomicUMin32:
     case IR::Opcode::ImageAtomicSMax32:
     case IR::Opcode::ImageAtomicUMax32:
+    case IR::Opcode::ImageAtomicUMax64:
     case IR::Opcode::ImageAtomicInc32:
     case IR::Opcode::ImageAtomicDec32:
     case IR::Opcode::ImageAtomicAnd32:

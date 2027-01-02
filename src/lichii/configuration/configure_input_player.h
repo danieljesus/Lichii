@@ -146,6 +146,13 @@ private:
 
     /// Load configuration settings.
     void LoadConfiguration();
+    void SaveControllerConfiguration(std::size_t index);
+    std::size_t ActivePlayerIndex() const;
+    enum class ProfileAction { Create, Load, Save };
+    bool RunProfileAction(ProfileAction action, const std::string& name);
+
+    /// Shows what the controller uses now.
+    void ShowConfiguration();
 
     /// Called when the button was pressed.
     void HandleClick(QPushButton* button, std::size_t button_id,
@@ -229,10 +236,20 @@ private:
     std::size_t player_index;
     bool debug;
     bool is_powered_on;
+    /// UpdateUI is setting the widgets from a temporary controller.
+    bool showing_temporary{};
 
     InputCommon::InputSubsystem* input_subsystem;
 
     InputProfiles* profiles;
+    struct ProfileSelection {
+        std::string name;
+        std::size_t index;
+    };
+    std::optional<ProfileSelection> pending_profile;
+    bool applied_connected;
+    Core::HID::NpadStyleIndex applied_style;
+    std::size_t applied_index;
 
     std::unique_ptr<QTimer> timeout_timer;
     std::unique_ptr<QTimer> poll_timer;

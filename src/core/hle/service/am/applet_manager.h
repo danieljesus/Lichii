@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 
 #include "common/uuid.h"
@@ -15,6 +16,10 @@
 
 namespace Core {
 class System;
+}
+
+namespace Kernel {
+class KEvent;
 }
 
 namespace Service {
@@ -62,6 +67,7 @@ public:
     /// the kernel that owns it still runs. The next boot would otherwise free it into its own.
     void DropPendingProcess();
     void OperationModeChanged();
+    void SetOperationModeEvent(Kernel::KEvent& event, bool enabled);
     /// A HOME button press from the frontend (hotkey), as the controller's HOME button sends.
     void PressHomeButton();
 
@@ -77,6 +83,7 @@ private:
 
     WindowSystem* m_window_system{};
     bool m_docked{}; // console mode the applets were last told about
+    std::set<Kernel::KEvent*> m_operation_mode_events;
 
     FrontendAppletParameters m_pending_parameters{};
     std::unique_ptr<Process> m_pending_process{};

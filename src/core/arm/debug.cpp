@@ -407,6 +407,25 @@ std::vector<BacktraceEntry> GetBacktraceFromContext(Kernel::KProcess* process,
     }
 }
 
+std::vector<u64> WalkBacktrace(Kernel::KProcess* process, const Kernel::Svc::ThreadContext& ctx) {
+    std::vector<u64> addresses;
+    for (const auto& entry :
+         process->Is64Bit() ? WalkAArch64(process, ctx) : WalkAArch32(process, ctx)) {
+        addresses.push_back(entry.original_address);
+    }
+    return addresses;
+}
+
+std::vector<BacktraceEntry> SymbolicateBacktrace(Kernel::KProcess* process,
+                                                 std::span<const u64> addresses) {
+    std::vector<BacktraceEntry> out;
+    for (const u64 address : addresses) {
+        out.push_back({"", 0, address, 0, ""});
+    }
+    SymbolicateBacktrace(process, out);
+    return out;
+}
+
 std::vector<BacktraceEntry> GetBacktrace(const Kernel::KThread* thread) {
     Kernel::Svc::ThreadContext ctx = thread->GetContext();
     return GetBacktraceFromContext(thread->GetOwnerProcess(), ctx);
