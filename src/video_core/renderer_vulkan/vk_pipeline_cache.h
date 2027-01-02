@@ -300,6 +300,8 @@ public:
                            const VideoCore::DiskResourceLoadCallback& callback);
 
 private:
+    friend struct PipelineCacheTestAccess;
+
     /// In-flight asynchronous runtime graphics pipeline translation submitted from the GPU thread
     /// when the current draw may be skipped or timed-wait while unbuilt.
     struct AsyncRuntimeBuild {
@@ -320,7 +322,8 @@ private:
         bool wait_timed_out{false};
     };
 
-    [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
+    /// synchronous_retry: a pipeline to build is built at once, not in the background.
+    [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath(bool synchronous_retry = false);
     void RefreshCoverage();
 
     /// CurrentGraphicsPipeline by the key alone.

@@ -832,13 +832,11 @@ bool AppLoader_NX::RegisterContent(FileSys::ManualContentProvider& provider) con
             continue;
         }
         const auto root = FileSys::NxSnapshotDirectory(impl->session, si);
-        const auto romfs = root != nullptr ? root->GetSubdirectory("romfs") : nullptr;
-        if (romfs == nullptr) {
-            LOG_WARNING(Loader, "NX add-on {:016X} has no romfs folder", *title_id);
+        if (root == nullptr) {
+            LOG_WARNING(Loader, "NX add-on {:016X} cannot be read", *title_id);
             continue;
         }
-        provider.AddEntry(FileSys::TitleType::AOC, FileSys::ContentRecordType::Data, *title_id,
-                          FileSys::BuildAddOnContentNca(*title_id, FileSys::CreateRomFS(romfs)));
+        provider.AddLooseAddOn(*title_id, root->GetSubdirectory("romfs"));
         contributed = true;
     }
     return contributed;

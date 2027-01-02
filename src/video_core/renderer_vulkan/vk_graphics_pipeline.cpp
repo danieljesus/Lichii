@@ -16,6 +16,7 @@
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
 
+#include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/line_rasterization.h"
 #include "video_core/renderer_vulkan/pipeline_build_failure.h"
 #include "video_core/renderer_vulkan/pipeline_build_trace.h"
@@ -1150,6 +1151,18 @@ GraphicsPipeline::GraphicsPipeline(
                                          : nullptr,
                 emit_stages = std::move(emit_stages)] {
         const auto begin = std::chrono::steady_clock::now();
+        // A pipeline whose build failed is never evicted: it doesn't hold them either, nor what the
+        // build had made. Nothing uses that before the build ends, and draws skip a failed one.
+        bool succeeded = false;
+        SCOPE_EXIT {
+            for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+                spv_modules[stage].reset();
+                spirv[stage] = std::vector<u32>{};
+            }
+            if (!succeeded) {
+                ReleaseFailedBuild();
+            }
+        };
         try {
             if (emit_stages) {
                 spirv = emit_stages();
@@ -1199,6 +1212,7 @@ GraphicsPipeline::GraphicsPipeline(
                 spirv[stage] = std::vector<u32>{};
             }
         }
+        succeeded = true;
         if (worker_only_build) {
             const auto elapsed = std::chrono::steady_clock::now() - begin;
             static std::atomic<u32> logged{};
@@ -4763,6 +4777,17 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, Common::ThreadWork
         );
         GPU::Logging::GPULogger::GetInstance().LogPipelineStateChange(pipeline_info);
     }
+}
+
+void GraphicsPipeline::ReleaseFailedBuild() noexcept {
+    pipeline.reset();
+    gpl_libraries = {};
+    mesh_compute_pipeline.reset();
+    task_compute_pipeline.reset();
+    distribution_pipeline.reset();
+    mesh_vertex_module.reset();
+    distribution_module.reset();
+    kept_spirv = {}; // Keeping a later stage's can fail
 }
 
 void GraphicsPipeline::Validate() {

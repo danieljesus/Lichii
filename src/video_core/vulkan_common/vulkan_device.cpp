@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 #include "common/container/unordered_map.h"
@@ -44,6 +45,7 @@
 #include "shader_recompiler/vtx/bindless_table.h"
 #include "video_core/vulkan_common/vulkan_memory_budget.h"
 #endif
+#include "video_core/video_core.h"
 #include "video_core/vulkan_common/graphics_pipeline_library_policy.h"
 #include "video_core/vulkan_common/integrated_vram_cap.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
@@ -1373,6 +1375,37 @@ void Device::ReportUnresponsive() const {
     LOG_CRITICAL(Render_Vulkan,
                  "Closing Lichii: the GPU stopped making progress (EDEN_NX2_GPU_WATCHDOG)");
     Common::Log::Flush();
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), EXIT_FAILURE);
+#endif
+    std::_Exit(EXIT_FAILURE);
+}
+
+void Device::ReportRefusedSubmit(VkResult result, std::source_location location) const {
+    ClaimDeviceReport();
+    // Marks the record as out of memory when that is the reason.
+    const vk::Exception error{result};
+    LOG_CRITICAL(Render_Vulkan,
+                 "Closing Lichii: the graphics driver refused work for the GPU ({}) at {}:{}",
+                 error.what(), location.file_name(), location.line());
+    std::string code{error.what()};
+    std::ranges::transform(code, code.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    // What BugReports::ReadCrashRecord and the report server take
+    if (!code.starts_with("vk_error_") || code.size() > 40) {
+        code = "vk_error_other";
+    }
+    Common::CrashRecord::WriteHere(Common::CrashRecord::Kind::Crash, location, code.c_str());
+    Common::Log::Flush();
+    if (VideoCore::g_show_closing_message) {
+        VideoCore::g_show_closing_message(
+            fmt::format("The graphics driver refused work from Lichii ({}), so the game can't go "
+                        "on and Lichii has to close.\n\nIf this keeps happening, close other "
+                        "programs that use the graphics card and update its driver.",
+                        error.what())
+                .c_str());
+    }
 #ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), EXIT_FAILURE);
 #endif

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <semaphore>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -1285,6 +1286,69 @@ TEST_CASE("A dispatch leaves a target it can't take scaled",
     CHECK(f.watch.pass_widths == cleared);
     CHECK(f.watch.dispatches != 0);
     CHECK(f.watch.dispatches_in_pass == 0);
+}
+
+TEST_CASE("A pipeline that the driver rejects doesn't keep its shader modules",
+          "[video_core][vulkan][failed_pipeline]") {
+    const bool compute = GENERATE(true, false);
+    CAPTURE(compute);
+    const auto fixture = std::make_unique<Fixture>();
+    auto& f = *fixture;
+    // The rest of the rasterizer makes some of its own. The fixture's watch restores these later.
+    static std::mutex mutex;
+    static std::set<VkShaderModule> modules;
+    static u32 rejected;
+    static PFN_vkCreateShaderModule create;
+    static PFN_vkDestroyShaderModule destroy;
+    modules.clear();
+    rejected = 0;
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(f.vulkan.device->GetDispatchLoader());
+    create = dispatch.vkCreateShaderModule;
+    destroy = dispatch.vkDestroyShaderModule;
+    dispatch.vkCreateShaderModule = [](VkDevice device, const VkShaderModuleCreateInfo* info,
+                                       const VkAllocationCallbacks* callbacks,
+                                       VkShaderModule* module) {
+        const VkResult result = create(device, info, callbacks, module);
+        std::scoped_lock lock{mutex};
+        if (result == VK_SUCCESS) {
+            modules.insert(*module);
+        }
+        return result;
+    };
+    dispatch.vkDestroyShaderModule = [](VkDevice device, VkShaderModule module,
+                                        const VkAllocationCallbacks* callbacks) {
+        {
+            std::scoped_lock lock{mutex};
+            modules.erase(module);
+        }
+        destroy(device, module, callbacks);
+    };
+    dispatch.vkCreateComputePipelines = [](VkDevice, VkPipelineCache, u32,
+                                           const VkComputePipelineCreateInfo*,
+                                           const VkAllocationCallbacks*, VkPipeline*) {
+        std::scoped_lock lock{mutex};
+        ++rejected;
+        return VK_ERROR_UNKNOWN;
+    };
+    dispatch.vkCreateGraphicsPipelines = [](VkDevice, VkPipelineCache, u32,
+                                            const VkGraphicsPipelineCreateInfo*,
+                                            const VkAllocationCallbacks*, VkPipeline*) {
+        std::scoped_lock lock{mutex};
+        ++rejected;
+        return VK_ERROR_UNKNOWN;
+    };
+    if (compute) {
+        f.Dispatch();
+    } else {
+        f.Draw(Storage, ImageWords);
+    }
+    f.scheduler.Finish();
+    {
+        std::scoped_lock lock{mutex};
+        CHECK(rejected != 0);
+        CHECK(modules.empty());
+    }
+    CHECK(Count(f.Read(Storage), 0) == ImageWords); // It was skipped
 }
 
 TEST_CASE("DrawTexture draws a texture from a 2D view and skips an unbound one",

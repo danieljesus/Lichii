@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <memory>
 
 #include "common/adpf.h"
 #include "common/settings.h"
@@ -25,7 +26,7 @@ namespace Service::VI {
 Conductor::Conductor(Core::System& system, Container& container, DisplayList& displays)
     : m_system(system), m_container(container) {
     displays.ForEachDisplay([&](Display& display) {
-        m_vsync_managers.insert({display.GetId(), VsyncManager{}});
+        m_vsync_managers.emplace(display.GetId(), std::make_unique<VsyncManager>());
     });
 
     if (system.IsMulticore()) {
@@ -67,7 +68,7 @@ Conductor::~Conductor() {
 
 void Conductor::LinkVsyncEvent(u64 display_id, Event* event) {
     if (auto it = m_vsync_managers.find(display_id); it != m_vsync_managers.end()) {
-        if (it->second.LinkVsyncEvent(event) &&
+        if (it->second->LinkVsyncEvent(event) &&
             m_linked_vsync_events.fetch_add(1, std::memory_order_release) == 0) {
             OnActivityChanged();
         }
@@ -76,7 +77,7 @@ void Conductor::LinkVsyncEvent(u64 display_id, Event* event) {
 
 void Conductor::UnlinkVsyncEvent(u64 display_id, Event* event) {
     if (auto it = m_vsync_managers.find(display_id); it != m_vsync_managers.end()) {
-        if (it->second.UnlinkVsyncEvent(event)) {
+        if (it->second->UnlinkVsyncEvent(event)) {
             m_linked_vsync_events.fetch_sub(1, std::memory_order_release);
         }
     }
@@ -98,7 +99,7 @@ void Conductor::ProcessVsync() {
 
     for (auto& [display_id, manager] : m_vsync_managers) {
         m_container.ComposeOnDisplay(&m_swap_interval, &m_compose_speed_scale, display_id);
-        manager.SignalVsync(m_system.Kernel());
+        manager->SignalVsync(m_system.Kernel());
     }
 }
 

@@ -153,4 +153,16 @@ TEST_CASE("A title's manual is its own, its Switch 1 application's or an error",
     SECTION("an error without one") {
         CHECK(open(Switch2Title) == ResultTargetNotFound);
     }
+    SECTION("an add-on without files mounts, and one that is not there does not") {
+        constexpr u64 AddOn = Switch1Title + 0x1000 + 900;
+        const auto mount = [&](u64 title_id) {
+            return request(202, std::array{static_cast<u32>(StorageId::None), 0u,
+                                           static_cast<u32>(title_id),
+                                           static_cast<u32>(title_id >> 32)});
+        };
+        CHECK(mount(AddOn) != ResultSuccess);
+        installed.AddLooseAddOn(AddOn, nullptr);
+        CHECK(mount(AddOn) == ResultSuccess);
+        CHECK(mount(AddOn + 1) != ResultSuccess);
+    }
 }

@@ -996,6 +996,10 @@ MainWindow::~MainWindow() {
         ShutdownGame();
     }
 
+    // It sets the menu bar's visibility when this window resizes. ~QWidget deletes the layout that
+    // holds the menu bar, then hides the window if it still shows, and only then the launcher.
+    qApp->removeEventFilter(launcher);
+
     // In Big Picture it watches every event, also those that deleting the launcher sends, and asks
     // the launcher about them.
     if (big_picture_nav != nullptr) {

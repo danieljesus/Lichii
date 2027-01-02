@@ -274,6 +274,10 @@ public:
                                std::span<const VideoCommon::SwizzleParameters>,
                                u32 z_start, u32 z_count);
 
+    /// Whether the call below takes `image`. It decodes into the image itself, so not into one
+    /// that holds the texels re-compressed.
+    [[nodiscard]] bool CanAccelerateImageUploadLayers(const Image& image) const;
+
     /// Decodes only `layers` of an ASTC array; the staging buffer holds those layers in order.
     void AccelerateImageUploadLayers(Image&, const StagingBufferRef&,
                                      std::span<const VideoCommon::SwizzleParameters>,

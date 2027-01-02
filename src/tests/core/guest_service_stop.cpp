@@ -1,17 +1,26 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <memory>
+#include <string>
 #include <thread>
 
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__OPENORBIS__)
+#include <signal.h>
+#endif
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/fs/path_util.h"
+#include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -27,6 +36,7 @@
 #include "core/hle/service/sm/sm.h"
 #include "tests/common/host_memory_test_access.h"
 #include "tests/common/restore_eden_path.h"
+#include "tests/common/test_log.h"
 #include "tests/core/sleeping_nro.h"
 #include "tests/core/system_test_context.h"
 #include "video_core/gpu.h"
@@ -34,6 +44,39 @@
 
 using Tests::HeadlessWindow;
 using Tests::SleepingNro;
+
+namespace {
+
+/// Runs `service` on a guest core next to a sleeping game, which is stopped after 200 ms.
+void RunNextToGame(bool multicore, std::function<void(Core::System&)> service) {
+    ScopedSystemTestContext environment;
+    const auto path = environment.Directory() / "sleep.nro";
+    const auto nro = SleepingNro();
+    std::ofstream{path, std::ios::binary}.write(reinterpret_cast<const char*>(nro.data()),
+                                                static_cast<std::streamsize>(nro.size()));
+    Settings::values.use_multi_core.SetValue(multicore);
+    Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Null);
+    Settings::values.sink_id.SetValue(Settings::AudioEngine::Null);
+
+    Core::System system;
+    REQUIRE(system.Initialize());
+    HeadlessWindow window;
+    Service::AM::FrontendAppletParameters params{
+        .applet_id = Service::AM::AppletId::Application,
+        .applet_type = Service::AM::AppletType::Application,
+    };
+    REQUIRE(system.Load(window, Common::FS::PathToUTF8String(path), params) ==
+            Core::SystemResultStatus::Success);
+
+    system.Kernel().RunOnGuestCoreProcess("test", [&] { service(system); });
+    system.GPU().Start();
+    system.GetCpuManager().OnGpuReady();
+    system.Run();
+    std::this_thread::sleep_for(std::chrono::milliseconds{200});
+    system.ShutdownMainProcess();
+}
+
+} // namespace
 
 TEST_CASE("A screenshot readback can finish after caps:su and its game are gone",
           "[core][caps][screenshot]") {
@@ -103,39 +146,68 @@ TEST_CASE("A screenshot readback can finish after caps:su and its game are gone"
     REQUIRE_FALSE(std::filesystem::is_empty(output));
 }
 
-// A service cut short keeps its locks and callbacks, which the next game then runs into.
-TEST_CASE("Stopping a game lets the services on the guest cores return", "[core][kernel]") {
+// The button asks for a screenshot on the window's thread, while a game stops on another one.
+TEST_CASE("A game that stops keeps its renderer until a screenshot request is done with it",
+          "[core][screenshot]") {
+    using namespace std::chrono_literals;
     ScopedSystemTestContext environment;
-    const auto path = environment.Directory() / "sleep.nro";
-    const auto nro = SleepingNro();
-    std::ofstream{path, std::ios::binary}.write(reinterpret_cast<const char*>(nro.data()),
-                                                static_cast<std::streamsize>(nro.size()));
-    Settings::values.use_multi_core.SetValue(true);
+    const auto backend = Settings::values.renderer_backend.GetValue();
+    Tests::InitializeTestLog();
+    Common::Log::SetGlobalFilter(Common::Log::Filter{Common::Log::Level::Info});
+    Common::Log::SetRingCapacity(0);
+    Common::Log::SetRingCapacity(1024);
+    SCOPE_EXIT {
+        Common::Log::SetRingCapacity(0);
+        Common::Log::Filter filter;
+        filter.ParseFilterString(Settings::values.log_filter.GetValue());
+        Common::Log::SetGlobalFilter(filter);
+        Settings::values.renderer_backend.SetValue(backend);
+    };
     Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Null);
-    Settings::values.sink_id.SetValue(Settings::AudioEngine::Null);
 
+    HeadlessWindow window;
     Core::System system;
     REQUIRE(system.Initialize());
-    HeadlessWindow window;
-    Service::AM::FrontendAppletParameters params{
-        .applet_id = Service::AM::AppletId::Application,
-        .applet_type = Service::AM::AppletType::Application,
-    };
-    REQUIRE(system.Load(window, Common::FS::PathToUTF8String(path), params) ==
-            Core::SystemResultStatus::Success);
+    CHECK_FALSE(system.HoldRenderer());
+    REQUIRE(system.InitializeForGpuReplay(window, 0) == Core::SystemResultStatus::Success);
 
+    auto renderer = system.HoldRenderer();
+    CHECK(renderer);
+    std::atomic<bool> stopped{false};
+    std::jthread stop{[&] {
+        system.RegisterHostThread();
+        system.ShutdownMainProcess();
+        stopped = true;
+    }};
+    // The stop says so in the log when it has to wait for the renderer.
+    const auto waits = [] {
+        return std::ranges::any_of(Common::Log::ReadRing(0), [](const auto& line) {
+            return line.text.find("users of the game's state") != std::string::npos;
+        });
+    };
+    while (!stopped && !waits()) {
+        std::this_thread::sleep_for(1ms);
+    }
+    CHECK_FALSE(stopped);
+    CHECK_FALSE(system.HoldRenderer());
+    if (renderer && !stopped) {
+        CHECK(renderer->RequestScreenshot(nullptr, [](bool) {}, window.GetFramebufferLayout()));
+    }
+    renderer.reset();
+    stop.join();
+    CHECK(stopped);
+    CHECK_FALSE(system.HoldRenderer());
+}
+
+// A service cut short keeps its locks and callbacks, which the next game then runs into.
+TEST_CASE("Stopping a game lets the services on the guest cores return", "[core][kernel]") {
     bool returned = false;
-    system.Kernel().RunOnGuestCoreProcess("test", [&system, &returned] {
+    RunNextToGame(true, [&returned](Core::System& system) {
         Service::ServerManager::RunServer(std::make_unique<Service::ServerManager>(system));
         // As a service that waits for another one while it frees its objects.
         Kernel::Svc::SleepThread(system, 50'000'000);
         returned = true;
     });
-    system.GPU().Start();
-    system.GetCpuManager().OnGpuReady();
-    system.Run();
-    std::this_thread::sleep_for(std::chrono::milliseconds{200});
-    system.ShutdownMainProcess();
     CHECK(returned);
 }
 
@@ -240,3 +312,21 @@ TEST_CASE("A game the host has no memory to start is refused instead of never ru
             Core::SystemResultStatus::Success);
     stop();
 }
+
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__OPENORBIS__)
+// Each core has a host thread, and only the one that made the first JIT had a signal stack.
+TEST_CASE("The host threads of the guest cores have a signal stack", "[core][kernel]") {
+    const auto previous = Settings::values.cpu_backend.GetValue();
+    SCOPE_EXIT {
+        Settings::values.cpu_backend.SetValue(previous);
+    };
+    // Native execution installs one of its own.
+    Settings::values.cpu_backend.SetValue(Settings::CpuBackend::Dynarmic);
+    const bool multicore = GENERATE(true, false);
+    CAPTURE(multicore);
+    stack_t stack{};
+    stack.ss_flags = SS_DISABLE;
+    RunNextToGame(multicore, [&stack](Core::System&) { sigaltstack(nullptr, &stack); });
+    CHECK((stack.ss_flags & SS_DISABLE) == 0);
+}
+#endif

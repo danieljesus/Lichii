@@ -6,6 +6,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -71,6 +72,7 @@ public:
         u64 title_id{};
         u32 version{};
         PackageKind kind{};
+        u8 stored_kind{}; ///< As the file has it; kind is an add-on's when the title ID is one.
         bool standalone_update{};
         u32 root_dir{};
         u32 exefs_dir{};
@@ -169,6 +171,11 @@ public:
     /// Highest version of the selected Switch 2 program's marked upgrade pack, if any.
     std::optional<std::size_t> FindUpgradePack(u64 program_id);
 
+    /// The add-ons, newest version per title ID, of one program's application or of all.
+    std::map<u64, std::size_t> FindAddOns(std::optional<u64> program_id) const;
+    /// A package for the log: kind, title ID, version, folders and files.
+    std::string DescribePackage(std::size_t package_index) const;
+
     /// Opens a member file by node index; raw extents are zero-copy views into
     /// the container, zstd extents are decompressed only as far as reads reach,
     /// cached in memory or, when large, in a temporary file.
@@ -178,6 +185,9 @@ public:
     VirtualDir GetRomFSDir(std::size_t package_index);
     VirtualDir GetPackageDir(std::size_t package_index);
     VirtualDir GetPackageSubdirectory(std::size_t package_index, std::string_view path);
+    /// Whether an update's RomFS holds only what it changes in the base's, as Convert to NUP writes
+    /// it. Nothing in the format says so: such a tree repeats no file of the base and has fewer.
+    bool HoldsChangesOnly(std::size_t update_index, std::size_t base_index) const;
     std::optional<u32> FindPackageSubdirectoryIndex(std::size_t package_index,
                                                     std::string_view path) const;
 

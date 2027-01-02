@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -1417,8 +1418,22 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         }
 
         std::scoped_lock lock{submit_mutex};
-        switch (const VkResult result = master_semaphore->SubmitQueue(
-                    cmdbuf, upload_handle, signal_semaphore, wait_semaphore, signal_value)) {
+        const auto submit = [&] {
+            return master_semaphore->SubmitQueue(cmdbuf, upload_handle, signal_semaphore,
+                                                 wait_semaphore, signal_value);
+        };
+        VkResult result = submit();
+        if (vk::IsMemoryError(result)) {
+            // A submit refused for memory queues nothing and leaves its semaphores as they were.
+            // Work that is done can give the driver the memory back.
+            LOG_ERROR(Render_Vulkan, "A submit failed with {}, retrying once the GPU is idle",
+                      string_VkResult(result));
+            result = device.GetLogical().WaitIdle();
+            if (result == VK_SUCCESS) {
+                result = submit();
+            }
+        }
+        switch (result) {
         case VK_SUCCESS:
             // Log successful queue submission
             if (GPU::Logging::IsActive() &&
@@ -1430,8 +1445,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         case VK_ERROR_DEVICE_LOST:
             device.ReportLoss();
         default:
-            vk::Check(result);
-            break;
+            device.ReportRefusedSubmit(result);
         }
         if (trace_frame_end != 0) {
             if (trace_gpu_sampling) {

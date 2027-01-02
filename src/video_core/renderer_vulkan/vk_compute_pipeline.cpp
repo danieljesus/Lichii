@@ -376,6 +376,7 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
             LOG_CRITICAL(Render_Vulkan, "Driver rejected compute shader {:016X}: {}", shader_hash,
                          exception.what());
             ReportPipelineBuildFailure(exception.GetResult());
+            spv_module.reset();
             std::scoped_lock lock{build_mutex};
             is_built = true;
             build_condvar.notify_all();

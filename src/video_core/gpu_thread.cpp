@@ -338,7 +338,7 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block, bool is_a
 
     if (block) {
         state.cv.wait(lk, thread.get_stop_token(), [this, fence] {
-            return fence <= state.signaled_fence.load(std::memory_order_relaxed);
+            return fence <= state.signaled_fence.load(std::memory_order_acquire);
         });
     }
 

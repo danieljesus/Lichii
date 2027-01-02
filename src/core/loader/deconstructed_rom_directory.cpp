@@ -21,6 +21,7 @@
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/romfs_factory.h"
 #include "core/file_sys/vfs/vfs_layered.h"
@@ -395,6 +396,22 @@ std::vector<FileSys::VirtualDir> FindSidecarDirs(const FileSys::VirtualDir& exef
     return dirs;
 }
 
+// The dlc folder of the dump an ExeFS is in: <game>/dlc for <game>/exefs, <game>/base/exefs,
+// <game>/updates/<version>/exefs and the Switch 2 Edition layouts below an update.
+FileSys::VirtualDir FindLooseAddOns(FileSys::VirtualDir dir) {
+    for (; dir != nullptr; dir = dir->GetParentDirectory()) {
+        if (auto add_ons = FindLooseSubdirectory(dir, "dlc")) {
+            return add_ons;
+        }
+        const auto name = Common::ToLower(dir->GetName());
+        if (!LooseMetadata::IsStorageDirectory(name) && name != "exefs" && name != "upgrade" &&
+            name != "program" && name != "program1") {
+            break;
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 FileSys::VirtualFile ResolveLooseProgram(const FileSys::VirtualDir& directory) {
@@ -743,11 +760,53 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
             process.GetProcessId(), metadata.GetTitleID(),
             std::make_shared<FileSys::RomFSFactory>(*this, system.GetContentProvider(),
                                                     system.GetFileSystemController()));
+        // The frontend owns this provider, as for a NUP.
+        if (const auto* slot = system.GetContentProviderUnion().GetSlotProvider(
+                FileSys::ContentProviderUnionSlot::FrontendManual)) {
+            RegisterContent(*const_cast<FileSys::ManualContentProvider*>(
+                static_cast<const FileSys::ManualContentProvider*>(slot)));
+        }
     }
 
     is_loaded = true;
     return {ResultStatus::Success,
             LoadParameters{metadata.GetMainThreadPriority(), metadata.GetMainThreadStackSize()}};
+}
+
+void AppLoader_DeconstructedRomDirectory::RegisterContent(
+    FileSys::ManualContentProvider& provider) const {
+    const auto add_ons = FindLooseAddOns(romfs_exefs_dir);
+    if (add_ons == nullptr) {
+        return;
+    }
+    for (const auto& title : add_ons->GetSubdirectories()) {
+        const auto title_name = title->GetName();
+        u64 add_on_id{};
+        const auto* const name_end = title_name.data() + title_name.size();
+        const auto [end, error] = std::from_chars(title_name.data(), name_end, add_on_id, 16);
+        if (title_name.size() != 16 || error != std::errc{} || end != name_end ||
+            !FileSys::IsAddOnOf(add_on_id, metadata.GetTitleID())) {
+            continue;
+        }
+        // As a NUP packed from this dump: the first copy with files, else an empty one.
+        auto copies = title->GetSubdirectories();
+        std::ranges::sort(copies, {}, [](const auto& copy) { return copy->GetName(); });
+        FileSys::VirtualDir add_on_romfs;
+        for (const auto& copy : copies) {
+            const auto romfs_dir = FindLooseRomFSDirectory(copy);
+            if (romfs_dir == nullptr) {
+                continue;
+            }
+            add_on_romfs = romfs_dir;
+            if (!romfs_dir->GetFiles().empty() || !romfs_dir->GetSubdirectories().empty()) {
+                break;
+            }
+        }
+        if (add_on_romfs != nullptr) {
+            provider.AddLooseAddOn(add_on_id, add_on_romfs);
+            LOG_INFO(Loader, "Loose add-on {:016X} registered", add_on_id);
+        }
+    }
 }
 
 ResultStatus AppLoader_DeconstructedRomDirectory::ReadRomFS(FileSys::VirtualFile& out_dir) {

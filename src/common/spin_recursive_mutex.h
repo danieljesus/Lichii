@@ -70,6 +70,11 @@ public:
         return owner.load(std::memory_order_relaxed) == std::this_thread::get_id();
     }
 
+    /// Whether the current thread took it again while it held it.
+    [[nodiscard]] bool HeldTwiceByCurrentThread() const {
+        return HeldByCurrentThread() && depth > 1;
+    }
+
     void unlock() {
         if (--depth != 0) {
             return;

@@ -66,6 +66,13 @@ constexpr bool PrebuildStartsWithBootBuilds(bool precache, bool cache_read_races
     return !precache && !cache_read_races_builds;
 }
 
+/// Whether a graphics pipeline counts as one of the built ones, which may be evicted. One whose
+/// build failed doesn't: it kept no shaders, so it would be built again without any stage.
+template <typename Pipeline>
+bool CountsAsBuilt(const Pipeline& pipeline) {
+    return pipeline.IsBuilt() && !pipeline.Failed();
+}
+
 /// Picks which unused pipelines to destroy so that at most `kept` stay built.
 /// @param last_uses Frame each candidate was last used (0 for a prebuilt one no draw has used).
 ///                  Candidates are built pipelines old enough to evict and not the current one.

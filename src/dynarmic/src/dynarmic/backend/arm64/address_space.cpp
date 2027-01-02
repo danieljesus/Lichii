@@ -92,8 +92,18 @@ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
         return block_entry;
     }
     const auto begin = std::chrono::steady_clock::now();
-    GenerateIR(ir_block, descriptor);
-    const CodePtr entry_point = Emit(std::move(ir_block));
+    const auto compile = [&] {
+        GenerateIR(ir_block, descriptor);
+        return Emit(std::move(ir_block));
+    };
+    CodePtr entry_point;
+    try {
+        entry_point = compile();
+    } catch (const CodeBufferExhausted&) {
+        ++compile_stats.full_clears;
+        ClearCache();
+        entry_point = compile();
+    }
     ++compile_stats.blocks_compiled;
     compile_stats.compile_ns += static_cast<u64>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin)
@@ -151,7 +161,15 @@ CodePtr AddressSpace::Emit(IR::Block block) {
 
     auto emit_config = GetEmitConfig();
     emit_config.cache_generation = cache_generation;
-    EmittedBlockInfo emitted = EmitArm64(code, std::move(block), emit_config, fastmem_manager);
+    EmittedBlockInfo emitted;
+    const std::ptrdiff_t start_offset = code.offset();
+    try {
+        emitted = EmitArm64(code, std::move(block), emit_config, fastmem_manager, GetRemainingSize());
+    } catch (const CodeBufferExhausted&) {
+        code.set_offset(start_offset);
+        ProtectCodeMemory();
+        throw;
+    }
     std::ranges::sort(emitted.fastmem_patch_info, {}, &std::pair<std::ptrdiff_t, FastmemPatchInfo>::first);
     emitted.fastmem_patch_info.shrink_to_fit();
     emitted.block_relocations.shrink_to_fit();

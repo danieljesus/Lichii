@@ -78,6 +78,36 @@ struct CopySubmission {
     }
 };
 
+/// A window system that answers surface queries and acquires with the results set here.
+struct WindowSystem {
+    static inline PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR capabilities;
+    static inline PFN_vkAcquireNextImageKHR acquire;
+    static inline PFN_vkQueuePresentKHR present;
+    static inline VkResult capabilities_result;
+    static inline VkResult acquire_result;
+    static inline int presents;
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Capabilities(VkPhysicalDevice physical,
+                                                       VkSurfaceKHR surface,
+                                                       VkSurfaceCapabilitiesKHR* out) {
+        return capabilities_result == VK_SUCCESS ? capabilities(physical, surface, out)
+                                                 : capabilities_result;
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Acquire(VkDevice device, VkSwapchainKHR swapchain,
+                                                  u64 timeout, VkSemaphore semaphore,
+                                                  VkFence fence, u32* index) {
+        return acquire_result == VK_SUCCESS
+                   ? acquire(device, swapchain, timeout, semaphore, fence, index)
+                   : acquire_result;
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Present(VkQueue queue, const VkPresentInfoKHR* info) {
+        ++presents;
+        return present(queue, info);
+    }
+};
+
 } // Anonymous namespace
 
 TEST_CASE("Externally submitted frames retire on the presentation fence",
@@ -325,6 +355,64 @@ TEST_CASE("Externally submitted frames retire on the presentation fence",
         }
     }
 #endif
+
+    SECTION("A surface that refuses its size check does not end inline presentation") {
+        WindowSystem::capabilities = dispatch.vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
+        WindowSystem::acquire = dld.vkAcquireNextImageKHR;
+        WindowSystem::present = dld.vkQueuePresentKHR;
+        WindowSystem::capabilities_result = VK_SUCCESS;
+        WindowSystem::acquire_result = VK_SUCCESS;
+        WindowSystem::presents = 0;
+        SCOPE_EXIT {
+            dispatch.vkGetPhysicalDeviceSurfaceCapabilitiesKHR = WindowSystem::capabilities;
+            dld.vkAcquireNextImageKHR = WindowSystem::acquire;
+            dld.vkQueuePresentKHR = WindowSystem::present;
+        };
+        dispatch.vkGetPhysicalDeviceSurfaceCapabilitiesKHR = WindowSystem::Capabilities;
+        dld.vkAcquireNextImageKHR = WindowSystem::Acquire;
+        dld.vkQueuePresentKHR = WindowSystem::Present;
+
+        const auto format = presenter.FrameFormat();
+        const auto pass = CreateWrappedRenderPass(*device, format, VK_IMAGE_LAYOUT_UNDEFINED);
+        const auto present = [&] {
+            auto* frame = presenter.GetRenderFrame();
+            presenter.RecreateFrame(frame, 64, 64, format, *pass, false);
+            scheduler.Record([&](vk::CommandBuffer cmd) {
+                BeginRenderPass(cmd, *pass, *frame->framebuffer, {64, 64});
+                cmd.EndRenderPass();
+            });
+            scheduler.Finish(*frame->render_ready);
+            presenter.Present(frame);
+            REQUIRE(frame->present_done.Wait(2'000'000'000) == VK_SUCCESS);
+            REQUIRE(presenter.FreeFrames() == capacity);
+        };
+        present();
+        REQUIRE(WindowSystem::presents == 1);
+
+        for (const VkResult refused : {VK_ERROR_UNKNOWN, VK_ERROR_INITIALIZATION_FAILED}) {
+            CAPTURE(refused);
+            WindowSystem::presents = 0;
+            const u64 generation = swapchain.Generation();
+
+            WindowSystem::capabilities_result = refused;
+            REQUIRE_NOTHROW(present());
+            CHECK(WindowSystem::presents == 1);
+            CHECK(swapchain.Generation() == generation);
+
+            // The screen is gone: no image, and no new swapchain either.
+            WindowSystem::acquire_result = VK_ERROR_UNKNOWN;
+            REQUIRE_NOTHROW(present());
+            REQUIRE_NOTHROW(present());
+            CHECK(WindowSystem::presents == 1);
+
+            // It is back.
+            WindowSystem::capabilities_result = VK_SUCCESS;
+            WindowSystem::acquire_result = VK_SUCCESS;
+            REQUIRE_NOTHROW(present());
+            CHECK(WindowSystem::presents == 2);
+            CHECK(swapchain.Generation() != generation);
+        }
+    }
 
     SECTION("Both inline and threaded handoffs consume the producer's semaphore") {
         const auto format = presenter.FrameFormat();

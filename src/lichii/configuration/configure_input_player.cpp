@@ -56,6 +56,22 @@ const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
 
 namespace {
 
+constexpr std::size_t HANDHELD_INDEX = 8;
+
+void CopyBindingEdits(Settings::PlayerInput& global, const Settings::PlayerInput& previous,
+                      const Settings::PlayerInput& live, bool replace) {
+    const auto copy_edits = [replace](auto& destination, const auto& before, const auto& after) {
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (replace || before[i] != after[i]) {
+                destination[i] = after[i];
+            }
+        }
+    };
+    copy_edits(global.buttons, previous.buttons, live.buttons);
+    copy_edits(global.analogs, previous.analogs, live.analogs);
+    copy_edits(global.motions, previous.motions, live.motions);
+}
+
 QString GetKeyName(int key_code) {
     switch (key_code) {
     case 0:
@@ -1281,6 +1297,9 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
     } else {
         LoadConfiguration();
     }
+    applied_connected = emulated_controller->IsConnected(true);
+    applied_style = emulated_controller->GetNpadStyleIndex(true);
+    applied_index = ActivePlayerIndex();
     ui->connectedToggle->setChecked(ui->groupConnectedController->isChecked());
 }
 
@@ -1298,22 +1317,59 @@ ConfigureInputPlayer::~ConfigureInputPlayer() {
 }
 
 void ConfigureInputPlayer::ApplyConfiguration() {
+    auto& players = Settings::values.players;
+    auto& active = players.GetValue()[player_index];
+    const bool inherited = active.profile_name.empty();
+    const bool selected = pending_profile && !pending_profile->name.empty();
+    const bool connection_changed = applied_connected != emulated_controller->IsConnected(true);
+    const bool style_changed = applied_style != emulated_controller->GetNpadStyleIndex(true);
+    const bool apply_layout = inherited || selected ||
+                              (player_index == 0 && (connection_changed || style_changed));
+    const auto apply = [&](std::size_t index) {
+        if (players.UsingGlobal()) {
+            SaveControllerConfiguration(index);
+            return;
+        }
+        const auto& live = players.GetValue()[index];
+        const auto previous = live;
+        SaveControllerConfiguration(index);
+        auto& global = players.GetValue(true)[index];
+        if (apply_layout || connection_changed) {
+            global.connected = live.connected;
+        }
+        if (apply_layout || style_changed) {
+            global.controller_type = live.controller_type;
+        }
+        const bool replace = inherited || (selected && pending_profile->index == index);
+        CopyBindingEdits(global, previous, live, replace);
+    };
+    apply(player_index);
     if (player_index == 0) {
-        auto* emulated_controller_p1 =
-            hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
-        auto* emulated_controller_handheld =
-            hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld);
-        emulated_controller_p1->DisableConfiguration();
-        emulated_controller_p1->SaveCurrentConfig();
-        emulated_controller_p1->EnableConfiguration();
-        emulated_controller_handheld->DisableConfiguration();
-        emulated_controller_handheld->SaveCurrentConfig();
-        emulated_controller_handheld->EnableConfiguration();
-        return;
+        apply(HANDHELD_INDEX);
     }
-    emulated_controller->DisableConfiguration();
-    emulated_controller->SaveCurrentConfig();
-    emulated_controller->EnableConfiguration();
+    // Player 1 and Handheld share one profile name. Forget it when the page moves to the other one:
+    // Save would put that one's bindings in the profile.
+    const auto index = ActivePlayerIndex();
+    if ((selected ? pending_profile->index : applied_index) != index) {
+        pending_profile = ProfileSelection{};
+    }
+    if (pending_profile) {
+        players.GetValue(true)[player_index].profile_name = pending_profile->name;
+        if (!inherited && !pending_profile->name.empty()) {
+            active.profile_name = pending_profile->name;
+        }
+        pending_profile.reset();
+    }
+    applied_index = index;
+    applied_connected = emulated_controller->IsConnected(true);
+    applied_style = emulated_controller->GetNpadStyleIndex(true);
+}
+
+void ConfigureInputPlayer::SaveControllerConfiguration(std::size_t index) {
+    auto* controller = hid_core.GetEmulatedControllerByIndex(index);
+    controller->DisableConfiguration();
+    controller->SaveCurrentConfig();
+    controller->EnableConfiguration();
 }
 
 void ConfigureInputPlayer::RestoreConfiguration() {
@@ -2567,6 +2623,41 @@ bool ConfigureInputPlayer::eventFilter(QObject* object, QEvent* event) {
     return object->eventFilter(object, event);
 }
 
+std::size_t ConfigureInputPlayer::ActivePlayerIndex() const {
+    const bool handheld = emulated_controller->GetNpadIdType() == Core::HID::NpadIdType::Handheld;
+    return handheld ? HANDHELD_INDEX : player_index;
+}
+
+bool ConfigureInputPlayer::RunProfileAction(ProfileAction action, const std::string& name) {
+    const auto index = ActivePlayerIndex();
+    auto& player = Settings::values.players.GetValue()[index];
+    auto saved = player;
+    auto ring = Settings::values.ringcon_analogs;
+    SCOPE_EXIT {
+        player = std::move(saved);
+        if (index == 0) {
+            Settings::values.ringcon_analogs = std::move(ring);
+        }
+    };
+    SaveControllerConfiguration(index);
+    switch (action) {
+    case ProfileAction::Create:
+        return profiles->CreateProfile(name, index);
+    case ProfileAction::Save:
+        return profiles->SaveProfile(name, index);
+    case ProfileAction::Load:
+        if (!profiles->LoadProfile(name, index)) {
+            return false;
+        }
+        if (index == HANDHELD_INDEX) {
+            player.controller_type = Settings::ControllerType::Handheld;
+        }
+        LoadConfiguration();
+        return true;
+    }
+    return false;
+}
+
 void ConfigureInputPlayer::CreateProfile() {
     const auto profile_name =
         LimitableInputDialog::GetText(this, tr("New Profile"), tr("Enter a profile name:"), 1, 30,
@@ -2587,9 +2678,7 @@ void ConfigureInputPlayer::CreateProfile() {
     if (std::ranges::find(names, profile_name.toStdString()) == names.end()) {
         emulated_controller->KeepTemporaryInputParams();
     }
-    ApplyConfiguration();
-
-    if (!profiles->CreateProfile(profile_name.toStdString(), player_index)) {
+    if (!RunProfileAction(ProfileAction::Create, profile_name.toStdString())) {
         QMessageBox::critical(this, tr("Create Input Profile"),
                               tr("Failed to create the input profile \"%1\"").arg(profile_name));
         UpdateInputProfiles();
@@ -2599,6 +2688,7 @@ void ConfigureInputPlayer::CreateProfile() {
 
     emit RefreshInputProfiles(player_index);
 
+    pending_profile = ProfileSelection{profile_name.toStdString(), ActivePlayerIndex()};
     ui->comboProfiles->addItem(profile_name);
     ui->comboProfiles->setCurrentIndex(ui->comboProfiles->count() - 1);
 }
@@ -2620,6 +2710,7 @@ void ConfigureInputPlayer::DeleteProfile() {
 
     emit RefreshInputProfiles(player_index);
 
+    pending_profile = ProfileSelection{};
     ui->comboProfiles->removeItem(ui->comboProfiles->currentIndex());
     ui->comboProfiles->setCurrentIndex(-1);
 }
@@ -2631,9 +2722,7 @@ void ConfigureInputPlayer::LoadProfile() {
         return;
     }
 
-    ApplyConfiguration();
-
-    if (!profiles->LoadProfile(profile_name.toStdString(), player_index)) {
+    if (!RunProfileAction(ProfileAction::Load, profile_name.toStdString())) {
         QMessageBox::critical(this, tr("Load Input Profile"),
                               tr("Failed to load the input profile \"%1\"").arg(profile_name));
         UpdateInputProfiles();
@@ -2641,11 +2730,10 @@ void ConfigureInputPlayer::LoadProfile() {
         return;
     }
 
-    LoadConfiguration();
+    pending_profile = ProfileSelection{profile_name.toStdString(), ActivePlayerIndex()};
 }
 
 void ConfigureInputPlayer::SaveProfile() {
-    static constexpr size_t HANDHELD_INDEX = 8;
     const QString profile_name = ui->comboProfiles->itemText(ui->comboProfiles->currentIndex());
 
     if (profile_name.isEmpty()) {
@@ -2653,14 +2741,7 @@ void ConfigureInputPlayer::SaveProfile() {
     }
 
     emulated_controller->KeepTemporaryInputParams();
-    ApplyConfiguration();
-
-    // When we're in handheld mode, only the handheld emulated controller bindings are updated
-    const bool is_handheld = player_index == 0 && emulated_controller->GetNpadIdType() ==
-                                                      Core::HID::NpadIdType::Handheld;
-    const auto profile_player_index = is_handheld ? HANDHELD_INDEX : player_index;
-
-    if (!profiles->SaveProfile(profile_name.toStdString(), profile_player_index)) {
+    if (!RunProfileAction(ProfileAction::Save, profile_name.toStdString())) {
         QMessageBox::critical(this, tr("Save Input Profile"),
                               tr("Failed to save the input profile \"%1\"").arg(profile_name));
         UpdateInputProfiles();
@@ -2676,7 +2757,10 @@ void ConfigureInputPlayer::UpdateInputProfiles() {
     int profile_index = -1;
 
     // Add every available profile and search the player profile to set it as current one
-    auto& current_profile = Settings::values.players.GetValue()[player_index].profile_name;
+    auto& players = Settings::values.players;
+    const auto& active = players.GetValue()[player_index].profile_name;
+    const auto& saved = active.empty() ? players.GetValue(true)[player_index].profile_name : active;
+    const auto& current_profile = pending_profile ? pending_profile->name : saved;
     std::vector<std::string> profile_names = profiles->GetInputProfileNames();
     std::string profile_name;
     for (size_t i = 0; i < profile_names.size(); i++) {
@@ -2689,4 +2773,7 @@ void ConfigureInputPlayer::UpdateInputProfiles() {
 
     LOG_DEBUG(Frontend, "Setting the current input profile to index {}", profile_index);
     ui->comboProfiles->setCurrentIndex(profile_index);
+    if (profile_index == -1 && pending_profile) {
+        pending_profile = ProfileSelection{};
+    }
 }

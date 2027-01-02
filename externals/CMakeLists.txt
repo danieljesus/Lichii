@@ -189,6 +189,8 @@ else()
     # copy sdl java sources for consumption by Gradle
     if (ANDROID)
         file(COPY ${SDL3_SOURCE_DIR}/java DESTINATION ${CMAKE_CURRENT_SOURCE_DIR}/generated/sdl)
+        # The static library has SDL's OpenGL ES 2 renderer, but the package does not link GLESv2
+        target_link_libraries(SDL3 INTERFACE GLESv2)
     endif()
 endif()
 

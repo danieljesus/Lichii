@@ -188,6 +188,10 @@ void AudioRenderer::Main(std::stop_token stop_token) {
             }
             std::array<bool, MaxRendererSessions> buffers_reset{};
             std::array<u64, MaxRendererSessions> render_times_taken{};
+            // The first session that renders and plays sets the pace. It's not always session 0: a
+            // game can close or stop that one and keep the other, or close both, session 0 first,
+            // and be given session 1 when it opens one again.
+            bool paced{};
             const auto start_time{system.CoreTiming().GetGlobalTimeUs().count()};
 
             for (u32 index = 0; index < MaxRendererSessions; index++) {
@@ -234,7 +238,8 @@ void AudioRenderer::Main(std::stop_token stop_token) {
                     max_time = (std::min)(command_buffer.time_limit, max_time);
                     command_list_processor.SetProcessTimeMax(max_time);
 
-                    if (index == 0) {
+                    if (!paced && !streams[index]->IsPaused()) {
+                        paced = true;
                         constexpr u64 MetroidPrime4Switch2 = 0x040019A01E2F2001ULL;
                         const bool pace_aux_returns =
                             command_buffer.remaining_command_count == 0 &&

@@ -33,8 +33,8 @@ class NodeStates {
          * @param count - Maximum number of nodes for the stack.
          * @return Required buffer size.
          */
-        static u32 CalcBufferSize(u32 count) {
-            return count * sizeof(u32);
+        static u64 CalcBufferSize(u32 count) {
+            return u64{count} * sizeof(u32);
         }
 
         /**
@@ -104,7 +104,7 @@ public:
      * @return The required workbuffer size.
      */
     static u64 GetWorkBufferSize(u32 count) {
-        return (Common::AlignUp(count, 0x40) / sizeof(u64)) * 2 + count * sizeof(BitArray) +
+        return (Common::AlignUp(u64{count}, 0x40) / sizeof(u64)) * 2 + count * sizeof(BitArray) +
                count * Stack::CalcBufferSize(count);
     }
 

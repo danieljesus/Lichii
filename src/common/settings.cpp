@@ -551,6 +551,7 @@ void RestoreGlobalState(bool is_powered_on) {
     for (const auto& reset : values.linkage.restore_functions) {
         reset();
     }
+    values.players.SetGlobal(true);
 
     // Reset per-game flags
     values.use_squashed_iterated_blend = false;

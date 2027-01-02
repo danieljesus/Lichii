@@ -77,23 +77,20 @@ struct GPU::Impl {
         // unmap takes, and services queue more commands until they close.
         gpu_thread.DropQueuedCommands();
         // Rasterizer teardown flushes commands and invalidates the bound engine's dirty flags.
-        // Keep channels, their scheduler references, and the graphics context alive until then.
+        // Keep the scheduler, which owns the channels, and the graphics context alive until then.
         renderer.reset();
     }
 
     std::shared_ptr<Control::ChannelState> CreateChannel(s32 channel_id) {
         auto channel_state = std::make_shared<Tegra::Control::ChannelState>(channel_id);
-        channels.emplace(channel_id, channel_state);
         scheduler.DeclareChannel(channel_state);
         return channel_state;
     }
 
-    void BindChannel(s32 channel_id) {
-        if (bound_channel != channel_id) {
-            auto it = channels.find(channel_id);
-            ASSERT(it != channels.end());
-            bound_channel = channel_id;
-            current_channel = it->second.get();
+    void BindChannel(Control::ChannelState& channel) {
+        if (bound_channel != channel.bind_id) {
+            bound_channel = channel.bind_id;
+            current_channel = &channel;
             renderer->ReadRasterizer()->BindChannel(*current_channel);
         }
     }
@@ -238,7 +235,7 @@ struct GPU::Impl {
 
     /// Obtains current flush request fence id.
     [[nodiscard]] u64 CurrentSyncRequestFence() const {
-        return current_sync_fence.load(std::memory_order_relaxed);
+        return current_sync_fence.load(std::memory_order_acquire);
     }
 
     bool WaitForSyncOperation(const u64 fence) {
@@ -746,7 +743,6 @@ struct GPU::Impl {
     std::unique_ptr<Core::Frontend::GraphicsContext> cpu_context;
 
     Tegra::Control::Scheduler scheduler;
-    ::Common::unordered_map<s32, std::shared_ptr<Tegra::Control::ChannelState>> channels;
     Tegra::Control::ChannelState* current_channel;
     s32 bound_channel{-1};
 
@@ -773,16 +769,13 @@ void GPU::InitChannel(Control::ChannelState& to_init, u64 program_id) {
 }
 
 std::vector<std::shared_ptr<Control::ChannelState>> GPU::Channels() const {
-    std::vector<std::shared_ptr<Control::ChannelState>> channels;
-    for (const auto& [id, channel] : impl->channels) {
-        channels.push_back(channel);
-    }
+    auto channels = impl->scheduler.Channels();
     std::ranges::sort(channels, {}, [](const auto& channel) { return channel->bind_id; });
     return channels;
 }
 
-void GPU::BindChannel(s32 channel_id) {
-    impl->BindChannel(channel_id);
+void GPU::BindChannel(Control::ChannelState& channel) {
+    impl->BindChannel(channel);
 }
 
 void GPU::ReleaseChannel(Control::ChannelState& to_release) {

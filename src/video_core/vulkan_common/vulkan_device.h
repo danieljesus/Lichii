@@ -372,6 +372,11 @@ public:
     [[noreturn]] void ReportLoss(std::source_location location = std::source_location::current(),
                                  const char* code = "") const;
 
+    /// Tells the log, the crash record and the player that the driver refused a submit, then ends
+    /// the process: the work is missing and whoever waits for it would wait for ever.
+    [[noreturn]] void ReportRefusedSubmit(
+        VkResult result, std::source_location location = std::source_location::current()) const;
+
     /// Ends the process when submitted GPU work stopped making progress without the driver
     /// reporting a loss (EDEN_NX2_GPU_WATCHDOG). Makes no Vulkan calls.
     [[noreturn]] void ReportUnresponsive() const;

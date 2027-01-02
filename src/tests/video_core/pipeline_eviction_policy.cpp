@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <stdexcept>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/renderer_vulkan/pipeline_build.h"
 #include "video_core/renderer_vulkan/pipeline_eviction_policy.h"
 
+using Vulkan::CountsAsBuilt;
 using Vulkan::DefaultKeptPipelines;
 using Vulkan::KeptPipelinesForMemory;
 using Vulkan::MaxUnusedPrebuiltPipelines;
@@ -49,6 +52,21 @@ TEST_CASE("Recently used pipelines count toward the limit but are never picked",
     const std::vector<u64> last_uses{1, 2, 3};
     REQUIRE(PipelinesToEvict(last_uses, 4100, DefaultKeptPipelines) ==
             std::vector<size_t>{0, 1, 2});
+}
+
+TEST_CASE("A pipeline whose build failed doesn't count as built",
+          "[video_core][pipeline_eviction]") {
+    using Vulkan::PipelineBuild;
+    PipelineBuild good{{.owner_builds = true}, [] {}};
+    PipelineBuild bad{{.owner_builds = true}, [] { throw std::runtime_error("build"); }};
+    REQUIRE_FALSE(CountsAsBuilt(good));
+    REQUIRE_FALSE(CountsAsBuilt(bad));
+    good.Build();
+    bad.Build();
+    REQUIRE(CountsAsBuilt(good));
+    // It has finished, but nothing was kept to build it again from.
+    REQUIRE(bad.IsBuilt());
+    REQUIRE_FALSE(CountsAsBuilt(bad));
 }
 
 TEST_CASE("The kept limit is a quarter of the RAM", "[video_core][pipeline_eviction]") {

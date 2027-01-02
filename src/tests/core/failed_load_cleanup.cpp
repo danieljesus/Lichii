@@ -15,12 +15,14 @@
 #include "common/settings.h"
 #include "common/shutdown_progress.h"
 #include "core/core.h"
+#include "core/debugger/nx2_session_use.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/am/applet_manager.h"
+#include "core/internal_network/network.h"
 #include "tests/core/system_test_context.h"
 
 namespace {
@@ -78,6 +80,8 @@ TEST_CASE("A failed load whose cleanup throws runs cleanup once",
     SCOPE_EXIT {
         Settings::SetCurrentProgramIsSwitch2(previous_switch2);
         Common::g_wall_clock.SetGuestCNTFRQ(previous_frequency);
+        // Lichii has to be restarted after this. The tests that follow in this process don't.
+        Core::Nx2Debug::SessionUse::EndTeardown();
     };
 
     std::optional<Core::System> system{std::in_place};
@@ -96,8 +100,13 @@ TEST_CASE("A failed load whose cleanup throws runs cleanup once",
     CHECK(object.destroy_calls == 1);
     CHECK(system->TryLoad(window, "", params) == Core::SystemResultStatus::ErrorKernelBusy);
 
+    // Bug reports keep off a game that is only half torn down.
+    CHECK_FALSE(Core::Nx2Debug::SessionUse::Begin());
+
     // Finish the kernel shutdown the synthetic failure interrupted, so the System can be destroyed.
     CHECK(system->Kernel().Shutdown());
+    // It reads from the pipe that goes with the System.
+    Network::RestartSocketOperations();
     system.reset();
 }
 
@@ -109,6 +118,8 @@ TEST_CASE("A failed load whose exception cleanup throws keeps the first error an
     SCOPE_EXIT {
         Settings::SetCurrentProgramIsSwitch2(previous_switch2);
         Common::g_wall_clock.SetGuestCNTFRQ(previous_frequency);
+        // Lichii has to be restarted after this. The tests that follow in this process don't.
+        Core::Nx2Debug::SessionUse::EndTeardown();
     };
 
     std::optional<Core::System> system{std::in_place};
@@ -134,7 +145,12 @@ TEST_CASE("A failed load whose exception cleanup throws keeps the first error an
     CHECK(object.destroy_calls == 1);
     CHECK(system->TryLoad(window, "game.bin", params) == Core::SystemResultStatus::ErrorKernelBusy);
 
+    // Bug reports keep off a game that is only half torn down.
+    CHECK_FALSE(Core::Nx2Debug::SessionUse::Begin());
+
     // Finish the kernel shutdown the synthetic failure interrupted, so the System can be destroyed.
     CHECK(kernel.Shutdown());
+    // It reads from the pipe that goes with the System.
+    Network::RestartSocketOperations();
     system.reset();
 }

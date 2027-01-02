@@ -3,11 +3,13 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <cstring>
 #include <limits>
 
 #include "common/algorithm.h"
 #include "common/assert.h"
+#include "common/logging.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
@@ -164,28 +166,43 @@ void State::ProcessData(std::span<const u8> read_buffer) {
         // As UploadedRange places it.
         const u32 bpp_shift = SwizzleBppShift(regs);
         const u32 width = regs.dest.width >> bpp_shift;
-        u32 x_elements = regs.line_length_in >> bpp_shift;
         const u32 x_offset = regs.dest.x >> bpp_shift;
+        if (x_offset >= width || regs.dest.y >= regs.dest.height || regs.dest.depth == 0) {
+            if (static std::atomic<u32> logged{};
+                logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+                LOG_WARNING(HW_GPU,
+                            "Skipping an inline upload with its origin outside the surface");
+            }
+            return;
+        }
+        // The slice of a volume the lines start in; one the surface doesn't have is ignored.
+        const u32 origin_z = regs.dest.layer < regs.dest.depth ? regs.dest.layer : 0;
+        // Only what the surface has from there on. Each line still starts line_length_in after the
+        // one before, and the lines past the bottom of a slice go on in the next one.
+        const u32 x_elements = (std::min)(regs.line_length_in >> bpp_shift, width - x_offset);
+        const u32 lines =
+            static_cast<u32>((std::min)(u64{regs.line_count}, u64{regs.dest.height - regs.dest.y} *
+                                                                  (regs.dest.depth - origin_z)));
         const u32 bytes_per_pixel = 1U << bpp_shift;
-        const std::size_t dst_size = Tegra::Texture::CalculateSize(
-            true, bytes_per_pixel, width, regs.dest.height, regs.dest.depth,
-            regs.dest.BlockHeight(), regs.dest.BlockDepth());
+        const auto dst_size = Tegra::Texture::BlockLinearSize(
+            bytes_per_pixel, width, regs.dest.height, regs.dest.depth, regs.dest.BlockHeight(),
+            regs.dest.BlockDepth());
+        if (!dst_size) {
+            if (static std::atomic<u32> logged{};
+                logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+                LOG_WARNING(HW_GPU, "Skipping an inline upload to a surface of 4 GiB or more");
+            }
+            return;
+        }
 
         Tegra::Memory::GpuGuestMemoryScoped<u8,
                                             Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
-            tmp(memory_manager, address, dst_size, &tmp_buffer);
+            tmp(memory_manager, address, *dst_size, &tmp_buffer);
 
-        // The slice of a volume the lines start in; one the surface doesn't have is ignored.
-        const u32 origin_z = regs.dest.layer < regs.dest.depth ? regs.dest.layer : 0;
-        if (origin_z != 0) {
-            // Lines wider than the surface would end past the last slice.
-            x_elements = (std::min)(x_elements, width - (std::min)(x_offset, width));
-        }
-        Tegra::Texture::SwizzleSubrect(tmp, read_buffer, bytes_per_pixel, width, regs.dest.height,
-                                       regs.dest.depth, x_offset, regs.dest.y, x_elements,
-                                       regs.line_count, regs.dest.BlockHeight(),
-                                       regs.dest.BlockDepth(), regs.line_length_in,
-                                       memory_manager.UsesNativeGobOrder(), origin_z);
+        Tegra::Texture::SwizzleSubrect(
+            tmp, read_buffer, bytes_per_pixel, width, regs.dest.height, regs.dest.depth, x_offset,
+            regs.dest.y, x_elements, lines, regs.dest.BlockHeight(), regs.dest.BlockDepth(),
+            regs.line_length_in, memory_manager.UsesNativeGobOrder(), origin_z);
     }
 }
 

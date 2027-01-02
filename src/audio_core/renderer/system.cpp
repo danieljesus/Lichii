@@ -85,7 +85,7 @@ u64 System::GetWorkBufferSize(const AudioRendererParameterInternal& params) {
     if (params.perf_frames > 0) {
         auto perf_size{PerformanceManager::GetRequiredBufferSizeForPerformanceMetricsPerFrame(
             behavior, params)};
-        size += Common::AlignUp(perf_size * (params.perf_frames + 1) + 0xC0, 0x100);
+        size += Common::AlignUp(perf_size * (u64{params.perf_frames} + 1) + 0xC0, 0x100);
     }
 
     if (behavior.IsVariadicCommandBufferSizeSupported()) {
@@ -96,6 +96,42 @@ u64 System::GetWorkBufferSize(const AudioRendererParameterInternal& params) {
 
     size = Common::AlignUp(size, 0x1000);
     return size;
+}
+
+Result System::CheckParameters(const AudioRendererParameterInternal& params,
+                               u64 transfer_memory_size, u64 transfer_memory_object_size) {
+    if (params.sample_rate == 0) {
+        LOG_ERROR(Service_Audio, "Invalid sample rate 0");
+        return Service::Audio::ResultInvalidSampleRate;
+    }
+
+    // The buffers for a block of output hold no more than the target's.
+    if (params.sample_count == 0 || params.sample_count > TargetSampleCount) {
+        LOG_ERROR(Service_Audio, "Invalid sample count {}", params.sample_count);
+        return Service::Audio::ResultInvalidArgument;
+    }
+
+    // A negative count would be taken off the size of the workbuffer. Revisions without splitters
+    // do not use it.
+    BehaviorInfo behavior;
+    behavior.SetUserLibRevision(params.revision);
+    if (behavior.IsSplitterSupported() && params.splitter_destinations < 0) {
+        LOG_ERROR(Service_Audio, "Invalid splitter destination count {}",
+                  params.splitter_destinations);
+        return Service::Audio::ResultInvalidArgument;
+    }
+
+    if (GetWorkBufferSize(params) > transfer_memory_size) {
+        return Service::Audio::ResultInsufficientBuffer;
+    }
+
+    // The size comes from the game: past the object there is other memory of its own.
+    if (transfer_memory_size > transfer_memory_object_size) {
+        LOG_ERROR(Service_Audio, "Transfer memory of {:#x} bytes is smaller than the given {:#x}",
+                  transfer_memory_object_size, transfer_memory_size);
+        return Service::Audio::ResultInsufficientBuffer;
+    }
+    return ResultSuccess;
 }
 
 System::System(Core::System& core_, Kernel::KEvent* adsp_rendered_event_)
@@ -110,12 +146,14 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
         return Service::Audio::ResultInvalidRevision;
     }
 
-    if (GetWorkBufferSize(params) > transfer_memory_size) {
-        return Service::Audio::ResultInsufficientBuffer;
-    }
-
     if (process_handle_ == 0 || transfer_memory == nullptr) {
         return Service::Audio::ResultInvalidHandle;
+    }
+
+    if (const auto result{
+            CheckParameters(params, transfer_memory_size, transfer_memory->GetSize())};
+        result.IsError()) {
+        return result;
     }
 
     behavior.SetUserLibRevision(params.revision);
@@ -211,11 +249,12 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     std::span<s32> effect_process_order_buffer{};
 
     if (params.effects > 0) {
-        effect_process_order_count = params.effects * (params.sub_mixes + 1);
-        effect_process_order_buffer = allocator.Allocate<s32>(effect_process_order_count, 0x10);
+        const u64 count{u64{params.effects} * (params.sub_mixes + 1)};
+        effect_process_order_buffer = allocator.Allocate<s32>(count, 0x10);
         if (effect_process_order_buffer.empty()) {
             return Service::Audio::ResultInsufficientBuffer;
         }
+        effect_process_order_count = static_cast<u32>(count);
     }
 
     i = 0;
@@ -346,7 +385,7 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
         const auto perf_workbuffer_size{
             PerformanceManager::GetRequiredBufferSizeForPerformanceMetricsPerFrame(behavior,
                                                                                    params) *
-                (params.perf_frames + 1) +
+                (u64{params.perf_frames} + 1) +
             0xC};
         performance_workbuffer = allocator.Allocate<u8>(perf_workbuffer_size, 0x40);
         if (performance_workbuffer.empty()) {

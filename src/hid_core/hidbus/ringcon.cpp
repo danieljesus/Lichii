@@ -7,6 +7,7 @@
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
@@ -67,10 +68,14 @@ void RingController::OnUpdate() {
         curr_entry.polling_data.out_size = sizeof(ringcon_value);
         std::memcpy(curr_entry.polling_data.data.data(), &ringcon_value, sizeof(ringcon_value));
 
-        if (transfer_memory_owner != nullptr) {
-            transfer_memory_owner->GetMemory().WriteBlock(transfer_memory, &enable_sixaxis_data,
-                                                          sizeof(enable_sixaxis_data));
+        // Look the owner up each time, it may have closed without stopping the polling.
+        auto owner = system.Kernel().GetProcessByProcessId(transfer_memory_owner_id);
+        if (owner.IsNull()) {
+            transfer_memory = 0;
+            break;
         }
+        owner->GetMemory().WriteBlock(transfer_memory, &enable_sixaxis_data,
+                                      sizeof(enable_sixaxis_data));
         break;
     }
     default:

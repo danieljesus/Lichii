@@ -195,10 +195,6 @@ public:
     InstallResult InstallEntry(const NCA& nca, TitleType type, bool overwrite_if_exists = false,
                                const VfsCopyFunction& copy = &VfsRawCopy);
 
-    InstallResult InstallEntry(const NCA& nca, const CNMTHeader& base_header,
-                               const ContentRecord& base_record, bool overwrite_if_exists = false,
-                               const VfsCopyFunction& copy = &VfsRawCopy);
-
     // Removes an existing entry based on title id
     bool RemoveExistingEntry(u64 title_id) const;
     bool Delete(const NcaID& id) const;
@@ -221,6 +217,9 @@ private:
     InstallResult RawInstallNCA(const NCA& nca, const VfsCopyFunction& copy,
                                 bool overwrite_if_exists, std::optional<NcaID> override_id = {});
     bool RawInstallMeta(const CNMT& cnmt);
+    // Records a patch for another program of a multiprogram application, once it is installed.
+    bool RawInstallSubPatchMeta(u64 title_id, const CNMTHeader& base_header,
+                                const ContentRecord& base_record);
     bool CollectMetaContentIds(u64 title_id, const NcaID& id, std::vector<NcaID>& out) const;
 
     VirtualDir dir;
@@ -297,6 +296,9 @@ public:
                   VirtualFile file);
     void AddEntryWithVersion(TitleType title_type, ContentRecordType content_type, u64 title_id,
                              u32 version, const std::string& version_string, VirtualFile file);
+    /// Serves a loose add-on as a decrypted NCA and returns it. Without a RomFS the add-on is
+    /// empty: owning it can be all it is for, as with Animal Crossing's Switch 2 Edition pack.
+    VirtualFile AddLooseAddOn(u64 title_id, VirtualDir romfs);
     bool AddEntriesFromContainer(VirtualFile file, bool only_content = false,
                                  std::optional<u64> base_program_id = std::nullopt,
                                  const ScanObserver* observer = nullptr);

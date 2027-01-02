@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "common/page_table.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -49,6 +50,23 @@ bool IsHostReadable(const u8* address) {
     close(fds[0]);
     close(fds[1]);
     return readable;
+#endif
+}
+
+/// Whether the host protection of the page at `address` allows writes. Overwrites its first byte.
+bool IsHostWritable(u8* address) {
+#ifdef _WIN32
+    MEMORY_BASIC_INFORMATION info{};
+    REQUIRE(VirtualQuery(address, &info, sizeof(info)) == sizeof(info));
+    return (info.Protect & 0xFF) == PAGE_READWRITE;
+#else
+    int fds[2];
+    REQUIRE(pipe(fds) == 0);
+    REQUIRE(write(fds[1], "", 1) == 1);
+    const bool writable = read(fds[0], address, 1) == 1;
+    close(fds[0]);
+    close(fds[1]);
+    return writable;
 #endif
 }
 
@@ -188,6 +206,53 @@ TEST_CASE("Memory keeps the protection of pages that are cached over and over", 
     REQUIRE_FALSE(readable(1));
     memory.MarkRegionDebug(base + page_size, page_size, false);
     REQUIRE(readable(1));
+}
+
+TEST_CASE("Memory gives pages their protection back under NCE", "[core]") {
+    if (Common::HostPageSize != Core::Memory::LICHII_PAGESIZE) {
+        SKIP("Needs host pages of the guest's page size");
+    }
+    const bool nce = GENERATE(false, true);
+    const bool reactive = GENERATE(false, true);
+    const int cycles = GENERATE(8, 9, 10);
+    CAPTURE(nce, reactive, cycles);
+    ScopedSystemTestContext context;
+    const bool prev_reactive = Settings::values.use_reactive_flushing.GetValue();
+    const bool prev_nce = Settings::IsNceEnabled();
+    SCOPE_EXIT {
+        Settings::values.use_reactive_flushing.SetValue(prev_reactive);
+        Settings::SetNceEnabled(prev_nce);
+    };
+    Settings::values.use_reactive_flushing.SetValue(reactive);
+
+    Core::System system;
+    system.Initialize();
+    Kernel::KProcess process{system.Kernel()};
+    SCOPE_EXIT {
+        system.Kernel().UnregisterKernelObject(&process);
+    };
+
+    constexpr u64 base = 0x4000;
+    constexpr u64 page_size = Core::Memory::LICHII_PAGESIZE;
+    SetupProcessMemory(system, process, base, page_size, 0x30000, true);
+    Settings::SetNceEnabled(nce);
+    auto& memory = process.GetMemory();
+    auto& table = process.GetPageTable().GetImpl();
+    u8* const host = table.fastmem_arena + base;
+
+    for (int i = 0; i < cycles; ++i) {
+        memory.RasterizerMarkRegionCached(base, page_size, true);
+        REQUIRE_FALSE(IsHostWritable(host));
+        memory.RasterizerMarkRegionCached(base, page_size, false);
+    }
+    REQUIRE(table.entries[base >> 12].Type() == Common::PageType::Memory);
+
+    // Android's fault handler runs the instruction again after this, so the page has to let it
+    // through. Without NCE the page stays protected from the ninth time on.
+    REQUIRE(memory.InvalidateNCE(base, page_size));
+    const bool held = !nce && cycles > 8;
+    REQUIRE(IsHostWritable(host) == !held);
+    REQUIRE(IsHostReadable(host) == !(held && reactive));
 }
 
 TEST_CASE("Memory protects a cached page again after it was uncached twice", "[core]") {

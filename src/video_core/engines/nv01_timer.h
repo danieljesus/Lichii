@@ -41,7 +41,5 @@ public:
     struct Regs {
         INSERT_PADDING_BYTES_NOINIT(0x48);
     } regs{};
-private:
-    void ConsumeSinkImpl(Core::System& system) override {}
 };
 }

@@ -86,7 +86,8 @@ public:
 #endif
 
     /// The surface reports another size than the swapchain has (a display that changed under it).
-    bool SurfaceExtentChanged() const;
+    /// False when the surface can't tell its size.
+    bool SurfaceExtentChanged();
 
     /// Logs the first failure of a recovery (once per event, with its VkResult and how long the
     /// failed call took); Present logs the end of the event.
@@ -319,6 +320,7 @@ private:
     bool surface_lost{};
 
     PresentRecovery recovery;
+    VkResult extent_check_result{VK_SUCCESS}; ///< Of the last SurfaceExtentChanged
 
     /// Held for each use of the swapchain handle that Vulkan wants synchronized: acquires,
     /// presents, present waits and its destruction.

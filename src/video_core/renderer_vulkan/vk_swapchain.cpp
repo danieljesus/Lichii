@@ -9,6 +9,7 @@
 #include <limits>
 #include <mutex>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -477,12 +478,32 @@ void Swapchain::WatchWaits(std::stop_token token) {
     }
 }
 
-bool Swapchain::SurfaceExtentChanged() const {
+bool Swapchain::SurfaceExtentChanged() {
     if (!swapchain) {
         return false;
     }
-    const auto capabilities = device.GetPhysical().GetSurfaceCapabilitiesKHR(VkSurfaceKHR(surface));
-    return Vulkan::SurfaceExtentChanged(capabilities.currentExtent, extent);
+    try {
+        const auto capabilities =
+            device.GetPhysical().GetSurfaceCapabilitiesKHR(VkSurfaceKHR(surface));
+        extent_check_result = VK_SUCCESS;
+        return Vulkan::SurfaceExtentChanged(capabilities.currentExtent, extent);
+    } catch (const vk::Exception& exception) {
+        const VkResult result = exception.GetResult();
+        if (result == VK_ERROR_DEVICE_LOST) {
+            device.ReportLoss();
+        }
+        if (RecoverableAtPresent(result)) {
+            throw;
+        }
+        // Only the size is unknown: the acquire and the present tell whether the swapchain still
+        // works.
+        if (std::exchange(extent_check_result, result) != result) {
+            LOG_WARNING(Render_Vulkan,
+                        "The surface's size check returned {}, keeping the {}x{} swapchain",
+                        string_VkResult(result), extent.width, extent.height);
+        }
+        return false;
+    }
 }
 
 void Swapchain::ReportRecovery(VkResult result, std::string_view what,

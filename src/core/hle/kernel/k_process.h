@@ -21,6 +21,7 @@
 #include "core/hle/kernel/k_system_resource.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_thread_local_page.h"
+#include "core/hle/kernel/nx2_memory_trace.h"
 #include "core/memory.h"
 
 namespace Kernel {
@@ -133,6 +134,8 @@ private:
     std::atomic<s64> m_num_ipc_replies{};
     std::atomic<s64> m_num_ipc_receives{};
 
+    Nx2MemoryTrace m_memory_trace;
+
     s32 m_ideal_core_id{};
     u32 m_version{};
 
@@ -229,6 +232,10 @@ public:
     void SetFrameIntervalAddresses(u64 interval, u64 source) {
         m_frame_interval_source_address.store(source, std::memory_order_relaxed);
         m_frame_interval_address.store(interval, std::memory_order_relaxed);
+    }
+
+    Nx2MemoryTrace& MemoryTrace() {
+        return m_memory_trace;
     }
 
     u64 GetProcessId() const {

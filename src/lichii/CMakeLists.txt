@@ -566,6 +566,9 @@ if (APPLE)
 
     set_target_properties(lichii PROPERTIES MACOSX_BUNDLE TRUE)
     set_target_properties(lichii PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist)
+    set_target_properties(lichii PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_VERSION "${LICHII_VERSION_NUMBER}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${LICHII_VERSION_STRING}")
 
     if (HAS_HYPERVISOR)
         set_target_properties(lichii PROPERTIES

@@ -15,6 +15,10 @@ public:
     virtual void SuspendProcessor() = 0;
     virtual void StopProcessor() = 0;
 
+    // Called when an applet stops the camera. Once it returns, nothing is written to memory of the
+    // applet, whose id is its process's.
+    virtual void ClearTransferMemoryAddress(u64 aruid) {}
+
     bool IsProcessorActive() const;
 
 protected:
