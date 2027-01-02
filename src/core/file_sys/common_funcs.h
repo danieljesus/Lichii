@@ -84,6 +84,30 @@ constexpr u64 NON_BASE_APPLICATION_TITLE_ID_MASK = 0x1800;
 }
 
 /**
+ * Whether a title ID is an add-on's. Programs and their updates never have this bit set.
+ *
+ * @param title_id The title ID.
+ * @returns Whether the title ID is in an application's add-on range.
+ */
+[[nodiscard]] constexpr bool IsAddOnTitleID(u64 title_id) {
+    return IsApplicationTitleID(title_id) && (title_id & AOC_TITLE_ID_OFFSET) != 0;
+}
+
+/**
+ * Whether an add-on belongs to a program's application. A Switch 2 Edition's add-ons can keep the
+ * Switch 1 application's ID.
+ *
+ * @param add_on_id The add-on's title ID.
+ * @param program_id The program's title ID.
+ * @returns Whether the add-on is under the program's own ID or its Switch 1 application's.
+ */
+[[nodiscard]] constexpr bool IsAddOnOf(u64 add_on_id, u64 program_id) {
+    const u64 base = GetBaseTitleID(add_on_id);
+    const u64 own = GetBaseTitleID(program_id);
+    return base == own || base == GetSwitch1ApplicationID(own);
+}
+
+/**
  * Gets the base title ID a program's add-ons are kept under. A Switch 2 Edition program has its
  * own ID while its add-ons keep the Switch 1 application's, so that one is used when only it has
  * add-ons.

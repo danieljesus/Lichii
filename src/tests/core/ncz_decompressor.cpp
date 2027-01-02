@@ -667,7 +667,18 @@ TEST_CASE("A solid NCZ reader moves its cache once when a write fails", "[ncz][r
     const std::size_t end = fixture.expected.size() - 7;
     std::array<u8, 7> out{};
 
+    SECTION("neither folder can cache even the header") {
+        free_space = {{"first", 0}, {"second", 0}};
+        disks.by_folder = {{"first", {0}}, {"second", {0}}};
+        const Core::Crypto::NczCacheErrorScope error;
+        CHECK_FALSE(open());
+        CHECK(error.FailedCacheSize() == fixture.expected.size());
+        CHECK(disks.used.size() == 2);
+        CHECK(std::filesystem::is_empty(root.path / "first"));
+        CHECK(std::filesystem::is_empty(root.path / "second"));
+    }
     SECTION("the read that failed gets its bytes from the other folder") {
+        const Core::Crypto::NczCacheErrorScope error;
         const auto file = open();
         REQUIRE(file);
         CheckRead(file, fixture.expected, Header, 7);
@@ -676,6 +687,7 @@ TEST_CASE("A solid NCZ reader moves its cache once when a write fails", "[ncz][r
         CHECK(disks.used == Used{"first", "second"});
         CheckRead(file, fixture.expected, 0, fixture.expected.size());
         CHECK(disks.used == Used{"first", "second"});
+        CHECK(error.FailedCacheSize() == 0);
     }
     SECTION("a second failure ends the read") {
         disks.by_folder["second"].limit = Part;
@@ -907,7 +919,9 @@ TEST_CASE("A solid NCZ reader gives up on a header it cannot read or cache", "[n
     SECTION("source shorter than the header") {
         disk->full = false;
         fixture.source->Resize(Header / 2);
+        const Core::Crypto::NczCacheErrorScope error;
         CHECK(file->Read(out.data(), out.size(), 0) == 0);
+        CHECK(error.FailedCacheSize() == 0);
         fixture.source->Assign(bytes);
         next_try = std::chrono::milliseconds{300};
     }

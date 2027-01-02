@@ -238,7 +238,7 @@ struct GPU::Impl {
 
     /// Obtains current flush request fence id.
     [[nodiscard]] u64 CurrentSyncRequestFence() const {
-        return current_sync_fence.load(std::memory_order_relaxed);
+        return current_sync_fence.load(std::memory_order_acquire);
     }
 
     bool WaitForSyncOperation(const u64 fence) {
@@ -546,7 +546,7 @@ struct GPU::Impl {
             if (!rasterizer->TryCacheInvalidation(addr, size)) {
                 (void)RunSyncOperation([rasterizer, addr, size] {
                     rasterizer->FlushRegion(addr, size, VideoCommon::CacheType::BufferCache);
-                    rasterizer->OnCacheInvalidation(addr, size);
+                    rasterizer->OnFaultedWrite(addr, size);
                 });
             }
             return;

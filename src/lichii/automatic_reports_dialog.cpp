@@ -338,7 +338,10 @@ AutomaticReportView::AutomaticReportView(const nlohmann::json& report, const QSt
                       : lost ? tr("The graphics driver stopped working")
                       : kind == QStringLiteral("out_of_memory") ? MemoryProblem(report)
                       : kind == QStringLiteral("launch_failed") ? tr("The game didn’t start (%1)").arg(code)
-                                                                : tr("Crash %1").arg(code);
+                      : code.startsWith(QStringLiteral("vk_error_"))
+                          ? tr("The graphics driver refused work (%1)", "%1 is an error's name")
+                                .arg(code.toUpper())
+                          : tr("Crash %1").arg(code);
     if (!thread.isEmpty()) {
         problem = tr("%1 on thread %2", "%1 is a problem such as a crash").arg(problem, thread);
     }

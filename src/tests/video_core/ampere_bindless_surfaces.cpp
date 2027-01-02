@@ -170,4 +170,97 @@ TEST_CASE("Ampere bindless surfaces reject unsupported fields", "[video_core][am
     store_scratch.words[1] = (Store.words[1] & ~0xffU) | 214U;
     REQUIRE_FALSE(LowerToMaxwell(std::array{uniform, store_scratch, Exit}));
 }
+
+TEST_CASE("Ampere register-handle binary surface loads preserve layout and ordering",
+          "[video_core][ampere]") {
+    // Mewgenics compute: SULD.D.B32.2D.STRONG.CTA [R3], [R4], R3, with the handle register
+    // aliasing the destination. Fields: opcode 0x99a, guard PT, destination R3, coordinate R4
+    // (R4/R5), 2D at bits 61-63, handle R3 at bits 64-71, .BA clear, B32 at bits 73-75, strong
+    // CTA order 5 at bits 77-80, fault predicate PT at bits 81-83, eviction normal 1 at 84-86.
+    constexpr Instruction BinaryLoad{{0x0403799a, 0x60000000, 0x001ea803, 0x000f6200}};
+    const auto lowered = LowerToMaxwell(std::array{BinaryLoad, Exit});
+    INFO(lowered.error);
+    REQUIRE(lowered);
+    REQUIRE(lowered.instructions.size() == 4);
+    REQUIRE(lowered.instructions[0] == 0xef98000000070100ULL);
+    REQUIRE(lowered.instructions[1] == 0xeb10018600470403ULL);
+    REQUIRE(lowered.instructions[2] == 0xef98000000070100ULL);
+    REQUIRE(lowered.instructions[3] == 0xe30000000007000fULL);
+    REQUIRE(lowered.required_texture_buffer == ~0U);
+
+    for (const u32 order : {0U, 4U, 5U, 7U, 10U}) {
+        auto instruction = BinaryLoad;
+        instruction.words[2] = (instruction.words[2] & ~(0xfU << 13)) | (order << 13);
+        const auto result = LowerToMaxwell(std::array{instruction, Exit});
+        INFO(result.error);
+        REQUIRE(result);
+        const bool strong = order == 5 || order == 7 || order == 10;
+        REQUIRE(result.instructions.size() == (strong ? 4U : 2U));
+        REQUIRE(result.instructions[strong ? 1 : 0] == 0xeb10018600470403ULL);
+        if (strong) {
+            REQUIRE(result.instructions[0] == 0xef98000000070100ULL);
+            REQUIRE(result.instructions[2] == 0xef98000000070100ULL);
+        }
+    }
+    for (const u32 order : {1U, 2U, 3U, 6U, 8U, 9U, 11U, 15U}) {
+        auto invalid = BinaryLoad;
+        invalid.words[2] = (invalid.words[2] & ~(0xfU << 13)) | (order << 13);
+        REQUIRE_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+    }
+
+    auto guarded = BinaryLoad;
+    guarded.words[0] = (guarded.words[0] & ~0xf000U) | 0x9000U;
+    const auto predicated = LowerToMaxwell(std::array{guarded, Exit});
+    INFO(predicated.error);
+    REQUIRE(predicated);
+    REQUIRE(predicated.instructions.size() == 4);
+    REQUIRE(predicated.instructions[0] == 0xef98000000090100ULL);
+    REQUIRE(predicated.instructions[1] == 0xeb10018600490403ULL);
+    REQUIRE(predicated.instructions[2] == 0xef98000000090100ULL);
+}
+
+TEST_CASE("Ampere register-handle binary surface loads reject unsupported fields",
+          "[video_core][ampere]") {
+    constexpr Instruction BinaryLoad{{0x0403799a, 0x60000000, 0x001ea803, 0x000f6200}};
+    for (const u32 dimension : {0U, 1U, 2U, 4U, 5U, 6U, 7U}) {
+        auto invalid = BinaryLoad;
+        invalid.words[1] = (invalid.words[1] & ~(7U << 29)) | (dimension << 29);
+        REQUIRE_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+    }
+    for (const u32 size : {0U, 1U, 2U, 3U, 5U, 6U, 7U}) {
+        auto invalid = BinaryLoad;
+        invalid.words[2] = (invalid.words[2] & ~(7U << 9)) | (size << 9);
+        REQUIRE_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+    }
+    for (const auto& [word, bit] : std::array{
+             std::pair{1U, 0U}, std::pair{1U, 28U},
+             std::pair{2U, 8U}, std::pair{2U, 12U},
+             std::pair{2U, 17U}, std::pair{2U, 18U}, std::pair{2U, 19U},
+             std::pair{2U, 20U}, std::pair{2U, 21U}, std::pair{2U, 22U},
+             std::pair{2U, 23U}, std::pair{2U, 31U},
+             std::pair{3U, 0U}, std::pair{3U, 8U}, std::pair{3U, 30U}, std::pair{3U, 31U}}) {
+        CAPTURE(word, bit);
+        auto invalid = BinaryLoad;
+        invalid.words[word] ^= 1U << bit;
+        REQUIRE_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+    }
+    auto handle = BinaryLoad;
+    handle.words[2] = (handle.words[2] & ~0xffU) | 246U;
+    REQUIRE_FALSE(LowerToMaxwell(std::array{handle, Exit}));
+    auto destination = BinaryLoad;
+    destination.words[0] = (destination.words[0] & ~(0xffU << 16)) | (246U << 16);
+    REQUIRE_FALSE(LowerToMaxwell(std::array{destination, Exit}));
+    auto coordinate = BinaryLoad;
+    coordinate.words[0] = (coordinate.words[0] & ~(0xffU << 24)) | (245U << 24);
+    REQUIRE_FALSE(LowerToMaxwell(std::array{coordinate, Exit}));
+    auto edge = BinaryLoad;
+    edge.words[0] = (edge.words[0] & ~(0xffU << 24)) | (244U << 24);
+    REQUIRE(LowerToMaxwell(std::array{edge, Exit}));
+
+    const Instruction uniform{{0x00047882, 0, 0, 0x000fe200}};
+    REQUIRE(LowerToMaxwell(std::array{uniform, Exit}));
+    auto high_handle = BinaryLoad;
+    high_handle.words[2] = (high_handle.words[2] & ~0xffU) | 216U;
+    REQUIRE_FALSE(LowerToMaxwell(std::array{uniform, high_handle, Exit}));
+}
 } // namespace

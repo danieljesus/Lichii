@@ -51,7 +51,7 @@ private:
 private:
     Core::System& m_system;
     Container& m_container;
-    ::Common::unordered_map<u64, VsyncManager> m_vsync_managers;
+    ::Common::unordered_map<u64, std::unique_ptr<VsyncManager>> m_vsync_managers;
     std::shared_ptr<Core::Timing::EventType> m_event;
     Common::Event m_signal;
     std::jthread m_thread;

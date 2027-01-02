@@ -966,6 +966,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                                 subchannel->method_sink.emplace_back(dma_state.method + i,
                                                                      commands[index + i].argument);
                             }
+                            subchannel->LimitSink(system);
                             dma_state.method += batch_count;
                             dma_state.method_count -= batch_count;
                             index += batch_count;
@@ -1288,6 +1289,7 @@ void DmaPusher::CallMethod(u32 argument) {
         }
         if (!subchannel->execution_mask[dma_state.method]) {
             subchannel->method_sink.emplace_back(dma_state.method, argument);
+            subchannel->LimitSink(system);
         } else {
             VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
             subchannel->ConsumeSink(system);

@@ -736,6 +736,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         set_regs(MAXWELL3D_REG_INDEX(alpha_test_func), 1);
         set_regs(MAXWELL3D_REG_INDEX(alpha_test_ref), 1);
         set_regs(MAXWELL3D_REG_INDEX(mandated_early_z), 1);
+        set_regs(MAXWELL3D_REG_INDEX(post_z_pixel_imask), 1);
         set_regs(MAXWELL3D_REG_INDEX(zeta_enable), 1);
         set_regs(MAXWELL3D_REG_INDEX(zeta.format), 1);
         set_regs(MAXWELL3D_REG_INDEX(window_origin), 1);
@@ -3453,7 +3454,8 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
     const bool use_color = regs.clear_surface.R || regs.clear_surface.G || regs.clear_surface.B ||
                            regs.clear_surface.A;
     const bool use_depth = regs.clear_surface.Z;
-    const bool use_stencil = regs.clear_surface.S;
+    const u8 stencil_mask = VideoCommon::ClearStencilMask(regs);
+    const bool use_stencil = stencil_mask != 0;
     if (!use_color && !use_depth && !use_stencil) {
         return;
     }
@@ -3479,18 +3481,18 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
         // The depth buffer has another sample count than the color targets, so no render pass
         // holds both: clear it in one of its own.
         if (use_color) {
-            ClearFramebuffer(regs, layer_count, framebuffer, true, false, false);
+            ClearFramebuffer(regs, layer_count, framebuffer, true, false, 0);
         }
         ClearFramebuffer(regs, layer_count, texture_cache.GetFramebuffer(0), false, use_depth,
-                         use_stencil);
+                         stencil_mask);
         return;
     }
-    ClearFramebuffer(regs, layer_count, framebuffer, use_color, use_depth, use_stencil);
+    ClearFramebuffer(regs, layer_count, framebuffer, use_color, use_depth, stencil_mask);
 }
 
 void RasterizerVulkan::ClearFramebuffer(Maxwell& regs, u32 layer_count,
                                         const Framebuffer* framebuffer, bool use_color,
-                                        bool use_depth, bool use_stencil) {
+                                        bool use_depth, u8 stencil_mask) {
     const VkExtent2D render_area = framebuffer->RenderArea();
     const u32 base_array_layer = regs.clear_surface.layer;
     const auto clear_layers =
@@ -3510,8 +3512,9 @@ void RasterizerVulkan::ClearFramebuffer(Maxwell& regs, u32 layer_count,
     constexpr bool ENABLE_DEFERRED_CLEAR = true;
     const bool color_full_channels = regs.clear_surface.R && regs.clear_surface.G &&
                                      regs.clear_surface.B && regs.clear_surface.A;
-    const bool stencil_partial = use_stencil && framebuffer->HasAspectStencilBit() &&
-                                 regs.stencil_front_mask != 0xFF && regs.stencil_front_mask != 0;
+    const bool use_stencil = stencil_mask != 0;
+    const bool stencil_partial =
+        use_stencil && framebuffer->HasAspectStencilBit() && stencil_mask != 0xFF;
     const bool ds_used = use_depth || use_stencil;
     const bool ds_deferrable =
         !ds_used || ((!framebuffer->HasAspectDepthBit() || use_depth) &&
@@ -3701,15 +3704,13 @@ void RasterizerVulkan::ClearFramebuffer(Maxwell& regs, u32 layer_count,
         return;
     }
 
-    if (use_stencil && framebuffer->HasAspectStencilBit() && regs.stencil_front_mask != 0xFF &&
-        regs.stencil_front_mask != 0) {
+    if (stencil_partial) {
         Region2D dst_region = {
             Offset2D{.x = clear_rect.rect.offset.x, .y = clear_rect.rect.offset.y},
             Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
                      .y = clear_rect.rect.offset.y + s32(clear_rect.rect.extent.height)}};
-        blit_image.ClearDepthStencil(framebuffer, use_depth, regs.clear_depth,
-                                     u8(regs.stencil_front_mask), regs.clear_stencil,
-                                     regs.stencil_front_func_mask, dst_region);
+        blit_image.ClearDepthStencil(framebuffer, use_depth, regs.clear_depth, stencil_mask,
+                                     regs.clear_stencil, regs.stencil_front_func_mask, dst_region);
     } else if (can_defer_clear) {
         VkClearValue ds_value{};
         ds_value.depthStencil.depth = regs.clear_depth;
@@ -4004,10 +4005,9 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
         texture_cache.ForgetBufferContents(device_addr, size);
     }
     auto& slots = buffer_cache_runtime.Nx2Slots();
-    if (dispatch.list_slot && !slots.Held(*dispatch.list_slot)) {
-        split.NoteUnlentSlotUnheld();
-        return;
-    }
+    // The list slot may have no hold left: the back drops them as it runs, ahead of this packet
+    // (Nx2NoteInlineQmdGrid). Its words are still the dispatch's, as the next snapshot into it is
+    // played after this.
     texture_cache_runtime.EndDepthFeedback();
     ComputePipeline* const pipeline = dispatch.pipeline;
     const bool direct = !dispatch.indirect && !dispatch.list_slot;
@@ -5686,6 +5686,22 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
     pipeline_cache.InvalidateRegion(addr, size);
 }
 
+void RasterizerVulkan::OnFaultedWrite(DAddr addr, u64 size) {
+    RENDER_LEND(OnFaultedWrite(addr, size))
+    if (addr == 0 || size == 0) {
+        return;
+    }
+    {
+        std::scoped_lock lock{texture_cache.mutex};
+        texture_cache.WriteMemory(addr, size);
+    }
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        buffer_cache.WriteMemory(addr, size);
+    }
+    pipeline_cache.InvalidateRegion(addr, size);
+}
+
 bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
     RENDER_LEND_RESULT(TryCacheInvalidation(addr, size))
     if (addr == 0 || size == 0) return true;
@@ -5697,7 +5713,8 @@ bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
         const DAddr page_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
         if (buffer_cache.IsRegionGpuModified(page_begin, page_end - page_begin)) return false;
         texture_cache.WriteMemory(addr, size);
-        buffer_cache.WriteMemory(addr, size, true, true);
+        // Not as an engine's write: see OnFaultedWrite.
+        buffer_cache.WriteMemory(addr, size);
     }
     pipeline_cache.InvalidateRegion(addr, size);
     return true;
@@ -7476,7 +7493,9 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         state_tracker.InvalidateInputState();
     }
     const auto topology = DrawEngine().draw_manager.draw_state.topology;
-    const bool topology_changed = !emulated_mesh && state_tracker.ChangePrimitiveTopology(topology);
+    const bool has_tessellation = pipeline != nullptr && pipeline->HasTessellation();
+    const bool topology_changed =
+        !emulated_mesh && state_tracker.ChangePrimitiveTopology(topology, has_tessellation);
     if (topology_changed) {
         flags[Dirty::DepthBiasEnable] = true;
         flags[Dirty::PrimitiveRestartEnable] = true;
@@ -7536,8 +7555,9 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
             UpdateStencilTestEnable(regs);
         }
         if (topology_changed) {
-            RecordDynamic([topology_vk = MaxwellToVK::PrimitiveTopology(device, topology)](
-                                 vk::CommandBuffer cmdbuf) {
+            const auto topology_vk = MaxwellToVK::DynamicTopology(device, device.GetDriverID(),
+                                                                  topology, has_tessellation);
+            RecordDynamic([topology_vk](vk::CommandBuffer cmdbuf) {
                 cmdbuf.SetPrimitiveTopologyEXT(topology_vk);
             });
         }
@@ -7545,7 +7565,7 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
 
     if (device.IsExtExtendedDynamicState2Supported()) {
         if (!emulated_mesh) {
-            UpdatePrimitiveRestartEnable(regs);
+            UpdatePrimitiveRestartEnable(regs, has_tessellation);
         }
         UpdateRasterizerDiscardEnable(regs);
         UpdateDepthBiasEnable(regs);
@@ -7994,7 +8014,8 @@ void RasterizerVulkan::UpdateDepthWriteEnable(Tegra::Engines::Maxwell3D::Regs& r
     });
 }
 
-void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
+void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs,
+                                                    bool has_tessellation) {
     if (!state_tracker.TouchPrimitiveRestartEnable()) {
         return;
     }
@@ -8003,8 +8024,9 @@ void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::R
     if (device.IsMoltenVK()) {
         enable = true;
     } else if (enable) {
-        const auto topology =
-            MaxwellToVK::PrimitiveTopology(device, DrawEngine().draw_manager.draw_state.topology);
+        const auto topology = MaxwellToVK::DynamicTopology(
+            device, device.GetDriverID(), DrawEngine().draw_manager.draw_state.topology,
+            has_tessellation);
         enable = IsPrimitiveRestartSupported(device, topology);
     }
 

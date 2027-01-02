@@ -29,6 +29,7 @@ RomFSFactory::RomFSFactory(Loader::AppLoader& app_loader, ContentProvider& provi
 
     void(app_loader.ReadProgramRomFS(program_romfs));
     updatable = app_loader.IsRomFSUpdatable();
+    packed_update_version = app_loader.ReadPackedUpdateVersion();
 }
 
 RomFSFactory::~RomFSFactory() = default;
@@ -50,7 +51,8 @@ VirtualFile RomFSFactory::OpenCurrentProcess(u64 current_process_title_id) const
     const auto nca = content_provider.GetEntry(current_process_title_id, type);
     const PatchManager patch_manager{current_process_title_id, filesystem_controller,
                                      content_provider};
-    return patch_manager.PatchRomFS(nca.get(), file, ContentRecordType::Program, packed_update_raw);
+    return patch_manager.PatchRomFS(nca.get(), file, ContentRecordType::Program, packed_update_raw,
+                                    true, packed_update_version);
 }
 
 VirtualFile RomFSFactory::OpenPatchedRomFS(u64 title_id, ContentRecordType type) const {

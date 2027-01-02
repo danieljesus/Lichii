@@ -185,20 +185,27 @@ Settings::ControllerType EmulatedController::MapNPadToSettingsType(NpadStyleInde
 void EmulatedController::ReloadFromSettings() {
     const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
     const auto& player = Settings::values.players.GetValue()[player_index];
+    ButtonParams buttons;
+    StickParams sticks;
+    ControllerMotionParams motions;
+    for (std::size_t index = 0; index < player.buttons.size(); ++index) {
+        buttons[index] = Common::ParamPackage(player.buttons[index]);
+    }
+    for (std::size_t index = 0; index < player.analogs.size(); ++index) {
+        sticks[index] = Common::ParamPackage(player.analogs[index]);
+    }
+    for (std::size_t index = 0; index < player.motions.size(); ++index) {
+        motions[index] = Common::ParamPackage(player.motions[index]);
+    }
 
     {
         // Another loader may be reading the params in LoadDevices.
         std::scoped_lock load_lock{load_mutex};
-        for (std::size_t index = 0; index < player.buttons.size(); ++index) {
-            button_params[index] = Common::ParamPackage(player.buttons[index]);
-        }
-        for (std::size_t index = 0; index < player.analogs.size(); ++index) {
-            stick_params[index] = Common::ParamPackage(player.analogs[index]);
-        }
-        for (std::size_t index = 0; index < player.motions.size(); ++index) {
-            motion_params[index] = Common::ParamPackage(player.motions[index]);
-        }
+        button_params = std::move(buttons);
+        stick_params = std::move(sticks);
+        motion_params = std::move(motions);
         ring_params[0] = Common::ParamPackage(Settings::values.ringcon_analogs);
+        temporary_input = false;
     }
 
     controller.color_values = {};
@@ -224,6 +231,48 @@ void EmulatedController::ReloadFromSettings() {
     }
 
     ReloadInput();
+}
+
+void EmulatedController::SetTemporaryInputParams(const ButtonParams& buttons,
+                                                 const StickParams& sticks,
+                                                 const ControllerMotionParams& motions) {
+    std::scoped_lock load_lock{load_mutex};
+    button_params = buttons;
+    stick_params = sticks;
+    motion_params = motions;
+    temporary_input = true;
+    ReloadInputLocked();
+}
+
+void EmulatedController::RestoreSavedInputParams() {
+    const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
+    const auto& player = Settings::values.players.GetValue()[player_index];
+    ButtonParams buttons;
+    StickParams sticks;
+    ControllerMotionParams motions;
+    for (std::size_t index = 0; index < player.buttons.size(); ++index) {
+        buttons[index] = Common::ParamPackage(player.buttons[index]);
+    }
+    for (std::size_t index = 0; index < player.analogs.size(); ++index) {
+        sticks[index] = Common::ParamPackage(player.analogs[index]);
+    }
+    for (std::size_t index = 0; index < player.motions.size(); ++index) {
+        motions[index] = Common::ParamPackage(player.motions[index]);
+    }
+    std::scoped_lock load_lock{load_mutex};
+    button_params = std::move(buttons);
+    stick_params = std::move(sticks);
+    motion_params = std::move(motions);
+    temporary_input = false;
+    ReloadInputLocked();
+}
+
+bool EmulatedController::HasTemporaryInputParams() const {
+    return temporary_input.load();
+}
+
+void EmulatedController::KeepTemporaryInputParams() {
+    temporary_input = false;
 }
 
 void EmulatedController::ReloadColorsFromSettings() {
@@ -508,6 +557,35 @@ void EmulatedController::LoadVirtualGamepadParams() {
     virtual_motion_params[Settings::NativeMotion::MotionRight].Set("motion", 0);
 }
 
+void EmulatedController::ReleaseReplacedInput() {
+    const auto old_buttons = std::exchange(loaded_button_params, button_params);
+    const auto old_sticks = std::exchange(loaded_stick_params, stick_params);
+    const auto replaced = [](const Common::ParamPackage& old, const Common::ParamPackage& current) {
+        return old.Serialize() != current.Serialize();
+    };
+    Common::Input::CallbackStatus neutral{};
+    neutral.type = Common::Input::InputType::Button;
+    for (std::size_t index = 0; index < old_buttons.size(); ++index) {
+        if (replaced(old_buttons[index], button_params[index])) {
+            SetButton(neutral, index, Common::UUID{old_buttons[index].Get("guid", "")});
+        }
+    }
+    neutral.type = Common::Input::InputType::Stick;
+    for (std::size_t index = 0; index < old_sticks.size(); ++index) {
+        if (replaced(old_sticks[index], stick_params[index])) {
+            SetStick(neutral, index, Common::UUID{old_sticks[index].Get("guid", "")});
+        }
+    }
+    neutral.type = Common::Input::InputType::Trigger;
+    for (const auto& [trigger, button] :
+         {std::pair{Settings::NativeTrigger::LTrigger, Settings::NativeButton::ZL},
+          std::pair{Settings::NativeTrigger::RTrigger, Settings::NativeButton::ZR}}) {
+        if (replaced(old_buttons[button], button_params[button])) {
+            SetTrigger(neutral, trigger, Common::UUID{old_buttons[button].Get("guid", "")});
+        }
+    }
+}
+
 void EmulatedController::ReloadInput() {
     std::scoped_lock load_lock{load_mutex};
     ReloadInputLocked();
@@ -516,6 +594,7 @@ void EmulatedController::ReloadInput() {
 void EmulatedController::ReloadInputLocked() {
     // If you load any device here add the equivalent to the UnloadInput() function
     LoadDevices();
+    ReleaseReplacedInput();
     for (std::size_t index = 0; index < button_devices.size(); ++index) {
         if (!button_devices[index]) {
             continue;
@@ -831,14 +910,16 @@ void EmulatedController::SaveCurrentConfig() {
     auto& player = Settings::values.players.GetValue()[player_index];
     player.connected = is_connected;
     player.controller_type = MapNPadToSettingsType(npad_type);
-    for (std::size_t index = 0; index < player.buttons.size(); ++index) {
-        player.buttons[index] = button_params[index].Serialize();
-    }
-    for (std::size_t index = 0; index < player.analogs.size(); ++index) {
-        player.analogs[index] = stick_params[index].Serialize();
-    }
-    for (std::size_t index = 0; index < player.motions.size(); ++index) {
-        player.motions[index] = motion_params[index].Serialize();
+    if (!temporary_input) {
+        for (std::size_t index = 0; index < player.buttons.size(); ++index) {
+            player.buttons[index] = button_params[index].Serialize();
+        }
+        for (std::size_t index = 0; index < player.analogs.size(); ++index) {
+            player.analogs[index] = stick_params[index].Serialize();
+        }
+        for (std::size_t index = 0; index < player.motions.size(); ++index) {
+            player.motions[index] = motion_params[index].Serialize();
+        }
     }
     if (npad_id_type == NpadIdType::Player1) {
         Settings::values.ringcon_analogs = ring_params[0].Serialize();
@@ -937,6 +1018,7 @@ void EmulatedController::SetButtonParam(std::size_t index, Common::ParamPackage 
     }
     std::scoped_lock load_lock{load_mutex};
     button_params[index] = std::move(param);
+    temporary_input = false;
     ReloadInputLocked();
 }
 
@@ -946,6 +1028,7 @@ void EmulatedController::SetStickParam(std::size_t index, Common::ParamPackage p
     }
     std::scoped_lock load_lock{load_mutex};
     stick_params[index] = std::move(param);
+    temporary_input = false;
     ReloadInputLocked();
 }
 
@@ -955,6 +1038,7 @@ void EmulatedController::SetMotionParam(std::size_t index, Common::ParamPackage 
     }
     std::scoped_lock load_lock{load_mutex};
     motion_params[index] = std::move(param);
+    temporary_input = false;
     ReloadInputLocked();
 }
 

@@ -11,6 +11,7 @@
 #include <array>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -212,10 +213,9 @@ try
     , swapchain(PresentationSurface(),
                 device,
                 scheduler,
-               render_window.GetFramebufferLayout().width,
-               render_window.GetFramebufferLayout().height,
-               ChooseOutputFormat(device.GetPhysical(), *surface,
-                                  render_window.GetWindowInfo().render_surface))
+                render_window.GetFramebufferLayout(),
+                ChooseOutputFormat(device.GetPhysical(), *surface,
+                                   render_window.GetWindowInfo().render_surface))
     , present_manager(instance,
                       render_window,
                       device,
@@ -353,6 +353,7 @@ RendererVulkan::~RendererVulkan() {
 #ifdef HAS_LSFG
     frame_gen.DrainSubmissions();
 #endif
+    std::scoped_lock lock{scheduler.submit_mutex};
     void(device.GetLogical().WaitIdle());
 }
 

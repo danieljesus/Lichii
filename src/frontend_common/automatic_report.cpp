@@ -375,7 +375,12 @@ std::string Code(std::string_view text) {
                                                             "CRT invalid-parameter failure",
                                                             "queries_missing"});
     const bool exception = text.size() == 10 && text.starts_with("0x") && IsHex(text.substr(2));
-    return exception || Holds(names, text) ? std::string{text} : std::string{};
+    // The VkResult of a refused submit (Device::ReportRefusedSubmit)
+    const bool vulkan = text.size() <= 40 && text.starts_with("vk_error_") &&
+                        std::ranges::all_of(text, [](char c) {
+                            return (c >= 'a' && c <= 'z') || c == '_';
+                        });
+    return exception || vulkan || Holds(names, text) ? std::string{text} : std::string{};
 }
 
 /// A source file of Lichii, which all have such names.

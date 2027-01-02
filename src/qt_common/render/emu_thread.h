@@ -10,6 +10,7 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/thread.h"
+#include "qt_common/render/ncz_cache_notice.h"
 
 namespace Core {
 class System;
@@ -25,6 +26,8 @@ class EmuThread final : public QThread {
 public:
     explicit EmuThread();
     ~EmuThread() override;
+
+    NczCacheNotice ncz_cache_notice;
 
     /**
      * Start emulation (on new thread)

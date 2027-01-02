@@ -115,6 +115,25 @@ TEST_CASE("Scarlet keeps native color when delayed DLSS recording fails", "[dlss
     CHECK(drew);
 }
 
+TEST_CASE("Only The Duskbloods has reversed 24-bit depth at render size", "[dlss_contract]") {
+    using VideoCore::Surface::PixelFormat;
+    constexpr u64 duskbloods = 0x0400D1D02399A000ULL;
+    constexpr u64 fire_emblem = 0x04007EF01F8AE000ULL;
+    constexpr u64 pokemon_scarlet = 0x0400A3D008C5C000ULL;
+    for (const auto format : {PixelFormat::D24_UNORM_S8_UINT, PixelFormat::S8_UINT_D24_UNORM,
+                              PixelFormat::X8_D24_UNORM}) {
+        REQUIRE(DC::IsUpscalerDepthReversed(duskbloods, format, false));
+        for (const u64 other : {DC::FastFusionProgramId, fire_emblem, pokemon_scarlet, u64{0}}) {
+            REQUIRE_FALSE(DC::IsUpscalerDepthReversed(other, format, false));
+            // Motion at display resolution comes with reversed depth (Hogwarts Legacy).
+            REQUIRE(DC::IsUpscalerDepthReversed(other, format, true));
+        }
+    }
+    for (const u64 title : {duskbloods, DC::FastFusionProgramId, fire_emblem, u64{0}}) {
+        REQUIRE(DC::IsUpscalerDepthReversed(title, PixelFormat::D32_FLOAT, false));
+    }
+}
+
 TEST_CASE("Fast Fusion contract tracing selects exact captured shaders", "[dlss_contract]") {
     REQUIRE(DC::FastFusionProgramId == 0x040041E0212AE000ULL);
     REQUIRE_FALSE(DC::IsFastFusionCandidate(0x040057C02159A000ULL, DC::FastFusionCandidates[0]));

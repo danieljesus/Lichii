@@ -95,6 +95,20 @@ TEST_CASE("A report tells a lost device from query results that never came",
     }
 }
 
+TEST_CASE("A report names the error of a refused submit", "[frontend_common][automatic_report]") {
+    const auto code = [](std::string_view text) {
+        const auto report = BugReports::ReadCrashRecord(
+            Record(Facts(), fmt::format("kind out_of_memory\ncode {}\nwhere vk_scheduler.cpp\n"
+                                        "thread VulkanWorker\nframe lichii 0x10\nend\n",
+                                        text)));
+        REQUIRE(report);
+        return report->body["failure"]["code"].get<std::string>();
+    };
+    CHECK(code("vk_error_unknown") == "vk_error_unknown");
+    CHECK(code("vk_error_out_of_device_memory") == "vk_error_out_of_device_memory");
+    CHECK(code("vk_error_C:\\Users\\Name").empty());
+}
+
 TEST_CASE("Automatic reports distinguish the graphics path setting from the running path",
           "[frontend_common][automatic_report][privacy][vtxhle]") {
     auto& path = Settings::values.graphics_path;
