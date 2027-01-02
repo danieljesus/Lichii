@@ -1,14 +1,32 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <memory>
+#include <thread>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
+#include "core/frontend/graphics_context.h"
 
 namespace {
+
+class LayoutWindow final : public Core::Frontend::EmuWindow {
+public:
+    std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override {
+        return {};
+    }
+
+    bool IsShown() const override {
+        return true;
+    }
+
+    using EmuWindow::MapToTouchScreen;
+};
 
 struct AspectRatioGuard {
     Settings::AspectRatio previous;
@@ -22,6 +40,57 @@ struct AspectRatioGuard {
 };
 
 } // namespace
+
+TEST_CASE("A framebuffer layout snapshot survives a resize", "[core][framebuffer_layout]") {
+    const AspectRatioGuard guard{Settings::AspectRatio::R16_9};
+    LayoutWindow window;
+    window.UpdateCurrentFramebufferLayout(1920, 1080);
+    const auto& before = window.GetFramebufferLayout();
+
+    std::jthread resize{[&] { window.UpdateCurrentFramebufferLayout(800, 800); }};
+    resize.join();
+    const auto after = window.GetFramebufferLayout();
+    CHECK(before.width == 1920);
+    CHECK(before.height == 1080);
+    CHECK(before.screen.bottom == 1080);
+    CHECK(after.width == 800);
+    CHECK(after.height == 800);
+    CHECK(after.screen.top == 175);
+    CHECK(after.screen.bottom == 625);
+    const auto [x, y] = window.MapToTouchScreen(400, 10);
+    CHECK(x == 0.5f);
+    CHECK(y == 0.0f);
+
+    Settings::values.aspect_ratio.SetValue(Settings::AspectRatio::Stretch);
+    window.RefreshFramebufferLayout();
+    const auto refreshed = window.GetFramebufferLayout();
+    CHECK(refreshed.width == 800);
+    CHECK(refreshed.height == 800);
+    CHECK(refreshed.screen.top == 0);
+    CHECK(refreshed.screen.bottom == 800);
+}
+
+TEST_CASE("Concurrent framebuffer reads keep the screen and extent together",
+          "[core][framebuffer_layout]") {
+    const AspectRatioGuard guard{Settings::AspectRatio::R16_9};
+    LayoutWindow window;
+    window.UpdateCurrentFramebufferLayout(1920, 1080);
+    const auto wide = Layout::DefaultFrameLayout(1920, 1080);
+    const auto square = Layout::DefaultFrameLayout(800, 800);
+    std::jthread resize{[&] {
+        for (int i = 0; i < 2048; ++i) {
+            window.UpdateCurrentFramebufferLayout(800, 800);
+            window.UpdateCurrentFramebufferLayout(1920, 1080);
+        }
+    }};
+    for (int i = 0; i < 4096; ++i) {
+        const auto layout = window.GetFramebufferLayout();
+        const auto& expected = layout.width == wide.width ? wide : square;
+        REQUIRE(layout.width == expected.width);
+        REQUIRE(layout.height == expected.height);
+        REQUIRE(layout.screen == expected.screen);
+    }
+}
 
 TEST_CASE("AspectRatio enum preserves legacy ordinals and appends 32:9",
           "[core][framebuffer_layout]") {

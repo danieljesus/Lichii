@@ -52,12 +52,13 @@ TEST_CASE("A sleeping front is only woken near what it waits for", "[video_core]
     while (!asleep) {
         std::this_thread::yield();
     }
-    CHECK_FALSE(positions.sleep.Notify([](const FrontSleep::For& wait) {
+    const bool woken = positions.sleep.Notify([](const FrontSleep::For& wait) {
         CHECK(wait.target == 1000);
         CHECK(wait.idle);
         CHECK(wait.on_engine);
         return false;
-    }));
+    });
+    CHECK_FALSE(woken);
     CHECK(positions.sleep.Notify([](const auto&) { return true; }));
     front.join();
 }

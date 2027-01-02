@@ -40,6 +40,10 @@ inline StartFailure g_start_failure;
 /// ones.
 inline std::atomic<bool> g_reports_bad_commands{};
 
+/// Shows the player why Lichii is about to close, and returns when they have closed the message.
+/// Any thread can call it. The desktop frontend sets it where it can show one.
+inline void (*g_show_closing_message)(const char* message) = nullptr;
+
 void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_window,
                Core::System& system, u64 program_id);
 

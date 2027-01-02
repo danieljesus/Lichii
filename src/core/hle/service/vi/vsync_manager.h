@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <mutex>
 #include <set>
 
 namespace Kernel {
@@ -25,14 +26,19 @@ public:
     ~VsyncManager();
 
     void SignalVsync(Kernel::KernelCore& kernel);
-    void LinkVsyncEvent(Event* event) {
-        m_vsync_events.insert(event);
+    bool LinkVsyncEvent(Event* event) {
+        std::scoped_lock lk{m_lock};
+        return m_vsync_events.insert(event).second;
     }
-    void UnlinkVsyncEvent(Event* event) {
-        m_vsync_events.erase(event);
+    /// The event isn't signalled any more once this returns, and may be destroyed.
+    bool UnlinkVsyncEvent(Event* event) {
+        std::scoped_lock lk{m_lock};
+        return m_vsync_events.erase(event) != 0;
     }
 
 private:
+    /// Held while the events are signalled. Linking and unlinking do not use the kernel under it.
+    std::mutex m_lock;
     std::set<Event*> m_vsync_events;
 };
 

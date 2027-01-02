@@ -19,6 +19,7 @@
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
+#include "core/file_sys/program_metadata.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/submission_package.h"
@@ -492,6 +493,8 @@ ExtractResult WriteDump(const GameSource& source, const fs::path& output,
     }
     const auto base = std::ranges::find(source.packages, SourceKind::Base, &SourcePackage::kind);
     const VirtualDir base_romfs = base != source.packages.end() ? base->romfs : nullptr;
+    const bool switch1_base =
+        base != source.packages.end() && !ProgramMetadata::ReadSwitch2ProgramId(base->exefs);
     try {
         if (!fs::create_directories(out_dir, ec) || ec) {
             throw DumpError(ExtractResult::IoError, "cannot create " + ToUtf8(out_dir));
@@ -515,8 +518,13 @@ ExtractResult WriteDump(const GameSource& source, const fs::path& output,
                 writer.WriteTree(package.exefs, dir / "exefs");
             }
             if (package.romfs != nullptr) {
+                // The loader doesn't lay a Switch 2 update over a Switch 1 base, so it is kept
+                // whole; the packer stores the data they share once.
+                const bool changes_only =
+                    package.kind == SourceKind::Update &&
+                    !(switch1_base && ProgramMetadata::ReadSwitch2ProgramId(package.exefs));
                 writer.WriteTree(package.romfs, dir / "romfs",
-                                 package.kind == SourceKind::Update ? base_romfs : nullptr);
+                                 changes_only ? base_romfs : nullptr);
             }
             if (package.nacp != nullptr) {
                 writer.WriteFile(package.nacp, dir / "control.nacp");

@@ -8,7 +8,7 @@
 #include <vector>
 #include "announce_multiplayer_session.h"
 #include "common/announce_multiplayer_room.h"
-#include "common/assert.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "network/network.h"
 
@@ -18,15 +18,21 @@
 
 namespace Core {
 
-AnnounceMultiplayerSession::AnnounceMultiplayerSession() {
+namespace {
+
+std::shared_ptr<AnnounceMultiplayerRoom::Backend> MakeBackend() {
 #ifdef ENABLE_WEB_SERVICE
-    backend = std::make_unique<WebService::RoomJson>(Settings::values.web_api_url.GetValue(),
-                                                     Settings::values.eden_username.GetValue(),
-                                                     Settings::values.eden_token.GetValue());
+    return std::make_shared<WebService::RoomJson>(Settings::values.web_api_url.GetValue(),
+                                                  Settings::values.eden_username.GetValue(),
+                                                  Settings::values.eden_token.GetValue());
 #else
-    backend = std::make_unique<AnnounceMultiplayerRoom::NullBackend>();
+    return std::make_shared<AnnounceMultiplayerRoom::NullBackend>();
 #endif
 }
+
+} // Anonymous namespace
+
+AnnounceMultiplayerSession::AnnounceMultiplayerSession() : backend{MakeBackend()} {}
 
 AnnounceMultiplayerSession::AnnounceMultiplayerSession(
     std::unique_ptr<AnnounceMultiplayerRoom::Backend> backend_, std::chrono::milliseconds interval)
@@ -42,7 +48,7 @@ WebService::WebResult AnnounceMultiplayerSession::Register() {
         return WebService::WebResult{WebService::WebResult::Code::LibError, "Room is not open", ""};
     }
     UpdateBackendData(room);
-    WebService::WebResult result = backend->Register();
+    WebService::WebResult result = GetBackend()->Register();
     if (result.result_code != WebService::WebResult::Code::Success) {
         return result;
     }
@@ -100,7 +106,7 @@ void AnnounceMultiplayerSession::Start() {
                 continue;
             }
             UpdateBackendData(room);
-            WebService::WebResult result = backend->Update();
+            WebService::WebResult result = GetBackend()->Update();
             if (result.result_code != WebService::WebResult::Code::Success) {
                 ErrorCallback(result);
             }
@@ -117,7 +123,7 @@ void AnnounceMultiplayerSession::Stop() {
     if (announce_multiplayer_thread.has_value()) {
         shutdown_event.Set();
         announce_multiplayer_thread.reset();
-        backend->Delete();
+        GetBackend()->Delete();
         registered = false;
     }
 }
@@ -142,29 +148,37 @@ AnnounceMultiplayerSession::~AnnounceMultiplayerSession() {
 void AnnounceMultiplayerSession::UpdateBackendData(std::shared_ptr<Network::Room> room) {
     Network::RoomInformation room_information = room->GetRoomInformation();
     std::vector<AnnounceMultiplayerRoom::Member> memberlist = room->GetRoomMemberList();
-    backend->SetRoomInformation(room_information.name, room_information.description,
+    const auto current = GetBackend();
+    current->SetRoomInformation(room_information.name, room_information.description,
                                 room_information.port, room_information.member_slots,
                                 Network::network_version, room->HasPassword(),
                                 room_information.preferred_game);
-    backend->ClearPlayers();
+    current->ClearPlayers();
     for (const auto& member : memberlist) {
-        backend->AddPlayer(member);
+        current->AddPlayer(member);
     }
 }
 
 AnnounceMultiplayerRoom::RoomList AnnounceMultiplayerSession::GetRoomList() {
-    return backend->GetRoomList();
+    return GetBackend()->GetRoomList();
+}
+
+std::shared_ptr<AnnounceMultiplayerRoom::Backend> AnnounceMultiplayerSession::GetBackend() const {
+    std::lock_guard lock(backend_mutex);
+    return backend;
 }
 
 void AnnounceMultiplayerSession::UpdateCredentials() {
-    ASSERT_MSG(!IsRunning(), "Credentials can only be updated when session is not running");
-#ifdef ENABLE_WEB_SERVICE
-    backend = std::make_unique<WebService::RoomJson>(Settings::values.web_api_url.GetValue(),
-                                                     Settings::values.eden_username.GetValue(),
-                                                     Settings::values.eden_token.GetValue());
-#else
-    backend = std::make_unique<AnnounceMultiplayerRoom::NullBackend>();
-#endif
+    if (IsRunning()) {
+        LOG_ERROR(WebService, "The credentials can't change while a room is announced");
+        return;
+    }
+    auto last = MakeBackend();
+    {
+        std::lock_guard lock(backend_mutex);
+        backend.swap(last);
+    }
+    // The last one goes away here, or when the GetRoomList that uses it ends
 }
 
 } // namespace Core

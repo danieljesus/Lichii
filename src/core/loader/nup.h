@@ -46,6 +46,8 @@ public:
 
     /// Adds the container's add-ons for this application to the provider, newest version each.
     void RegisterContent(FileSys::ManualContentProvider& provider) const;
+    /// One line per package: what it holds, and whether it is used or why not.
+    std::vector<std::string> DescribePackages() const;
 
     ResultStatus VerifyIntegrity(std::function<bool(size_t, size_t)> progress_callback) override;
 
@@ -77,6 +79,9 @@ public:
     std::optional<u64> ReadContainerUpdateSettingsId() const;
 
 private:
+    /// The update whose RomFS goes over the base's, none when it updates another program.
+    std::optional<std::size_t> FindRomFSUpdatePackage() const;
+
     std::unique_ptr<FileSys::NupContainer> nup;
     std::unique_ptr<AppLoader> secondary_loader;
 

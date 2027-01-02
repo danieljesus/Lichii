@@ -551,6 +551,7 @@ void RestoreGlobalState(bool is_powered_on) {
     for (const auto& reset : values.linkage.restore_functions) {
         reset();
     }
+    values.players.SetGlobal(true);
 
     // Reset per-game flags
     values.use_squashed_iterated_blend = false;
@@ -564,6 +565,14 @@ bool IsConfiguringGlobal() {
 
 void SetConfiguringGlobal(bool is_global) {
     configuring_global = is_global;
+}
+
+ConfiguringGlobalScope::ConfiguringGlobalScope(bool is_global) : previous{configuring_global} {
+    configuring_global = is_global;
+}
+
+ConfiguringGlobalScope::~ConfiguringGlobalScope() {
+    configuring_global = previous;
 }
 
 bool OnlineSpeedLocked() {

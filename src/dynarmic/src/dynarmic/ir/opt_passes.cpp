@@ -1528,14 +1528,31 @@ static void VerificationPass(const IR::Block& block) {
             ASSERT(IR::AreTypesCompatible(t1, t2));
         }
     }
-    ::Common::unordered_map<IR::Inst*, size_t> actual_uses;
+    struct Uses {
+        IR::Inst* inst;
+        size_t count;
+    };
+    size_t num_uses = 0;
     for (auto const& inst : block.instructions) {
-        for (size_t i = 0; i < inst.NumArgs(); i++)
-            if (IR::Value const arg = inst.GetArg(i); !arg.IsImmediate())
-                actual_uses[arg.GetInst()]++;
+        num_uses += inst.NumArgs();
     }
-    for (auto const& pair : actual_uses)
-        ASSERT(pair.first->UseCount() == pair.second);
+    boost::container::small_vector<Uses, 256> actual_uses(std::bit_ceil(num_uses * 2 + 1), Uses{});
+    const size_t mask = actual_uses.size() - 1;
+    for (auto const& inst : block.instructions) {
+        for (size_t i = 0; i < inst.NumArgs(); i++) {
+            if (IR::Value const arg = inst.GetArg(i); !arg.IsImmediate()) {
+                size_t slot = (std::bit_cast<uintptr_t>(arg.GetInst()) / sizeof(IR::Inst)) & mask;
+                while (actual_uses[slot].inst && actual_uses[slot].inst != arg.GetInst()) {
+                    slot = (slot + 1) & mask;
+                }
+                actual_uses[slot].inst = arg.GetInst();
+                actual_uses[slot].count++;
+            }
+        }
+    }
+    for (auto const& uses : actual_uses) {
+        ASSERT(!uses.inst || uses.inst->UseCount() == uses.count);
+    }
 }
 
 void Optimize(IR::Block& block, const A32::UserConfig& conf, const Optimization::PolyfillOptions& polyfill_options) {

@@ -231,6 +231,24 @@ VirtualFile NSP::GetPackedUpdateFile(u64 program_id) const {
     return GetNCAFile(update_id, ContentRecordType::Program, TitleType::Application);
 }
 
+std::optional<u32> NSP::GetPackedUpdateVersion(u64 program_id) const {
+    if (extracted) {
+        return std::nullopt;
+    }
+    const auto update_id = GetUpdateTitleID(program_id);
+    for (const auto title_type : {TitleType::Update, TitleType::Application}) {
+        if (GetNCA(update_id, ContentRecordType::Program, title_type) == nullptr) {
+            continue;
+        }
+        const auto it = update_program_versions.find({update_id, title_type});
+        if (it == update_program_versions.end() || it->second == 0) {
+            return std::nullopt;
+        }
+        return it->second;
+    }
+    return std::nullopt;
+}
+
 std::vector<VirtualFile> NSP::GetFiles() const {
     return pfs->GetFiles();
 }
@@ -303,6 +321,13 @@ void NSP::ReadNCAs(const std::vector<VirtualFile>& files) {
             }
 
             const CNMT cnmt(inner_file);
+            const auto record_update_program_version =
+                [this, &cnmt](u64 target_id, ContentRecordType type) {
+                    if (type == ContentRecordType::Program) {
+                        update_program_versions[{target_id, cnmt.GetType()}] =
+                            cnmt.GetTitleVersion();
+                    }
+                };
 
             ncas[cnmt.GetTitleID()][{cnmt.GetType(), ContentRecordType::Meta}] = nca;
 
@@ -354,8 +379,9 @@ void NSP::ReadNCAs(const std::vector<VirtualFile>& files) {
                     // 0x7FF, this is a multi-program update NCA. Otherwise, this is a regular
                     // update NCA.
                     if ((next_nca->GetTitleId() & AOC_TITLE_ID_MASK) != 0) {
-                        ncas[next_nca->GetTitleId()][{cnmt.GetType(), rec.type}] =
-                            std::move(next_nca);
+                        const auto target_id = next_nca->GetTitleId();
+                        ncas[target_id][{cnmt.GetType(), rec.type}] = std::move(next_nca);
+                        record_update_program_version(target_id, rec.type);
                     } else {
                         // fix for Bayonetta Origins in Bayonetta 3 and external content
                         // where multiple update NCAs exist for the same title and type.
@@ -365,7 +391,9 @@ void NSP::ReadNCAs(const std::vector<VirtualFile>& files) {
                         if (existing != target_map.end() && rec.type == ContentRecordType::Program) {
                             continue;
                         }
-                        ncas[cnmt.GetTitleID()][{cnmt.GetType(), rec.type}] = std::move(next_nca);
+                        const auto target_id = cnmt.GetTitleID();
+                        target_map[{cnmt.GetType(), rec.type}] = std::move(next_nca);
+                        record_update_program_version(target_id, rec.type);
                     }
                 } else {
                     ncas[next_nca->GetTitleId()][{cnmt.GetType(), rec.type}] = std::move(next_nca);

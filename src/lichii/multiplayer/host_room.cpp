@@ -214,7 +214,11 @@ void HostRoomWindow::Host() {
     if (auto member = Network::GetRoomMember().lock()) {
         if (member->GetState() == Network::RoomMember::State::Joining) {
             return;
-        } else if (member->IsConnected()) {
+        }
+        // The room stays open when its host loses the connection or can't join it
+        const auto open_room = Network::GetRoom().lock();
+        if (member->IsConnected() ||
+            (open_room && open_room->GetState() == Network::Room::State::Open)) {
             auto parent = static_cast<MultiplayerState*>(parentWidget());
             if (!parent->OnCloseRoom()) {
                 close();

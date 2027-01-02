@@ -9,6 +9,7 @@
 #include "core/core_timing.h"
 #include "core/frontend/emu_window.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
 #include "hid_core/frontend/emulated_console.h"
 #include "hid_core/frontend/emulated_devices.h"
@@ -27,7 +28,16 @@ void SevenSixAxis::OnInit() {}
 void SevenSixAxis::OnRelease() {}
 
 void SevenSixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
-    if (!IsControllerActivated() || transfer_memory == 0 || transfer_memory_owner == nullptr) {
+    std::scoped_lock lock{mutex};
+    if (!IsControllerActivated() || transfer_memory == 0) {
+        seven_sixaxis_lifo.buffer_count = 0;
+        seven_sixaxis_lifo.buffer_tail = 0;
+        return;
+    }
+    // Look the owner up each time, it may have closed without finalizing the sensor.
+    auto owner = system.Kernel().GetProcessByProcessId(transfer_memory_owner_id);
+    if (owner.IsNull()) {
+        transfer_memory = 0;
         seven_sixaxis_lifo.buffer_count = 0;
         seven_sixaxis_lifo.buffer_tail = 0;
         return;
@@ -51,16 +61,24 @@ void SevenSixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
         -motion_status.quaternion[2],
     };
     seven_sixaxis_lifo.WriteNextEntry(next_seven_sixaxis_state);
-    transfer_memory_owner->GetMemory().WriteBlock(transfer_memory, &seven_sixaxis_lifo,
-                                                  sizeof(seven_sixaxis_lifo));
+    owner->GetMemory().WriteBlock(transfer_memory, &seven_sixaxis_lifo, sizeof(seven_sixaxis_lifo));
 }
 
 void SevenSixAxis::SetTransferMemoryAddress(Common::ProcessAddress t_mem, Kernel::KProcess* owner) {
-    transfer_memory = t_mem;
-    transfer_memory_owner = owner;
+    std::scoped_lock lock{mutex};
+    transfer_memory = owner != nullptr ? t_mem : Common::ProcessAddress{};
+    transfer_memory_owner_id = owner != nullptr ? owner->GetProcessId() : 0;
+}
+
+void SevenSixAxis::ClearTransferMemoryAddress(u64 aruid) {
+    std::scoped_lock lock{mutex};
+    if (transfer_memory_owner_id == aruid) {
+        transfer_memory = 0;
+    }
 }
 
 void SevenSixAxis::ResetTimestamp() {
+    std::scoped_lock lock{mutex};
     last_saved_timestamp = last_global_timestamp;
 }
 

@@ -416,11 +416,14 @@ void CommandBuffer::GenerateDepopForMixBuffersCommand(const s32 node_id, const M
                                                       std::span<const s32> depop_buffer) {
     auto& cmd{GenerateStart<DepopForMixBuffersCommand, CommandId::DepopForMixBuffers>(node_id)};
 
+    // The summed buffer counts of the in-use mixes can exceed the depop buffer's entry count.
+    const auto depop_entries{static_cast<s64>(depop_buffer.size())};
     cmd.input = mix_info.buffer_offset;
-    cmd.count = mix_info.buffer_count;
+    cmd.count = static_cast<u32>(
+        std::clamp<s64>(depop_entries - mix_info.buffer_offset, 0, mix_info.buffer_count));
     cmd.decay = mix_info.sample_rate == TargetSampleRate ? 0.96218872f : 0.94369507f;
     cmd.depop_buffer =
-        memory_pool->Translate(CpuAddr(depop_buffer.data()), mix_info.buffer_count * sizeof(s32));
+        memory_pool->Translate(CpuAddr(depop_buffer.data()), depop_buffer.size_bytes());
 
     GenerateEnd<DepopForMixBuffersCommand>(cmd);
 }

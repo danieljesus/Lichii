@@ -158,6 +158,11 @@ struct Values {
                                       Settings::Specialization::Default,
                                       true,
                                       true};
+    Setting<bool> save_backups{linkage, true, "save_backups", Category::Ui};
+    // Per save, without the pinned ones.
+    Setting<u32> save_backups_kept{linkage, 10, "save_backups_kept", Category::Ui};
+    // Empty for the folder in the user directory.
+    Setting<std::string> save_backup_folder{linkage, {}, "save_backup_folder", Category::Paths};
     Setting<bool> show_fullscreen_hint{linkage,
                                        true,
                                        "show_fullscreen_hint",

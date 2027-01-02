@@ -802,3 +802,60 @@ TEST_CASE("MemoryTracker: Deferred page caching untracks in order and tracks at 
     deferred.ApplyAll();
     REQUIRE(rasterizer.UpdateCalls() == calls + 3);
 }
+
+TEST_CASE("MemoryTracker: single-word fast paths and tracked write GPU clear", "[video_core]") {
+    RasterizerInterface rasterizer;
+    std::optional<MemoryTracker> memory_track(rasterizer);
+    memory_track->UnmarkRegionAsCpuModified(c, WORD * 2);
+    REQUIRE(memory_track->IsRegionTrackedClean(c, PAGE * 4));
+    REQUIRE_FALSE(memory_track->IsRegionCpuModified(c, PAGE * 4));
+    REQUIRE_FALSE(memory_track->IsRegionGpuModified(c, PAGE * 4));
+
+    const u64 serial_before = memory_track->GpuDirtySerial();
+    memory_track->MarkRegionAsGpuModified(c + PAGE, PAGE * 2);
+    const u64 serial_after_first = memory_track->GpuDirtySerial();
+    REQUIRE(serial_after_first == serial_before + 1);
+    REQUIRE(memory_track->IsRegionGpuModified(c + PAGE, PAGE));
+    REQUIRE(memory_track->IsRegionGpuModified(c + PAGE * 2, PAGE));
+    REQUIRE_FALSE(memory_track->IsRegionGpuModified(c + PAGE * 3, PAGE));
+
+    // Re-marking an already GPU-modified single-word range still advances GpuDirtySerial so
+    // handle snapshots taken over a GPU-dirty page invalidate on subsequent GPU writes.
+    memory_track->MarkRegionAsGpuModified(c + PAGE, PAGE * 2);
+    const u64 serial_after_second = memory_track->GpuDirtySerial();
+    REQUIRE(serial_after_second == serial_after_first + 1);
+
+    // Tracked engine write clears Type::GPU on the overwritten pages without untracking them.
+    const size_t update_calls = rasterizer.UpdateCalls();
+    memory_track->MarkRegionAsWrittenTracked(c + PAGE, PAGE);
+    REQUIRE(rasterizer.UpdateCalls() == update_calls);
+    REQUIRE(rasterizer.Count(c + PAGE) == 1);
+    REQUIRE(memory_track->IsRegionCpuModified(c + PAGE, PAGE));
+    REQUIRE_FALSE(memory_track->IsRegionTrackedClean(c + PAGE, PAGE));
+    REQUIRE_FALSE(memory_track->IsRegionGpuModified(c + PAGE, PAGE));
+    REQUIRE(memory_track->IsRegionGpuModified(c + PAGE * 2, PAGE));
+    REQUIRE(memory_track->GpuDirtySerial() == serial_after_second + 1);
+
+    // Cross-word boundary still behaves identically.
+    REQUIRE(memory_track->IsRegionTrackedClean(c + WORD - PAGE, PAGE * 2));
+    memory_track->MarkRegionAsGpuModified(c + WORD - PAGE, PAGE * 2);
+    REQUIRE(memory_track->IsRegionGpuModified(c + WORD - PAGE, PAGE * 2));
+}
+
+TEST_CASE("DeviceMemoryManager: UncacheGeneration advances only on decrements", "[video_core]") {
+    Core::DeviceMemory device_memory;
+    Tegra::MaxwellDeviceMemoryManager manager(device_memory);
+    const u64 gen0 = manager.UncacheGeneration();
+    manager.UpdatePagesCachedCount(Core::Memory::LICHII_PAGESIZE, Core::Memory::LICHII_PAGESIZE * 2,
+                                   1);
+    REQUIRE(manager.UncacheGeneration() == gen0);
+
+    manager.UpdatePagesCachedCount(Core::Memory::LICHII_PAGESIZE, Core::Memory::LICHII_PAGESIZE,
+                                   -1);
+    const u64 gen1 = manager.UncacheGeneration();
+    REQUIRE(gen1 > gen0);
+
+    std::vector<std::pair<DAddr, size_t>> empty;
+    manager.UpdatePagesCachedBatch(empty, -1);
+    REQUIRE(manager.UncacheGeneration() == gen1);
+}

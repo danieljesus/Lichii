@@ -54,6 +54,7 @@ public:
 
     u64 ReadInstruction(u32) override {
         FAIL("The native Ampere frontend must not fetch Maxwell instructions");
+        return 0;
     }
     bool IsNativeProgram() const override {
         return true;

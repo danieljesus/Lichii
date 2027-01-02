@@ -9,9 +9,12 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "audio_core/adsp/apps/audio_renderer/audio_renderer.h"
 #include "audio_core/renderer/command/command_list_header.h"
+#include "audio_core/renderer/command/sink/device.h"
+#include "audio_core/sink/null_sink.h"
 #include "tests/audio_core/sysmix_test_context.h"
 
 namespace {
@@ -88,18 +91,23 @@ struct alignas(16) CommandList {
     std::array<u8, 0x40> commands{};
 };
 
-/// Have session 0 render `list` into a started renderer's first stream, whose queue is full past
-/// where a render waits for space, and wait until that render is parked there. Returns the stream.
-StalledStream& ParkRender(SysmixTests::Context& context, StalledSink& sink,
-                          AudioRenderer& renderer, CommandList& list) {
-    REQUIRE(!sink.streams.empty());
-    auto& stream = *sink.streams[0];
+/// Start the stream and fill its queue past where a render waits for space.
+void Fill(StalledStream& stream) {
     stream.Start();
     AudioCore::Sink::SinkBuffer block{240, 0, 0, false};
     std::array<s16, 480> samples{};
     for (int i = 0; i < 8; ++i) {
         stream.AppendBuffer(block, samples);
     }
+}
+
+/// Have session 0 render `list` into a started renderer's first stream, whose queue is full past
+/// where a render waits for space, and wait until that render is parked there. Returns the stream.
+StalledStream& ParkRender(SysmixTests::Context& context, StalledSink& sink, AudioRenderer& renderer,
+                          CommandList& list) {
+    REQUIRE(!sink.streams.empty());
+    auto& stream = *sink.streams[0];
+    Fill(stream);
     const u32 parked = stream.parked;
     renderer.SetCommandBuffer(0, reinterpret_cast<AudioCore::CpuAddr>(&list), sizeof(list),
                               2'000'000, 0, &*context.process, false);
@@ -121,6 +129,35 @@ bool StopsPromptly(AudioRenderer& renderer, StalledStream& stream) {
         stream.Stop();
     }
     return prompt;
+}
+
+/// A command list that plays one block of silence, as each frame of a session does.
+struct alignas(16) PlayList {
+    PlayList() {
+        header.command_count = 1;
+        command.magic = AudioCore::Renderer::CommandMagic;
+        command.enabled = true;
+        command.type = AudioCore::Renderer::CommandId::DeviceSink;
+        command.size = sizeof(command);
+        command.input_count = 2;
+    }
+    AudioCore::Renderer::CommandListHeader header{};
+    AudioCore::Renderer::DeviceSinkCommand command{};
+};
+// The command follows the header, where the processor looks for it.
+static_assert(sizeof(AudioCore::Renderer::CommandListHeader) %
+                  alignof(AudioCore::Renderer::DeviceSinkCommand) ==
+              0);
+
+/// Signal the renderer and wait for its response. False if there is none by the deadline.
+bool Render(AudioRenderer& renderer, std::chrono::milliseconds deadline = Deadline) {
+    renderer.Signal();
+    std::atomic<bool> rendered{};
+    std::jthread waiter([&](std::stop_token stop_token) {
+        renderer.Wait(stop_token);
+        rendered = !stop_token.stop_requested();
+    });
+    return WaitFor([&] { return rendered.load(); }, deadline);
 }
 
 } // Anonymous namespace
@@ -196,4 +233,78 @@ TEST_CASE("Nothing of a render the stop ended reaches the next start",
     CHECK(responded);
     CHECK(renderer.GetRemainCommandCount(0) == 0);
     renderer.Stop();
+}
+
+TEST_CASE("The sessions that are open render as fast as the audio plays",
+          "[audio_core][renderer_pacing]") {
+    // Session 1 can be the only one: the game closed session 0, or closed it before session 1 and
+    // then opened one again.
+    const bool first = GENERATE(true, false);
+    const bool second = GENERATE(true, false);
+    if (!first && !second) {
+        return;
+    }
+    CAPTURE(first, second);
+    SysmixTests::Context context;
+    AudioCore::Sink::NullSink sink{""};
+    // The renderer reads them until it stops.
+    std::array<PlayList, 2> lists{};
+    AudioRenderer renderer{context.system, sink};
+
+    constexpr auto Frame = 5ms;
+    // Before the sink's streams start to play.
+    const auto begin = Clock::now();
+    renderer.Start();
+    // Not from the beginning: a slow start would leave no time to render. At least one frame is
+    // rendered, however late this thread gets to it.
+    const auto started = Clock::now();
+    u32 frames = 0;
+    do {
+        for (const s32 session : {0, 1}) {
+            if (session == 0 ? first : second) {
+                auto& list = lists[session];
+                renderer.SetCommandBuffer(session, reinterpret_cast<AudioCore::CpuAddr>(&list),
+                                          sizeof(list), 2'000'000, 0, &*context.process, false);
+            }
+        }
+        REQUIRE(Render(renderer));
+        ++frames;
+    } while (Clock::now() - started < 60 * Frame);
+    const auto played = static_cast<u32>((Clock::now() - begin) / Frame);
+    renderer.Stop();
+    // Those that played, and those that fit in the queue.
+    INFO(frames << " frames in the time of " << played);
+    CHECK(frames <= played + 16);
+}
+
+TEST_CASE("The first session that renders and plays is the one that waits for its stream",
+          "[audio_core][renderer_pacing]") {
+    // With both playing, only session 0 waits: session 1 would hold it back.
+    enum class First { Closed, Paused, Playing };
+    const First first = GENERATE(First::Closed, First::Paused, First::Playing);
+    CAPTURE(static_cast<int>(first));
+    SysmixTests::Context context;
+    StalledSink sink;
+    AudioRenderer renderer{context.system, sink};
+    renderer.Start();
+    REQUIRE(sink.streams.size() == 2);
+    auto& stream = *sink.streams[1];
+    Fill(stream);
+    if (first == First::Playing) {
+        sink.streams[0]->Start();
+    }
+    std::array lists{CommandList{0}, CommandList{0}};
+    for (s32 session = first == First::Closed ? 1 : 0; session < 2; ++session) {
+        auto& list = lists[session];
+        renderer.SetCommandBuffer(session, reinterpret_cast<AudioCore::CpuAddr>(&list),
+                                  sizeof(list), 2'000'000, 0, &*context.process, false);
+    }
+    if (first == First::Playing) {
+        CHECK(Render(renderer));
+        CHECK(stream.parked == 0);
+    } else {
+        renderer.Signal();
+        CHECK(WaitFor([&] { return stream.parked == 1; }));
+    }
+    CHECK(StopsPromptly(renderer, stream));
 }

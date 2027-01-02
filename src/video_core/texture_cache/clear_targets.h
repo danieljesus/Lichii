@@ -14,6 +14,14 @@ inline constexpr u32 ClearDepthSlot = Tegra::Engines::Maxwell3D::Regs::NumRender
 /// A target not known by slot: it is identified by its address alone.
 inline constexpr u32 ClearAnySlot = ~0U;
 
+[[nodiscard]] inline u8 ClearStencilMask(const Tegra::Engines::Maxwell3D::Regs& regs) {
+    if (!regs.clear_surface.S) {
+        return 0;
+    }
+    return regs.clear_control.respect_stencil_mask ? static_cast<u8>(regs.stencil_front_mask)
+                                                   : 0xFF;
+}
+
 /// Whether the clear set up in `regs`, writing `layer_count` layers, writes the first layer of
 /// what is bound: clear_surface.layer 0 and at least one layer.
 [[nodiscard]] inline bool ClearWritesFirstLayer(const Tegra::Engines::Maxwell3D::Regs& regs,
@@ -28,9 +36,7 @@ inline constexpr u32 ClearAnySlot = ~0U;
 ///   own channels set is written whole too, but is not counted as written: a known conservative
 ///   case, which only keeps its upload.
 /// - A depth target needs Z, a stencil one S with a full stencil mask, and a combined one both.
-///   The mask is full when its 8 bits are set. A mask of 0 is not: OpenGL's clear honours it and
-///   writes no stencil bits (Vulkan's clears the whole stencil then, a host quirk this does not
-///   rely on; there it costs only an upload the clear overwrites).
+///   Conservatively keep the upload for a partial mask even when the clear ignores it.
 /// It says nothing about the area the clear covers.
 [[nodiscard]] inline bool ClearWritesTarget(const Tegra::Engines::Maxwell3D::Regs& regs,
                                             VideoCore::Surface::PixelFormat format,

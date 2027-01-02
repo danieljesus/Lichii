@@ -21,6 +21,7 @@
 #include "core/hle/kernel/k_system_resource.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_thread_local_page.h"
+#include "core/hle/kernel/nx2_memory_trace.h"
 #include "core/memory.h"
 
 namespace Kernel {
@@ -133,17 +134,20 @@ private:
     std::atomic<s64> m_num_ipc_replies{};
     std::atomic<s64> m_num_ipc_receives{};
 
+    Nx2MemoryTrace m_memory_trace;
+
     s32 m_ideal_core_id{};
     u32 m_version{};
 
     std::atomic<u16> m_num_running_threads{};
+    /// Written under the scheduler lock; the audio renderer reads it without.
+    std::atomic<bool> m_is_suspended{};
 
     bool m_is_signaled : 1 = false;
     bool m_is_initialized : 1 = false;
     bool m_is_application : 1 = false;
     bool m_is_switch2 : 1 = false;
     bool m_is_default_application_system_resource : 1 = false;
-    bool m_is_suspended : 1 = false;
     bool m_is_immortal : 1 = false;
     bool m_is_handle_table_initialized : 1 = false;
 
@@ -228,6 +232,10 @@ public:
     void SetFrameIntervalAddresses(u64 interval, u64 source) {
         m_frame_interval_source_address.store(source, std::memory_order_relaxed);
         m_frame_interval_address.store(interval, std::memory_order_relaxed);
+    }
+
+    Nx2MemoryTrace& MemoryTrace() {
+        return m_memory_trace;
     }
 
     u64 GetProcessId() const {

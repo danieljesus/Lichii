@@ -17,6 +17,7 @@ namespace Spotlight {
 class CircleButton;
 class NextendoGameLine;
 class PillButton;
+class SaveLine;
 
 class Hero final : public QWidget {
     Q_OBJECT
@@ -29,6 +30,8 @@ public:
     void SetGame(const QString& name, Lichii::LibraryPlatform platform, u64 seconds,
                  u64 program_id, const QString& game_version);
     void SetEmpty(bool has_library, bool filtered);
+    /// The line next to Play about the save's last backup. An empty text hides it.
+    void SetSave(const QString& text, const QString& icon, const QColor& tint);
     void SetFormFactor(BigPictureFormFactor factor, qreal tv_scale = 1.0);
     /// Keeps the title clear of the box art, which the launcher paints at BoxArtRect().
     void SetBoxArt(bool shown);
@@ -38,6 +41,7 @@ public:
 signals:
     void PlayRequested();
     void MenuRequested(const QPoint& position);
+    void SavesRequested();
     void AddDirectoryRequested();
     /// The user dragged the bottom edge; height is the banner height the drag asks for.
     void HeightDragged(int height);
@@ -61,6 +65,7 @@ private:
     PillButton* play;
     CircleButton* menu;
     PillButton* add;
+    SaveLine* save;
     QWidget* grip;
     QHBoxLayout* metadata_row = nullptr;
     QHBoxLayout* buttons_row = nullptr;

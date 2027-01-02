@@ -3,10 +3,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <memory>
 #include <span>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -253,6 +257,98 @@ TEST_CASE("Audio renderer voice with a negative or zero pitch is silent", "[audi
             CHECK(voice.wave_buffers_consumed == 0);
             CHECK(voice.played_sample_count == 0);
             CHECK(voice.offset == 0);
+        }
+    }
+}
+
+TEST_CASE("Audio renderer voice with a pitch out of range is silent", "[audio_core]") {
+    using AudioCore::SrcQuality;
+    struct Case {
+        f32 pitch;
+        u32 target_sample_rate;
+        bool plays;
+    };
+    constexpr f32 Infinity = std::numeric_limits<f32>::infinity();
+    constexpr u32 Rate = AudioCore::TargetSampleRate;
+    // A block of 240 samples at 67 times the speed fits in the decoder's buffer, at 68 it does not.
+    constexpr std::array Cases{
+        Case{1.0f, Rate, true},
+        Case{67.0f, Rate, true},
+        Case{68.0f, Rate, false},
+        Case{1000.0f, Rate, false},
+        // The samples of a block, or their low 32 bits, come close to zero again.
+        Case{17895698.0f, Rate, false},
+        Case{35791396.0f, Rate, false},
+        Case{1.0e15f, Rate, false},
+        Case{(std::numeric_limits<f32>::max)(), Rate, false},
+        Case{Infinity, Rate, false},
+        Case{-Infinity, Rate, false},
+        Case{std::numeric_limits<f32>::quiet_NaN(), Rate, false},
+        Case{1.0f, 0, false},
+        Case{0.0f, 0, false},
+    };
+
+    for (const auto quality : {SrcQuality::Low, SrcQuality::Medium, SrcQuality::High}) {
+        for (const Case& test : Cases) {
+            CAPTURE(static_cast<u32>(quality), test.pitch, test.target_sample_rate);
+            struct Run {
+                Core::System system;
+                Core::Memory::Memory memory{system};
+                VoiceState voice{};
+                std::array<AudioCore::WaveBufferVersion2, AudioCore::MaxWaveBuffers> wave_buffers{};
+                std::array<s32, SampleCount> output{};
+            };
+            // Shared with the thread, which outlives a failed test.
+            const auto run = std::make_shared<Run>();
+            run->voice.wave_buffer_valid[0] = true;
+            run->voice.sample_history.fill(1000);
+            run->voice.fraction = 0.25f;
+            // What the voice decoded before this one left in the shared mix buffer.
+            run->output.fill(123);
+
+            std::packaged_task<void()> task{[run, quality, test] {
+                const DecodeFromWaveBuffersArgs args{
+                    .sample_format{AudioCore::SampleFormat::PcmInt16},
+                    .output{run->output},
+                    .voice_state{&run->voice},
+                    .wave_buffers{run->wave_buffers},
+                    .channel{0},
+                    .channel_count{1},
+                    .src_quality{quality},
+                    .pitch{test.pitch},
+                    .source_sample_rate{Rate},
+                    .target_sample_rate{test.target_sample_rate},
+                    .sample_count{SampleCount},
+                    .data_address{0},
+                    .data_size{0},
+                    .IsVoicePlayedSampleCountResetAtLoopPointSupported{false},
+                    .IsVoicePitchAndSrcSkippedSupported{false},
+                };
+                DecodeFromWaveBuffers(run->memory, args);
+            }};
+            auto done = task.get_future();
+            std::thread thread{std::move(task)};
+            const bool finished =
+                done.wait_for(std::chrono::seconds{10}) == std::future_status::ready;
+            if (finished) {
+                thread.join();
+            } else {
+                thread.detach();
+            }
+            REQUIRE(finished);
+
+            CHECK(std::ranges::none_of(run->output, [](s32 value) { return value == 123; }));
+            if (test.plays) {
+                // Its wave buffer is empty, so it plays the end of the last one and is done.
+                CHECK(run->output[0] != 0);
+                CHECK(run->voice.wave_buffers_consumed == 1);
+            } else {
+                CHECK(std::ranges::all_of(run->output, [](s32 value) { return value == 0; }));
+                // The voice did not move.
+                CHECK(run->voice.fraction.to_float() == 0.25f);
+                CHECK(run->voice.wave_buffer_valid[0]);
+                CHECK(run->voice.wave_buffers_consumed == 0);
+            }
         }
     }
 }

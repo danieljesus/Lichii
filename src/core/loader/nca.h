@@ -71,6 +71,12 @@ public:
     ResultStatus VerifyIntegrity(std::function<bool(size_t, size_t)> progress_callback) override;
 
     ResultStatus ReadRomFS(FileSys::VirtualFile& dir) override;
+    std::optional<u32> ReadPackedUpdateVersion() const override {
+        return packed_update_version;
+    }
+    void SetPackedUpdateVersion(std::optional<u32> version) {
+        packed_update_version = version;
+    }
     ResultStatus ReadProgramId(u64& out_program_id) override;
     std::optional<u64> ReadSwitch2ProgramId(u64 program_id) const override;
     bool BootsInstalledUpdate() const override {
@@ -92,6 +98,7 @@ private:
 
     std::unique_ptr<FileSys::NCA> nca;
     u64 update_only_program_id{};
+    std::optional<u32> packed_update_version;
     std::unique_ptr<FileSys::NACP> nacp;
     std::unique_ptr<AppLoader_DeconstructedRomDirectory> directory_loader;
 };
