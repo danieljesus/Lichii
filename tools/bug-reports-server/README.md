@@ -7,7 +7,7 @@ It has two ports that never share routes:
 
 | Port | For | Login |
 |---|---|---|
-| 8770 | Uploads from the app: [UPLOAD-API.md](UPLOAD-API.md) | None. A report can only be sent, checked, answered with "Still happens" or deleted with its own key |
+| 8770 | Uploads from the app: [UPLOAD-API.md](UPLOAD-API.md) | None. A report can only be sent, checked, replied to, marked "Still happens" or deleted with its own key |
 | 8780 | The private dashboard: [API.md](API.md) | Cloudflare Access. Without it, every request is refused |
 
 The dashboard pages are plain HTML, CSS and JavaScript in `web/`, built into the program. They load nothing from other sites.
@@ -19,7 +19,7 @@ The dashboard pages are plain HTML, CSS and JavaScript in `web/`, built into the
   every restart.
 - ZIPs can hold game textures, shaders and memory. Keep the data directory and its backups private.
 - ZIPs are read one at a time in a separate process with hard memory, CPU and time limits. Nothing is unpacked to disk.
-- A report is deleted after 90 days, also when it is pinned. When the store is full, the oldest unpinned ZIPs go first.
+- A report is deleted after 90 days, also when it is pinned, with the replies that its player sent. When the store is full, the oldest unpinned ZIPs go first.
   The server stops taking reports before the disk runs low.
 
 ## Settings

@@ -48,6 +48,7 @@ public:
 
     ResultStatus ReadRomFS(FileSys::VirtualFile& out_file) override;
     ResultStatus ReadUpdateRaw(FileSys::VirtualFile& out_file) override;
+    std::optional<u32> ReadPackedUpdateVersion() const override;
     ResultStatus ReadProgramId(u64& out_program_id) override;
     ResultStatus ReadProgramIds(std::vector<u64>& out_program_ids) override;
     std::optional<u64> ReadSwitch2ProgramId(u64 program_id) const override;

@@ -46,8 +46,6 @@ ConfigureInputPerGame::ConfigureInputPerGame(Core::System& system_, QtConfig* co
         labels[index]->setText(tr("Player %1 profile").arg(index + 1));
         populate_profiles(index);
     }
-
-    LoadConfiguration();
 }
 
 void ConfigureInputPerGame::ApplyConfiguration() {

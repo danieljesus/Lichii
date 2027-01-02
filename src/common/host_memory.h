@@ -112,8 +112,9 @@ public:
     [[nodiscard]] static u64 RefusedCommits() noexcept;
 
     /// Guest memory in this process that the system doesn't count as private: what is committed on
-    /// Windows and in use on Linux. 0 elsewhere. Safe in a crash handler.
-    [[nodiscard]] static u64 SharedGuestBytes() noexcept;
+    /// Windows and in use on Linux. No value on macOS, when guest memory uses a private fallback
+    /// buffer, or when Linux cannot stat its backing file. Safe in a crash handler.
+    [[nodiscard]] static std::optional<u64> SharedGuestBytes() noexcept;
 
     /// Bytes of this guest memory committed so far (Windows, reserved section only).
     [[nodiscard]] u64 CommittedBytes() const noexcept;

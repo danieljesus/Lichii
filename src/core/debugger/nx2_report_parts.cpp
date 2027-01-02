@@ -18,6 +18,7 @@
 #include <fmt/format.h>
 
 #include "common/fs/fs_util.h"
+#include "common/host_memory.h"
 #include "common/memory_detect.h"
 #include "common/nx2_activity.h"
 #include "common/settings.h"
@@ -562,12 +563,17 @@ json HostMemoryReport() {
     const Common::ProcessMemoryUsage usage = Common::GetProcessMemoryUsage();
     const auto available = Common::GetAvailablePhysicalMemory();
     const auto commit_room = Common::GetProcessCommitRoom();
+    json process = {
+        {"commit_mib", usage.commit >> 20},
+        {"resident_mib", usage.working_set >> 20},
+        {"private_resident_mib", usage.private_working_set >> 20},
+        {"page_faults", Common::GetProcessPageFaults()},
+    };
+    if (const auto guest = Common::HostMemory::SharedGuestBytes()) {
+        process["guest_memory_committed_mib"] = *guest >> 20;
+    }
     return {
-        {"process",
-         {{"commit_mib", usage.commit >> 20},
-          {"resident_mib", usage.working_set >> 20},
-          {"private_resident_mib", usage.private_working_set >> 20},
-          {"page_faults", Common::GetProcessPageFaults()}}},
+        {"process", std::move(process)},
         {"host",
          {{"ram_mib", Common::GetMemInfo().TotalPhysicalMemory >> 20},
           {"swap_mib", Common::GetMemInfo().TotalSwapMemory >> 20},

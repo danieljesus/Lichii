@@ -140,7 +140,7 @@ kern_return_t MachHandler::HandleRequest(x86_thread_state64_t* ts) {
         return KERN_FAILURE;
     }
 
-    const auto fc = iter->cb(ts->__rip, ts->__r15);
+    const auto fc = iter->cb(ts->__rip, ts->__r15 - X64::BlockOfCode::JIT_STATE_BIAS);
     if (!fc) {
         fmt::print(stderr, "EXC_BAD_ACCESS in JIT code at rip {:#016x} is not a fastmem access\n", ts->__rip);
         return KERN_FAILURE;

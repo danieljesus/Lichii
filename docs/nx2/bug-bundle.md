@@ -95,6 +95,8 @@ answer into what the player reads, and `OutcomeWatch` in `bug_report_upload.h` a
   question has its own connection, in random order and about 40 s apart, so the questions don't show that the reports
   come from one PC. The page above tells the player so.
 - **Still happens** opens the problem again on the server. Without a connection it is kept and sent later.
+- Under an answer, the player can write a reply of up to 1,000 characters. It is sent only with **Send reply**, and holds
+  only the typed text. If it can't be sent, the text stays until Lichii closes, and sending it again saves it once.
 - After an update, a card says once per build which reported problems should be fixed now. In Big Picture it is a window.
   It never shows over a game. The update window names the reports that the update should fix.
 - A server that doesn't tell what happened leaves every report at "Sent".
@@ -114,7 +116,7 @@ Parts are added in this order while they fit; those before the screenshot are sm
 | `frame_times.json` | The last 10 s of guest presents: fps, percentiles, VSync buckets, stutters, every interval and the longest, with the graphics load and display wait, schema below. |
 | `frame_history.json` | Up to the last 5 minutes: frames and the longest frame of each second, oldest first, and every frame over 50 ms with how long ago it was. |
 | `activity.json` | What Lichii was doing, read without emulator locks: the last game frame, the loading screen's last step, the GPU queue (submitted and completed ticks, the last 64 submits), the GPU thread's command queue, `working_now` (every thread waiting for the GPU, building a pipeline, presenting or decoding video, and for how long), the last 128 and the slowest 32 pipeline builds, and a counter set for each audio stream and video decoder. |
-| `memory.json` | RAM and commit of the process and the PC, and under `gpu` the heaps, budgets and memory types in use. |
+| `memory.json` | RAM and commit of the process and the PC, including the guest memory committed in the process, and under `gpu` the heaps, budgets and memory types in use. |
 | `refused_shaders.json` | While a game runs: the shaders Lichii could not translate since it started, schema below. Their draws and dispatches are skipped. It holds no shader code. |
 | `events.txt` | What happened since Lichii started: boots, failed loads, pauses, changed settings and sleep, with times in UTC. |
 | `threads-host.txt` | Every named thread (Windows) or every thread (Linux, macOS) of Lichii, looked at three times 0.5 s apart: CPU use and each different call stack. Frames are `module+0xoffset`; resolve them with `tools/nx2/symbolize.py` and the build, platform and build ID in `bundle.json` (see [symbols.md](symbols.md)). A list of the modules with their build IDs follows the stacks. On Linux, frames are return addresses found on the stack, so a few can be left over from earlier calls. |

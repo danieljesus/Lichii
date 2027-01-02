@@ -203,7 +203,9 @@ QString FormatPatchNameVersions(const FileSys::PatchManager& patch_manager,
     QString out;
     FileSys::VirtualFile update_raw;
     loader.ReadUpdateRaw(update_raw);
-    for (const auto& patch : patch_manager.GetPatches(update_raw)) {
+    using UpdateView = FileSys::PatchManager::UpdateView;
+    const auto view = updatable ? UpdateView::Selected : UpdateView::Configured;
+    for (const auto& patch : patch_manager.GetPatches(update_raw, view)) {
         const bool is_update = patch.type == FileSys::PatchType::Update;
         if (!updatable && is_update) {
             continue;

@@ -314,9 +314,9 @@ public:
     /// Waits for a submitted tick without flushing: safe on threads other than the GPU thread.
     void WaitSubmittedTick(u64 tick);
 
-    void Finish();
+    void Finish(std::source_location location = std::source_location::current());
 
-    void FinishForHostRead();
+    void FinishForHostRead(std::source_location location = std::source_location::current());
 
     /// FinishForHostRead without the wait: submits, and returns the tick to wait for.
     u64 SubmitForHostRead();
@@ -466,6 +466,7 @@ public:
     void ExtendRenderUniformsTick(u64 from_tick) noexcept;
 
     static constexpr size_t RenderInlineRingBytes = 16 * 1024 * 1024;
+    static constexpr u32 HotInlineRingWindow = 256 * 1024;
     static_assert((RenderInlineRingBytes & (RenderInlineRingBytes - 1)) == 0);
 
     /// GPUBack: bump-allocates `bytes` from the zero-malloc SPSC inline snapshot ring.
@@ -476,7 +477,21 @@ public:
         }
         const u32 alloc = (bytes + 7u) & ~7u;
         const u32 off = static_cast<u32>(inline_ring_write & (RenderInlineRingBytes - 1));
-        const u64 pad = (u64{off} + alloc > RenderInlineRingBytes) ? (RenderInlineRingBytes - off) : 0;
+        u64 pad = (u64{off} + alloc > RenderInlineRingBytes) ? (RenderInlineRingBytes - off) : 0;
+        if (pad == 0 && off >= HotInlineRingWindow) {
+            // Rewind to offset 0 once GPURender caught up so inline copies stay L2-hot (256 KiB).
+            constexpr u64 MaxInflightForRewind = HotInlineRingWindow / 4;
+            bool can_rewind = (inline_ring_write - inline_ring_freed_cache) <= MaxInflightForRewind &&
+                              (inline_ring_write - inline_ring_freed_cache) + alloc <= off;
+            if (!can_rewind) {
+                inline_ring_freed_cache = inline_ring_freed.load(std::memory_order_acquire);
+                can_rewind = (inline_ring_write - inline_ring_freed_cache) <= MaxInflightForRewind &&
+                             (inline_ring_write - inline_ring_freed_cache) + alloc <= off;
+            }
+            if (can_rewind) {
+                pad = RenderInlineRingBytes - off;
+            }
+        }
         const u64 needed = pad + alloc;
         if (inline_ring_write + needed - inline_ring_freed_cache > RenderInlineRingBytes)
             [[unlikely]] {
@@ -729,6 +744,7 @@ private:
         return upload_pool ? *upload_pool : staging_pool;
     }
 
+    vk::Buffer CreateBuffer(u64 size, VkDeviceSize sparse_alignment);
     void ReserveNullBuffer();
     vk::Buffer CreateNullBuffer();
     VkDeviceSize NullBufferSize() const;

@@ -35,6 +35,7 @@ using Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS;
     Shader::ImageFormat format) {
     switch (format) {
     case Shader::ImageFormat::Typeless:
+    case Shader::ImageFormat::R64_UINT: // Images only
         return std::nullopt;
     case Shader::ImageFormat::R8_UINT:
         return PixelFormat::R8_UINT;

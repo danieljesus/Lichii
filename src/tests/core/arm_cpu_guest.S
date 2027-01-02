@@ -60,6 +60,8 @@ arm_cpu_guest_begin:
     b.eq .Lfault
     cmp w0, #ARM_GUEST_IGNORED_FAULT
     b.eq .Lignored
+    cmp w0, #ARM_GUEST_TRACKED_WRITES
+    b.eq .Ltracked
     cmp w0, #ARM_GUEST_BENCHMARK
     b.eq .Lbenchmark
 
@@ -227,6 +229,27 @@ arm_cpu_guest_begin:
     ldr w7, [x6]
     cbnz w7, .Lexit
     str w1, [x19, #ARM_GUEST_FAULT_CONTINUED]
+    b .Lpass
+
+// Writes a page that the GPU reads, once per round, and waits until each value was taken.
+.Ltracked:
+    stage ARM_GUEST_CHECK_TRACKED
+    mrs x5, cntfrq_el0
+    str x5, [x19, #ARM_GUEST_FREQUENCY]
+    ldr x0, [x19, #ARM_GUEST_TRACKED_ADDRESS]
+    add x1, x19, #ARM_GUEST_TRACKED_WRITTEN
+    add x3, x19, #ARM_GUEST_TRACKED_TAKEN
+    mov w2, #1
+1:
+    str w2, [x0]
+    stlr w2, [x1]
+2:
+    ldar w4, [x3]
+    cmp w4, w2
+    b.ne 2b
+    add w2, w2, #1
+    cmp w2, #ARM_GUEST_TRACKED_ROUNDS
+    b.ls 1b
     b .Lpass
 
 .Lfault:

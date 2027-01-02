@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -34,7 +35,8 @@ constexpr size_t HistogramBins = 300;
 constexpr auto GraphicsMissIndex = static_cast<size_t>(Category::GraphicsMiss);
 constexpr auto ComputeMissIndex = static_cast<size_t>(Category::ComputeMiss);
 constexpr auto IdleIndex = static_cast<size_t>(Category::Idle);
-constexpr std::array<std::string_view, ThreadCount> thread_names{"front", "back", "worker"};
+constexpr std::array<std::string_view, ThreadCount> thread_names{"front", "back", "worker",
+                                                                 "render"};
 constexpr size_t ZoneCount = static_cast<size_t>(Nx2Profile::Zone::Count);
 /// Site runs at least this long are listed one by one in the frame's detail line.
 constexpr double LongSiteMs = 2.0;
@@ -92,6 +94,19 @@ struct LongSite {
 
 std::mutex g_long_sites_mutex;
 std::vector<LongSite> g_long_sites;
+
+struct FinishSite {
+    const char* file;
+    u32 line;
+    size_t zone; ///< The caller's open zone (ZoneSlots: none)
+    u64 count;
+    u64 ticks;
+};
+
+constexpr size_t MaxFinishSites = 64;
+std::mutex g_finishes_mutex;
+std::vector<FinishSite> g_finishes;
+
 /// Ticks per millisecond, measured by the frames (0 until the second frame).
 std::atomic<double> g_ticks_per_ms{0.0};
 
@@ -421,6 +436,9 @@ void OnPresent() {
             state.driver_builds[index] =
                 g_totals.driver_builds[index].load(std::memory_order_relaxed);
         }
+        // Waits of the boot, or of the session before.
+        std::scoped_lock lock{g_finishes_mutex};
+        g_finishes.clear();
         return;
     }
     // The zones count in Ticks, which run at a constant rate: convert with this frame's ratio.
@@ -476,6 +494,8 @@ void OnPresent() {
         long_sites.swap(g_long_sites);
     }
 
+    const std::string finishes = TakeFinishes(ms_per_tick);
+
     if (interval_ms > StutterMs) {
         std::string fields;
         for (size_t index = 0; index < IdleIndex; ++index) {
@@ -505,12 +525,12 @@ void OnPresent() {
                                    site_names[static_cast<size_t>(site.site)],
                                    static_cast<double>(site.end - site.start) * ms_per_tick);
         }
-        LOG_INFO(HW_GPU, "Nx2StutterDetail frame={} ms={:.1f} zones={} sites={} long={}",
+        LOG_INFO(HW_GPU, "Nx2StutterDetail frame={} ms={:.1f} zones={} sites={} long={} waits={}",
                  state.frames, interval_ms,
                  DetailZonesText(Difference(state.zone_ticks, last_zones),
                                  Difference(state.zone_counts, last_zone_counts), running,
                                  ms_per_tick),
-                 sites.empty() ? "none" : sites, longest.empty() ? "none" : longest);
+                 sites.empty() ? "none" : sites, longest.empty() ? "none" : longest, finishes);
     }
     if (now - state.window_start_ns >= SummaryNs) {
         Summarize(state, now);
@@ -540,6 +560,40 @@ void AddSite(Site site, u64 start, u64 end) {
     if (g_long_sites.size() < MaxLongSites) {
         g_long_sites.push_back({site, thread, start, end});
     }
+}
+
+void AddFinish(const std::source_location& location, u64 start, u64 end) {
+    const u64 ticks = end > start ? end - start : 0;
+    std::scoped_lock lock{g_finishes_mutex};
+    const auto it = std::ranges::find_if(g_finishes, [&](const FinishSite& site) {
+        return site.line == location.line() && site.zone == t_open_zone &&
+               std::string_view{site.file} == location.file_name();
+    });
+    if (it != g_finishes.end()) {
+        ++it->count;
+        it->ticks += ticks;
+    } else if (g_finishes.size() < MaxFinishSites) {
+        g_finishes.push_back({location.file_name(), location.line(), t_open_zone, 1, ticks});
+    }
+}
+
+std::string TakeFinishes(double ms_per_tick) {
+    std::vector<FinishSite> finishes;
+    {
+        std::scoped_lock lock{g_finishes_mutex};
+        finishes.swap(g_finishes);
+    }
+    std::ranges::sort(finishes, std::ranges::greater{}, &FinishSite::ticks);
+    std::string text;
+    for (const FinishSite& site : finishes) {
+        std::string_view file{site.file};
+        file = file.substr(file.find_last_of("/\\") + 1);
+        text += fmt::format("{}{}:{}{}{}:{}x{:.1f}", text.empty() ? "" : ",", file, site.line,
+                            site.zone < ZoneCount ? "@" : "",
+                            site.zone < ZoneCount ? Nx2Profile::zone_names[site.zone] : "",
+                            site.count, static_cast<double>(site.ticks) * ms_per_tick);
+    }
+    return text.empty() ? std::string{"none"} : text;
 }
 
 void BootMarker(std::string_view event, std::string_view details) {
