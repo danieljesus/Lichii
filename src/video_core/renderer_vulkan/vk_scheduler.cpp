@@ -15,6 +15,10 @@
 #include <thread>
 #include <utility>
 
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
+
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
@@ -35,6 +39,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -342,7 +347,7 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
     }
     CountProfileSite("Submits", location.file_name(), location.line());
     // When finishing, we need to wait for the submission to have executed on the device.
-    const VideoCommon::StutterTrace::SiteScope site{VideoCommon::StutterTrace::Site::SchedulerFinish};
+    const VideoCommon::StutterTrace::FinishScope finish{location};
     const u64 presubmit_tick = CurrentTick();
     const bool profile = VideoCommon::Nx2Profile::Enabled();
     const u64 start = profile ? VideoCommon::Nx2Profile::Now() : 0;
@@ -475,6 +480,7 @@ void Scheduler::DispatchWork() {
         {
             std::scoped_lock ql{queue_mutex};
             work_queue.push(std::move(chunk));
+            queued_chunks.fetch_add(1, std::memory_order_release);
             chunk = std::move(next_chunk);
             wake = worker_waiting;
         }
@@ -767,6 +773,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
         work = std::move(work_queue.front());
         work_queue.pop();
+        queued_chunks.fetch_sub(1, std::memory_order_relaxed);
         if (empty_waiters != 0 && work_queue.empty()) {
             empty_cv.notify_all();
         }
@@ -775,6 +782,27 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
     while (!stop_token.stop_requested()) {
         std::unique_ptr<CommandChunk> work;
+
+        // Briefly spin for the next chunk while GPURender is actively feeding draws, avoiding
+        // futex sleep/wake syscalls on every 8-draw batch while still sleeping cleanly when idle.
+        if (queued_chunks.load(std::memory_order_acquire) == 0 && !stop_token.stop_requested()) {
+            constexpr u32 MaxSpinIters = 1024;
+            for (u32 i = 0; i < MaxSpinIters; ++i) {
+                if (queued_chunks.load(std::memory_order_acquire) != 0 ||
+                    stop_token.stop_requested()) {
+                    break;
+                }
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+                _mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#elif defined(__aarch64__)
+                asm volatile("yield");
+#else
+                std::this_thread::yield();
+#endif
+            }
+        }
 
         {
             std::unique_lock lk{queue_mutex};
@@ -1390,8 +1418,22 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         }
 
         std::scoped_lock lock{submit_mutex};
-        switch (const VkResult result = master_semaphore->SubmitQueue(
-                    cmdbuf, upload_handle, signal_semaphore, wait_semaphore, signal_value)) {
+        const auto submit = [&] {
+            return master_semaphore->SubmitQueue(cmdbuf, upload_handle, signal_semaphore,
+                                                 wait_semaphore, signal_value);
+        };
+        VkResult result = submit();
+        if (vk::IsMemoryError(result)) {
+            // A submit refused for memory queues nothing and leaves its semaphores as they were.
+            // Work that is done can give the driver the memory back.
+            LOG_ERROR(Render_Vulkan, "A submit failed with {}, retrying once the GPU is idle",
+                      string_VkResult(result));
+            result = device.GetLogical().WaitIdle();
+            if (result == VK_SUCCESS) {
+                result = submit();
+            }
+        }
+        switch (result) {
         case VK_SUCCESS:
             // Log successful queue submission
             if (GPU::Logging::IsActive() &&
@@ -1403,8 +1445,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         case VK_ERROR_DEVICE_LOST:
             device.ReportLoss();
         default:
-            vk::Check(result);
-            break;
+            device.ReportRefusedSubmit(result);
         }
         if (trace_frame_end != 0) {
             if (trace_gpu_sampling) {

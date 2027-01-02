@@ -214,14 +214,14 @@ void SetConfigForTest(std::optional<Spec> spec) {
 
 u64 CodeKey(std::span<const u8> code, u32 header_bytes) {
     using VtxShader::Ampere::Instruction;
-    using Capture = VtxShader::Ampere::ProgramCaptureState;
+    using ProgramCapture = VtxShader::Ampere::ProgramCaptureState;
     std::vector<Instruction> native;
-    Capture capture;
+    ProgramCapture capture;
     const auto is_mov_rz = [](const Instruction& instruction, u32 immediate) {
         return instruction.words[0] == 0x00ff7802U && instruction.words[1] == immediate;
     };
     const size_t limit = (std::min<size_t>)(code.size() / sizeof(Instruction),
-                                            Capture::MaximumInstructions);
+                                            ProgramCapture::MaximumInstructions);
     native.reserve(limit);
     for (u32 index = 0; index < limit; ++index) {
         Instruction instruction;
@@ -235,7 +235,8 @@ u64 CodeKey(std::span<const u8> code, u32 header_bytes) {
         }
         native.push_back(instruction);
         const auto status = capture.Observe(instruction, index);
-        if (status == Capture::Result::InvalidTarget || status == Capture::Result::Complete) {
+        if (status == ProgramCapture::Result::InvalidTarget ||
+            status == ProgramCapture::Result::Complete) {
             break;
         }
     }

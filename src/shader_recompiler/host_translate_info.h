@@ -63,6 +63,9 @@ struct HostTranslateInfo {
     /// an access finds its buffer at run time (NVIDIA: a case per buffer at each access builds
     /// slowly). Needs nonuniform storage buffer array indexing.
     bool index_storage_buffer_array{};
+    /// True when images have 64-bit atomics (VK_EXT_shader_image_atomic_int64). Programs that use
+    /// one are refused without it: 32-bit atomics can't keep the two halves of a texel together.
+    bool support_image_int64_atomics{};
 
     /// The properties that change which values translation reads from the environment, a bit
     /// each: those deciding a pass that reads values, or a pass that changes the program before

@@ -178,7 +178,7 @@ protected:
     ButtonOnlyPollingDataAccessor button_only_data{};
 
     Common::ProcessAddress transfer_memory{};
-    Kernel::KProcess* transfer_memory_owner{};
+    u64 transfer_memory_owner_id{};
 
     Core::System& system;
     Kernel::KEvent* send_command_async_event;

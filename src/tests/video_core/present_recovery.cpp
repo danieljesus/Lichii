@@ -59,6 +59,16 @@ TEST_CASE("An acquire that gets no image recreates the swapchain", "[video_core]
     REQUIRE(Vulkan::ClassifyAcquire(VK_ERROR_DEVICE_LOST) == AcquireAction::Throw);
 }
 
+TEST_CASE("An unknown window system error recreates the swapchain, a refused submit does not",
+          "[video_core][present_recovery]") {
+    REQUIRE(Vulkan::ClassifyAcquire(VK_ERROR_UNKNOWN) == AcquireAction::Recreate);
+    REQUIRE(Vulkan::ClassifyPresent(VK_ERROR_UNKNOWN) == Vulkan::PresentResult::NotQueued);
+    REQUIRE(Vulkan::SurfaceRefused(VK_ERROR_UNKNOWN));
+    REQUIRE(Vulkan::SurfaceRefused(VK_ERROR_INITIALIZATION_FAILED));
+    REQUIRE_FALSE(Vulkan::SurfaceRefused(VK_ERROR_DEVICE_LOST));
+    REQUIRE_FALSE(Vulkan::RecoverableAtPresent(VK_ERROR_UNKNOWN));
+}
+
 TEST_CASE("A changed surface extent is detected, an undefined one is not",
           "[video_core][present_recovery]") {
     constexpr VkExtent2D swapchain{1920, 1080};

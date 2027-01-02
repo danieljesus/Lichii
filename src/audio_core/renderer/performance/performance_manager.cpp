@@ -185,7 +185,7 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version1, PerformanceFrameHeaderV
             frame_offset += sizeof(PerformanceFrameHeaderVersion1);
             history_entries = {reinterpret_cast<PerformanceEntryVersion1*>(frame_offset),
                                history_header->entry_count};
-            frame_offset += entries_per_frame * sizeof(PerformanceFrameHeaderVersion1);
+            frame_offset += entries_per_frame * sizeof(PerformanceEntryVersion1);
             history_details = {reinterpret_cast<PerformanceDetailVersion1*>(frame_offset),
                                history_header->detail_count};
         } else {
@@ -246,7 +246,7 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version1, PerformanceFrameHeaderV
 
     // We're out of frames to output, so if there's enough left in the output buffer for another
     // header, and we output at least 1 frame, set the next header to null.
-    if (out_size > sizeof(PerformanceFrameHeaderVersion1) && out_header != nullptr) {
+    if (out_size >= sizeof(PerformanceFrameHeaderVersion1) && out_header != nullptr) {
         std::memset(out_buffer, 0, sizeof(PerformanceFrameHeaderVersion1));
     }
 
@@ -444,7 +444,7 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version2, PerformanceFrameHeaderV
             frame_offset += sizeof(PerformanceFrameHeaderVersion2);
             history_entries = {reinterpret_cast<PerformanceEntryVersion2*>(frame_offset),
                                history_header->entry_count};
-            frame_offset += entries_per_frame * sizeof(PerformanceFrameHeaderVersion2);
+            frame_offset += entries_per_frame * sizeof(PerformanceEntryVersion2);
             history_details = {reinterpret_cast<PerformanceDetailVersion2*>(frame_offset),
                                history_header->detail_count};
         } else {
@@ -508,7 +508,7 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version2, PerformanceFrameHeaderV
 
     // We're out of frames to output, so if there's enough left in the output buffer for another
     // header, and we output at least 1 frame, set the next header to null.
-    if (out_size > sizeof(PerformanceFrameHeaderVersion2) && out_header != nullptr) {
+    if (out_size >= sizeof(PerformanceFrameHeaderVersion2) && out_header != nullptr) {
         std::memset(out_buffer, 0, sizeof(PerformanceFrameHeaderVersion2));
     }
 

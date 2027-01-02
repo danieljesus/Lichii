@@ -41,7 +41,11 @@ FileSys::PatchManager::Metadata GetApplicationMetadata(Core::System& system, u64
     }
 
     const auto application_id = FileSys::GetBaseTitleID(program_id);
-    if (application_id == program_id) {
+    if (application_id == program_id ||
+        !system.GetContentProvider()
+             .ListEntriesFilter(FileSys::TitleType::Application, FileSys::ContentRecordType::Meta,
+                                program_id)
+             .empty()) {
         return metadata;
     }
 

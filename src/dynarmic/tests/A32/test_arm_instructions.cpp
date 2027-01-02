@@ -6,6 +6,9 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <utility>
+#include <vector>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "dynarmic/tests/A32/testenv.h"
@@ -658,6 +661,42 @@ TEST_CASE("arm: sdiv maximally", "[arm][A32]") {
     REQUIRE(jit.Regs()[2] == 0x80000000);
 }
 
+#if defined(ARCHITECTURE_x86_64) && !defined(_M_ARM64EC)
+TEST_CASE("arm: VRECPS and VRSQRTS round the product before subtracting", "[arm][A32]") {
+    for (const bool inaccurate_nan : {false, true}) {
+        CAPTURE(inaccurate_nan);
+        ArmTestEnv test_env;
+        auto config = GetUserConfig(&test_env);
+        if (inaccurate_nan) {
+            config.unsafe_optimizations = true;
+            config.optimizations |= OptimizationFlag::Unsafe_InaccurateNaN;
+        }
+        A32::Jit jit{config};
+        test_env.code_mem = {0xf2020f54, 0xf2226f54, 0xeafffffe};
+        jit.SetCpsr(0x10);
+        jit.ExtRegs()[4] = 0x3f800001;
+        jit.ExtRegs()[8] = 0x3ffffffe;
+        jit.ExtRegs()[5] = 0x7f7fffff;
+        jit.ExtRegs()[9] = 0x3fc00000;
+        jit.ExtRegs()[10] = 0x7f800000;
+        jit.ExtRegs()[7] = 0x7fc01234;
+
+        test_env.ticks_left = 3;
+        CheckedRun([&]() { jit.Run(); });
+
+        CHECK(jit.ExtRegs()[0] == 0);
+        CHECK(jit.ExtRegs()[13] == 0xff800000);
+        CHECK((jit.Fpscr() & 0x14) == 0x14);
+        if (!inaccurate_nan) {
+            CHECK(jit.ExtRegs()[2] == 0x40000000);
+            CHECK(jit.ExtRegs()[14] == 0x3fc00000);
+            CHECK(jit.ExtRegs()[3] == 0x7fc00000);
+            CHECK(jit.ExtRegs()[15] == 0x7fc00000);
+        }
+    }
+}
+#endif
+
 TEST_CASE("arm: tbl", "[arm][A32]") {
     ArmTestEnv test_env;
     A32::Jit jit{GetUserConfig(&test_env)};
@@ -777,4 +816,83 @@ TEST_CASE("arm: tbx", "[arm][A32]") {
 
     REQUIRE(jit.ExtRegs()[19 * 2 + 0] == 0x05'02'01'00);
     REQUIRE(jit.ExtRegs()[19 * 2 + 1] == 0x20'1F'10'0F);
+}
+
+namespace {
+
+struct ExceptionRecorder final : ArmTestEnv {
+    void ExceptionRaised(u32 pc, A32::Exception exception) override {
+        raised.emplace_back(pc, exception);
+    }
+
+    std::vector<std::pair<u32, A32::Exception>> raised;
+};
+
+// Runs the instruction between two adds to r0 and r1, as user code does
+void RunPrivileged(ExceptionRecorder& test_env, A32::Jit& jit, u32 instruction) {
+    INFO(std::hex << instruction);
+    test_env.raised.clear();
+    test_env.code_mem = {
+        0xe2800001,  // add r0, r0, #1
+        instruction,
+        0xe2811001,  // add r1, r1, #1
+        0xeafffffe,  // b +#0
+    };
+    jit.ClearCache();
+    for (size_t i = 0; i < 15; ++i) {
+        jit.Regs()[i] = 0x100 * static_cast<u32>(i);
+    }
+    jit.Regs()[15] = 0;
+    jit.SetCpsr(0x000001d0);  // User mode, Z clear
+    auto expected = jit.Regs();
+    ++expected[0];
+    ++expected[1];
+    expected[15] = 12;
+
+    test_env.ticks_left = 4;
+    CheckedRun([&]() { jit.Run(); });
+
+    CHECK(jit.Regs() == expected);
+    CHECK(jit.Cpsr() == 0x000001d0);
+}
+
+}  // namespace
+
+TEST_CASE("arm: CPS does nothing in User mode", "[arm][A32]") {
+    ExceptionRecorder test_env;
+    A32::Jit jit{GetUserConfig(&test_env)};
+    for (const u32 instruction : {
+             0xf10c0080u,  // cpsid i
+             0xf10801c0u,  // cpsie aif
+             0xf10e00d3u,  // cpsid if, #19
+             0xf102001fu,  // cps #31
+             0xf1000000u,  // no effect and no mode
+         }) {
+        RunPrivileged(test_env, jit, instruction);
+        CHECK(test_env.raised.empty());
+    }
+}
+
+TEST_CASE("arm: Privileged returns and banked transfers raise an exception in User mode", "[arm][A32]") {
+    using Raised = std::vector<std::pair<u32, A32::Exception>>;
+    ExceptionRecorder test_env;
+    A32::Jit jit{GetUserConfig(&test_env)};
+    for (const u32 instruction : {
+             0xf8bd0a00u,  // rfeia sp!
+             0xf96d0513u,  // srsdb sp!, #19
+             0xe8d20018u,  // ldmia r2, {r3, r4}^
+             0xe8fd8008u,  // ldmia sp!, {r3, pc}^
+             0xe8c20018u,  // stmia r2, {r3, r4}^
+         }) {
+        RunPrivileged(test_env, jit, instruction);
+        CHECK(test_env.raised == Raised{{4, A32::Exception::UnpredictableInstruction}});
+    }
+    for (const u32 instruction : {
+             0x08d20018u,  // ldmiaeq r2, {r3, r4}^
+             0x08fd8008u,  // ldmiaeq sp!, {r3, pc}^
+             0x08c20018u,  // stmiaeq r2, {r3, r4}^
+         }) {
+        RunPrivileged(test_env, jit, instruction);
+        CHECK(test_env.raised.empty());
+    }
 }

@@ -32,6 +32,10 @@ struct BacktraceEntry {
 std::vector<BacktraceEntry> GetBacktraceFromContext(Kernel::KProcess* process,
                                                     const Kernel::Svc::ThreadContext& ctx);
 std::vector<BacktraceEntry> GetBacktrace(const Kernel::KThread* thread);
+/// GetBacktraceFromContext in two steps. The first reads the guest's stack without kernel locks.
+std::vector<u64> WalkBacktrace(Kernel::KProcess* process, const Kernel::Svc::ThreadContext& ctx);
+std::vector<BacktraceEntry> SymbolicateBacktrace(Kernel::KProcess* process,
+                                                 std::span<const u64> addresses);
 /// The backtraces of several threads of one process, its modules and symbols read once.
 std::vector<std::vector<BacktraceEntry>> GetBacktraces(
     Kernel::KProcess* process, std::span<const Kernel::KThread* const> threads);

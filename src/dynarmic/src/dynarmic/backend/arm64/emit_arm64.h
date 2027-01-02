@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "common/common_types.h"
@@ -175,7 +176,12 @@ struct EmitConfig {
     u64 cache_generation = 0;
 };
 
-EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& emit_conf, FastmemManager& fastmem_manager);
+struct CodeBufferExhausted : std::runtime_error {
+    CodeBufferExhausted() : std::runtime_error{"ARM64 JIT block does not fit in the code cache"} {}
+};
+
+EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& emit_conf,
+                           FastmemManager& fastmem_manager, std::size_t max_size);
 
 template<IR::Opcode op>
 void EmitIR(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);

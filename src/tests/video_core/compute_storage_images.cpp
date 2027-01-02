@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <semaphore>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -184,11 +185,10 @@ struct ScopedSkipInvalidation {
     const bool previous = Settings::values.skip_cpu_inner_invalidation.GetValue();
 };
 
-/// Has the pipeline caches made while it lives build at once: a draw is skipped until its pipeline
-/// is there.
+/// Sets whether the pipeline caches made while it lives build synchronously or asynchronously.
 struct ScopedSynchronousPipelines {
-    ScopedSynchronousPipelines() {
-        Settings::values.use_asynchronous_shaders.SetValue(false);
+    explicit ScopedSynchronousPipelines(bool synchronous = true) {
+        Settings::values.use_asynchronous_shaders.SetValue(!synchronous);
     }
     ~ScopedSynchronousPipelines() {
         Settings::values.use_asynchronous_shaders.SetValue(previous);
@@ -292,8 +292,9 @@ struct Fixture {
     Fermi2D::MemoryLayout layout = Fermi2D::MemoryLayout::Pitch; ///< Of the images blits make
     Tegra::RenderTargetFormat format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM; ///< Of them too
 
-    explicit Fixture(Settings::ResolutionSetup setup = Settings::ResolutionSetup::Res1X)
-        : resolution{setup} {
+    explicit Fixture(Settings::ResolutionSetup setup = Settings::ResolutionSetup::Res1X,
+                     bool async_shaders = false)
+        : resolution{setup}, synchronous_pipelines{!async_shaders} {
         system.Initialize();
         process = std::make_unique<Kernel::KProcess>(system.Kernel());
         auto& table = process->GetPageTable().GetImpl();
@@ -321,6 +322,9 @@ struct Fixture {
 
         std::memcpy(Bytes(Program), AddOne.data(), sizeof(AddOne));
         std::memcpy(Bytes(VertexProgram), AddOnePerVertex.data(), sizeof(AddOnePerVertex));
+        auto& regs = channel.payload->maxwell_3d.regs;
+        regs.tex_header.address_low = GpuBase + 0x3f000;
+        regs.tex_header.limit = 0;
     }
 
     ~Fixture() {
@@ -1325,4 +1329,99 @@ TEST_CASE("A dispatch leaves a target it can't take scaled",
     CHECK(f.watch.pass_widths == cleared);
     CHECK(f.watch.dispatches != 0);
     CHECK(f.watch.dispatches_in_pass == 0);
+}
+
+TEST_CASE("A pipeline that the driver rejects doesn't keep its shader modules",
+          "[video_core][vulkan][failed_pipeline]") {
+    const bool compute = GENERATE(true, false);
+    CAPTURE(compute);
+    const auto fixture = std::make_unique<Fixture>();
+    auto& f = *fixture;
+    // The rest of the rasterizer makes some of its own. The fixture's watch restores these later.
+    static std::mutex mutex;
+    static std::set<VkShaderModule> modules;
+    static u32 rejected;
+    static PFN_vkCreateShaderModule create;
+    static PFN_vkDestroyShaderModule destroy;
+    modules.clear();
+    rejected = 0;
+    auto& dispatch = const_cast<Vulkan::vk::DeviceDispatch&>(f.vulkan.device->GetDispatchLoader());
+    create = dispatch.vkCreateShaderModule;
+    destroy = dispatch.vkDestroyShaderModule;
+    dispatch.vkCreateShaderModule = [](VkDevice device, const VkShaderModuleCreateInfo* info,
+                                       const VkAllocationCallbacks* callbacks,
+                                       VkShaderModule* module) {
+        const VkResult result = create(device, info, callbacks, module);
+        std::scoped_lock lock{mutex};
+        if (result == VK_SUCCESS) {
+            modules.insert(*module);
+        }
+        return result;
+    };
+    dispatch.vkDestroyShaderModule = [](VkDevice device, VkShaderModule module,
+                                        const VkAllocationCallbacks* callbacks) {
+        {
+            std::scoped_lock lock{mutex};
+            modules.erase(module);
+        }
+        destroy(device, module, callbacks);
+    };
+    dispatch.vkCreateComputePipelines = [](VkDevice, VkPipelineCache, u32,
+                                           const VkComputePipelineCreateInfo*,
+                                           const VkAllocationCallbacks*, VkPipeline*) {
+        std::scoped_lock lock{mutex};
+        ++rejected;
+        return VK_ERROR_UNKNOWN;
+    };
+    dispatch.vkCreateGraphicsPipelines = [](VkDevice, VkPipelineCache, u32,
+                                            const VkGraphicsPipelineCreateInfo*,
+                                            const VkAllocationCallbacks*, VkPipeline*) {
+        std::scoped_lock lock{mutex};
+        ++rejected;
+        return VK_ERROR_UNKNOWN;
+    };
+    if (compute) {
+        f.Dispatch();
+    } else {
+        f.Draw(Storage, ImageWords);
+    }
+    f.scheduler.Finish();
+    {
+        std::scoped_lock lock{mutex};
+        CHECK(rejected != 0);
+        CHECK(modules.empty());
+    }
+    CHECK(Count(f.Read(Storage), 0) == ImageWords); // It was skipped
+}
+
+TEST_CASE("A draw without a rasterizer waits for its pipeline so its storage writes happen",
+          "[video_core][vulkan][compute_storage_images][async_draw]") {
+    const auto fixture = std::make_unique<Fixture>(Settings::ResolutionSetup::Res1X, true);
+    auto& f = *fixture;
+    f.Write(Storage, 0);
+    f.Draw(Storage, ImageWords);
+    CHECK(Count(f.Read(Storage), 1) == ImageWords);
+}
+
+TEST_CASE("A transform feedback draw waits for its pipeline so its buffer is written",
+          "[video_core][vulkan][compute_storage_images][async_draw]") {
+    const auto fixture = std::make_unique<Fixture>(Settings::ResolutionSetup::Res1X, true);
+    auto& f = *fixture;
+    if (!f.vulkan.device->IsExtTransformFeedbackSupported()) {
+        SKIP("The device has no VK_EXT_transform_feedback");
+    }
+    f.Write(Other, 0);
+    auto& regs = f.channel.payload->maxwell_3d.regs;
+    regs.transform_feedback_enabled = 1;
+    auto& target = regs.transform_feedback.buffers[0];
+    target.enable = 1;
+    target.address_high = static_cast<u32>(Other >> 32);
+    target.address_low = static_cast<u32>(Other);
+    target.size = ImageBytes;
+    regs.transform_feedback.controls[0].varying_count.Assign(1);
+    regs.transform_feedback.controls[0].stride = sizeof(u32);
+    regs.stream_out_layout[0][0].attribute0.Assign(0x80 / sizeof(u32));
+    f.Draw(Storage, ImageWords);
+    regs.transform_feedback_enabled = 0;
+    CHECK(Count(f.Read(Other), std::bit_cast<u32>(9.0f)) == ImageWords);
 }

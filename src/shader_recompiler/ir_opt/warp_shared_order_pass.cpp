@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <string_view>
-#include <unordered_map>
 
+#include "common/container/unordered_map.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/ir_opt/passes.h"
 
@@ -89,6 +89,18 @@ Pending Transfer(const IR::Block& block, Pending pending) {
     }
     return pending;
 }
+
+bool AccessesShared(const IR::Program& program) {
+    for (const IR::Block* const block : program.blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            const IR::Opcode opcode{inst.GetOpcode()};
+            if (LoadsShared(opcode) || WritesShared(opcode) || IsSharedAtomic(opcode)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 } // Anonymous namespace
 
 // NVIDIA guest code reads words other threads of its warp stored in shared memory with no barrier
@@ -99,7 +111,10 @@ Pending Transfer(const IR::Block& block, Pending pending) {
 // in step, as AMD does. The Vulkan memory model does not guarantee it, and NVIDIA hosts, whose
 // threads can drift apart within a subgroup, may still read the old value.
 void WarpSharedOrderPass(IR::Program& program) {
-    std::unordered_map<const IR::Block*, Pending> pending_out;
+    if (!AccessesShared(program)) {
+        return;
+    }
+    Common::unordered_map<const IR::Block*, Pending> pending_out;
     const auto pending_in = [&](const IR::Block& block) {
         Pending pending{Pending::None};
         for (const IR::Block* const pred : block.ImmPredecessors()) {

@@ -4,9 +4,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <climits>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
@@ -31,7 +33,8 @@
 #endif
 
 #ifdef __APPLE__
-#include <sys/param.h> // Used in GetBundleDirectory()
+#include <mach-o/dyld.h> // Used in GetExeDirectory()
+#include <sys/param.h>   // Used in GetBundleDirectory()
 
 // CFURL contains __attribute__ directives that gcc does not know how to parse, so we need to just
 // ignore them if we're not using clang. The macro is only used to prevent linking against
@@ -331,23 +334,6 @@ void CreateEdenPaths() {
 
 #ifdef _WIN32
 
-fs::path GetExeDirectory() {
-    std::wstring exe_path(MAX_PATH, L'\0');
-    for (;;) {
-        const auto length = GetModuleFileNameW(nullptr, exe_path.data(),
-                                               static_cast<DWORD>(exe_path.size()));
-        if (!length) {
-            LOG_ERROR(Common_Filesystem, "Failed to get the path to the executable");
-            return {};
-        }
-        if (length < exe_path.size()) {
-            exe_path.resize(length);
-            return fs::path{exe_path}.parent_path();
-        }
-        exe_path.resize(exe_path.size() * 2);
-    }
-}
-
 fs::path GetAppDataRoamingDirectory() {
     // EDEN_APPDATA_ROAMING stands in for the known folder, as XDG_DATA_HOME and the like do on
     // other systems, so that a test run can keep away from the user's own data: the paths the
@@ -430,6 +416,48 @@ fs::path GetDataDirectory(const std::string& env_name) {
 }
 
 #endif
+
+fs::path GetExeDirectory() {
+#ifdef _WIN32
+    std::wstring exe_path(MAX_PATH, L'\0');
+    for (;;) {
+        const auto length = GetModuleFileNameW(nullptr, exe_path.data(),
+                                               static_cast<DWORD>(exe_path.size()));
+        if (!length) {
+            LOG_ERROR(Common_Filesystem, "Failed to get the path to the executable");
+            return {};
+        }
+        if (length < exe_path.size()) {
+            exe_path.resize(length);
+            return fs::path{exe_path}.parent_path();
+        }
+        exe_path.resize(exe_path.size() * 2);
+    }
+#elif defined(__APPLE__)
+    std::array<char, 4096> path{};
+    uint32_t size = static_cast<uint32_t>(path.size());
+    if (_NSGetExecutablePath(path.data(), &size) != 0) {
+        LOG_ERROR(Common_Filesystem, "Failed to get the path to the executable");
+        return {};
+    }
+    std::error_code ec;
+    const auto canonical = fs::canonical(path.data(), ec);
+    if (ec) {
+        LOG_ERROR(Common_Filesystem, "Failed to resolve the path to the executable: {}",
+                  ec.message());
+        return {};
+    }
+    return canonical.parent_path();
+#else
+    std::error_code ec;
+    const auto exe = fs::read_symlink("/proc/self/exe", ec);
+    if (ec) {
+        LOG_ERROR(Common_Filesystem, "Failed to get the path to the executable: {}", ec.message());
+        return {};
+    }
+    return exe.parent_path();
+#endif
+}
 
 #ifdef __APPLE__
 

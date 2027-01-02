@@ -18,6 +18,12 @@ namespace Core::Frontend {
 using BorderColor = std::array<u8, 4>;
 using ExplainText = std::array<char, 0x81>;
 
+enum class ControllerSupportResult : u32 {
+    Success = 0,
+    Cancel = 1,
+    NotSupportedNpadStyle = 2,
+};
+
 struct ControllerParameters {
     s8 min_players{};
     s8 max_players{};
@@ -47,7 +53,7 @@ struct ControllerParameters {
 
 class ControllerApplet : public Applet {
 public:
-    using ReconfigureCallback = std::function<void(bool)>;
+    using ReconfigureCallback = std::function<void(ControllerSupportResult)>;
 
     virtual ~ControllerApplet();
 

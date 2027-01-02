@@ -344,6 +344,9 @@ IR::Opcode IndexedInstruction(const IR::Inst& inst) {
     case IR::Opcode::BoundImageAtomicUMax32:
     case IR::Opcode::BindlessImageAtomicUMax32:
         return IR::Opcode::ImageAtomicUMax32;
+    case IR::Opcode::BoundImageAtomicUMax64:
+    case IR::Opcode::BindlessImageAtomicUMax64:
+        return IR::Opcode::ImageAtomicUMax64;
     case IR::Opcode::BoundImageAtomicInc32:
     case IR::Opcode::BindlessImageAtomicInc32:
         return IR::Opcode::ImageAtomicInc32;
@@ -375,6 +378,7 @@ bool IsStorageImageOpcode(IR::Opcode opcode) {
     case IR::Opcode::ImageAtomicUMin32:
     case IR::Opcode::ImageAtomicSMax32:
     case IR::Opcode::ImageAtomicUMax32:
+    case IR::Opcode::ImageAtomicUMax64:
     case IR::Opcode::ImageAtomicInc32:
     case IR::Opcode::ImageAtomicDec32:
     case IR::Opcode::ImageAtomicAnd32:
@@ -462,6 +466,7 @@ bool IsBindless(const IR::Inst& inst) {
     case IR::Opcode::BindlessImageAtomicUMin32:
     case IR::Opcode::BindlessImageAtomicSMax32:
     case IR::Opcode::BindlessImageAtomicUMax32:
+    case IR::Opcode::BindlessImageAtomicUMax64:
     case IR::Opcode::BindlessImageAtomicInc32:
     case IR::Opcode::BindlessImageAtomicDec32:
     case IR::Opcode::BindlessImageAtomicAnd32:
@@ -486,6 +491,7 @@ bool IsBindless(const IR::Inst& inst) {
     case IR::Opcode::BoundImageAtomicUMin32:
     case IR::Opcode::BoundImageAtomicSMax32:
     case IR::Opcode::BoundImageAtomicUMax32:
+    case IR::Opcode::BoundImageAtomicUMax64:
     case IR::Opcode::BoundImageAtomicInc32:
     case IR::Opcode::BoundImageAtomicDec32:
     case IR::Opcode::BoundImageAtomicAnd32:
@@ -2330,6 +2336,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         case IR::Opcode::ImageAtomicUMin32:
         case IR::Opcode::ImageAtomicSMax32:
         case IR::Opcode::ImageAtomicUMax32:
+        case IR::Opcode::ImageAtomicUMax64:
         case IR::Opcode::ImageAtomicInc32:
         case IR::Opcode::ImageAtomicDec32:
         case IR::Opcode::ImageAtomicAnd32:
@@ -2342,6 +2349,14 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
             const bool is_written{inst->GetOpcode() != IR::Opcode::ImageRead};
             const bool is_read{inst->GetOpcode() != IR::Opcode::ImageWrite};
+            const bool is_atomic64{inst->GetOpcode() == IR::Opcode::ImageAtomicUMax64};
+            if (is_atomic64 && (!host_info.support_int64 || !host_info.support_image_int64_atomics)) {
+                throw NotImplementedException(
+                    "64-bit image atomics need VK_EXT_shader_image_atomic_int64, which this "
+                    "graphics driver does not offer");
+            }
+            const ImageFormat image_format{is_atomic64 ? ImageFormat::R64_UINT
+                                                       : flags.image_format.Value()};
             if (flags.image_byte_address != 0) {
                 if (inst->GetOpcode() != IR::Opcode::ImageWrite ||
                     flags.image_format != ImageFormat::R32_UINT ||
@@ -2371,7 +2386,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 const IR::U32 y{ir.CompositeExtract(coords, 1)};
                 inst->SetArg(1, ir.CompositeConstruct(ir.ShiftRightArithmetic(x, ir.Imm32(2)), y));
             }
-            const bool is_integer{flags.image_byte_address != 0 ||
+            const bool is_integer{flags.image_byte_address != 0 || is_atomic64 ||
                                   is_texture_pixel_format_integer(cbuf)};
             std::optional<TexturePixelFormat> read_format;
             if (host_info.needs_typeless_read_formats &&
@@ -2402,7 +2417,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             } else {
                 index = descriptors.Add(ImageDescriptor{
                     .type = flags.type,
-                    .format = flags.image_format,
+                    .format = image_format,
                     .is_written = is_written,
                     .is_read = is_read,
                     .is_integer = is_integer,

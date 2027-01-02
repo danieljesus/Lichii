@@ -68,6 +68,12 @@ Result IRS::ActivateIrsensor(ClientAppletResourceUserId aruid) {
 
 Result IRS::DeactivateIrsensor(ClientAppletResourceUserId aruid) {
     LOG_WARNING(Service_IRS, "(STUBBED) called, applet_resource_user_id={}", aruid.pid);
+
+    for (const auto& processor : processors) {
+        if (processor) {
+            processor->ClearTransferMemoryAddress(aruid.pid);
+        }
+    }
     R_SUCCEED();
 }
 
@@ -88,6 +94,9 @@ Result IRS::StopImageProcessor(Core::IrSensor::IrCameraHandle camera_handle,
     R_TRY(IsIrCameraHandleValid(camera_handle));
 
     // TODO: Stop Image processor
+    if (const auto& processor = processors[camera_handle.npad_id]) {
+        processor->ClearTransferMemoryAddress(aruid.pid);
+    }
     npad_device->SetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex,
                                 Common::Input::PollingMode::Active);
     R_SUCCEED();
@@ -339,6 +348,9 @@ Result IRS::StopImageProcessorAsync(Core::IrSensor::IrCameraHandle camera_handle
     R_TRY(IsIrCameraHandleValid(camera_handle));
 
     // TODO: Stop image processor async
+    if (const auto& processor = processors[camera_handle.npad_id]) {
+        processor->ClearTransferMemoryAddress(aruid.pid);
+    }
     npad_device->SetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex,
                                 Common::Input::PollingMode::Active);
 

@@ -683,6 +683,7 @@ Shader::HostTranslateInfo OfflineHost() {
         field("support_conditional_barrier", &H::support_conditional_barrier);
         field("single_lane_geometry_subgroups", &H::single_lane_geometry_subgroups);
         field("support_byte_addressed_r16", &H::support_byte_addressed_r16);
+        field("support_image_int64_atomics", &H::support_image_int64_atomics);
         field("support_handle_table_arrays", &H::support_handle_table_arrays);
         field("support_storage_image_arrays", &H::support_storage_image_arrays);
         field("needs_typeless_read_formats", &H::needs_typeless_read_formats);

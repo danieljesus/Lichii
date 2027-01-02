@@ -172,6 +172,7 @@ public:
         std::span<const std::pair<DAddr, std::size_t>> sequences) override;
     void OnCacheInvalidation(DAddr addr, u64 size) override;
     void OnCacheInvalidations(std::span<const std::pair<DAddr, u64>> ranges) override;
+    void OnFaultedWrite(DAddr addr, u64 size) override;
     bool TryCacheInvalidation(DAddr addr, u64 size) override;
     bool OnCPUWrite(DAddr addr, u64 size) override;
     void InvalidateGPUCache() override;
@@ -214,6 +215,9 @@ public:
                                    std::array<f32, 2> motion_scale, bool use_history,
                                    std::optional<std::array<u32, 2>> render_region) override;
     VideoCommon::OotNetwork::BypassState* OotNetworkBypass() override;
+    VideoCommon::OotNetwork::BypassState* OotNetworkBypassBack() override {
+        return OcarinaTemporalMayRun() ? nullptr : &oot_network_bypass;
+    }
     Tegra::Engines::AccelerateDMAInterface& AccessAccelerateDMA() override;
     void AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                   std::span<const u8> memory) override;
@@ -271,7 +275,7 @@ private:
     /// Records the parts of a clear asked for on `framebuffer`, one of the bound render targets'.
     void ClearFramebuffer(Tegra::Engines::Maxwell3D::Regs& regs, u32 layer_count,
                           const Framebuffer* framebuffer, bool use_color, bool use_depth,
-                          bool use_stencil);
+                          u8 stencil_mask);
     /// Zeroes the storage buffers under the whole-surface zero clear ClearImpl just recorded.
     void ZeroBuffersUnderClear();
     /// The back: posts `op` to GPURender with the state tracker on the view's flags (its submits
@@ -398,7 +402,7 @@ private:
     void UpdateDepthTestEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateDepthWriteEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateDepthCompareOp(Tegra::Engines::Maxwell3D::Regs& regs);
-    void UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs);
+    void UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs, bool has_tessellation);
     void UpdateRasterizerDiscardEnable(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateConservativeRasterizationMode(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateLineStippleEnable(Tegra::Engines::Maxwell3D::Regs& regs);

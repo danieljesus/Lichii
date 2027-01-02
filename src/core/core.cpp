@@ -291,6 +291,7 @@ struct System::Impl {
           profile_manager{std::make_shared<Service::Account::ProfileManager>(profile_storage)} {}
 
     u64 program_id;
+    std::atomic<u64> maxwell_gob_program{};
 
     void EnsureFilesystem() {
         if (virtual_filesystem == nullptr) {
@@ -1057,7 +1058,8 @@ struct System::Impl {
     std::optional<Tools::RenderdocAPI> renderdoc_api;
     std::optional<Tegra::GPU> gpu_core;
 
-    std::array<Core::GPUDirtyMemoryManager, Core::Hardware::NUM_CPU_CORES> gpu_dirty_memory_managers;
+    std::array<Core::GPUDirtyMemoryManager, Core::Hardware::NUM_CPU_CORES + 1>
+        gpu_dirty_memory_managers;
     std::vector<std::vector<u8>> user_channel;
     std::vector<std::vector<u8>> general_channel;
 
@@ -1311,6 +1313,14 @@ const VideoCore::RendererBase& System::Renderer() const {
     return impl->gpu_core->Renderer();
 }
 
+std::shared_ptr<VideoCore::RendererBase> System::HoldRenderer() {
+    const auto use = Nx2Debug::SessionUse::Begin();
+    if (!use || !IsPoweredOn()) {
+        return {};
+    }
+    return {use, &Renderer()};
+}
+
 Kernel::KernelCore& System::Kernel() {
     return impl->kernel;
 }
@@ -1362,6 +1372,14 @@ const Core::SpeedLimiter& System::SpeedLimiter() const {
 u64 System::GetApplicationProcessProgramID() const {
     const auto* const process = impl->kernel.ApplicationProcess();
     return process != nullptr ? process->GetProgramId() : 0;
+}
+
+u64 System::MaxwellGobProgram() const {
+    return impl->maxwell_gob_program.load(std::memory_order_relaxed);
+}
+
+void System::SetMaxwellGobProgram(u64 program_id) {
+    impl->maxwell_gob_program.store(program_id, std::memory_order_relaxed);
 }
 
 u64 System::GetProgramIdForProcessId(u64 process_id) const {

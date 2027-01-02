@@ -1,15 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <array>
 #include <filesystem>
 #include <string_view>
-#include <system_error>
 #include <vector>
-
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 
 #include "common/fs/file.h"
 #include "common/fs/fs.h"
@@ -21,25 +15,8 @@ namespace FileSys::SystemArchive::SharedFontData {
 
 namespace {
 
-std::filesystem::path ExeDirectory() {
-#ifdef _WIN32
-    return Common::FS::GetExeDirectory();
-#elif defined(__APPLE__)
-    std::array<char, 4096> path{};
-    u32 size = static_cast<u32>(path.size());
-    std::error_code ec;
-    if (_NSGetExecutablePath(path.data(), &size) != 0) {
-        return {};
-    }
-    return std::filesystem::canonical(path.data(), ec).parent_path();
-#else
-    std::error_code ec;
-    return std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
-#endif
-}
-
 std::vector<u8> ReadFont(std::string_view name) {
-    const auto exe = ExeDirectory();
+    const auto exe = Common::FS::GetExeDirectory();
     // Beside the program, in a macOS bundle, and installed on Linux or in its packages.
     for (const auto& folder : {exe / "fonts", exe.parent_path() / "Resources" / "fonts",
                                exe.parent_path() / "share" / "lichii" / "fonts"}) {

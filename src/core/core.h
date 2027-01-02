@@ -336,6 +336,10 @@ public:
     /// Gets an immutable reference to the renderer.
     [[nodiscard]] const VideoCore::RendererBase& Renderer() const;
 
+    /// The renderer for a thread that the teardown doesn't wait for, like the window's. Stopping
+    /// the game frees the renderer only once this is let go. Empty when no game runs.
+    [[nodiscard]] std::shared_ptr<VideoCore::RendererBase> HoldRenderer();
+
     /// Gets a mutable reference to the audio interface
     [[nodiscard]] AudioCore::AudioCore& AudioCore();
 
@@ -391,6 +395,10 @@ public:
     [[nodiscard]] const Core::SpeedLimiter& SpeedLimiter() const;
 
     [[nodiscard]] u64 GetApplicationProcessProgramID() const;
+
+    /// The program whose texture headers asked for the Tegra X1's GOB order, 0 for none.
+    [[nodiscard]] u64 MaxwellGobProgram() const;
+    void SetMaxwellGobProgram(u64 program_id);
 
     [[nodiscard]] u64 GetProgramIdForProcessId(u64 process_id) const;
 
