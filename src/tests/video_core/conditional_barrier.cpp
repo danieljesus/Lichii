@@ -80,7 +80,7 @@ struct TestProgram {
     }
 };
 
-enum class Guard { Uniform, Invocation, ShuffleBounds };
+enum class Guard { Uniform, Invocation, ShuffleBounds, Coverage };
 enum class Leave { Never, InvocationBreak, InvocationReturn };
 
 // if (guard) { i = 0; do { BAR.SYNC; if (tid == i) break or return; [if (tid != 0) {}] }
@@ -126,6 +126,9 @@ struct BarrierLoop : TestProgram {
             const IR::U32 shuffled{
                 start.ShuffleDown(start.Imm32(1), start.Imm32(1), start.Imm32(31), start.Imm32(0))};
             guard_value = start.GetInBoundsFromOp(shuffled);
+        }
+        if (guard == Guard::Coverage) {
+            guard_value = start.INotEqual(start.SampleMask(), start.Imm32(1));
         }
         const IR::U1 guard_cond{start.ConditionRef(guard_value)};
 
@@ -314,6 +317,14 @@ TEST_CASE("Barriers guarded by a shuffle's lane bounds wait while the workgroup 
     CHECK(shader.Count(IR::Opcode::Barrier) == 0);
     CHECK(shader.Count(IR::Opcode::VotedBarrier) == 1);
     CHECK(shader.Count(IR::Opcode::BarrierVote) == 3);
+}
+
+TEST_CASE("Barriers guarded by the coverage mask keep only their memory ordering",
+          "[shader][barrier]") {
+    BarrierLoop shader{Guard::Coverage, Leave::Never, Shader::Stage::Fragment};
+    CHECK(shader.Count(IR::Opcode::Barrier) == 0);
+    CHECK(shader.Count(IR::Opcode::WorkgroupMemoryBarrier) == 1);
+    CHECK(shader.program.info.demoted_conditional_barrier);
 }
 
 TEST_CASE("Barriers under control flow the whole workgroup takes stay execution barriers",

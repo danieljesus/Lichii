@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <array>
+#include <vector>
+
 #include <catch2/catch_test_macros.hpp>
 #include "common/page_table.h"
 #include "common/scope_exit.h"
@@ -53,4 +57,39 @@ TEST_CASE("Memory spans need every page backed by one linear host range", "[core
     REQUIRE(memory.GetSpan(end, 1) == nullptr);
     // A zero-length lookup inside a mapped page retains the old behavior.
     REQUIRE(memory.GetSpan(0xC000, 0) == backing + 0x30000);
+}
+
+TEST_CASE("Memory reads the last pages of the address space", "[core]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    system.Initialize();
+    Kernel::KProcess process{system.Kernel()};
+    SCOPE_EXIT {
+        system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& table = process.GetPageTable().GetImpl();
+    // The table fills whole host pages, so that what is after its last entry isn't its own.
+    table.Resize(27, 12);
+    u8* const backing = system.DeviceMemory().buffer.BackingBasePointer();
+    for (u64 page = 0x7ffe; page < 0x8000; ++page) {
+        table.entries.GetAndFault(page).Store(false, Common::PageType::Memory, 1,
+                                              reinterpret_cast<uintptr_t>(backing) -
+                                                  (0x7ffeULL << 12));
+    }
+    std::fill_n(backing, 0x1000, u8{1});
+    std::fill_n(backing + 0x1000, 0x1000, u8{2});
+    auto& memory = process.GetMemory();
+    memory.SetCurrentPageTable(process);
+
+    // Both pages, up to the end
+    std::vector<u8> both(0x2000);
+    CHECK(memory.ReadBlock(0x7ffe000, both.data(), both.size()));
+    CHECK(both.front() == 1);
+    CHECK(both.back() == 2);
+    // Two bytes on two pages
+    std::array<u8, 2> across{};
+    CHECK(memory.ReadBlock(0x7ffefff, across.data(), across.size()));
+    CHECK(across == std::array<u8, 2>{1, 2});
+    // Nothing is past the end
+    CHECK_FALSE(memory.ReadBlock(0x7fff000, both.data(), both.size()));
 }

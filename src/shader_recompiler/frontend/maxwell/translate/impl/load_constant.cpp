@@ -26,7 +26,7 @@ std::pair<IR::U32, IR::U32> Slot(IR::IREmitter& ir, Mode mode, const IR::U32& im
     default:
         break;
     }
-    throw NotImplementedException("Mode {}", mode);
+    throw NotImplementedException("LDC mode {}", mode);
 }
 } // Anonymous namespace
 

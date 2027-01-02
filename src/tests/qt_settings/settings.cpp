@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
 #include <system_error>
+#include <thread>
+#include <httplib.h>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -20,7 +27,9 @@
 #include <QLineEdit>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPointer>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRawFont>
 #include <QScrollArea>
@@ -30,6 +39,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolTip>
@@ -42,12 +52,16 @@
 #include <QTextLayout>
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/crypto/ncz_decompressor.h"
+#include "core/file_sys/vfs/vfs_vector.h"
+#include "core/hle/service/filesystem/filesystem.h"
 #include "core/internal_network/network_interface.h"
 #include "frontend_common/profile_import.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
+#include "qt_common/render/ncz_cache_notice.h"
 #include "lichii/automatic_reports_dialog.h"
 #include "lichii/bootmanager.h"
 #include "lichii/bug_report_dialog.h"
@@ -57,9 +71,12 @@
 #include "lichii/multiplayer/host_room.h"
 #include "lichii/multiplayer/state.h"
 #include "lichii/sent_reports.h"
+#include "lichii/unpack_progress.h"
 #include "lichii/util/controller_navigation.h"
 #include "lichii/configuration/configure_audio.h"
+#include "lichii/configuration/configure_filesystem.h"
 #include "lichii/configuration/configure_input_advanced.h"
+#include "lichii/configuration/configure_input_per_game.h"
 #include "lichii/configuration/configure_input_player.h"
 #include "lichii/configuration/configure_touch_from_button.h"
 #include "lichii/configuration/input_profiles.h"
@@ -93,6 +110,46 @@ InputCommon::MouseButton GRenderWindow::QtButtonToMouseButton(Qt::MouseButton) {
 
 namespace {
 
+struct ProfileTestContext {
+    bool Initialize() {
+        using namespace Common::FS;
+        if (!temp.isValid()) {
+            return false;
+        }
+        const auto root = QDir(temp.path()).filesystemPath();
+        if (!std::filesystem::create_directories(root / "config")) {
+            return false;
+        }
+        SetEdenPath(EdenPath::EdenDir, root);
+        SetEdenPath(EdenPath::ConfigDir, root / "config");
+        ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        Settings::SetConfiguringGlobal(true);
+        input.Initialize();
+        initialized = true;
+        return true;
+    }
+
+    ~ProfileTestContext() {
+        using namespace Common::FS;
+        if (initialized) {
+            input.Shutdown();
+        }
+        Settings::SetConfiguringGlobal(configuring_global);
+        Settings::RestoreGlobalState(false);
+        Settings::values.players = saved;
+        SetEdenPath(EdenPath::EdenDir, eden);
+        SetEdenPath(EdenPath::ConfigDir, config);
+    }
+
+    QTemporaryDir temp;
+    const std::filesystem::path eden = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
+    const std::filesystem::path config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+    const decltype(Settings::values.players) saved = Settings::values.players;
+    const bool configuring_global = Settings::IsConfiguringGlobal();
+    InputCommon::InputSubsystem input;
+    bool initialized = false;
+};
+
 QAbstractButton* FindButton(QWidget& parent, const QString& text) {
     for (auto* button : parent.findChildren<QAbstractButton*>()) {
         if (button->isVisible() && (button->text() == text || button->accessibleName() == text)) {
@@ -102,10 +159,221 @@ QAbstractButton* FindButton(QWidget& parent, const QString& text) {
     return nullptr;
 }
 
+/// A solid NCZ on a slow disk: reading all of it takes at least 1.28 s.
+class SlowNcz final : public FileSys::VectorVfsFile {
+public:
+    static constexpr std::size_t Header = 0x4000;
+    static constexpr std::size_t Size = 64 << 20;
+
+    SlowNcz() : FileSys::VectorVfsFile(Make(), "synthetic.ncz") {}
+
+    std::size_t Read(u8* out, std::size_t length, std::size_t offset) const override {
+        if (length == 1 << 20) {
+            QThread::msleep(20);
+        }
+        return FileSys::VectorVfsFile::Read(out, length, offset);
+    }
+
+private:
+    static std::vector<u8> Make() {
+        std::vector<u8> out(Header);
+        const auto put = [&out](u64 value) {
+            for (int i = 0; i < 8; ++i) {
+                out.push_back(static_cast<u8>(value >> (i * 8)));
+            }
+        };
+        out.insert(out.end(), {'N', 'C', 'Z', 'S', 'E', 'C', 'T', 'N'});
+        for (const u64 value : {u64{1}, u64{Header}, u64{Size}, u64{1}, u64{0}}) {
+            put(value);
+        }
+        out.resize(out.size() + 32);
+        // One Zstandard frame of raw blocks, with a 1 MiB window.
+        out.insert(out.end(), {0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x50});
+        constexpr std::size_t Block = 128 << 10;
+        for (std::size_t at = 0; at < Size; at += Block) {
+            const u32 head = static_cast<u32>(Block << 3) | (at + Block == Size ? 1 : 0);
+            out.insert(out.end(), {static_cast<u8>(head), static_cast<u8>(head >> 8),
+                                   static_cast<u8>(head >> 16)});
+            out.resize(out.size() + Block, static_cast<u8>(at / Block));
+        }
+        return out;
+    }
+};
+
+constexpr const char* ReplyReport = "LR-7K3M-0001";
+
+/// A report server with one report. It answers a reply with `reply` and a question with `known`.
+struct ReplyServer {
+    ReplyServer() {
+        const auto answer = [](httplib::Response& response, int status) {
+            response.status = status;
+            response.set_content(status == 404 ? R"({"error": {"code": "not_found"}})" : "{}",
+                                 "application/json");
+        };
+        const std::string path = std::string{"/v1/reports/"} + ReplyReport;
+        server.Post(path + "/reply", [this, answer](const auto& request, auto& response) {
+            std::scoped_lock lock{mutex};
+            got.push_back(request.get_header_value("Authorization") + " " + request.body);
+            answer(response, reply);
+        });
+        server.Get(path, [this, answer](const auto&, auto& response) { answer(response, known); });
+        const int port = server.bind_to_any_port("127.0.0.1");
+        url = "http://127.0.0.1:" + std::to_string(port);
+        thread = std::thread{[this] { server.listen_after_bind(); }};
+        server.wait_until_ready();
+    }
+    ~ReplyServer() {
+        server.stop();
+        thread.join();
+    }
+
+    std::vector<std::string> Got() {
+        std::scoped_lock lock{mutex};
+        return got;
+    }
+
+    std::atomic<int> reply{200};
+    std::atomic<int> known{200};
+    std::string url;
+
+private:
+    httplib::Server server;
+    std::thread thread;
+    std::mutex mutex;
+    std::vector<std::string> got;
+};
+
+/// Keeps a sent report that has an answer, as the queue does.
+void WriteAnsweredReport(const QTemporaryDir& directory, bool automatic, const char* answer) {
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    nlohmann::json record = {{"version", 1},
+                             {"id", ReplyReport},
+                             {"key", "made-up-key"},
+                             {"bytes", 1},
+                             {"sha256", ""},
+                             {"queued", now - 86400},
+                             {"sent", now - 86400},
+                             {"asked", now},
+                             {"outcome", {{"status", "in_progress"}, {"answer", answer}}}};
+    if (automatic) {
+        record["automatic"] = true;
+        record["title"] = "Lychee Kart";
+        record["summary"] = {{"kind", "crash"}};
+    } else {
+        record["summary"] = {{"game", {{"title", "Lychee Kart"}}},
+                             {"description", "The road is black in the second race"}};
+    }
+    std::ofstream{directory.filePath(QStringLiteral("report.json")).toStdString()} << record;
+}
+
+QLabel* FindLabel(QWidget& parent, const QString& text) {
+    for (auto* label : parent.findChildren<QLabel*>()) {
+        if (label->isVisible() && label->text() == text) {
+            return label;
+        }
+    }
+    return nullptr;
+}
+
 class SettingsTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void NczCacheNoticeAtShutdown() {
+        Core::System system;
+        auto& fs = system.GetFileSystemController();
+        enum class Timing { BeforePoll, Queued, Shown, DuringDrain };
+        for (const auto timing :
+             {Timing::BeforePoll, Timing::Queued, Timing::Shown, Timing::DuringDrain}) {
+            QList<u64> received;
+            const auto show = [&](u64 size) { received.append(size); };
+            {
+                NczCacheNotice session;
+                if (timing != Timing::DuringDrain) {
+                    fs.NoteNczCacheFailure(123);
+                }
+                if (timing == Timing::Queued || timing == Timing::Shown) {
+                    session.Queue(fs.FailedNczCacheSize(), show);
+                    QVERIFY(received.isEmpty());
+                }
+                if (timing == Timing::Shown) {
+                    QCoreApplication::processEvents();
+                    session.Queue(fs.FailedNczCacheSize(), show);
+                    QCOMPARE(received, QList<u64>{123});
+                }
+                auto stop = std::unique_ptr<QThread>{QThread::create([&] {
+                    if (timing == Timing::DuringDrain) {
+                        fs.NoteNczCacheFailure(123);
+                    }
+                    fs.Reset();
+                })};
+                stop->start();
+                QVERIFY(stop->wait());
+                QCOMPARE(fs.FailedNczCacheSize(), u64{0});
+                if (const u64 pending = session.TakeAfterJoin(fs.TakeStoppedNczCacheSize())) {
+                    show(pending);
+                }
+                QCOMPARE(received, QList<u64>{123});
+                QCOMPARE(fs.TakeStoppedNczCacheSize(), u64{0});
+            }
+            NczCacheNotice next;
+            next.Queue(fs.FailedNczCacheSize(), show);
+            QCoreApplication::processEvents();
+            QCOMPARE(received, QList<u64>{123});
+            next.Queue(456, show);
+            QCoreApplication::processEvents();
+            QCOMPARE(received, (QList<u64>{123, 456}));
+            QCOMPARE(next.TakeAfterJoin(456), u64{0});
+        }
+    }
+
+    void UnpackingKeepsTheWindowAnswering() {
+        QWidget window;
+        window.show();
+        constexpr std::size_t Last = SlowNcz::Header + SlowNcz::Size - 1;
+        const auto open = [] {
+            return Core::Crypto::DecompressNCZ(std::make_shared<SlowNcz>(), "synthetic.nca");
+        };
+        u8 byte = 0;
+        {
+            // Desktops ask the window for an answer, and offer to end Lichii without one.
+            QElapsedTimer since_answer;
+            qint64 longest = 0;
+            QTimer desktop;
+            connect(&desktop, &QTimer::timeout, &window,
+                    [&] { longest = qMax(longest, since_answer.restart()); });
+            const auto file = open();
+            QVERIFY(file != nullptr);
+            const UnpackProgress unpacking{&window};
+            desktop.start(10);
+            since_answer.start();
+            QCOMPARE(file->Read(&byte, 1, Last), std::size_t{1});
+            longest = qMax(longest, since_answer.elapsed());
+            QCOMPARE(byte, static_cast<u8>(SlowNcz::Size / (128 << 10) - 1));
+            QVERIFY(!unpacking.Cancelled());
+            QVERIFY2(longest < 1000, qPrintable(QString::number(longest)));
+        }
+        QVERIFY(QApplication::activeModalWidget() == nullptr);
+        {
+            const auto file = open();
+            const UnpackProgress unpacking{&window};
+            QTimer::singleShot(600, &window, [] {
+                auto* const dialog =
+                    qobject_cast<QProgressDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog != nullptr);
+                QVERIFY(dialog->value() > 0 && dialog->value() < 100);
+                dialog->cancel();
+            });
+            QCOMPARE(file->Read(&byte, 1, Last), std::size_t{0});
+            QVERIFY(unpacking.Cancelled());
+            QVERIFY(QApplication::activeModalWidget() == nullptr);
+        }
+        const auto file = open();
+        const UnpackProgress unpacking{&window, [] { return true; }};
+        QCOMPARE(file->Read(&byte, 1, Last), std::size_t{0});
+        QVERIFY(unpacking.Cancelled());
+    }
+
     void GamepadNavigation() {
         using namespace Common::FS;
         QTemporaryDir temp;
@@ -357,6 +625,470 @@ private slots:
         QCOMPARE(label("buttonA"), QStringLiteral("C"));
         QCOMPARE(label("buttonHome"), QStringLiteral("[not set]"));
         QCOMPARE(label("buttonScreenshot"), QStringLiteral("[not set]"));
+    }
+
+    void ControlsShowsTemporaryControllerAndKeepsSaved() {
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        auto& players = Settings::values.players.GetValue();
+        const auto old_players = players;
+        SCOPE_EXIT {
+            input.Shutdown();
+            players = old_players;
+        };
+        constexpr auto A = Settings::NativeButton::A;
+        const auto saved = InputCommon::GenerateKeyboardParam(Qt::Key_C);
+        players[0].buttons[A] = saved;
+        Core::System system;
+        auto* const controller =
+            system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+        controller->ReloadFromSettings();
+        Core::HID::ButtonParams buttons;
+        buttons[A] = Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_J)};
+        controller->SetTemporaryInputParams(buttons, {}, {});
+
+        InputProfiles profiles;
+        QWidget parent;
+        ConfigureInputPlayer page(&parent, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        QCOMPARE(page.findChild<QPushButton*>(QStringLiteral("buttonA"))->text(),
+                 QStringLiteral("J"));
+        page.ApplyConfiguration();
+        QCOMPARE(players[0].buttons[A], saved);
+        controller->SetButtonParam(
+            A, Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_K)});
+        page.ApplyConfiguration();
+        QCOMPARE(Common::ParamPackage{players[0].buttons[A]}.Get("code", 0), int{Qt::Key_K});
+    }
+
+    void ControlsRemembersSelectedProfile_data() {
+        QTest::addColumn<bool>("running");
+        QTest::newRow("stopped") << false;
+        QTest::newRow("running") << true;
+    }
+
+    void ControlsRemembersSelectedProfile() {
+        QFETCH(bool, running);
+        ProfileTestContext context;
+        QVERIFY(context.Initialize());
+        auto& players = Settings::values.players;
+        auto& input = context.input;
+        Core::System system;
+        QtConfig global;
+        InputProfiles profiles;
+        auto& button = players.GetValue(true)[0].buttons[Settings::NativeButton::A];
+        button = InputCommon::GenerateKeyboardParam(Qt::Key_C);
+        QVERIFY(profiles.CreateProfile("Custom", 0));
+        button = InputCommon::GenerateKeyboardParam(Qt::Key_D);
+        QVERIFY(profiles.CreateProfile("Other", 0));
+        global.SaveAllValues();
+        if (running) {
+            QtConfig game{"game", Config::ConfigType::PerGameConfig};
+            QVERIFY(!players.UsingGlobal());
+        }
+        system.HIDCore().ReloadInputDevices();
+        {
+            ConfigureInputPlayer page(nullptr, 0, nullptr, &input, &profiles, system.HIDCore(),
+                                      running);
+            auto* combo = page.findChild<QComboBox*>(QStringLiteral("comboProfiles"));
+            QVERIFY(combo);
+            QCOMPARE(combo->currentIndex(), -1);
+            Spotlight::SettingsPage::SetComboIndex(combo, 0);
+            QCOMPARE(combo->currentText(), QStringLiteral("Custom"));
+            page.UpdateInputProfiles();
+            QCOMPARE(combo->currentText(), QStringLiteral("Custom"));
+            QVERIFY(players.GetValue(true)[0].profile_name.empty());
+            players.SetGlobal(true);
+            page.ApplyConfiguration();
+            players.SetGlobal(!running);
+            global.SaveAllValues();
+        }
+        players.GetValue()[0] = {};
+        QtConfig reloaded;
+        QCOMPARE(Common::ParamPackage{button}.Get("code", 0), int{Qt::Key_C});
+        system.HIDCore().ReloadInputDevices();
+        {
+            ConfigureInputPlayer reopened(nullptr, 0, nullptr, &input, &profiles, system.HIDCore(),
+                                          running);
+            auto* combo = reopened.findChild<QComboBox*>(QStringLiteral("comboProfiles"));
+            QVERIFY(combo);
+            QCOMPARE(combo->currentText(), QStringLiteral("Custom"));
+            Spotlight::SettingsPage::SetComboIndex(combo, 1);
+            QCOMPARE(combo->currentText(), QStringLiteral("Other"));
+            reopened.RestoreConfiguration();
+            QCOMPARE(players.GetValue()[0].profile_name, std::string{"Custom"});
+            QCOMPARE(Common::ParamPackage{button}.Get("code", 0), int{Qt::Key_C});
+        }
+
+        Settings::SetConfiguringGlobal(false);
+        {
+            QtConfig game{"game", Config::ConfigType::PerGameConfig};
+            ConfigureInputPerGame page(system, &game);
+            auto* combo = page.ProfileComboBoxes()[0];
+            QCOMPARE(combo->currentIndex(), 0);
+            Spotlight::SettingsPage::SetComboIndex(combo, combo->findText(QStringLiteral("Other")));
+            page.ApplyConfiguration();
+            game.SaveAllValues();
+        }
+        Settings::RestoreGlobalState(running);
+        system.HIDCore().ReloadInputDevices();
+        auto* controller = system.HIDCore().GetEmulatedControllerByIndex(0);
+        QCOMPARE(controller->GetButtonParam(Settings::NativeButton::A).Get("code", 0),
+                 int(running ? Qt::Key_D : Qt::Key_C));
+        QCOMPARE(players.GetValue(true)[0].profile_name, std::string{"Custom"});
+        {
+            QtConfig game{"game", Config::ConfigType::PerGameConfig};
+            ConfigureInputPerGame reopened(system, &game);
+            QCOMPARE(reopened.ProfileComboBoxes()[0]->currentText(), QStringLiteral("Other"));
+        }
+        Settings::RestoreGlobalState(running);
+        QCOMPARE(controller->GetButtonParam(Settings::NativeButton::A).Get("code", 0),
+                 int(running ? Qt::Key_D : Qt::Key_C));
+    }
+
+    void GlobalControlsPreserveUneditedGameBindings() {
+        ProfileTestContext context;
+        QVERIFY(context.Initialize());
+        auto& players = Settings::values.players;
+        auto& input = context.input;
+        Core::System system;
+        QtConfig global;
+        InputProfiles profiles;
+        auto& defaults = players.GetValue(true);
+        constexpr auto a = Settings::NativeButton::A;
+        constexpr auto b = Settings::NativeButton::B;
+        defaults[0].buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_E);
+        defaults[0].buttons[b] = InputCommon::GenerateKeyboardParam(Qt::Key_F);
+        const auto stick = defaults[0].analogs[0];
+        const auto motion = defaults[0].motions[0];
+        defaults[1].buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_G);
+        defaults[1].connected = true;
+        QVERIFY(profiles.CreateProfile("Named", 0));
+        global.SaveAllValues();
+        {
+            QtConfig game{"game", Config::ConfigType::PerGameConfig};
+            auto& first = players.GetValue()[0];
+            first.profile_name = "Named";
+            first.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_H);
+            first.buttons[b] = InputCommon::GenerateKeyboardParam(Qt::Key_I);
+            first.analogs[0] = InputCommon::GenerateAnalogParamFromKeys(
+                Qt::Key_I, Qt::Key_K, Qt::Key_J, Qt::Key_L, Qt::Key_Control, 0.3f);
+            first.motions[0] = InputCommon::GenerateKeyboardParam(Qt::Key_M);
+            game.SaveAllValues();
+        }
+        system.HIDCore().ReloadInputDevices();
+        auto* p1 = system.HIDCore().GetEmulatedControllerByIndex(0);
+        auto* p2 = system.HIDCore().GetEmulatedControllerByIndex(1);
+        const auto code = [](const std::string& binding) {
+            return Common::ParamPackage{binding}.Get("code", 0);
+        };
+        for (int visit = 0; visit < 4; ++visit) {
+            ConfigureInputPlayer first(nullptr, 0, nullptr, &input, &profiles, system.HIDCore(),
+                                       true);
+            ConfigureInputPlayer second(nullptr, 1, nullptr, &input, &profiles, system.HIDCore(),
+                                        true);
+            if (visit == 1 || visit == 2) {
+                p1->SetButtonParam(
+                    a, Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_J)});
+                p2->SetButtonParam(
+                    a, Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_U)});
+            }
+            if (visit == 1) {
+                first.RestoreConfiguration();
+                second.RestoreConfiguration();
+            } else {
+                first.ApplyConfiguration();
+                second.ApplyConfiguration();
+                defaults[0].vibration_strength = 78;
+                global.SaveAllValues();
+            }
+            QCOMPARE(code(defaults[0].buttons[a]), int(visit < 2 ? Qt::Key_E : Qt::Key_J));
+            QCOMPARE(code(defaults[0].buttons[b]), int{Qt::Key_F});
+            QCOMPARE(defaults[0].analogs[0], stick);
+            QCOMPARE(defaults[0].motions[0], motion);
+            QCOMPARE(code(defaults[1].buttons[a]), int(visit < 2 ? Qt::Key_G : Qt::Key_U));
+            QCOMPARE(p1->GetButtonParam(a).Get("code", 0), int(visit < 2 ? Qt::Key_H : Qt::Key_J));
+            QCOMPARE(p1->GetButtonParam(b).Get("code", 0), int{Qt::Key_I});
+            QCOMPARE(p2->GetButtonParam(a).Get("code", 0), int(visit < 2 ? Qt::Key_G : Qt::Key_U));
+            QCOMPARE(players.GetValue()[0].vibration_strength, 78);
+            QCOMPARE(players.GetValue()[0].profile_name, std::string{"Named"});
+        }
+        Settings::RestoreGlobalState(false);
+        system.HIDCore().ReloadInputDevices();
+        QCOMPARE(p1->GetButtonParam(b).Get("code", 0), int{Qt::Key_F});
+        QtConfig reloaded;
+        QCOMPARE(code(defaults[0].buttons[a]), int{Qt::Key_J});
+        QCOMPARE(code(defaults[0].buttons[b]), int{Qt::Key_F});
+        QCOMPARE(code(defaults[1].buttons[a]), int{Qt::Key_U});
+        QtConfig game{"game", Config::ConfigType::PerGameConfig};
+        QCOMPARE(code(players.GetValue()[0].buttons[a]), int{Qt::Key_H});
+        QCOMPARE(code(players.GetValue()[0].buttons[b]), int{Qt::Key_I});
+        QCOMPARE(code(players.GetValue()[1].buttons[a]), int{Qt::Key_U});
+    }
+
+    void NamedGameProfileApply_data() {
+        QTest::addColumn<bool>("handheld");
+        QTest::addColumn<bool>("select_profile");
+        QTest::newRow("handheld untouched") << true << false;
+        QTest::newRow("handheld selection") << true << true;
+        QTest::newRow("player one selection") << false << true;
+    }
+
+    void NamedGameProfileApply() {
+        QFETCH(bool, handheld);
+        QFETCH(bool, select_profile);
+        ProfileTestContext context;
+        QVERIFY(context.Initialize());
+        auto& players = Settings::values.players;
+        Core::System system;
+        QtConfig global;
+        InputProfiles profiles;
+        constexpr auto a = Settings::NativeButton::A;
+        const auto code = [&](std::size_t index) {
+            return Common::ParamPackage{players.GetValue(true)[index].buttons[a]}.Get("code", 0);
+        };
+        auto& first = players.GetValue(true)[0];
+        first.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_J);
+        QVERIFY(profiles.CreateProfile("Chosen", 0));
+        first.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_H);
+        QVERIFY(profiles.CreateProfile("Title", 0));
+        first.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_E);
+        first.connected = true;
+        first.controller_type = Settings::ControllerType::ProController;
+        auto& portable = players.GetValue(true)[8];
+        portable.connected = false;
+        portable.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_F);
+        global.SaveAllValues();
+        {
+            QtConfig game{"game", Config::ConfigType::PerGameConfig};
+            auto& live = players.GetValue()[0];
+            live.profile_name = "Title";
+            live.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_H);
+            if (handheld) {
+                live.controller_type = Settings::ControllerType::Handheld;
+                players.GetValue()[8] = live;
+            }
+            game.SaveAllValues();
+        }
+        system.HIDCore().ReloadInputDevices();
+        for (int visit = 0; visit < 2; ++visit) {
+            ConfigureInputPlayer page(nullptr, 0, nullptr, &context.input, &profiles,
+                                      system.HIDCore(), true);
+            auto* combo = page.findChild<QComboBox*>(QStringLiteral("comboProfiles"));
+            QVERIFY(combo);
+            QCOMPARE(combo->currentText(), select_profile && visit == 1 ? QStringLiteral("Chosen")
+                                                                       : QStringLiteral("Title"));
+            if (select_profile && visit == 0) {
+                const int chosen = combo->findText(QStringLiteral("Chosen"));
+                Spotlight::SettingsPage::SetComboIndex(combo, chosen);
+            }
+            page.ApplyConfiguration();
+            page.ApplyConfiguration();
+            global.SaveAllValues();
+            QCOMPARE(code(0), int(select_profile && !handheld ? Qt::Key_J : Qt::Key_E));
+            QCOMPARE(code(8), int(select_profile && handheld ? Qt::Key_J : Qt::Key_F));
+            if (!select_profile) {
+                QVERIFY(first.connected);
+                QVERIFY(!portable.connected);
+                QCOMPARE(first.controller_type, Settings::ControllerType::ProController);
+                if (visit == 1) {
+                    auto* type = page.findChild<QComboBox*>(QStringLiteral("comboControllerType"));
+                    QVERIFY(type);
+                    const int pro = type->findText(QStringLiteral("Pro Controller"));
+                    QVERIFY(pro >= 0);
+                    type->setCurrentIndex(pro);
+                    page.ApplyConfiguration();
+                    QVERIFY(first.connected);
+                    QVERIFY(!portable.connected);
+                    QCOMPARE(first.controller_type, Settings::ControllerType::ProController);
+                    page.ConnectPlayer(false);
+                    page.ApplyConfiguration();
+                    QVERIFY(!first.connected);
+                    QVERIFY(!portable.connected);
+                }
+            } else if (visit == 1) {
+                auto* save = page.findChild<QPushButton*>(QStringLiteral("buttonProfilesSave"));
+                QVERIFY(save);
+                save->click();
+                QVERIFY(profiles.LoadProfile("Title", 1));
+                const auto& saved = players.GetValue()[1].buttons[a];
+                QCOMPARE(Common::ParamPackage{saved}.Get("code", 0), int{Qt::Key_H});
+            }
+        }
+        Settings::RestoreGlobalState(false);
+        QtConfig game{"game", Config::ConfigType::PerGameConfig};
+        QCOMPARE(players.GetValue()[0].profile_name, std::string{"Title"});
+    }
+
+    void NamedPlayerTwoStyleDoesNotChangeGlobalConnection() {
+        ProfileTestContext context;
+        QVERIFY(context.Initialize());
+        auto& players = Settings::values.players;
+        Core::System system;
+        QtConfig global;
+        InputProfiles profiles;
+        auto& second = players.GetValue(true)[1];
+        second.connected = false;
+        second.controller_type = Settings::ControllerType::DualJoyconDetached;
+        QVERIFY(profiles.CreateProfile("Title", 1));
+        global.SaveAllValues();
+        QtConfig game{"game", Config::ConfigType::PerGameConfig};
+        auto& live = players.GetValue()[1];
+        live.profile_name = "Title";
+        live.connected = true;
+        system.HIDCore().ReloadInputDevices();
+        ConfigureInputPlayer page(nullptr, 1, nullptr, &context.input, &profiles,
+                                  system.HIDCore(), true);
+        auto* type = page.findChild<QComboBox*>(QStringLiteral("comboControllerType"));
+        QVERIFY(type);
+        const int pro = type->findText(QStringLiteral("Pro Controller"));
+        QVERIFY(pro >= 0);
+        type->setCurrentIndex(pro);
+        page.ApplyConfiguration();
+        global.SaveAllValues();
+        QCOMPARE(second.controller_type, Settings::ControllerType::ProController);
+        QVERIFY(live.connected);
+        QVERIFY(!second.connected);
+    }
+
+    void SaveProfileKeepsCancelBaseline_data() {
+        QTest::addColumn<bool>("handheld");
+        QTest::newRow("player one") << false;
+        QTest::newRow("handheld") << true;
+    }
+
+    void SaveProfileKeepsCancelBaseline() {
+        QFETCH(bool, handheld);
+        ProfileTestContext context;
+        QVERIFY(context.Initialize());
+        auto& players = Settings::values.players;
+        auto& input = context.input;
+        Core::System system;
+        QtConfig global;
+        InputProfiles profiles;
+        constexpr auto a = Settings::NativeButton::A;
+        auto& first = players.GetValue()[0];
+        first.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_J);
+        first.controller_type = Settings::ControllerType::LeftJoycon;
+        QVERIFY(profiles.CreateProfile("Preview", 0));
+        first.connected = !handheld;
+        first.controller_type = Settings::ControllerType::ProController;
+        auto& active = players.GetValue()[handheld ? 8 : 0];
+        if (handheld) {
+            active.connected = true;
+            active.controller_type = Settings::ControllerType::Handheld;
+        }
+        active.buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_E);
+        system.HIDCore().ReloadInputDevices();
+        auto* pad = system.HIDCore().GetEmulatedControllerByIndex(handheld ? 8 : 0);
+        ConfigureInputPlayer page(nullptr, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        auto* combo = page.findChild<QComboBox*>(QStringLiteral("comboProfiles"));
+        auto* save = page.findChild<QPushButton*>(QStringLiteral("buttonProfilesSave"));
+        QVERIFY(combo && save);
+        Spotlight::SettingsPage::SetComboIndex(combo, 0);
+        QCOMPARE(pad->GetButtonParam(a).Get("code", 0), int{Qt::Key_J});
+        if (handheld) {
+            QCOMPARE(pad->GetNpadStyleIndex(true), Core::HID::NpadStyleIndex::Handheld);
+        }
+        save->click();
+        page.RestoreConfiguration();
+        QCOMPARE(pad->GetButtonParam(a).Get("code", 0), int{Qt::Key_E});
+        QVERIFY(first.profile_name.empty());
+    }
+
+    void ProfileNameStaysWithItsBindings_data() {
+        QTest::addColumn<bool>("handheld");
+        QTest::addColumn<bool>("apply_first");
+        QTest::newRow("handheld to player one") << true << false;
+        QTest::newRow("handheld to player one, applied") << true << true;
+        QTest::newRow("player one to handheld") << false << false;
+        QTest::newRow("player one to handheld, applied") << false << true;
+    }
+
+    void ProfileNameStaysWithItsBindings() {
+        QFETCH(bool, handheld);
+        QFETCH(bool, apply_first);
+        ProfileTestContext context;
+        QVERIFY(context.Initialize());
+        auto& players = Settings::values.players.GetValue();
+        Core::System system;
+        InputProfiles profiles;
+        constexpr auto a = Settings::NativeButton::A;
+        const std::size_t from = handheld ? 8 : 0;
+        const std::size_t to = handheld ? 0 : 8;
+        players[0].controller_type = Settings::ControllerType::ProController;
+        players[0].buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_J);
+        QVERIFY(profiles.CreateProfile("Chosen", 0));
+        players[0].buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_H);
+        QVERIFY(profiles.CreateProfile("Old", 0));
+        players[0].profile_name = "Old";
+        players[to].buttons[a] = InputCommon::GenerateKeyboardParam(Qt::Key_E);
+        players[from].connected = true;
+        players[to].connected = false;
+        players[8].controller_type = Settings::ControllerType::Handheld;
+        system.HIDCore().ReloadInputDevices();
+        ConfigureInputPlayer page(nullptr, 0, nullptr, &context.input, &profiles, system.HIDCore(),
+                                  false);
+        auto* combo = page.findChild<QComboBox*>(QStringLiteral("comboProfiles"));
+        auto* type = page.findChild<QComboBox*>(QStringLiteral("comboControllerType"));
+        QVERIFY(combo && type);
+        Spotlight::SettingsPage::SetComboIndex(combo, combo->findText(QStringLiteral("Chosen")));
+        if (apply_first) {
+            page.ApplyConfiguration();
+            QCOMPARE(players[0].profile_name, std::string{"Chosen"});
+        }
+        const int other =
+            type->findText(handheld ? QStringLiteral("Pro Controller") : QStringLiteral("Handheld"));
+        QVERIFY(other >= 0);
+        type->setCurrentIndex(other);
+        page.ApplyConfiguration();
+        const auto code = [&](std::size_t index) {
+            return Common::ParamPackage{players[index].buttons[a]}.Get("code", 0);
+        };
+        QCOMPARE(code(from), int{Qt::Key_J});
+        QCOMPARE(code(to), int{Qt::Key_E});
+        QVERIFY(players[0].profile_name.empty());
+        ConfigureInputPlayer reopened(nullptr, 0, nullptr, &context.input, &profiles,
+                                      system.HIDCore(), false);
+        combo = reopened.findChild<QComboBox*>(QStringLiteral("comboProfiles"));
+        QVERIFY(combo);
+        QCOMPARE(combo->currentIndex(), -1);
+    }
+
+    void SavingProfileKeepsTemporaryController() {
+        using namespace Common::FS;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto old_config = GetEdenPath(EdenPath::ConfigDir);
+        SetEdenPath(EdenPath::ConfigDir, QDir(temp.path()).filesystemPath());
+        InputCommon::InputSubsystem input;
+        input.Initialize();
+        auto& players = Settings::values.players.GetValue();
+        const auto old_players = players;
+        SCOPE_EXIT {
+            input.Shutdown();
+            players = old_players;
+            SetEdenPath(EdenPath::ConfigDir, old_config);
+        };
+        constexpr auto A = Settings::NativeButton::A;
+        players[0].buttons[A] = InputCommon::GenerateKeyboardParam(Qt::Key_C);
+        InputProfiles profiles;
+        QVERIFY(profiles.CreateProfile("Pad", 0));
+        players[0].profile_name = "Pad";
+        Core::System system;
+        auto* const controller =
+            system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+        controller->ReloadFromSettings();
+        Core::HID::ButtonParams buttons;
+        buttons[A] = Common::ParamPackage{InputCommon::GenerateKeyboardParam(Qt::Key_J)};
+        controller->SetTemporaryInputParams(buttons, {}, {});
+
+        QWidget parent;
+        ConfigureInputPlayer page(&parent, 0, nullptr, &input, &profiles, system.HIDCore(), false);
+        auto* const save = page.findChild<QPushButton*>(QStringLiteral("buttonProfilesSave"));
+        QVERIFY(save);
+        save->click();
+        QVERIFY(profiles.LoadProfile("Pad", 1));
+        QCOMPARE(Common::ParamPackage{players[1].buttons[A]}.Get("code", 0), int{Qt::Key_J});
     }
 
     void MousePanningUsesPendingMouseMode_data() {
@@ -1030,6 +1762,39 @@ private slots:
     }
 #endif
 
+    void ConfiguringGlobalScopesRestorePrevious() {
+        const bool original = Settings::IsConfiguringGlobal();
+        SCOPE_EXIT {
+            Settings::SetConfiguringGlobal(original);
+        };
+        Settings::SetConfiguringGlobal(true);
+        {
+            Settings::ConfiguringGlobalScope global_scope{true};
+            QVERIFY(Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+                {
+                    Settings::ConfiguringGlobalScope nested_global_scope{true};
+                    QVERIFY(Settings::IsConfiguringGlobal());
+                }
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+        {
+            Settings::ConfiguringGlobalScope per_game_scope{false};
+            QVERIFY(!Settings::IsConfiguringGlobal());
+            {
+                Settings::ConfiguringGlobalScope nested_per_game_scope{false};
+                QVERIFY(!Settings::IsConfiguringGlobal());
+            }
+            QVERIFY(!Settings::IsConfiguringGlobal());
+        }
+        QVERIFY(Settings::IsConfiguringGlobal());
+    }
+
     void PresetsAndInheritance() {
         Settings::SetConfiguringGlobal(false);
         QWidget source;
@@ -1369,6 +2134,138 @@ private slots:
         }
     }
 
+    void SaveFoldersPersistence() {
+        using namespace Common::FS;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const std::filesystem::path root{temp.path().toStdU16String()};
+        const auto eden = GetEdenPath(EdenPath::EdenDir);
+        const auto config_dir = GetEdenPath(EdenPath::ConfigDir);
+        const auto nand = GetEdenPath(EdenPath::NANDDir);
+        const auto saves = GetEdenPath(EdenPath::SaveDir);
+        auto& backups = UISettings::values.save_backup_folder;
+        SCOPE_EXIT {
+            backups.SetValue({});
+            Config::SetSaveDirectory(PathToUTF8String(saves));
+            SetEdenPath(EdenPath::EdenDir, eden);
+            SetEdenPath(EdenPath::ConfigDir, config_dir);
+            SetEdenPath(EdenPath::NANDDir, nand);
+        };
+        for (const auto* const folder : {"config", "drive", "nand"}) {
+            QVERIFY(std::filesystem::create_directories(root / folder));
+        }
+        SetEdenPath(EdenPath::EdenDir, root);
+        SetEdenPath(EdenPath::ConfigDir, root / "config");
+        SetEdenPath(EdenPath::NANDDir, root / "nand");
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        const auto drive = temp.path().toStdString() + "/drive";
+        const auto file = root / "config" / "qt-config.ini";
+        const auto stored = root / "stored.ini";
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            Config::SetSaveDirectory(drive);
+            backups.SetValue(drive + "/backups");
+            QVERIFY(config.SaveFolders());
+            // What a crash right after this leaves.
+            QVERIFY(std::filesystem::copy_file(file, stored));
+            // A folder in the place of the file can't be replaced.
+            std::filesystem::remove(file);
+            std::filesystem::create_directories(file / "folder");
+            QVERIFY(!config.SaveFolders());
+            std::filesystem::remove_all(file);
+        }
+        const auto load_stored = [&] {
+            std::filesystem::copy_file(stored, file,
+                                       std::filesystem::copy_options::overwrite_existing);
+            backups.SetValue({});
+        };
+        load_stored();
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(backups.GetValue(), drive + "/backups");
+            QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "drive");
+            QVERIFY(Config::MissingSaveDirectory().empty());
+        }
+
+        // Without the drive Lichii uses its own folder, and the choice survives storing.
+        std::filesystem::rename(root / "drive", root / "unplugged");
+        for (int start = 0; start < 2; ++start) {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(Config::MissingSaveDirectory(), drive);
+            QVERIFY(GetEdenPath(EdenPath::SaveDir) == GetEdenPath(EdenPath::NANDDir));
+            QVERIFY(!Config::FindSaveDirectoryAgain());
+        }
+        std::filesystem::rename(root / "unplugged", root / "drive");
+        QVERIFY(Config::FindSaveDirectoryAgain());
+        QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "drive");
+        QVERIFY(Config::MissingSaveDirectory().empty());
+
+        // Resetting the settings forgets the missing folder too.
+        std::filesystem::rename(root / "drive", root / "unplugged");
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QCOMPARE(Config::MissingSaveDirectory(), drive);
+        }
+        std::filesystem::remove(file);
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            QVERIFY(Config::MissingSaveDirectory().empty());
+        }
+    }
+
+    void TypedSaveFolder() {
+        using Common::FS::EdenPath;
+        using Common::FS::GetEdenPath;
+        using Common::FS::SetEdenPath;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const std::filesystem::path root{temp.path().toStdU16String()};
+        const auto save_dir = GetEdenPath(EdenPath::SaveDir);
+        const auto eden_dir = GetEdenPath(EdenPath::EdenDir);
+        const auto config_dir = GetEdenPath(EdenPath::ConfigDir);
+        const auto nand = GetEdenPath(EdenPath::NANDDir);
+        SCOPE_EXIT {
+            Config::SetSaveDirectory(Common::FS::PathToUTF8String(save_dir));
+            SetEdenPath(EdenPath::EdenDir, eden_dir);
+            SetEdenPath(EdenPath::ConfigDir, config_dir);
+            SetEdenPath(EdenPath::NANDDir, nand);
+        };
+        for (const auto* const folder : {"config", "drive", "nand", "typed"}) {
+            QVERIFY(std::filesystem::create_directories(root / folder));
+        }
+        SetEdenPath(EdenPath::EdenDir, root);
+        SetEdenPath(EdenPath::ConfigDir, root / "config");
+        SetEdenPath(EdenPath::NANDDir, root / "nand");
+        Common::FS::ProfileMigration::MarkFresh(FrontendCommon::ProfileImportStateDirectory());
+        const auto drive = temp.path().toStdString() + "/drive";
+        {
+            QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+            Config::SetSaveDirectory(drive);
+            QVERIFY(config.SaveFolders());
+        }
+        std::filesystem::remove(root / "drive");
+        QtConfig config{"qt-config", Config::ConfigType::GlobalConfig};
+        QCOMPARE(Config::MissingSaveDirectory(), drive);
+
+        ConfigureFilesystem page;
+        QSignalSpy changed(&page, &ConfigureFilesystem::SaveDirectoryChanged);
+        auto* const edit = page.findChild<QLineEdit*>(QStringLiteral("save_directory_edit"));
+        QVERIFY(edit);
+        // Other changes, or a folder that isn't there, don't forget the player's choice.
+        page.ApplyConfiguration();
+        edit->setText(temp.path() + QStringLiteral("/nowhere"));
+        page.ApplyConfiguration();
+        QCOMPARE(Config::MissingSaveDirectory(), drive);
+        QCOMPARE(changed.size(), 0);
+
+        edit->setText(temp.path() + QStringLiteral("/typed"));
+        page.ApplyConfiguration();
+        page.ApplyConfiguration();
+        QVERIFY(Config::MissingSaveDirectory().empty());
+        QVERIFY(GetEdenPath(EdenPath::SaveDir) == root / "typed");
+        QCOMPARE(changed.size(), 1);
+    }
+
     void ShowConsoleBadgesPersistence() {
         QTemporaryDir temp_dir;
         QVERIFY(temp_dir.isValid());
@@ -1702,6 +2599,139 @@ private slots:
         QVERIFY(shown(page));
     }
 
+    void ReplyToAnAnswer_data() {
+        QTest::addColumn<bool>("automatic");
+        QTest::newRow("manual") << false;
+        QTest::newRow("automatic") << true;
+    }
+
+    // Only a click sends, and only what the player typed goes along.
+    void ReplyToAnAnswer() {
+        QFETCH(bool, automatic);
+        QTemporaryDir directory;
+        WriteAnsweredReport(directory, automatic, "Does it happen in handheld mode?");
+        ReplyServer server;
+        ReportNews news(server.url, directory.path().toStdString(), {}, nullptr);
+        const QString id = QString::fromLatin1(ReplyReport);
+        QWidget window;
+        window.resize(1280, 800);
+        window.show();
+        QPointer<SentReportDialog> dialog = new SentReportDialog(news, id, &window);
+        dialog->show();
+        auto* const text = dialog->findChild<QPlainTextEdit*>();
+        QVERIFY(text && text->isVisible());
+        auto* const send = FindButton(*dialog, QStringLiteral("Send reply"));
+        QVERIFY(send);
+        QVERIFY(!send->isEnabled());
+        text->setFocus();
+        QTest::keyClicks(text, QStringLiteral("  Yes, always"));
+        QTest::keyClick(text, Qt::Key_Return);
+        QTest::keyClicks(text, QStringLiteral("Not on the TV"));
+        QVERIFY(send->isEnabled());
+        QVERIFY(dialog->rect().contains(QRect(send->mapTo(dialog, QPoint()), send->size())));
+        QTest::qWait(50);
+        QVERIFY(server.Got().empty());
+
+        send->setFocus();
+        QTest::mouseClick(send, Qt::LeftButton);
+        QVERIFY(!send->isEnabled());
+        // The next button deletes the report.
+        QCOMPARE(dialog->focusWidget(), text);
+        QTRY_VERIFY(FindLabel(*dialog, QStringLiteral("Thanks, we got your reply.")));
+        QVERIFY(text->toPlainText().isEmpty());
+        QVERIFY(!send->isEnabled());
+        QCOMPARE(server.Got().size(), 1);
+        QCOMPARE(server.Got().front(),
+                 R"(Bearer made-up-key {"text":"Yes, always\nNot on the TV"})");
+    }
+
+    void ReplyThatIsNotSentStays() {
+        QTemporaryDir directory;
+        WriteAnsweredReport(directory, false, "Does it happen in handheld mode?");
+        ReplyServer server;
+        ReportNews news(server.url, directory.path().toStdString(), {}, nullptr);
+        const QString id = QString::fromLatin1(ReplyReport);
+        QWidget window;
+        window.resize(1280, 800);
+        window.show();
+        const auto open = [&] {
+            auto* const dialog = new SentReportDialog(news, id, &window);
+            dialog->show();
+            return QPointer<SentReportDialog>{dialog};
+        };
+        auto dialog = open();
+        const QString typed(static_cast<qsizetype>(BugReports::MaxReply), QLatin1Char('a'));
+        auto* text = dialog->findChild<QPlainTextEdit*>();
+        text->setPlainText(typed + QStringLiteral("bc"));
+        QVERIFY(!FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+        QVERIFY(FindLabel(*dialog, QStringLiteral("That’s %1 characters. A reply can have %2.")
+                                       .arg(QLocale().toString(1002), QLocale().toString(1000))));
+        // The spaces around it don't count.
+        text->setPlainText(typed + QStringLiteral(" \n"));
+        QVERIFY(FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+
+        for (const auto& [reply, known, message] :
+             {std::tuple{503, 200,
+                         "We can’t reach the report server. Try again when you’re online."},
+              std::tuple{404, 503,
+                         "We can’t reach the report server. Try again when you’re online."},
+              std::tuple{404, 200, "Our server can’t take replies yet. Try again later."},
+              std::tuple{429, 200, "You sent a lot of replies. Try again later."},
+              std::tuple{409, 200, "This report can’t take more replies."},
+              std::tuple{400, 200, "Our server can’t read this text. Try other words."}}) {
+            server.reply = reply;
+            server.known = known;
+            FindButton(*dialog, QStringLiteral("Send reply"))->click();
+            QTRY_VERIFY2(FindLabel(*dialog, QString::fromUtf8(message)), message);
+            QCOMPARE(text->toPlainText().trimmed(), typed);
+            QVERIFY(!text->isReadOnly());
+            QVERIFY(FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+        }
+
+        // Closing the report while the reply is on its way loses nothing.
+        FindButton(*dialog, QStringLiteral("Send reply"))->click();
+        dialog->accept();
+        QTRY_VERIFY(!dialog);
+        QTRY_VERIFY(!news.ReplyTo(id).sending);
+        dialog = open();
+        text = dialog->findChild<QPlainTextEdit*>();
+        QCOMPARE(text->toPlainText().trimmed(), typed);
+        QVERIFY(FindLabel(*dialog,
+                          QStringLiteral("Our server can’t read this text. Try other words.")));
+
+        // The maintainers take the answer back while the player types.
+        text->setFocus();
+        auto cursor = text->textCursor();
+        cursor.setPosition(5);
+        text->setTextCursor(cursor);
+        WriteAnsweredReport(directory, false, "");
+        news.Reload();
+        QVERIFY(!FindLabel(*dialog, QStringLiteral("Answer from Lichii")));
+        QVERIFY(text->isVisible());
+        QCOMPARE(dialog->focusWidget(), text);
+        QCOMPARE(text->textCursor().position(), 5);
+
+        server.reply = 404;
+        server.known = 404;
+        FindButton(*dialog, QStringLiteral("Send reply"))->click();
+        QTRY_VERIFY(FindLabel(*dialog,
+                              QStringLiteral("Not sent. This report is no longer on our server.")));
+        QVERIFY(FindLabel(*dialog, QStringLiteral("This is no longer on our server")));
+        QCOMPARE(text->toPlainText().trimmed(), typed);
+        QVERIFY(!FindButton(*dialog, QStringLiteral("Send reply"))->isEnabled());
+    }
+
+    void NoReplyWithoutAnAnswer() {
+        QTemporaryDir directory;
+        WriteAnsweredReport(directory, false, "");
+        ReportNews news({}, directory.path().toStdString(), {}, nullptr);
+        SentReportDialog dialog(news, QString::fromLatin1(ReplyReport), nullptr);
+        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+        dialog.show();
+        QVERIFY(!dialog.findChild<QPlainTextEdit*>()->isVisible());
+        QVERIFY(!FindButton(dialog, QStringLiteral("Send reply")));
+    }
+
     void GraphicsQueryTimeout() {
         const auto check = [](const char* where, const char* code, const QString& summary,
                               const QString& problem) {
@@ -1720,6 +2750,15 @@ private slots:
         }
         check("vk_query_cache.cpp", "queries_missing", QStringLiteral("Graphics query timed out"),
               QStringLiteral("Lichii timed out waiting for graphics query results"));
+    }
+
+    void RefusedSubmit() {
+        const nlohmann::json report{{"kind", "crash"}, {"failure", {{"code", "vk_error_unknown"}}}};
+        AutomaticReportView view(report, {}, {}, nullptr);
+        QVERIFY(std::ranges::any_of(view.findChildren<QLabel*>(), [](const auto* label) {
+            return label->text() ==
+                   QStringLiteral("The graphics driver refused work (VK_ERROR_UNKNOWN)");
+        }));
     }
 
     void MemoryRequestFailed() {
@@ -1746,6 +2785,24 @@ private slots:
         check({{"graphics_used_mib", 4096}, {"graphics_available_mib", 4096}},
               QStringLiteral("Memory request failed"));
         check({}, QStringLiteral("Memory request failed"));
+    }
+
+    // Someone looked at a report that has an answer, whatever the status of its problem.
+    void AnsweredReportWasLookedAt() {
+        const auto status = [](const char* name, const char* answer) {
+            BugReports::SentReport report;
+            report.sent = std::chrono::system_clock::now();
+            report.outcome = BugReports::ReadOutcome({{"status", name}, {"answer", answer}});
+            return ReportText::StatusOf(report, {}, false);
+        };
+        const auto waiting = status("received", "");
+        QCOMPARE(waiting.title, QStringLiteral("Received"));
+        QCOMPARE(waiting.detail, QStringLiteral("Nobody has looked at it yet"));
+        const auto answered = status("received", "Which mod do you use?");
+        QCOMPARE(answered.title, QStringLiteral("Answered"));
+        QCOMPARE(answered.detail, QStringLiteral("Which mod do you use?"));
+        QCOMPARE(status("in_progress", "Which mod do you use?").title,
+                 QStringLiteral("In progress"));
     }
 
     // A player who said yes earlier is told what reports have now, on the card or in Big Picture.

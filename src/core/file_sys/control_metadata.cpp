@@ -183,6 +183,19 @@ u64 NACP::GetDLCBaseTitleId() const {
     return raw.dlc_base_title_id;
 }
 
+std::vector<u16> NACP::GetUpgradePackIndices() const {
+    constexpr u64 AddOnContentCondition = 1;
+    std::vector<u16> out;
+    if (raw.application_control_data_condition.type == AddOnContentCondition) {
+        for (const auto& entry : raw.application_control_data_condition.data) {
+            if (entry.aoc_index != 0) {
+                out.push_back(entry.aoc_index);
+            }
+        }
+    }
+    return out;
+}
+
 std::string NACP::GetVersionString() const {
     return Common::StringFromFixedZeroTerminatedBuffer(raw.version_string.data(),
                                                        raw.version_string.size());

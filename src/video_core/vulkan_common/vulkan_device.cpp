@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 #include "common/container/unordered_map.h"
@@ -44,6 +45,7 @@
 #include "shader_recompiler/vtx/bindless_table.h"
 #include "video_core/vulkan_common/vulkan_memory_budget.h"
 #endif
+#include "video_core/video_core.h"
 #include "video_core/vulkan_common/graphics_pipeline_library_policy.h"
 #include "video_core/vulkan_common/integrated_vram_cap.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
@@ -316,6 +318,7 @@ VkFormatFeatureFlags GetFormatFeatures(VkFormatProperties properties, FormatType
         VK_FORMAT_R32G32_SFLOAT,
         VK_FORMAT_R32G32_SINT,
         VK_FORMAT_R32G32_UINT,
+        VK_FORMAT_R64_UINT,
         VK_FORMAT_R32_SFLOAT,
         VK_FORMAT_R32_SINT,
         VK_FORMAT_R32_UINT,
@@ -1378,6 +1381,37 @@ void Device::ReportUnresponsive() const {
     std::_Exit(EXIT_FAILURE);
 }
 
+void Device::ReportRefusedSubmit(VkResult result, std::source_location location) const {
+    ClaimDeviceReport();
+    // Marks the record as out of memory when that is the reason.
+    const vk::Exception error{result};
+    LOG_CRITICAL(Render_Vulkan,
+                 "Closing Lichii: the graphics driver refused work for the GPU ({}) at {}:{}",
+                 error.what(), location.file_name(), location.line());
+    std::string code{error.what()};
+    std::ranges::transform(code, code.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    // What BugReports::ReadCrashRecord and the report server take
+    if (!code.starts_with("vk_error_") || code.size() > 40) {
+        code = "vk_error_other";
+    }
+    Common::CrashRecord::WriteHere(Common::CrashRecord::Kind::Crash, location, code.c_str());
+    Common::Log::Flush();
+    if (VideoCore::g_show_closing_message) {
+        VideoCore::g_show_closing_message(
+            fmt::format("The graphics driver refused work from Lichii ({}), so the game can't go "
+                        "on and Lichii has to close.\n\nIf this keeps happening, close other "
+                        "programs that use the graphics card and update its driver.",
+                        error.what())
+                .c_str());
+    }
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), EXIT_FAILURE);
+#endif
+    std::_Exit(EXIT_FAILURE);
+}
+
 void Device::ReportLoss(std::source_location location, const char* code) const {
     ClaimDeviceReport();
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred! First seen at {}:{} ({}) on thread {}",
@@ -2260,6 +2294,15 @@ void Device::RemoveUnsuitableExtensions() {
                                      features.shader_atomic_int64.shaderSharedInt64Atomics;
     RemoveExtensionFeatureIfUnsuitable(extensions.shader_atomic_int64, features.shader_atomic_int64,
                                        VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME);
+
+    // VK_EXT_shader_image_atomic_int64
+    extensions.shader_image_atomic_int64 =
+        features.shader_image_atomic_int64.shaderImageInt64Atomics &&
+        IsFormatSupported(VK_FORMAT_R64_UINT, VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT,
+                          FormatType::Optimal);
+    RemoveExtensionFeatureIfUnsuitable(extensions.shader_image_atomic_int64,
+                                       features.shader_image_atomic_int64,
+                                       VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME);
 
     // VK_EXT_shader_demote_to_helper_invocation
     extensions.shader_demote_to_helper_invocation =

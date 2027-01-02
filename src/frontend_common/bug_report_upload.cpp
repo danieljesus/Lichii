@@ -632,6 +632,47 @@ void ForgetSentReport(const std::filesystem::path& directory, const std::string&
     }
 }
 
+ReplyResult SendReply(const std::string& server, const std::filesystem::path& directory,
+                      const std::string& id, const std::string& text) {
+    const auto entry = FindSent(directory, id);
+    if (!entry) {
+        return ReplyResult::Gone;
+    }
+    httplib::Client client{server};
+    Configure(client);
+    client.set_connection_timeout(5s);
+    client.set_max_timeout(10s);
+    const std::string path = "/v1/reports/" + id;
+    const httplib::Headers headers{{"Authorization", "Bearer " + entry->key}};
+    const Reply reply = Read(
+        client.Post(path + "/reply", headers, json{{"text", text}}.dump(), "application/json"));
+    if (reply.Ok()) {
+        return ReplyResult::Sent;
+    }
+    switch (reply.status) {
+    case 400:
+        return ReplyResult::Refused;
+    case 409:
+        return ReplyResult::Full;
+    case 429:
+        return ReplyResult::Later;
+    case 404:
+        break;
+    default:
+        return ReplyResult::Offline;
+    }
+    // Either the report is gone or the server doesn't know the call.
+    const Reply known = Read(client.Get(path, headers));
+    if (known.Ok()) {
+        return ReplyResult::Unsupported;
+    }
+    if (known.status != 404 || known.code != "not_found") {
+        return ReplyResult::Offline;
+    }
+    ChangeSent(directory, id, [](Entry& saved) { return !std::exchange(saved.gone, true); });
+    return ReplyResult::Gone;
+}
+
 class Queue::Worker {
 public:
     Worker(Options options_, Listener listener_)

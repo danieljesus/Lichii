@@ -15,10 +15,19 @@
 /// report of it (docs/nx2/automatic-reports.md). Off until Enable, and it stays on this PC.
 namespace Common::CrashRecord {
 
-/// Starts to catch crashes on Linux, where they do what they did before until Enable. Has to come
-/// before the first game: the CPU backends recover from memory faults in handlers of their own and
-/// pass on the others. On Windows the crash handler calls Write.
+/// Starts to catch crashes on Linux, where they do what they did before until Enable, and records
+/// an uncaught std::bad_alloc as a lack of memory everywhere. Has to come before the first game: the
+/// CPU backends recover from memory faults in handlers of their own and pass on the others. On
+/// Windows the crash handler calls Write.
 void InstallHandlers();
+
+/// On Windows std::set_terminate applies only to the calling thread. Installs the handler for the
+/// current thread; other systems already have it process-wide.
+void InstallThreadHandler();
+
+/// Marks the calling thread out of memory when the exception that is ending it is a
+/// std::bad_alloc. Preserves a refused request the thread already recorded. Allocates nothing.
+void NoteTerminatingException() noexcept;
 
 /// Writes a failure to <directory>/crash-<process>.txt from now on.
 void Enable(const std::filesystem::path& directory);

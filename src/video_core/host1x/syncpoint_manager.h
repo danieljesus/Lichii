@@ -11,6 +11,8 @@
 #include <optional>
 #include <stop_token>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "common/common_types.h"
 #include "common/intrusive_list.h"
@@ -89,6 +91,9 @@ public:
     /// right away.
     using GuestMirror = std::function<void(u32 syncpoint_id, u32 value)>;
     void SetGuestMirror(GuestMirror mirror);
+    /// Registers a per-session guest syncpoint mirror (returns a non-zero token for removal).
+    [[nodiscard]] u64 AddGuestMirror(GuestMirror mirror);
+    void RemoveGuestMirror(u64 id);
 
     /// Runs func with guest increments held off, so a copy of the guest values it makes can't
     /// overwrite a newer value the mirror wrote.
@@ -151,7 +156,9 @@ private:
 
     std::mutex guard;
     u64 last_action_id{};
+    u64 next_guest_mirror_id{1};
     GuestMirror guest_mirror; ///< Guarded by `guard`.
+    std::vector<std::pair<u64, GuestMirror>> guest_mirrors; ///< Guarded by `guard`.
     Common::IntrusiveListBaseTraits<DueActions>::ListType due_actions; ///< Guarded by `guard`.
     std::condition_variable wait_guest_cv;
     std::condition_variable wait_host_cv;

@@ -571,7 +571,8 @@ Layout BuildLayout(const Plan& plan) {
             const auto id = static_cast<u32>(child);
             if (layout.dirs[id].name == "exefs" && file_counts[id] > 0) {
                 package.exefs_dir = id;
-            } else if (layout.dirs[id].name == "romfs" && file_counts[id] > 0) {
+            } else if (layout.dirs[id].name == "romfs" &&
+                       (file_counts[id] > 0 || plan.packages[i].kind == KindAddon)) {
                 package.romfs_dir = id;
             }
         }
@@ -678,11 +679,24 @@ public:
                 if (!ParseTitleId(title_name) || !title.is_directory(ec)) {
                     continue;
                 }
+                std::optional<std::pair<std::string, fs::path>> empty_copy;
+                bool has_files = false;
                 for (const auto& content : fs::directory_iterator(title.path(), ec)) {
-                    if (content.is_directory(ec) && HasContent(content.path())) {
-                        addons.emplace_back(title_name + "/" + ToUtf8(content.path().filename()),
-                                            content.path());
+                    if (!content.is_directory(ec)) {
+                        continue;
                     }
+                    std::pair copy{title_name + "/" + ToUtf8(content.path().filename()),
+                                   content.path()};
+                    if (HasContent(content.path())) {
+                        has_files = true;
+                        addons.push_back(std::move(copy));
+                    } else if (!FindDirectory(content.path(), "romfs").empty()) {
+                        empty_copy = std::move(copy);
+                    }
+                }
+                // An add-on can hold no files: owning it is then all it is for.
+                if (!has_files && empty_copy) {
+                    addons.push_back(std::move(*empty_copy));
                 }
             }
             std::ranges::sort(addons);
@@ -787,7 +801,7 @@ private:
         if (!exefs.empty() && DirHasFiles(exefs)) {
             CollectTree(index, exefs, "exefs");
         }
-        if (!romfs.empty() && DirHasFiles(romfs)) {
+        if (!romfs.empty() && (kind == KindAddon || DirHasFiles(romfs))) {
             CollectTree(index, romfs, "romfs");
         }
         std::error_code ec;
@@ -2256,6 +2270,10 @@ ExtractResult ExtractNup(const std::filesystem::path& archive, const std::filesy
         u64 last_report = 0;
         for (const auto& [index, dest] : targets) {
             WriteDir(nup.GetPackageDir(index), dest, progress, progress_cb, cancel, last_report);
+            if (packages[index].kind == FileSys::NupContainer::PackageKind::Addon &&
+                FindDirectory(dest, "romfs").empty()) {
+                fs::create_directories(dest / "romfs");
+            }
         }
         return ExtractResult::Success;
     } catch (const ExtractError& e) {
