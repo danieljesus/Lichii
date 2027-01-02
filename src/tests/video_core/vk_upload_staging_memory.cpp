@@ -1952,6 +1952,28 @@ TEST_CASE("A DMA copy into part of a multisampled image without memory is skippe
     drawn->h.scheduler->Finish();
 }
 
+TEST_CASE("A DMA copy into a multisampled image without memory for its render pass keeps it",
+          "[video_core][vulkan][msaa_partial_upload]") {
+    using Drawn = DrawnMultisampled;
+    const bool whole = GENERATE(false, true);
+    const VkResult failure = GENERATE(VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY);
+    CAPTURE(whole, failure);
+    const auto drawn = std::make_unique<Drawn>(Drawn::PixelFormat::A8B8G8R8_UNORM, false);
+    DmaToDrawn dma{*drawn};
+    const u32 origin = whole ? 0 : Drawn::Size / 2;
+    refusals = 0;
+    render_pass_failure = failure;
+    bool copied = false;
+    REQUIRE_NOTHROW(copied = dma.CopyIn(origin, Drawn::Size - origin));
+    CHECK(refusals != 0);
+    // The engine makes the whole one.
+    CHECK(copied == !whole);
+    render_pass_failure = VK_SUCCESS;
+    drawn->guest.cache->DownloadMemory(GuestTextures::CpuAddr, Drawn::GuestBytes);
+    CHECK(drawn->GuestHolds(drawn->word));
+    drawn->h.scheduler->Finish();
+}
+
 TEST_CASE("A DMA copy into part of a multisampled image writes its own samples there",
           "[video_core][vulkan][msaa_partial_upload]") {
     using Drawn = DrawnMultisampled;
