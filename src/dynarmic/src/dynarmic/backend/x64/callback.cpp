@@ -31,7 +31,7 @@ ArgCallback ArgCallback::ArgFromJitState(u32 offset, u64 jit_state_value) const 
 
 void ArgCallback::EmitLoadArg(BlockOfCode& code, Xbyak::Reg64 reg) const {
     if (arg_offset) {
-        code.mov(reg, code.qword[code.ABI_JIT_PTR + *arg_offset]);
+        code.mov(reg, code.qword[code.JIT_STATE + *arg_offset]);
     } else {
         code.mov(reg, arg);
     }

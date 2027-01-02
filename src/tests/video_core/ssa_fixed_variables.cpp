@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <deque>
 #include <utility>
 #include <vector>
 
@@ -123,4 +125,87 @@ TEST_CASE("SSA reads of predicates, flags and branch variables merge their defin
     CHECK(Resolved(in_merge.sign, &merge) == Definitions{{&merge, before.sign}});
     CHECK(Resolved(in_merge.carry, &merge) == Definitions{{&merge, before.carry}});
     CHECK(Resolved(in_merge.overflow, &merge) == Definitions{{&merge, before.overflow}});
+}
+
+TEST_CASE("Sealing a block keeps its phis while incomplete_phis grows",
+          "[video_core][shader][ssa]") {
+    constexpr size_t num_hub_preds = 27;
+    constexpr size_t num_loop_preds = 3;
+    Shader::ObjectPool<IR::Inst> pool{512};
+    std::deque<IR::Block> blocks;
+    const auto make_block = [&]() -> IR::Block& { return blocks.emplace_back(pool); };
+
+    IR::Block& hub{make_block()};
+    IR::Block& defs{make_block()};
+    IR::Block& loop{make_block()};
+    std::vector<IR::Block*> hub_preds;
+    for (size_t i = 0; i < num_hub_preds; ++i) {
+        IR::Block& pred{make_block()};
+        pred.AddBranch(&hub);
+        hub_preds.push_back(&pred);
+    }
+    std::vector<IR::Block*> loop_preds;
+    for (size_t i = 0; i < num_loop_preds; ++i) {
+        IR::Block& pred{make_block()};
+        pred.AddBranch(&loop);
+        loop_preds.push_back(&pred);
+    }
+
+    {
+        IR::IREmitter ir{hub};
+        static_cast<void>(ir.BitwiseNot(ir.GetReg(IR::Reg::R1)));
+    }
+    {
+        IR::IREmitter ir{defs};
+        ir.SetReg(IR::Reg::R1, ir.Imm32(1));
+        ir.SetReg(IR::Reg::R2, ir.Imm32(2));
+        ir.SetReg(IR::Reg::R3, ir.Imm32(3));
+        defs.AddBranch(&loop);
+    }
+    {
+        IR::IREmitter ir{loop};
+        for (const IR::Reg reg : {IR::Reg::R1, IR::Reg::R2, IR::Reg::R3}) {
+            static_cast<void>(ir.BitwiseNot(ir.GetReg(reg)));
+        }
+    }
+
+    IR::BlockList visit_order{&hub, &defs, &loop};
+    visit_order.insert(visit_order.end(), hub_preds.begin(), hub_preds.end());
+    visit_order.insert(visit_order.end(), loop_preds.begin(), loop_preds.end());
+    IR::BlockList blocks_order;
+    for (IR::Block& block : blocks) {
+        blocks_order.push_back(&block);
+    }
+    const IR::BlockList post_order{visit_order.rbegin(), visit_order.rend()};
+    Run(blocks_order, post_order);
+
+    size_t hub_phis{};
+    for (const IR::Inst& inst : hub.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::Phi) {
+            ++hub_phis;
+            CHECK(inst.NumArgs() == num_hub_preds);
+        }
+    }
+    CHECK(hub_phis == 1);
+
+    std::vector<const IR::Block*> expected_preds{&defs};
+    expected_preds.insert(expected_preds.end(), loop_preds.begin(), loop_preds.end());
+    std::sort(expected_preds.begin(), expected_preds.end());
+
+    size_t loop_phis{};
+    for (const IR::Inst& inst : loop.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::Phi) {
+            continue;
+        }
+        ++loop_phis;
+        REQUIRE(inst.NumArgs() == expected_preds.size());
+        std::vector<const IR::Block*> phi_preds;
+        phi_preds.reserve(inst.NumArgs());
+        for (size_t arg = 0; arg < inst.NumArgs(); ++arg) {
+            phi_preds.push_back(inst.PhiBlock(arg));
+        }
+        std::sort(phi_preds.begin(), phi_preds.end());
+        CHECK(phi_preds == expected_preds);
+    }
+    CHECK(loop_phis == 3);
 }

@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <bit>
+
 #include <oaknut/feature_detection/feature_detection.hpp>
 #include <oaknut/oaknut.hpp>
 
@@ -16,6 +18,8 @@
 #include "dynarmic/backend/arm64/fpsr_manager.h"
 #include "dynarmic/backend/arm64/reg_alloc.h"
 #include "dynarmic/common/fp/fpcr.h"
+#include "dynarmic/common/fp/fpsr.h"
+#include "dynarmic/common/fp/op.h"
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/microinstruction.h"
 #include "dynarmic/ir/opcodes.h"
@@ -27,16 +31,11 @@ using namespace oaknut::util;
 namespace {
 
 /// Half-precision data processing (FEAT_FP16, ARMv8.2): oaknut has no scalar H forms of these,
-/// so they are emitted from their encodings. Without the feature they stay unimplemented.
+/// so they are emitted from their encodings. Without the feature, scalar half-precision operations
+/// fall back to the software model.
 bool HostHasFP16() {
     static const bool has_fp16 = oaknut::detect_features().has(oaknut::CpuFeature::FP16);
     return has_fp16;
-}
-
-void RequireFP16() {
-    if (!HostHasFP16()) {
-        UNREACHABLE();
-    }
 }
 
 std::uint32_t Rd(int index) {
@@ -88,6 +87,57 @@ static void EmitFourOp(oaknut::CodeGenerator&, EmitContext& ctx, IR::Inst* inst,
     ctx.fpsr.Load();
 
     emit(Vresult, Va, Vb, Vc);
+}
+
+template<typename Fn>
+static void EmitScalarFallbackUnary(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, Fn fn) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    ctx.reg_alloc.PrepareForCall(args[0]);
+    code.MOV(X1, ctx.FPCR().Value());
+    code.ADD(X2, Xstate, ctx.conf.state_fpsr_offset);
+    code.MOV(Xscratch0, std::bit_cast<u64>(fn));
+    code.BLR(Xscratch0);
+    // The call may leave anything above the 16 bits it returns.
+    code.UXTH(W0, W0);
+    ctx.reg_alloc.DefineAsRegister(inst, W0);
+}
+
+template<typename Fn>
+static void EmitScalarFallbackBinary(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, Fn fn) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    ctx.reg_alloc.PrepareForCall(args[0], args[1]);
+    code.MOV(X2, ctx.FPCR().Value());
+    code.ADD(X3, Xstate, ctx.conf.state_fpsr_offset);
+    code.MOV(Xscratch0, std::bit_cast<u64>(fn));
+    code.BLR(Xscratch0);
+    code.UXTH(W0, W0);
+    ctx.reg_alloc.DefineAsRegister(inst, W0);
+}
+
+template<typename Fn>
+static void EmitScalarFallbackTernary(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, Fn fn) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    ctx.reg_alloc.PrepareForCall(args[0], args[1], args[2]);
+    code.MOV(X3, ctx.FPCR().Value());
+    code.ADD(X4, Xstate, ctx.conf.state_fpsr_offset);
+    code.MOV(Xscratch0, std::bit_cast<u64>(fn));
+    code.BLR(Xscratch0);
+    code.UXTH(W0, W0);
+    ctx.reg_alloc.DefineAsRegister(inst, W0);
+}
+
+static u64 EmitFPRoundInt16Thunk(u16 input, FP::FPSR& fpsr, FP::FPCR fpcr, u32 extra_args) {
+    const bool exact = (extra_args >> 8) != 0;
+    const auto rounding_mode = static_cast<FP::RoundingMode>(extra_args & 0xff);
+    return FP::FPRoundInt<u16>(input, fpcr, rounding_mode, exact, fpsr);
+}
+
+static u64 EmitFPHalfToFixedThunk(u16 input, FP::FPSR& fpsr, FP::FPCR fpcr, u32 extra_args) {
+    const bool unsigned_ = ((extra_args >> 24) & 0xff) != 0;
+    const std::size_t ibits = (extra_args >> 16) & 0xff;
+    const auto rounding = static_cast<FP::RoundingMode>((extra_args >> 8) & 0xff);
+    const std::size_t fbits = extra_args & 0xff;
+    return FP::FPToFixed<u16>(ibits, input, fbits, unsigned_, fpcr, rounding, fpsr);
 }
 
 template<std::size_t bitsize_from, std::size_t bitsize_to, typename EmitFn>
@@ -346,7 +396,10 @@ void EmitIR<IR::Opcode::FPMul64>(oaknut::CodeGenerator& code, EmitContext& ctx, 
 
 template<>
 void EmitIR<IR::Opcode::FPMulAdd16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    RequireFP16();
+    if (!HostHasFP16()) {
+        EmitScalarFallbackTernary(code, ctx, inst, &FP::FPMulAdd<u16>);
+        return;
+    }
     // FMADD Hd, Hn, Hm, Ha
     EmitFourOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Ha, auto& H1, auto& H2) {
         code.dw(0x1FC00000 | (static_cast<std::uint32_t>(H2->index()) << 16) | (static_cast<std::uint32_t>(Ha->index()) << 10) | Rn(H1->index()) | Rd(Hresult->index()));
@@ -365,7 +418,10 @@ void EmitIR<IR::Opcode::FPMulAdd64>(oaknut::CodeGenerator& code, EmitContext& ct
 
 template<>
 void EmitIR<IR::Opcode::FPMulSub16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    RequireFP16();
+    if (!HostHasFP16()) {
+        EmitScalarFallbackTernary(code, ctx, inst, &FP::FPMulSub<u16>);
+        return;
+    }
     // FMSUB Hd, Hn, Hm, Ha
     EmitFourOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Ha, auto& H1, auto& H2) {
         code.dw(0x1FC08000 | (static_cast<std::uint32_t>(H2->index()) << 16) | (static_cast<std::uint32_t>(Ha->index()) << 10) | Rn(H1->index()) | Rd(Hresult->index()));
@@ -413,10 +469,7 @@ void EmitIR<IR::Opcode::FPNeg64>(oaknut::CodeGenerator& code, EmitContext& ctx, 
 
 template<>
 void EmitIR<IR::Opcode::FPRecipEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitScalarFallbackUnary(code, ctx, inst, &FP::FPRecipEstimate<u16>);
 }
 
 template<>
@@ -431,10 +484,7 @@ void EmitIR<IR::Opcode::FPRecipEstimate64>(oaknut::CodeGenerator& code, EmitCont
 
 template<>
 void EmitIR<IR::Opcode::FPRecipExponent16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitScalarFallbackUnary(code, ctx, inst, &FP::FPRecipExponent<u16>);
 }
 
 template<>
@@ -449,10 +499,7 @@ void EmitIR<IR::Opcode::FPRecipExponent64>(oaknut::CodeGenerator& code, EmitCont
 
 template<>
 void EmitIR<IR::Opcode::FPRecipStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitScalarFallbackBinary(code, ctx, inst, &FP::FPRecipStepFused<u16>);
 }
 
 template<>
@@ -467,9 +514,21 @@ void EmitIR<IR::Opcode::FPRecipStepFused64>(oaknut::CodeGenerator& code, EmitCon
 
 template<>
 void EmitIR<IR::Opcode::FPRoundInt16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    RequireFP16();
     const auto rounding_mode = static_cast<FP::RoundingMode>(inst->GetArg(1).GetU8());
     const bool exact = inst->GetArg(2).GetU1();
+
+    if (!HostHasFP16()) {
+        const u32 extra_args = u32(rounding_mode) | (u32(exact) << 8);
+        auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+        ctx.reg_alloc.PrepareForCall(args[0]);
+        code.ADD(X1, Xstate, ctx.conf.state_fpsr_offset);
+        code.MOV(X2, ctx.FPCR().Value());
+        code.MOV(X3, extra_args);
+        code.MOV(Xscratch0, std::bit_cast<u64>(&EmitFPRoundInt16Thunk));
+        code.BLR(Xscratch0);
+        ctx.reg_alloc.DefineAsRegister(inst, W0);
+        return;
+    }
 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     auto Hresult = ctx.reg_alloc.WriteH(inst);
@@ -579,10 +638,7 @@ void EmitIR<IR::Opcode::FPRoundInt64>(oaknut::CodeGenerator& code, EmitContext& 
 
 template<>
 void EmitIR<IR::Opcode::FPRSqrtEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitScalarFallbackUnary(code, ctx, inst, &FP::FPRSqrtEstimate<u16>);
 }
 
 template<>
@@ -597,10 +653,7 @@ void EmitIR<IR::Opcode::FPRSqrtEstimate64>(oaknut::CodeGenerator& code, EmitCont
 
 template<>
 void EmitIR<IR::Opcode::FPRSqrtStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitScalarFallbackBinary(code, ctx, inst, &FP::FPRSqrtStepFused<u16>);
 }
 
 template<>
@@ -709,10 +762,32 @@ void EmitIR<IR::Opcode::FPDoubleToFixedU64>(oaknut::CodeGenerator& code, EmitCon
     EmitToFixed<64, 64, false>(code, ctx, inst);
 }
 
+template<std::size_t bitsize_to, bool is_signed>
+static void EmitHalfToFixedFallback(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const std::size_t fbits = args[1].GetImmediateU8();
+    const auto rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
+    const u32 extra_args = (u32(!is_signed) << 24) | (u32(bitsize_to) << 16) | (u32(rounding_mode) << 8) | u32(fbits);
+    ctx.reg_alloc.PrepareForCall(args[0]);
+    code.ADD(X1, Xstate, ctx.conf.state_fpsr_offset);
+    code.MOV(X2, ctx.FPCR().Value());
+    code.MOV(X3, extra_args);
+    code.MOV(Xscratch0, std::bit_cast<u64>(&EmitFPHalfToFixedThunk));
+    code.BLR(Xscratch0);
+    if constexpr (bitsize_to == 64) {
+        ctx.reg_alloc.DefineAsRegister(inst, X0);
+    } else {
+        ctx.reg_alloc.DefineAsRegister(inst, W0);
+    }
+}
+
 /// FCVT<mode><S|U> from a half to a 32 or 64-bit integer, or FCVTZ<S|U> to fixed point.
 template<std::size_t bitsize_to, bool is_signed>
 void EmitHalfToFixed(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    RequireFP16();
+    if (!HostHasFP16()) {
+        EmitHalfToFixedFallback<bitsize_to, is_signed>(code, ctx, inst);
+        return;
+    }
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     auto Rto = ctx.reg_alloc.WriteReg<bitsize_to>(inst);
     auto Hfrom = ctx.reg_alloc.ReadH(args[0]);
@@ -755,10 +830,7 @@ void EmitHalfToFixed(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* in
 
 template<>
 void EmitIR<IR::Opcode::FPHalfToFixedS16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitHalfToFixedFallback<16, true>(code, ctx, inst);
 }
 
 template<>
@@ -773,10 +845,7 @@ void EmitIR<IR::Opcode::FPHalfToFixedS64>(oaknut::CodeGenerator& code, EmitConte
 
 template<>
 void EmitIR<IR::Opcode::FPHalfToFixedU16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
-    (void)code;
-    (void)ctx;
-    (void)inst;
-    UNREACHABLE();
+    EmitHalfToFixedFallback<16, false>(code, ctx, inst);
 }
 
 template<>

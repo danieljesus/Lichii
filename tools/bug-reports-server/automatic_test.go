@@ -180,7 +180,7 @@ func TestAutomaticNumbers(t *testing.T) {
 	s := startServer(t, testConfig(t.TempDir()))
 	outOfMemory := func(b map[string]any) {
 		b["kind"] = "out_of_memory"
-		b["memory"] = map[string]any{"pc_limit_mib": 46080, "pc_left_mib": 0, "pc_lichii_mib": 26973, "graphics_used_mib": 7801,
+		b["memory"] = map[string]any{"pc_limit_mib": 46080, "pc_left_mib": 0, "pc_lichii_mib": 26973, "guest_memory_committed_mib": 10240, "graphics_used_mib": 7801,
 			"graphics_available_mib": 8064, "refused_graphics_kib": 65536}
 	}
 	noGraphics := func(b map[string]any) {
@@ -192,7 +192,7 @@ func TestAutomaticNumbers(t *testing.T) {
 		change func(map[string]any)
 		want   string
 	}{
-		"out of memory": {outOfMemory, `{"memory":{"graphics_available_mib":8064,"graphics_used_mib":7801,"pc_left_mib":0,"pc_lichii_mib":26973,"pc_limit_mib":46080,"refused_graphics_kib":65536}}`},
+		"out of memory": {outOfMemory, `{"memory":{"graphics_available_mib":8064,"graphics_used_mib":7801,"guest_memory_committed_mib":10240,"pc_left_mib":0,"pc_lichii_mib":26973,"pc_limit_mib":46080,"refused_graphics_kib":65536}}`},
 		"no graphics":   {noGraphics, `{"graphics_start":{"cards":0,"error":"VK_ERROR_INITIALIZATION_FAILED"}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -255,6 +255,9 @@ func TestAutomaticRefusesWrongNumbers(t *testing.T) {
 		"fraction":          memory("pc_left_mib", 1.5),
 		"negative":          memory("pc_left_mib", -1),
 		"too much":          memory("pc_lichii_mib", maxMemoryMiB+1),
+		"negative guest":    memory("guest_memory_committed_mib", -1),
+		"too much guest":    memory("guest_memory_committed_mib", maxMemoryMiB+1),
+		"fraction guest":    memory("guest_memory_committed_mib", 1.5),
 		"huge request":      memory("refused_pc_kib", json.Number("9223372036854775807")),
 		"exact limit":       memory("pc_limit_mib", 46185),
 		"exact budget":      memory("graphics_available_mib", 8100),

@@ -60,6 +60,15 @@ VkShaderStageFlagBits ShaderStage(Shader::Stage stage);
 
 VkPrimitiveTopology PrimitiveTopology(const Device& device, Maxwell::PrimitiveTopology topology);
 
+/// The input assembly topology of a pipeline: Vulkan takes patches with tessellation stages and
+/// nothing else, so patches without them are points.
+VkPrimitiveTopology PipelineTopology(const Device& device, Maxwell::PrimitiveTopology topology,
+                                     bool has_tessellation);
+
+/// The topology a draw sets where it is dynamic state.
+VkPrimitiveTopology DynamicTopology(const Device& device, VkDriverId driver_id,
+                                    Maxwell::PrimitiveTopology topology, bool has_tessellation);
+
 VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
                       Maxwell::VertexAttribute::Size size);
 

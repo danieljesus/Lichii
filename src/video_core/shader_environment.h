@@ -91,6 +91,8 @@ public:
 
     [[nodiscard]] std::optional<u64> Analyze();
 
+    [[nodiscard]] bool HasCoverageMask() const;
+
     void SetCachedSize(size_t size_bytes);
 
     [[nodiscard]] size_t CachedSizeWords() const noexcept;

@@ -706,6 +706,29 @@ TEST_CASE("A split front sends the draw.end that follows an instanced vertex arr
     CHECK(recorder.draws.size() == before + 1);
 }
 
+TEST_CASE("The split's back does not keep the state writes of an engine that executes nothing",
+          "[video_core][maxwell_fast_method]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    using Writes = VideoCommon::GpuSplit::Writes;
+    const auto fixture = std::make_unique<Fixture>(); // On the heap: fixture and split are large
+    Fixture& f = *fixture;
+    const auto split_owner = std::make_unique<VideoCommon::GpuSplit>();
+    VideoCommon::GpuSplit& split = *split_owner;
+    Access::Start(split, f.system);
+    SCOPE_EXIT { split.Stop(); };
+    const u32 state = f.state_methods[30];
+    constexpr u32 writes = static_cast<u32>(Maxwell3D::MaxSunkMethods) + 16;
+    for (Maxwell3D* const engine : {&f.fast, &f.slow}) {
+        CAPTURE(engine->fast_maxwell3d);
+        for (u32 i = 1; i <= writes; ++i) {
+            split.Method(engine, state, i, true, nullptr, Writes::Noted);
+        }
+        split.Drain(VideoCommon::DrainSite::Other);
+        CHECK(engine->method_sink.size() == 16);
+        CHECK(engine->regs.reg_array[state] == Maxwell3D::MaxSunkMethods);
+    }
+}
+
 TEST_CASE("Maxwell3D constant buffer word runs match single CallMethod writes",
           "[video_core][maxwell_fast_method]") {
     Fixture f;

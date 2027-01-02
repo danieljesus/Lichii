@@ -65,6 +65,10 @@ void EmuThread::run() {
     gpu.ReleaseContext();
     gpu.Start();
 
+    if (before_game) {
+        before_game(stop_token);
+    }
+
     // After a close during the shader cache load, the guest cores never start: starting them
     // then started the services just as they were closed, and a service left halfway (AM, with
     // its applet manager locked) blocked the next boot. Stopped, the core threads just leave.
@@ -82,7 +86,6 @@ void EmuThread::run() {
             Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::Running);
             Common::Nx2Activity::AddEvent("The game runs");
             QtCommon::system->Run();
-            m_stopped.Reset();
 
             m_should_run_cv.wait(lk, stop_token, [&] {
                 return !m_should_run || m_pending_shader_cache_title.has_value();
@@ -100,10 +103,12 @@ void EmuThread::run() {
             Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::Paused);
             QtCommon::system->Pause();
             Common::Nx2Activity::AddEvent("The game is paused");
-            m_stopped.Set();
+            m_paused = true;
+            m_should_run_cv.notify_all();
 
             EmulationPaused(lk);
             m_should_run_cv.wait(lk, stop_token, [&] { return m_should_run; });
+            m_paused = false;
             EmulationResumed(lk);
         }
     }
