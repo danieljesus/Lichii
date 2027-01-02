@@ -45,6 +45,21 @@ struct ModeMachine {
                 const bool other = predicates[input] != bool((word >> 42) & 1);
                 const u32 op = (word >> 45) & 3;
                 if (output != 7) predicates[output] = op == 0 ? cmp && other : op == 1 ? cmp || other : cmp != other;
+            } else if ((word >> 48) == 0x5090) {
+                const u32 dest_b = word & 7, dest_a = (word >> 3) & 7;
+                const bool a = predicates[(word >> 12) & 7] != bool((word >> 15) & 1);
+                const bool b = predicates[(word >> 29) & 7] != bool((word >> 32) & 1);
+                const bool c = predicates[(word >> 39) & 7] != bool((word >> 42) & 1);
+                const u32 bop1 = (word >> 24) & 3, bop2 = (word >> 45) & 3;
+                const auto combine = [](bool x, bool y, u32 op) {
+                    return op == 0 ? x && y : op == 1 ? x || y : x != y;
+                };
+                const bool lhs_a = combine(a, b, bop1);
+                const bool lhs_b = combine(!a, b, bop1);
+                const bool result_a = combine(lhs_a, c, bop2);
+                const bool result_b = combine(lhs_b, c, bop2);
+                if (dest_a != 7) predicates[dest_a] = result_a;
+                if (dest_b != 7) predicates[dest_b] = result_b;
             } else if (((word >> 48) & 0xfffe) == 0x3800) {
                 const u32 width = (word >> 28) & 255;
                 REQUIRE(width <= 32);
@@ -366,4 +381,101 @@ TEST_CASE("Ampere guarded three-input adds preserve the sign of full-width immed
             }
         }
     }
+}
+
+TEST_CASE("Ampere uniform ISETP.EX compares the high words with the low uniform predicate",
+          "[video_core][ampere][selevet_modes]") {
+    const auto make = [](u32 guard, u32 output, u32 low, u32 accum, u32 combine_op, u32 cmp,
+                         bool sign, bool immediate, u32 right) {
+        return Instruction{{(immediate ? 0x0000088cU : 0x0000028cU) | (guard << 12) | (1U << 24),
+                            immediate ? right : 2U,
+                            0x08000100U | (low << 4) | (u32{sign} << 9) |
+                                (combine_op << 10) | (cmp << 12) | (output << 17) |
+                                (7U << 20) | (accum << 23),
+                            0}};
+    };
+    const auto expected_bit = [](u32 upreds, u32 predicate) {
+        return (predicate & 7) == 7 ? true
+                                    : ((upreds >> (6 - (predicate & 7))) & 1) != 0;
+    };
+    const auto run_case = [&](const Instruction& instruction, u32 upreds, u32 left, u32 right,
+                              u32 guard, u32 output, u32 low, u32 accum, u32 combine_op, u32 cmp,
+                              bool sign) {
+        const auto lowered = LowerToMaxwell(std::array{instruction, Exit});
+        INFO(lowered.error);
+        REQUIRE(lowered);
+        ModeMachine machine;
+        machine.registers[217] = left;
+        machine.registers[218] = right;
+        machine.registers[239] = upreds | 0xa5a50000U;
+        const auto predicates = machine.predicates;
+        machine.Run(lowered.instructions);
+        const bool executes = (guard & 7) == 7 ? (guard & 8) == 0
+                                               : expected_bit(upreds, guard) != bool(guard & 8);
+        const bool low_value = expected_bit(upreds, low) != bool(low & 8);
+        const bool accum_value = expected_bit(upreds, accum) != bool(accum >> 3);
+        const bool eq = Compare(left, right, 2, sign);
+        const bool high = cmp == 2 || cmp == 5 ? Compare(left, right, cmp, sign)
+                                               : Compare(left, right, cmp <= 3 ? 1U : 4U, sign);
+        const bool comparison = cmp == 2 ? eq && low_value
+                               : cmp == 5 ? !eq || low_value
+                                          : high || (eq && low_value);
+        const bool result = combine_op == 0 ? comparison && accum_value
+                           : combine_op == 1 ? comparison || accum_value
+                                             : comparison != accum_value;
+        const u32 mask = 1U << (6 - output);
+        const u32 initial = upreds | 0xa5a50000U;
+        const u32 expected = executes ? ((initial & ~mask) | (u32{result} << (6 - output))) : initial;
+        INFO("guard=" << guard << " output=" << output << " low=" << low << " accum=" << accum
+                      << " combine=" << combine_op << " cmp=" << cmp << " sign=" << sign
+                      << " left=" << left << " right=" << right << " upreds=" << upreds);
+        REQUIRE(machine.registers[239] == expected);
+        REQUIRE(machine.predicates == predicates);
+    };
+
+    constexpr std::array<std::array<u32, 2>, 2> Values{{{0, 0}, {0x80000000, 0x7fffffff}}};
+    for (u32 low : {0U, 1U, 6U, 7U, 8U, 9U, 14U, 15U}) {
+        for (u32 accum : {0U, 1U, 7U, 8U, 9U, 15U}) {
+            for (u32 combine_op = 0; combine_op < 3; ++combine_op) {
+                for (u32 cmp : {1U, 2U, 3U, 4U, 5U, 6U}) {
+                    for (bool sign : {false, true}) {
+                        for (bool immediate : {false, true}) {
+                            for (u32 upreds : {0x55U, 0x2aU}) {
+                                for (const auto values : Values) {
+                                    run_case(make(7, 0, low, accum, combine_op, cmp, sign,
+                                                  immediate, values[1]),
+                                             upreds, values[0], values[1], 7, 0, low, accum,
+                                             combine_op, cmp, sign);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (u32 output : {0U, 3U, 6U}) {
+        for (u32 guard : {7U, 15U, 0U, 8U, 6U, 14U}) {
+            for (u32 low : {0U, 8U, 15U}) {
+                for (u32 accum : {0U, 8U, 15U}) {
+                    for (u32 combine_op = 0; combine_op < 3; ++combine_op) {
+                        for (u32 cmp : {2U, 5U}) {
+                            for (u32 upreds : {0x55U, 0x2aU}) {
+                                for (const auto values : Values) {
+                                    run_case(make(guard, output, low, accum, combine_op, cmp,
+                                                  false, false, values[1]),
+                                             upreds, values[0], values[1], guard, output, low,
+                                             accum, combine_op, cmp, false);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (const u32 cmp : {0U, 7U})
+        REQUIRE_FALSE(LowerToMaxwell(std::array{make(7, 0, 0, 7, 0, cmp, false, false, 2), Exit}));
+    REQUIRE_FALSE(LowerToMaxwell(std::array{make(7, 0, 0, 7, 3, 2, false, false, 2), Exit}));
+    REQUIRE_FALSE(LowerToMaxwell(std::array{make(7, 7, 0, 7, 0, 2, false, false, 2), Exit}));
 }

@@ -221,6 +221,7 @@ private:
     InstallResult RawInstallNCA(const NCA& nca, const VfsCopyFunction& copy,
                                 bool overwrite_if_exists, std::optional<NcaID> override_id = {});
     bool RawInstallMeta(const CNMT& cnmt);
+    bool CollectMetaContentIds(u64 title_id, const NcaID& id, std::vector<NcaID>& out) const;
 
     VirtualDir dir;
     ContentProviderParsingFunction parser;
@@ -231,6 +232,8 @@ private:
     ::Common::unordered_map<u64, CNMT> meta;
     // maps tid -> meta for CNMT in yuzu_meta
     ::Common::unordered_map<u64, CNMT> raw_meta;
+    // every meta NCA id seen for a title in the last refresh
+    ::Common::unordered_map<u64, std::vector<NcaID>> meta_ids;
 };
 
 enum class ContentProviderUnionSlot {
@@ -294,6 +297,9 @@ public:
                   VirtualFile file);
     void AddEntryWithVersion(TitleType title_type, ContentRecordType content_type, u64 title_id,
                              u32 version, const std::string& version_string, VirtualFile file);
+    /// Serves a loose add-on as a decrypted NCA and returns it. Without a RomFS the add-on is
+    /// empty: owning it can be all it is for, as with Animal Crossing's Switch 2 Edition pack.
+    VirtualFile AddLooseAddOn(u64 title_id, VirtualDir romfs);
     bool AddEntriesFromContainer(VirtualFile file, bool only_content = false,
                                  std::optional<u64> base_program_id = std::nullopt,
                                  const ScanObserver* observer = nullptr);

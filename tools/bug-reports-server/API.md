@@ -36,7 +36,7 @@ Errors look like `{"error": {"code": "not_found", "message": "not found"}}`.
 ```json
 {
   "fix_next": {
-    "problem": { "id": 12, "...": "everything GET /problems/12 returns, except failure" },
+    "problem": { "id": 12, "...": "everything GET /problems/12 returns, except failure, numbers and replies" },
     "reasons": ["34 reports in the last 7 days, more than any other new problem. 21 came in today.",
                 "All are from NVIDIA graphics.",
                 "Older builds sent 46 reports about this game and none about this problem."]
@@ -72,6 +72,7 @@ Answer: `{"problems": [...], "total": 7, "next_offset": null}`. Each problem has
 | `note` | Free text from a person, for example how far the fix is. Only for maintainers: the upload API never reads it |
 | `players` | What Lichii gets for a report in this problem: the `outcome` in [UPLOAD-API.md](UPLOAD-API.md#4-get-v1reportsid), with the answer for players |
 | `answer_at` | When the answer for players was last changed, or `null` without one |
+| `reply_count` | How many replies players sent from Lichii to this problem's reports |
 | `game` | `{"program_id", "title"}` of the game with the most reports, or `null` |
 | `reports`, `reports_today`, `reports_7_days` | Counts |
 | `days` | 14 counts, oldest first. The last one is today |
@@ -137,6 +138,7 @@ Everything from the list, plus:
 | `screenshot` | `{"report_id", "description"}` of the newest report with one, or `null` |
 | `failure` | The newest failure line, or `null` |
 | `numbers` | `{"report_id", "memory", "graphics_start"}` of the newest automatic report that has any, or `null`. See [the upload API](UPLOAD-API.md#2b-post-v1auto-reports-an-automatic-report) |
+| `replies` | `[{"report_id", "text", "created_at"}]`, the newest 20 first: what players wrote back to an answer. Compare `created_at` with `answer_at` to see which came first |
 
 `failure` is `{"report_id", "build", "os", "session", "kind", "title", "key", "line", "line_number", "thread", "frames"}`.
 `build` and `os` say which symbols the offsets need. `build` is empty when a previous session's log doesn't name its build. `session` is `current` or `previous`: which log the line is in, or `automatic` for an automatic report, which has no log. Only that one has `build_id`, for `symbolize.py --id`. `frames` is `[{"module": "lichii.exe", "offset": "0x1c4e7a2"}]`, only for
@@ -163,8 +165,8 @@ Any of `title`, `note` (up to 2,000 characters), `answer` (up to 280), `issue`, 
 `{"text": "...", "send": null}`: a description of the problem to start a Capy thread with, at most what Capy reads of a
 webhook. Everything from reports is between two marked lines. It has the problem's title, game, counts, builds, graphics
 cards, drivers, systems, linked issue, failure line and stack, and up to 20 of the newest reports with their ID, time, build,
-card, system, game state and the first 300 characters the player typed. It never has the ZIP, other log lines, settings, or
-notes written on the dashboard.
+card, system, game state and the first 300 characters the player typed. It never has the ZIP, other log lines, settings,
+replies from players, or notes written on the dashboard.
 
 `send` is `null` unless a Capy webhook is configured. Then it is
 `{"request_id": "...", "left": 4, "limit": 5, "last": {"at": "...", "confirmed": true}}`. `last` is `null` when the problem was
@@ -225,6 +227,7 @@ Newest first. Parameters: `problem` (a number or `none`), `state` (`uploading`, 
 
   "problem": { "id": 12, "title": "...", "reason": "...", "status": "new" },
   "notes": [{ "id": 3, "author": "person@example.com", "text": "...", "created_at": "..." }],
+  "replies": [{ "report_id": "LR-7K3M-9QXA", "text": "Yes, but only in handheld mode", "created_at": "..." }],
   "file_count": 912,
   "summary": { "bundle": {}, "log": {}, "previous_log": {}, "settings": [], "mods": [] }
 }

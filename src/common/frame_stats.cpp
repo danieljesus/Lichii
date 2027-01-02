@@ -32,9 +32,6 @@ const char* Env() {
 
 double NanosecondsPerTick() {
 #if defined(__x86_64__) || defined(_M_X64)
-    if (Env() == nullptr) {
-        return 0.0;
-    }
     const auto begin = std::chrono::steady_clock::now();
     const u64 first = Detail::Ticks();
     auto now = begin;
@@ -42,6 +39,9 @@ double NanosecondsPerTick() {
         now = std::chrono::steady_clock::now();
     }
     const u64 last = Detail::Ticks();
+    if (last <= first) {
+        return 1.0;
+    }
     return std::chrono::duration<double, std::nano>(now - begin).count() /
            static_cast<double>(last - first);
 #else

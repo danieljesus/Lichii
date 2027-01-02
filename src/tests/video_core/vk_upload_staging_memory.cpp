@@ -45,6 +45,8 @@
 #include "tests/core/system_test_context.h"
 #include "tests/video_core/vulkan_test_device.h"
 #include "video_core/renderer_vulkan/blit_image.h"
+#include "video_core/renderer_vulkan/present/fxaa.h"
+#include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
@@ -154,11 +156,14 @@ std::atomic<bool> lost_device{};
 std::atomic<u32> refusals{};
 // Buffers over this size find no memory.
 std::atomic<VkDeviceSize> largest_buffer{VK_WHOLE_SIZE};
+std::atomic<VkBuffer> release_for_retry{};
 // So do images only used for storage, as the ones ASTC is decoded into.
 std::atomic<bool> no_storage_images{};
 // So do images of this format that are larger than a render target of the guest.
 constexpr u32 TargetSize = 512;
 std::atomic<VkFormat> no_scaled_copies{};
+std::atomic<VkResult> fxaa_failure{};
+std::atomic<u32> fxaa_requests{};
 // And the images a multisampled one is copied through. Not the sparse ones: those need no memory.
 std::atomic<bool> no_msaa_scratch{};
 PFN_vkGetDeviceProcAddr get_device_proc_addr{};
@@ -166,6 +171,7 @@ PFN_vkAllocateMemory allocate_memory{};
 // Image views destroyed: a decode image's go with it.
 std::atomic<u32> views_destroyed{};
 PFN_vkCreateBuffer create_buffer{};
+PFN_vkDestroyBuffer destroy_buffer{};
 PFN_vkCreateImage create_image{};
 PFN_vkDestroyImageView destroy_image_view{};
 PFN_vkCmdPipelineBarrier pipeline_barrier{};
@@ -209,8 +215,21 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device, const VkBufferCreat
     return create_buffer(device, info, callbacks, buffer);
 }
 
+VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice device, VkBuffer buffer,
+                                          const VkAllocationCallbacks* callbacks) {
+    destroy_buffer(device, buffer, callbacks);
+    if (buffer != VK_NULL_HANDLE && buffer == release_for_retry) {
+        release_for_retry = VK_NULL_HANDLE;
+        largest_buffer = VK_WHOLE_SIZE;
+    }
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateInfo* info,
                                            const VkAllocationCallbacks* callbacks, VkImage* image) {
+    if (info->format == VK_FORMAT_R16G16B16A16_SFLOAT && fxaa_failure != VK_SUCCESS &&
+        fxaa_requests++ != 0) {
+        return fxaa_failure;
+    }
     if ((no_storage_images && info->usage == VK_IMAGE_USAGE_STORAGE_BIT) ||
         (info->format == no_scaled_copies && info->extent.width > TargetSize)) {
         ++refusals;
@@ -297,6 +316,10 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
         create_buffer = reinterpret_cast<PFN_vkCreateBuffer>(function);
         return reinterpret_cast<PFN_vkVoidFunction>(&CreateBuffer);
     }
+    if (std::strcmp(name, "vkDestroyBuffer") == 0) {
+        destroy_buffer = reinterpret_cast<PFN_vkDestroyBuffer>(function);
+        return reinterpret_cast<PFN_vkVoidFunction>(&DestroyBuffer);
+    }
     if (std::strcmp(name, "vkCreateImage") == 0) {
         create_image = reinterpret_cast<PFN_vkCreateImage>(function);
         return reinterpret_cast<PFN_vkVoidFunction>(&CreateImage);
@@ -342,8 +365,11 @@ struct Harness {
         no_memory = false;
         lost_device = false;
         largest_buffer = VK_WHOLE_SIZE;
+        release_for_retry = VK_NULL_HANDLE;
         no_storage_images = false;
         no_scaled_copies = VK_FORMAT_UNDEFINED;
+        fxaa_failure = VK_SUCCESS;
+        fxaa_requests = 0;
         no_msaa_scratch = false;
         watch = {};
     }
@@ -757,6 +783,53 @@ struct ErrorLines {
 
 } // Anonymous namespace
 
+TEST_CASE("FXAA keeps the source when its second image gets no memory",
+          "[video_core][vulkan][upload_staging_memory][fxaa]") {
+    const auto h = std::make_unique<Harness>();
+    const auto& device = *h->device;
+    auto& allocator = *h->allocator;
+    auto& scheduler = *h->scheduler;
+    constexpr VkExtent2D extent{64, 32};
+    constexpr auto format = VK_FORMAT_R8G8B8A8_UNORM;
+    auto input = Vulkan::CreateWrappedImage(allocator, extent, format);
+    auto view = Vulkan::CreateWrappedImageView(device, input, format);
+    const std::vector<u8> pixels(extent.width * extent.height * 4, 128);
+    Vulkan::UploadImage(device, allocator, scheduler, input, extent, format, pixels);
+    scheduler.Finish();
+    const auto result = GENERATE(VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                                 VK_ERROR_DEVICE_LOST);
+    CAPTURE(result);
+    views_destroyed = 0;
+    fxaa_failure = result;
+    if (result == VK_ERROR_DEVICE_LOST) {
+        try {
+            Vulkan::FXAA pass(device, allocator, 2, extent);
+            FAIL("Device loss must propagate");
+        } catch (const Vulkan::vk::Exception& error) {
+            CHECK(error.GetResult() == result);
+        }
+        return;
+    }
+    Vulkan::FXAA pass(device, allocator, 2, extent);
+    REQUIRE(fxaa_requests >= 2);
+    CHECK(views_destroyed == 1);
+    const u32 requests = fxaa_requests;
+    VkImage image = *input;
+    VkImageView image_view = *view;
+    for (size_t i = 0; i < 2; ++i) {
+        pass.Draw(device, scheduler, i, &image, &image_view);
+        CHECK(image == *input);
+        CHECK(image_view == *view);
+    }
+    CHECK(fxaa_requests == requests);
+    fxaa_failure = VK_SUCCESS;
+    Vulkan::FXAA next(device, allocator, 2, extent);
+    next.Draw(device, scheduler, 1, &image, &image_view);
+    scheduler.Finish();
+    CHECK(image != *input);
+    CHECK(image_view != *view);
+}
+
 TEST_CASE("An upload buffer without memory is logged, but not at every try",
           "[video_core][vulkan][upload_staging_memory]") {
     const auto h = std::make_unique<Harness>();
@@ -846,6 +919,56 @@ TEST_CASE("A staging buffer the device has no memory for is nothing, or an excep
     if (deferred) {
         h->staging->FreeDeferred(*buffer);
     }
+}
+
+TEST_CASE("Guest buffer recovery releases arena uploads only after their stamp completes",
+          "[video_core][vulkan][vulkan_buffer_oom]") {
+    const bool previous = Settings::values.render_thread.GetValue();
+    Settings::values.render_thread.SetValue(true);
+    SCOPE_EXIT {
+        Settings::values.render_thread.SetValue(previous);
+        Common::MemoryNumbers::ForgetRefused();
+    };
+    const auto h = std::make_unique<Harness>();
+    if (!h->scheduler->BufferArenaEnabled()) {
+        SKIP("Buffer arena disabled or unsupported");
+    }
+    Vulkan::GuestDescriptorQueue guest_queue{*h->device, 0x10000};
+    Vulkan::ComputePassDescriptorQueue pass_queue{*h->device, 0x1000};
+    Vulkan::BufferCacheRuntime runtime{*h->device, *h->allocator, *h->scheduler, *h->staging,
+                                       guest_queue, pass_queue, *h->descriptors};
+    constexpr size_t Size = (10 << 20) + (320 << 10);
+    const auto upload = runtime.UploadStagingBuffer(16 << 20);
+    release_for_retry = upload.buffer;
+    largest_buffer = Size - 1;
+    const auto create = [&] { return Vulkan::Buffer(runtime, 0x100000, Size, false); };
+    const u64 tick = h->scheduler->CurrentTick();
+    REQUIRE_THROWS_AS(create(), Vulkan::vk::Exception);
+    REQUIRE(release_for_retry.load() == upload.buffer);
+    REQUIRE(h->scheduler->CurrentTick() == tick);
+
+    runtime.Arena().TickFrame();
+    h->scheduler->Flush();
+    const u64 epoch = h->scheduler->RecordingEpoch();
+    refusals = 0;
+    const auto buffer = create();
+    CHECK(refusals != 0);
+    CHECK(release_for_retry.load() == VK_NULL_HANDLE);
+    CHECK(h->scheduler->RecordingEpoch() == epoch);
+    constexpr size_t Bytes = 4096;
+    const auto readback = h->allocator->CreateBuffer(
+        {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+         .size = Bytes,
+         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+         .sharingMode = VK_SHARING_MODE_EXCLUSIVE},
+        Vulkan::MemoryUsage::Download);
+    runtime.ClearBuffer(buffer.Handle(), Size - Bytes, Bytes, 0x5a5a5a5a);
+    const VideoCommon::BufferCopy copy{Size - Bytes, 0, Bytes};
+    runtime.CopyBuffer(*readback, buffer.Handle(), {&copy, 1}, true, false);
+    runtime.FinishForHostRead();
+    readback.Invalidate();
+    REQUIRE(readback.Mapped().size() == Bytes);
+    CHECK(std::ranges::all_of(readback.Mapped(), [](u8 b) { return b == 0x5a; }));
 }
 
 TEST_CASE("An ASTC array is transcoded in the batches the device has memory for",
@@ -1067,6 +1190,21 @@ TEST_CASE("An ASTC upload without memory leaves an earlier one's decode image al
 
     array->Upload(second, VK_WHOLE_SIZE);
     CHECK(array->Download(second) == expected);
+}
+
+TEST_CASE("An image moved to device memory keeps its contents",
+          "[video_core][vulkan][host_placement]") {
+    const bool scaled = GENERATE(false, true);
+    CAPTURE(scaled);
+    const auto drawn = std::make_unique<DrawnDepthStencil>(
+        VideoCore::Surface::PixelFormat::D32_FLOAT_S8_UINT, scaled);
+    const VkImage host_image = drawn->Image().Handle();
+    const Vulkan::Image old = drawn->Image().MoveToDeviceMemory();
+    CHECK(old.Handle() == host_image);
+    CHECK(drawn->Image().Handle() != host_image);
+    CHECK(drawn->Image().IsRescaled() == scaled);
+    drawn->guest.cache->DownloadMemory(GuestTextures::CpuAddr, drawn->guest_bytes);
+    CHECK(drawn->GuestHolds(drawn->texel));
 }
 
 TEST_CASE("The collector keeps a depth and stencil image it has no memory to pack",

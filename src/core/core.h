@@ -336,6 +336,10 @@ public:
     /// Gets an immutable reference to the renderer.
     [[nodiscard]] const VideoCore::RendererBase& Renderer() const;
 
+    /// The renderer for a thread that the teardown doesn't wait for, like the window's. Stopping
+    /// the game frees the renderer only once this is let go. Empty when no game runs.
+    [[nodiscard]] std::shared_ptr<VideoCore::RendererBase> HoldRenderer();
+
     /// Gets a mutable reference to the audio interface
     [[nodiscard]] AudioCore::AudioCore& AudioCore();
 

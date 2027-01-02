@@ -676,7 +676,8 @@ using ImagePool = VideoCommon::ImagePool<vk::Image, ImagePoolKey>;
                                   std::optional<VkFormat> format_override = {},
                                   bool unbacked = false, bool aliased = false,
                                   bool may_fail = false, ImagePoolKey* pool_key = nullptr,
-                                  bool* taken = nullptr, bool may_take = true) {
+                                  bool* taken = nullptr, bool may_take = true,
+                                  bool device_only = false) {
     if (taken != nullptr) {
         // Each make says whether its own image came from the pool.
         *taken = false;
@@ -764,6 +765,9 @@ using ImagePool = VideoCommon::ImagePool<vk::Image, ImagePoolKey>;
             }
             return image;
         }
+    }
+    if (device_only) {
+        return allocator.TryCreateDeviceLocalImage(image_ci);
     }
     return may_fail ? allocator.TryCreateImage(image_ci) : allocator.CreateImage(image_ci);
 }
@@ -1330,6 +1334,8 @@ void TryTransformSwizzleIfNeeded(PixelFormat format, std::array<SwizzleSource, 4
         return VK_FORMAT_R32G32_UINT;
     case Shader::ImageFormat::R32G32B32A32_UINT:
         return VK_FORMAT_R32G32B32A32_UINT;
+    case Shader::ImageFormat::R64_UINT:
+        return VK_FORMAT_R64_UINT;
     }
     ASSERT_MSG(false, "Invalid image format={}", format);
     return VK_FORMAT_R32_UINT;
@@ -1553,6 +1559,11 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
                 }
             }
         }
+        // Only for the format a guest 64-bit image has: more formats in the list can cost an image
+        // its compression, and most 64-bit images are render targets that never see an atomic.
+        if (image_format == PixelFormat::R32G32_UINT && device.IsImageInt64AtomicsSupported()) {
+            view_formats[index_a].push_back(VK_FORMAT_R64_UINT);
+        }
         // A transcoded or recompressed image is made without sRGB (MakeImageCreateInfo asks
         // SurfaceFormat for no sRGB, which only the transcode paths read), its views with it.
         // Where the view class has no linear twin of the sRGB format (ASTC 8x6 recompressed to
@@ -1592,12 +1603,12 @@ TextureCacheRuntime::~TextureCacheRuntime() {
     TrimImagePool(0);
 }
 
-void TextureCacheRuntime::Finish() {
-    scheduler.Finish();
+void TextureCacheRuntime::Finish(std::source_location location) {
+    scheduler.Finish({}, {}, location);
 }
 
 StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool deferred) {
-    if (const auto buffer = staging_buffer_pool.TryRequest(size, MemoryUsage::Upload, deferred)) {
+    if (const auto buffer = TryUploadStagingBuffer(size, deferred)) {
         return *buffer;
     }
     // Some callers don't recover: the log then says what ended the process.
@@ -1608,6 +1619,11 @@ StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool defe
     // The texture cache keeps an image for a later try when its upload finds no memory, and knows
     // that by this exception.
     throw std::bad_alloc{};
+}
+
+std::optional<StagingBufferRef> TextureCacheRuntime::TryUploadStagingBuffer(size_t size,
+                                                                          bool deferred) {
+    return staging_buffer_pool.TryRequest(size, MemoryUsage::Upload, deferred);
 }
 
 bool TextureCacheRuntime::IsOutOfMemory(const std::exception_ptr& error) {
@@ -2742,8 +2758,8 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
     if (fsr3_unsupported) {
         return false;
     }
-    // Reversed D32 depth (Fire Emblem, The Duskbloods) or standard D24 depth (Fast Fusion).
-    const auto fsr3_profile = (output_motion || depth.format == PixelFormat::D32_FLOAT)
+    const auto fsr3_profile = VideoCommon::DlssContract::IsUpscalerDepthReversed(
+                                  Settings::GetCurrentProgramID(), depth.format, output_motion)
                                   ? Fsr3Upscaler::Profile::HdrReversedDepth
                                   : Fsr3Upscaler::Profile::HdrStandardDepth;
     if (fsr3_upscaler && fsr3_upscaler->GetProfile() != fsr3_profile) {
@@ -2922,9 +2938,8 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
             .motion_vector_scale = {motion_scale[0] * static_cast<f32>(render_size[0]),
                                     motion_scale[1] * static_cast<f32>(render_size[1])},
             .reset = reset,
-            // Reversed D32 depth (Fire Emblem, The Duskbloods) or standard D24 (Fast Fusion), as
-            // in UpscaleWithFsr3.
-            .depth_inverted = (output_motion || depth.format == PixelFormat::D32_FLOAT),
+            .depth_inverted = VideoCommon::DlssContract::IsUpscalerDepthReversed(
+                Settings::GetCurrentProgramID(), depth.format, output_motion),
         });
     } catch (const vk::Exception& exception) {
         LOG_WARNING(Render_Vulkan, "NVIDIA DLSS evaluation unavailable ({}); {}", exception.what(),
@@ -4261,14 +4276,15 @@ void TextureCacheRuntime::TickFrame() {
 }
 
 Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu_addr_,
-             VAddr cpu_addr_)
+             VAddr cpu_addr_, bool device_only)
     : VideoCommon::ImageBase(info_, gpu_addr_, cpu_addr_), scheduler{&runtime_.scheduler},
       runtime{&runtime_},
       aspect_mask(ImageAspectMask(info.format)) {
     const Device& device = runtime_.device;
-    const bool layered = UsesSparseLayers(device, info, gpu_addr_);
-    const bool sparse_tiles = UsesSparseTiles(device, info, gpu_addr_);
-    const bool unwritten = !layered && !sparse_tiles && IsUnwrittenSparse(device, info, gpu_addr_);
+    const bool layered = !device_only && UsesSparseLayers(device, info, gpu_addr_);
+    const bool sparse_tiles = !device_only && UsesSparseTiles(device, info, gpu_addr_);
+    const bool unwritten =
+        !device_only && !layered && !sparse_tiles && IsUnwrittenSparse(device, info, gpu_addr_);
     const auto view_formats = IsHugeAstcArray(device, info) || IsUnevenMipRgba8Astc(device, info)
                                   ? std::span<const VkFormat>{HugeAstcViewFormats}
                               : IsOpaqueBc1Astc(device, info)
@@ -4283,7 +4299,7 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
         // that the pool declines and counts it when it is destroyed.
         return MakeImage(device, runtime_.memory_allocator, host, view_formats, format_override,
                          sparse, aliased, true, &pool_key, &recycled,
-                         ImagePool::KeepsGuestSize(guest_size_bytes));
+                         ImagePool::KeepsGuestSize(guest_size_bytes), device_only);
     };
     const ImageInfo host = TrimmedHostInfo(device, info, host_level_offset);
     if (!layered && !sparse_tiles && !unwritten) {
@@ -4315,7 +4331,7 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
             original_image = make(host);
         }
     }
-    if (OutOfMemory() && CanCompactLayers(device, info, gpu_addr_)) {
+    if (!device_only && OutOfMemory() && CanCompactLayers(device, info, gpu_addr_)) {
         const u32 host_levels = HostMipCount(info);
         const u32 first_level =
             CompactFirstMip(info.size.width, info.size.height, host_levels, info.resources.layers,
@@ -4425,7 +4441,7 @@ Image::~Image() {
         }
     }
     if (pool_allowed && pool_key.valid && original_image && !original_image.IsUnbacked() &&
-        ImagePoolEnabled()) {
+        !InHostMemory(original_image) && ImagePoolEnabled()) {
         // Put does not throw (an image it cannot keep is destroyed). The pool exists: the key is
         // valid only if it did when this image was made, and it is kept for good once made.
         const u64 size = original_image.GetMemoryBlock().size;
@@ -4435,15 +4451,54 @@ Image::~Image() {
     }
 }
 
+bool Image::InHostMemory(const vk::Image& image) const noexcept {
+    return !runtime->device.IsIntegrated() && image && !image.IsUnbacked() &&
+           !image.IsDeviceLocal();
+}
+
+Image Image::MoveToDeviceMemory() {
+    Image moved{*runtime, info, gpu_addr, cpu_addr, true};
+    moved.allocation_tick = allocation_tick;
+    if (!moved.original_image || !moved.original_image.IsDeviceLocal() ||
+        moved.host_level_offset != host_level_offset) {
+        return moved;
+    }
+    const auto copy_contents = [&](const ImageInfo& host_info) {
+        runtime->CopyImage(moved, *this,
+                           VideoCommon::MakeShrinkImageCopies(host_info, host_info, {}));
+    };
+    const bool rescaled = ScaleDown(true);
+    runtime->TransitionImageLayout(moved);
+    copy_contents(info);
+    if (rescaled) {
+        ScaleUp(true);
+        if (!moved.ScaleUp(false, true) || !moved.scaled_image.IsDeviceLocal()) {
+            return moved;
+        }
+        const auto& resolution = runtime->resolution;
+        ImageInfo scaled_info = info;
+        scaled_info.size.width = resolution.ScaleUp(info.size.width);
+        if (info.type == ImageType::e2D) {
+            scaled_info.size.height = resolution.ScaleUp(info.size.height);
+        }
+        copy_contents(scaled_info);
+    }
+    has_scaled = rescaled;
+    // This image keeps its place in the cache: only the host images change hands.
+    std::swap(static_cast<ImageBase&>(*this), static_cast<ImageBase&>(moved));
+    std::swap(*this, moved);
+    return moved;
+}
+
 void Image::RecycleDepthImage(VideoCommon::DepthImageReusePool<vk::Image>& pool) {
     const auto key = DepthImageKey(info);
     if (!key || host_level_offset != 0 ||
         True(flags & (VideoCommon::ImageFlagBits::Remapped | VideoCommon::ImageFlagBits::Sparse))) {
         return;
     }
-    if (!original_image || original_image.IsUnbacked() || sparse_layers.allocator != nullptr ||
-        scaled_image || compute_unswizzle_buffer || scale_framebuffer || normal_framebuffer ||
-        scale_view || normal_view) {
+    if (!original_image || original_image.IsUnbacked() || InHostMemory(original_image) ||
+        sparse_layers.allocator != nullptr || scaled_image || compute_unswizzle_buffer ||
+        scale_framebuffer || normal_framebuffer || scale_view || normal_view) {
         return;
     }
     const auto has_view = [](const vk::ImageView& view) { return static_cast<bool>(view); };
@@ -4467,10 +4522,10 @@ void Image::RecycleTransientImages(VideoCommon::TransientImageReusePool<vk::Imag
         sparse_layers.allocator != nullptr || compute_unswizzle_buffer) {
         return;
     }
-    const bool can_original =
-        original_image && !original_image.IsUnbacked() && original_reuse_key.IsValid();
-    const bool can_scaled =
-        scaled_image && !scaled_image.IsUnbacked() && scaled_reuse_key.IsValid();
+    const bool can_original = original_image && !original_image.IsUnbacked() &&
+                              original_reuse_key.IsValid() && !InHostMemory(original_image);
+    const bool can_scaled = scaled_image && !scaled_image.IsUnbacked() &&
+                            scaled_reuse_key.IsValid() && !InHostMemory(scaled_image);
     if (!can_original && !can_scaled) {
         return;
     }
@@ -5969,7 +6024,7 @@ bool Image::IsRescaled() const noexcept {
     return True(flags & ImageFlagBits::Rescaled);
 }
 
-bool Image::ScaleUp(bool ignore) {
+bool Image::ScaleUp(bool ignore, bool device_only) {
     const auto& resolution = runtime->resolution;
     if (!resolution.active || True(flags & ImageFlagBits::CompactLayers)) {
         return false;
@@ -6011,10 +6066,13 @@ bool Image::ScaleUp(bool ignore) {
         }
         if (!scaled_image) {
             scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
-                                     view_formats, {}, false, false, true);
+                                     view_formats, {}, false, false, true, nullptr, nullptr, true,
+                                     device_only);
         }
         if (!scaled_image) {
-            scale_refused = true;
+            if (!device_only) {
+                scale_refused = true;
+            }
             return false;
         }
         ignore = false;
@@ -6503,17 +6561,36 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
                 storage_views.emplace();
             auto& view{storage_views->typeless[size_t(texture_type)]};
             if (!view) {
-                auto info = MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format);
+                // Hosts need not support sRGB storage images, and those that do may encode the
+                // values. Without format lists images aren't mutable.
+                const PixelFormat storage_format{device->IsKhrImageFormatListSupported()
+                                                     ? VideoCore::Surface::StorageImageFormat(format)
+                                                     : format};
+                const auto info = MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true,
+                                                             storage_format);
                 view = MakeView(info.format, VK_IMAGE_ASPECT_COLOR_BIT, texture_type);
             }
             return *view;
+        }
+        // R64_UINT has no sampled or attachment use, which a view takes over from its image.
+        const bool is_atomic64{image_format == Shader::ImageFormat::R64_UINT};
+        if (is_atomic64) {
+            const Image* const image{BackingImage()};
+            if (!device->IsKhrImageFormatListSupported() || !image ||
+                image->info.format != PixelFormat::R32G32_UINT ||
+                samples != VK_SAMPLE_COUNT_1_BIT) {
+                throw Shader::RuntimeError(
+                    "64-bit image atomic on a {} view of a {} image at {:#x} ({} samples)", format,
+                    image ? image->info.format : PixelFormat::Invalid, gpu_addr, samples);
+            }
         }
         if (!storage_views)
             storage_views.emplace();
         auto& views{storage_views->formats[static_cast<size_t>(image_format)]};
         auto& view{views[size_t(texture_type)]};
         if (!view)
-            view = MakeView(Format(image_format), VK_IMAGE_ASPECT_COLOR_BIT, texture_type);
+            view = MakeView(Format(image_format), VK_IMAGE_ASPECT_COLOR_BIT, texture_type,
+                            is_atomic64 ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
         return *view;
     }
     return VK_NULL_HANDLE;
@@ -6573,7 +6650,8 @@ bool ImageView::IsRescaled() const noexcept {
 }
 
 vk::ImageView ImageView::MakeView(VkFormat vk_format, VkImageAspectFlags aspect_mask,
-                                  std::optional<Shader::TextureType> texture_type) {
+                                  std::optional<Shader::TextureType> texture_type,
+                                  VkImageUsageFlags usage) {
     VkImageViewType view_type = ImageViewType(type);
     VkImageSubresourceRange subresource_range =
         MakeSubresourceRange(aspect_mask, compact_view_range.value_or(range));
@@ -6599,9 +6677,14 @@ vk::ImageView ImageView::MakeView(VkFormat vk_format, VkImageAspectFlags aspect_
             break;
         }
     }
+    const VkImageViewUsageCreateInfo view_usage{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .usage = usage,
+    };
     return device->GetLogical().CreateImageView({
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .pNext = nullptr,
+        .pNext = usage != 0 ? &view_usage : nullptr,
         .flags = 0,
         .image = image_handle,
         .viewType = view_type,

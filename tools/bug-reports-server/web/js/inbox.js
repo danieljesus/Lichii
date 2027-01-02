@@ -104,14 +104,15 @@ export function problemRow(ctx, p) {
   const what = happened(HAPPENED_KIND[p.happened]);
   const days = ctx.phone ? p.days.slice(-8) : p.days;
   const trend = bars(days, { height: ctx.phone ? 22 : 32, width: 5, gap: 3, top: Math.max(6, ...p.days), done: p.status === "fixed", label: barLabel(days) });
+  const replied = p.reply_count > 0 && h("span", { class: "small tone-info" }, icon("chat-circle", 13), plural(p.reply_count, "reply", "replies"));
   if (ctx.phone) {
     return h("li", { class: "problem-row" }, h("div", { class: "name" }, tile(p.game, 44),
-      h("div", { class: "phone-lines" }, link, h("span", { class: "sr" }, gameName(p.game)), what, h("span", { class: "small soft" }, `${plural(p.reports, "report")}, ${count(p.reports_today)} today`))),
+      h("div", { class: "phone-lines" }, link, h("span", { class: "sr" }, gameName(p.game)), what, h("span", { class: "small soft" }, `${plural(p.reports, "report")}, ${count(p.reports_today)} today`), replied)),
     h("div", { class: "side" }, state, trend));
   }
   const started = p.started_in;
   return h("li", { class: "problem-row" },
-    h("div", { class: "name" }, tile(p.game, 48), h("div", { class: "two" }, h("span", { class: "clip title", title: clean(p.title) }, link), h("span", { class: "small soft untrusted clip" }, gameName(p.game)))),
+    h("div", { class: "name" }, tile(p.game, 48), h("div", { class: "two" }, h("span", { class: "clip title", title: clean(p.title) }, link), h("span", { class: "small soft untrusted clip" }, gameName(p.game)), replied)),
     what,
     h("div", { class: "two" }, h("span", { class: "n" }, count(p.reports), h("span", { class: "sr" }, " reports")), h("span", { class: "small soft" }, `${count(p.reports_today)} today`)),
     h("div", { class: "two builds" }, h("span", { class: "clip", title: [p.builds.first, p.builds.last].map(buildDetail).filter(Boolean).join(" to ") }, buildRange(p.builds)),

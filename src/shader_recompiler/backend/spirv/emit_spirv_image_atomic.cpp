@@ -22,17 +22,22 @@ std::pair<Id, Id> AtomicArgs(EmitContext& ctx) {
     return {scope, semantics};
 }
 
-Id ImageAtomicU32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id value,
-                  Id (Sirit::Module::*atomic_func)(Id, Id, Id, Id, Id)) {
+Id ImageAtomic(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id value,
+               Id pointer_type, Id type, Id (Sirit::Module::*atomic_func)(Id, Id, Id, Id, Id)) {
     if (!index.IsImmediate() || index.U32() != 0) {
         // TODO: handle layers
         throw NotImplementedException("Image indexing");
     }
     const auto info{inst->Flags<IR::TextureInstInfo>()};
     const Id image{Image(ctx, info)};
-    const Id pointer{ctx.OpImageTexelPointer(ctx.image_u32, image, coords, ctx.Const(0U))};
+    const Id pointer{ctx.OpImageTexelPointer(pointer_type, image, coords, ctx.Const(0U))};
     const auto [scope, semantics]{AtomicArgs(ctx)};
-    return (ctx.*atomic_func)(ctx.U32[1], pointer, scope, semantics, value);
+    return (ctx.*atomic_func)(type, pointer, scope, semantics, value);
+}
+
+Id ImageAtomicU32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id value,
+                  Id (Sirit::Module::*atomic_func)(Id, Id, Id, Id, Id)) {
+    return ImageAtomic(ctx, inst, index, coords, value, ctx.image_u32, ctx.U32[1], atomic_func);
 }
 } // Anonymous namespace
 
@@ -59,6 +64,12 @@ Id EmitImageAtomicSMax32(EmitContext& ctx, IR::Inst* inst, const IR::Value& inde
 Id EmitImageAtomicUMax32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
                          Id value) {
     return ImageAtomicU32(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicUMax);
+}
+
+Id EmitImageAtomicUMax64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value) {
+    return ImageAtomic(ctx, inst, index, coords, value, ctx.image_u64, ctx.U64,
+                       &Sirit::Module::OpAtomicUMax);
 }
 
 Id EmitImageAtomicInc32(EmitContext&, IR::Inst*, const IR::Value&, Id, Id) {
@@ -111,6 +122,10 @@ Id EmitBindlessImageAtomicUMax32(EmitContext&) {
     throw NotImplementedException("SPIR-V Instruction");
 }
 
+Id EmitBindlessImageAtomicUMax64(EmitContext&) {
+    throw NotImplementedException("SPIR-V Instruction");
+}
+
 Id EmitBindlessImageAtomicInc32(EmitContext&) {
     throw NotImplementedException("SPIR-V Instruction");
 }
@@ -152,6 +167,10 @@ Id EmitBoundImageAtomicSMax32(EmitContext&) {
 }
 
 Id EmitBoundImageAtomicUMax32(EmitContext&) {
+    throw NotImplementedException("SPIR-V Instruction");
+}
+
+Id EmitBoundImageAtomicUMax64(EmitContext&) {
     throw NotImplementedException("SPIR-V Instruction");
 }
 
