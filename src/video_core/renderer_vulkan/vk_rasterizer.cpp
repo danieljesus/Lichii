@@ -7404,7 +7404,11 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                                 info.resources.levels > 1 || info.resources.layers > 1;
         try {
             image->UploadMemory(buffer->Handle(), offset, copy_span, is_partial);
-        } catch (const std::bad_alloc&) {
+        } catch (...) {
+            // No host memory, or what the driver returns when it has none for the draw's objects
+            if (!TextureCacheRuntime::IsOutOfMemory(std::current_exception())) {
+                throw;
+            }
             if (info.num_samples > 1 && is_partial &&
                 False(image->flags & VideoCommon::ImageFlagBits::CpuModified)) {
                 // The engine would write old guest memory around the copy, and the image would be
