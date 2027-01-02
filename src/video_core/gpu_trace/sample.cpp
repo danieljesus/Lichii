@@ -384,6 +384,7 @@ constexpr u64 TextureHeaderOffset = UniformOffset + 0x2000;
 constexpr u64 SamplerOffset = UniformOffset + 0x3000;
 constexpr u64 ScratchTargetOffset = 0x600000;
 constexpr u64 OtherVertexOffset = 0x700000;
+constexpr u64 NativeTextureOffset = 0x710000;
 constexpr u32 TextureBank = 15;
 constexpr u32 TextureBankSize = 0x200;
 constexpr u32 TextureHandleOffset = 0x110;
@@ -399,8 +400,8 @@ constexpr std::array TexturePixelProgram{
     Exit,
 };
 
-/// A BC7 texture whose header asks for the Switch 1 GOB order.
-Tegra::Texture::TICEntry Bc7Header(u64 offset) {
+/// A BC7 texture whose header asks for the Switch 1 GOB order or the Switch 2 one.
+Tegra::Texture::TICEntry Bc7Header(u64 offset, bool maxwell_gob) {
     using namespace Tegra::Texture;
     const u64 address = GpuBase + offset;
     TICEntry header{};
@@ -416,7 +417,7 @@ Tegra::Texture::TICEntry Bc7Header(u64 offset) {
     header.address_low = static_cast<u32>(address);
     header.address_high.Assign(static_cast<u32>(address >> 32));
     header.header_version.Assign(TICHeaderVersion::BlockLinear);
-    header.load_store_hint.Assign(1);
+    header.load_store_hint.Assign(maxwell_gob ? 1 : 0);
     header.block_height.Assign(1);
     header.width_minus_one.Assign(63);
     header.height_minus_1.Assign(63);
@@ -439,7 +440,8 @@ constexpr u64 ReadbackSource(u32 frame) {
 /// 1. the GPU writes an image in a part of the memory the presented target gets,
 /// 2. draws sample a BC7 texture there, in the other GOB order, for which it is read back,
 /// 3. the first draw to the presented target needs those bytes.
-/// Then the GPU's inline upload replaces the vertices that draw reads, for the draws after it.
+/// The first texture of all is in the Switch 2 order, which keeps the program in it
+/// (TextureCache::SettleGobOrder). Then the GPU's inline upload replaces the vertices that draw reads, for the draws after it.
 Commands ReadbackFrame(u32 frame) {
     using ShaderType = Maxwell3D::Regs::ShaderType;
     constexpr auto Rgba8 = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
@@ -450,7 +452,7 @@ Commands ReadbackFrame(u32 frame) {
             commands.Method(method,
                             {static_cast<u32>(address >> 32), static_cast<u32>(address), limit});
         };
-        pool(MAXWELL3D_REG_INDEX(tex_header), TextureHeaderOffset, ReadbackFrames - 1);
+        pool(MAXWELL3D_REG_INDEX(tex_header), TextureHeaderOffset, ReadbackFrames);
         pool(MAXWELL3D_REG_INDEX(tex_sampler), SamplerOffset, 0);
         commands.Method(MAXWELL3D_REG_INDEX(bindless_texture_const_buffer_slot), {TextureBank});
         commands.Method(MAXWELL3D_REG_INDEX(depth_test_enable), {0});
@@ -461,11 +463,13 @@ Commands ReadbackFrame(u32 frame) {
             MAXWELL3D_REG_INDEX(const_buffer),
             {TextureBankSize, static_cast<u32>(address >> 32), static_cast<u32>(address)});
     };
-    const_buffer(TextureBankOffset);
-    commands.Method(MAXWELL3D_REG_INDEX(bind_groups[4].raw_config), {1 | (TextureBank << 4)});
-    commands.Method(MAXWELL3D_REG_INDEX(const_buffer.offset), {TextureHandleOffset});
-    commands.Method(MAXWELL3D_REG_INDEX(const_buffer.buffer), {frame});
-    const_buffer(UniformOffset);
+    const auto bind_texture = [&commands, &const_buffer](u32 handle) {
+        const_buffer(TextureBankOffset);
+        commands.Method(MAXWELL3D_REG_INDEX(bind_groups[4].raw_config), {1 | (TextureBank << 4)});
+        commands.Method(MAXWELL3D_REG_INDEX(const_buffer.offset), {TextureHandleOffset});
+        commands.Method(MAXWELL3D_REG_INDEX(const_buffer.buffer), {handle});
+        const_buffer(UniformOffset);
+    };
     const auto vertex_stream = [&commands](u64 offset) {
         const u64 address = GpuBase + offset;
         commands.Method(MAXWELL3D_REG_INDEX(vertex_streams) + 1,
@@ -473,6 +477,15 @@ Commands ReadbackFrame(u32 frame) {
     };
     // Only the draw the read back is in reads the vertices replaced after it.
     vertex_stream(OtherVertexOffset);
+
+    if (frame == 0) {
+        bind_texture(ReadbackFrames);
+        SetTarget(commands, ScratchTargetOffset, Width, Height, Rgba8);
+        BindProgram(commands, ShaderType::Pixel, TexturePixelProgramOffset);
+        Quad(commands, 0, 0, 16, 16, {0.0f, 1.0f, 0.0f, 1.0f}, false, 0);
+        BindProgram(commands, ShaderType::Pixel, PixelProgramOffset);
+    }
+    bind_texture(frame);
 
     SetTarget(commands, ReadbackSource(frame), 64, 64,
               Tegra::RenderTargetFormat::R16G16B16A16_FLOAT);
@@ -614,10 +627,11 @@ bool WriteReadbackSampleTrace(const std::filesystem::path& path) {
                        Program(TexturePixelProgram, true));
     writer.WriteMemory(PhysicalBase + OtherVertexOffset, AsBytes(Vertices));
     writer.WriteMemory(PhysicalBase + IndexOffset, AsBytes(Indices));
-    std::array<Tegra::Texture::TICEntry, ReadbackFrames> headers;
+    std::array<Tegra::Texture::TICEntry, ReadbackFrames + 1> headers;
     for (u32 frame = 0; frame < ReadbackFrames; ++frame) {
-        headers[frame] = Bc7Header(ReadbackSource(frame));
+        headers[frame] = Bc7Header(ReadbackSource(frame), true);
     }
+    headers[ReadbackFrames] = Bc7Header(NativeTextureOffset, false);
     writer.WriteMemory(PhysicalBase + TextureHeaderOffset, AsBytes(headers));
     constexpr u64 Frame = 16'666'667;
     for (u32 frame = 0; frame < ReadbackFrames; ++frame) {

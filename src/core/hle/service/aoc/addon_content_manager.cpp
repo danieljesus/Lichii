@@ -7,6 +7,8 @@
 #include <numeric>
 #include <vector>
 
+#include <fmt/ranges.h>
+
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -26,10 +28,6 @@
 #include "core/loader/loader.h"
 
 namespace Service::AOC {
-
-static bool CheckAOCTitleIDMatchesBase(u64 title_id, u64 base) {
-    return FileSys::GetBaseTitleID(title_id) == base;
-}
 
 // The game list writes the DLC toggle under the program's own ID, which keeps a Switch 2
 // Edition's program index, so read it as PatchManager does as well as under the base ID.
@@ -62,11 +60,65 @@ static std::vector<u64> AccumulateAOCTitleIDs(Core::System& system) {
         std::remove_if(
             add_on_content.begin(), add_on_content.end(),
             [&rcu](u64 tid) {
-                return rcu.GetEntry(tid, FileSys::ContentRecordType::Data)->GetStatus() !=
-                       Loader::ResultStatus::Success;
+                const auto status =
+                    rcu.GetEntry(tid, FileSys::ContentRecordType::Data)->GetStatus();
+                if (status == Loader::ResultStatus::Success) {
+                    return false;
+                }
+                LOG_WARNING(Service_AOC, "Add-on {:016X} is left out, it cannot be read: {}", tid,
+                            Loader::GetResultStatusString(status));
+                return true;
             }),
         add_on_content.end());
     return add_on_content;
+}
+
+// The add-ons that unlock a Switch 2 Edition program's own features, from its control data.
+static std::vector<u16> ReadUpgradePackIndices(Core::System& system, u64 program_id) {
+    if (FileSys::GetSwitch1ApplicationID(program_id) == program_id) {
+        return {};
+    }
+    const FileSys::PatchManager pm{program_id, system.GetFileSystemController(),
+                                   system.GetContentProvider()};
+    if (const auto control = pm.GetControlMetadata(); control.first != nullptr) {
+        return control.first->GetUpgradePackIndices();
+    }
+    // A NUP's or a loose dump's control data is in neither provider.
+    FileSys::NACP nacp;
+    if (program_id == system.GetApplicationProcessProgramID() &&
+        system.GetAppLoader().ReadControlData(nacp) == Loader::ResultStatus::Success) {
+        return nacp.GetUpgradePackIndices();
+    }
+    return {};
+}
+
+std::vector<u32> IAddOnContentManager::ListCallerAddOns(const ClientProcessId& process_id) {
+    const u64 program_id = system.ResolveCallerProgramId(*process_id);
+    const bool dlc_disabled = IsCallerDlcDisabled(system, process_id);
+    const auto ids = dlc_disabled ? std::vector<u64>{}
+                                  : FileSys::GetAddOnContent(program_id, add_on_content);
+    std::vector<u32> out;
+    for (const u64 title_id : ids) {
+        out.push_back(static_cast<u32>(FileSys::GetAOCID(title_id)));
+    }
+    if (auto state = std::pair{program_id, out}; logged_add_ons != state) {
+        LOG_INFO(Service_AOC, "{:016X} has {} add-on(s): [{}]", program_id, out.size(),
+                 fmt::join(out, ", "));
+        for (const u64 title_id : add_on_content) {
+            if (FileSys::IsAddOnOf(title_id, program_id) &&
+                std::ranges::find(ids, title_id) == ids.end()) {
+                LOG_INFO(Service_AOC, "Add-on {:016X} is not listed: {}", title_id,
+                         dlc_disabled ? "DLC is switched off in Add-Ons"
+                                      : "the add-ons under the program's own ID come first");
+            }
+        }
+        for (const u32 pack : ReadUpgradePackIndices(system, program_id)) {
+            LOG_INFO(Service_AOC, "Switch 2 Edition upgrade pack (add-on {}) of {:016X}: {}", pack,
+                     program_id, std::ranges::find(out, pack) != out.end() ? "present" : "missing");
+        }
+        logged_add_ons = std::move(state);
+    }
+    return out;
 }
 
 IAddOnContentManager::IAddOnContentManager(Core::System& system_)
@@ -111,16 +163,7 @@ IAddOnContentManager::~IAddOnContentManager() {
 Result IAddOnContentManager::CountAddOnContent(Out<u32> out_count, ClientProcessId process_id) {
     LOG_DEBUG(Service_AOC, "called. process_id={}", process_id.pid);
 
-    if (IsCallerDlcDisabled(system, process_id)) {
-        *out_count = 0;
-        R_SUCCEED();
-    }
-
-    const auto add_on_base = GetCallerAddOnBaseTitleID(system, process_id, add_on_content);
-    *out_count = static_cast<u32>(
-        std::count_if(add_on_content.begin(), add_on_content.end(), [add_on_base](u64 tid) {
-            return CheckAOCTitleIDMatchesBase(tid, add_on_base);
-        }));
+    *out_count = static_cast<u32>(ListCallerAddOns(process_id).size());
 
     R_SUCCEED();
 }
@@ -131,17 +174,7 @@ Result IAddOnContentManager::ListAddOnContent(Out<u32> out_count,
     LOG_DEBUG(Service_AOC, "called with offset={}, count={}, process_id={}", offset, count,
               process_id.pid);
 
-    std::vector<u32> out;
-    if (!IsCallerDlcDisabled(system, process_id)) {
-        const auto add_on_base = GetCallerAddOnBaseTitleID(system, process_id, add_on_content);
-        for (u64 content_id : add_on_content) {
-            if (FileSys::GetBaseTitleID(content_id) != add_on_base) {
-                continue;
-            }
-
-            out.push_back(static_cast<u32>(FileSys::GetAOCID(content_id)));
-        }
-    }
+    auto out = ListCallerAddOns(process_id);
 
     R_UNLESS(out.size() >= offset, AM::ResultApplicationRecordNotFound);
 

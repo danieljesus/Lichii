@@ -53,8 +53,8 @@ inline constexpr u64 GraphicsCommitRoom = u64{6} << 30;
 /// with 11,261 of them built (an estimated 0.4 MiB each, NVIDIA), a PC with 32 GiB of RAM got down
 /// to 0.8 GiB of commit. Arguments as for VideoCommon::HostCriticalMemory.
 constexpr bool RoomForUnusedPipeline(u64 device_usage, u64 commit_room) {
-    constexpr u64 needed = VideoCommon::HostCommitReserve + GraphicsCommitRoom;
-    return commit_room >= needed || device_usage >= needed - commit_room;
+    const u64 graphics_left = GraphicsCommitRoom - std::min(device_usage, GraphicsCommitRoom);
+    return commit_room >= VideoCommon::HostCommitReserve + graphics_left;
 }
 
 /// Whether a boot load starts the background prebuild before waiting for its boot builds, so the
@@ -64,6 +64,13 @@ constexpr bool RoomForUnusedPipeline(u64 device_usage, u64 commit_room) {
 /// otherwise those builds reach the file only at a clean close.
 constexpr bool PrebuildStartsWithBootBuilds(bool precache, bool cache_read_races_builds) {
     return !precache && !cache_read_races_builds;
+}
+
+/// Whether a graphics pipeline counts as one of the built ones, which may be evicted. One whose
+/// build failed doesn't: it kept no shaders, so it would be built again without any stage.
+template <typename Pipeline>
+bool CountsAsBuilt(const Pipeline& pipeline) {
+    return pipeline.IsBuilt() && !pipeline.Failed();
 }
 
 /// Picks which unused pipelines to destroy so that at most `kept` stay built.

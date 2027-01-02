@@ -12,7 +12,7 @@ It holds:
 - the game's ID and version, and the Lichii build
 - the Lichii settings that affect games, if you changed them
 - your processor, memory size, graphics card, driver and system
-- how much memory your PC and graphics card have, how much was left, and how much Lichii used. If a request for more memory was refused, also its size
+- how much memory your PC and graphics card have, how much was left, and how much Lichii used, with how much of it was the game's memory. If a request for more memory was refused, also its size
 - if graphics can't start, the name of the Vulkan error and the number of graphics cards
 - the date, without the time. The server also keeps when the report arrived
 

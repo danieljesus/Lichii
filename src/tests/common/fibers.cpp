@@ -3,6 +3,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <functional>
@@ -14,6 +15,16 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "common/common_types.h"
 #include "common/fiber.h"
@@ -272,5 +283,142 @@ TEST_CASE("Fibers::StartRace", "[common]") {
     REQUIRE(test_control.value2 == 1);
     REQUIRE(test_control.value3 == 1);
 }
+
+namespace {
+
+/// As in fiber.cpp
+#ifdef __OPENORBIS__
+constexpr size_t StackSize = 128 * 4096;
+#else
+constexpr size_t StackSize = 512 * 4096;
+#endif
+
+/// Whether the byte can be read, asked to the system so that nothing faults here
+bool IsReadable(const volatile u8* address) {
+#ifdef _WIN32
+    u8 byte{};
+    return ReadProcessMemory(GetCurrentProcess(), const_cast<const u8*>(address), &byte, 1,
+                             nullptr) != 0;
+#else
+    int ends[2];
+    if (pipe(ends) != 0) {
+        throw std::runtime_error{"No pipe"};
+    }
+    const bool readable = write(ends[1], const_cast<const u8*>(address), 1) == 1;
+    close(ends[0]);
+    close(ends[1]);
+    return readable;
+#endif
+}
+
+} // Anonymous namespace
+
+TEST_CASE("Fibers::StackGuard", "[common]") {
+    // Several, so that the stacks can be next to each other
+    constexpr size_t count = 8;
+    std::array<std::shared_ptr<Fiber>, count> fibers;
+    std::array<size_t, count> readable{};
+    std::array<bool, count> guarded{};
+    const auto thread_fiber = Fiber::ThreadToFiber();
+    for (size_t i = 0; i < count; ++i) {
+        fibers[i] = std::make_shared<Fiber>([&, i] {
+            constexpr size_t step = 4096;
+            volatile u8 here{};
+            const volatile u8* const page = reinterpret_cast<const volatile u8*>(
+                reinterpret_cast<uintptr_t>(&here) & ~uintptr_t{step - 1});
+            size_t below = 0;
+            while (below <= StackSize && IsReadable(page - below)) {
+                below += step;
+            }
+            readable[i] = below;
+            // All of the 64 KiB under the stack
+            guarded[i] = true;
+            for (size_t offset = 0; offset < 64 * 1024; offset += step) {
+                guarded[i] = guarded[i] && !IsReadable(page - below - offset);
+            }
+            Fiber::YieldTo(fibers[i], *thread_fiber);
+        });
+    }
+    for (size_t i = 0; i < count; ++i) {
+        CAPTURE(i);
+        Fiber::YieldTo(thread_fiber, *fibers[i]);
+        // The whole stack but what is in use above the page
+        CHECK(readable[i] <= StackSize);
+        CHECK(readable[i] >= StackSize - 64 * 1024);
+        CHECK(guarded[i]);
+    }
+    thread_fiber->Exit();
+}
+
+#ifndef _WIN32
+namespace {
+
+enum OverflowExit : int { NoFault = 10, FaultInGuard, FaultElsewhere };
+
+/// What the overflowing fiber writes to, for the handler
+volatile uintptr_t overflow_top{};
+volatile uintptr_t overflow_address{};
+
+void OnOverflow(int, siginfo_t* info, void*) {
+    constexpr uintptr_t step = 4096;
+    constexpr uintptr_t in_use = 64 * 1024; // At most, above the first variable of the fiber
+    const uintptr_t address = reinterpret_cast<uintptr_t>(info->si_addr);
+    const uintptr_t top = overflow_top;
+    // That very write, and as far down as the stack goes
+    const bool in_guard = top != 0 && address / step == overflow_address / step &&
+                          address <= top - (StackSize - in_use) && address >= top - StackSize;
+    _exit(in_guard ? FaultInGuard : FaultElsewhere);
+}
+
+} // Anonymous namespace
+
+TEST_CASE("Fibers::StackOverflow", "[common]") {
+    const pid_t child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        alarm(30); // SIGALRM ends the process if it hangs
+        const rlimit no_core{};
+        setrlimit(RLIMIT_CORE, &no_core);
+        // The stack in use is the one that ends, so the handler needs its own
+        static std::array<u8, 64 * 1024> handler_stack;
+        stack_t alternate{};
+        alternate.ss_sp = handler_stack.data();
+        alternate.ss_size = handler_stack.size();
+        struct sigaction action{};
+        action.sa_sigaction = OnOverflow;
+        action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        if (sigaltstack(&alternate, nullptr) != 0 || sigaction(SIGSEGV, &action, nullptr) != 0 ||
+            sigaction(SIGBUS, &action, nullptr) != 0) {
+            _exit(1);
+        }
+        std::array<std::shared_ptr<Fiber>, 8> fibers;
+        const auto thread_fiber = Fiber::ThreadToFiber();
+        for (auto& fiber : fibers) {
+            fiber = std::make_shared<Fiber>([&] {
+                // Writes down to the end of the stack, and on to the memory under it
+                volatile u8 here{};
+                const uintptr_t top = reinterpret_cast<uintptr_t>(&here);
+                overflow_top = top;
+                for (size_t below = 0; below <= StackSize; below += 1024) {
+                    overflow_address = top - below;
+                    *reinterpret_cast<volatile u8*>(top - below) = 0;
+                }
+                Fiber::YieldTo(fiber, *thread_fiber);
+            });
+        }
+        Fiber::YieldTo(thread_fiber, *fibers[0]);
+        _exit(NoFault);
+    }
+    int status{};
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited == -1 && errno == EINTR);
+    REQUIRE(waited == child);
+    CAPTURE(status);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == FaultInGuard);
+}
+#endif
 
 } // namespace Common

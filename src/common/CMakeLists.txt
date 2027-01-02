@@ -132,6 +132,8 @@ add_library(
     settings_input.cpp
     settings_input.h
     settings_setting.h
+    signal_stack.cpp
+    signal_stack.h
     slot_vector.h
     socket_types.h
     sparse_large_vector.cpp

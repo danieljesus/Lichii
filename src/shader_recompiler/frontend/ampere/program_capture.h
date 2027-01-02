@@ -73,8 +73,13 @@ public:
                   index >= last_forward_target && index >= last_call_target)))
                 return Result::Complete;
             if (opcode == 0x947 && unconditional && !diverged_only &&
-                instruction.Bits(87, 4) == 7 && target < s64{index} * 16)
+                instruction.Bits(87, 4) == 7 && target < s64{index} * 16) {
                 previous_unconditional_backward_branch = true;
+                // The main program may end in a loop that only predicated EXITs leave. The helpers
+                // it calls follow, and the last one's RET is the end, as after a main EXIT.
+                main_exited |= predicated_exit_seen && !exit_seen && !computed_branch &&
+                               index >= last_forward_target && index < last_call_target;
+            }
         }
         const bool any_exit = opcode == 0x94d && !instruction.Bits(84, 2);
         const bool unconditional_exit =

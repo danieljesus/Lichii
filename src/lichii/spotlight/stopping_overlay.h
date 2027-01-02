@@ -16,7 +16,8 @@ class StoppingOverlay final : public QWidget {
     Q_OBJECT
 
 public:
-    StoppingOverlay(QWidget* game, const QString& next, QWidget* parent);
+    /// `title` replaces "Closing software…".
+    StoppingOverlay(QWidget* game, const QString& next, QWidget* parent, const QString& title = {});
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -30,6 +31,7 @@ private:
 
     QWidget* game;
     QString next;
+    QString title;
     QVariantAnimation* spin;
     qreal angle = 0;
 };

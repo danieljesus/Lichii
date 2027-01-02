@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <source_location>
+#include <string>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -249,4 +251,52 @@ TEST_CASE("StutterTrace: sites cost nothing while the trace is off", "[video_cor
     }
     REQUIRE(StutterTrace::g_totals.site_counts[finish].load() == before);
     StutterTrace::g_enabled = was_enabled;
+}
+
+TEST_CASE("StutterTrace: waits for the host GPU are kept by caller and zone", "[video_core]") {
+    const bool was_enabled = StutterTrace::g_enabled;
+    const bool zones_were_enabled = Nx2Profile::g_zones_enabled;
+    StutterTrace::g_enabled = true;
+    Nx2Profile::g_zones_enabled = true;
+    const auto finish = static_cast<size_t>(StutterTrace::Site::SchedulerFinish);
+    const u64 before = StutterTrace::g_totals.site_counts[finish].load();
+    void(StutterTrace::TakeFinishes(1.0));
+    const auto wait = [](std::source_location location = std::source_location::current()) {
+        const StutterTrace::FinishScope scope{location};
+    };
+    u32 upload_line{};
+    u32 other_line{};
+    std::thread{[&] {
+        const StutterTrace::ThreadScope named{Thread::Render};
+        {
+            const Nx2Profile::Scope upload{Nx2Profile::Zone::TextureUpload};
+            for (int i = 0; i < 3; ++i) {
+                upload_line = std::source_location::current().line() + 1;
+                wait();
+            }
+        }
+        other_line = std::source_location::current().line() + 1;
+        wait();
+    }}.join();
+    REQUIRE(StutterTrace::g_totals.site_counts[finish].load() - before == 4);
+    const std::string text = StutterTrace::TakeFinishes(0.0);
+    REQUIRE(text.find("nx2_stutter_trace.cpp:" + std::to_string(upload_line) +
+                      "@texture upload:3x0.0") != std::string::npos);
+    REQUIRE(text.find("nx2_stutter_trace.cpp:" + std::to_string(other_line) + ":1x0.0") !=
+            std::string::npos);
+    // Taken: the next frame starts empty.
+    REQUIRE(StutterTrace::TakeFinishes(1.0) == "none");
+
+    // The first frame drops the waits from before it.
+    StutterTrace::StartSession();
+    wait();
+    StutterTrace::OnPresent();
+    REQUIRE(StutterTrace::TakeFinishes(1.0) == "none");
+    StutterTrace::StartSession();
+
+    StutterTrace::g_enabled = false;
+    wait();
+    REQUIRE(StutterTrace::TakeFinishes(1.0) == "none");
+    StutterTrace::g_enabled = was_enabled;
+    Nx2Profile::g_zones_enabled = zones_were_enabled;
 }

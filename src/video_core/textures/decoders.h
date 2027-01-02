@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <optional>
 #include <span>
 
 #include "common/common_types.h"
@@ -38,6 +39,11 @@ void SwizzleTexture(std::span<u8> output, std::span<const u8> input, u32 bytes_p
 /// This function calculates the correct size of a texture depending if it's tiled or not.
 std::size_t CalculateSize(bool tiled, u32 bytes_per_pixel, u32 width, u32 height, u32 depth,
                           u32 block_height, u32 block_depth);
+
+/// The bytes of a block linear surface, or nothing if it has 4 GiB or more. The functions below
+/// work in 32 bits, so a surface whose size comes from registers should pass this first.
+[[nodiscard]] std::optional<u32> BlockLinearSize(u32 bytes_per_pixel, u32 width, u32 height,
+                                                 u32 depth, u32 block_height, u32 block_depth);
 
 /// Copies an untiled subrectangle into a tiled surface. The extent_y lines are one after another in
 /// linear memory; those past the bottom of a slice go on at origin_y of the next one.

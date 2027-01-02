@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <system_error>
 #include <thread>
@@ -17,9 +18,12 @@
 
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "core/device_memory.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "video_core/capture.h"
+#include "video_core/present.h"
+#include "video_core/renderer_vulkan/vk_blit_screen.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 
 #include "video_core/renderer_vulkan/present/util.h"
@@ -74,6 +78,36 @@ struct CopySubmission {
     }
 };
 
+/// A window system that answers surface queries and acquires with the results set here.
+struct WindowSystem {
+    static inline PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR capabilities;
+    static inline PFN_vkAcquireNextImageKHR acquire;
+    static inline PFN_vkQueuePresentKHR present;
+    static inline VkResult capabilities_result;
+    static inline VkResult acquire_result;
+    static inline int presents;
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Capabilities(VkPhysicalDevice physical,
+                                                       VkSurfaceKHR surface,
+                                                       VkSurfaceCapabilitiesKHR* out) {
+        return capabilities_result == VK_SUCCESS ? capabilities(physical, surface, out)
+                                                 : capabilities_result;
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Acquire(VkDevice device, VkSwapchainKHR swapchain,
+                                                  u64 timeout, VkSemaphore semaphore,
+                                                  VkFence fence, u32* index) {
+        return acquire_result == VK_SUCCESS
+                   ? acquire(device, swapchain, timeout, semaphore, fence, index)
+                   : acquire_result;
+    }
+
+    static VKAPI_ATTR VkResult VKAPI_CALL Present(VkQueue queue, const VkPresentInfoKHR* info) {
+        ++presents;
+        return present(queue, info);
+    }
+};
+
 } // Anonymous namespace
 
 TEST_CASE("Externally submitted frames retire on the presentation fence",
@@ -118,12 +152,45 @@ TEST_CASE("Externally submitted frames retire on the presentation fence",
     MemoryAllocator allocator{*device};
     StateTracker tracker;
     Scheduler scheduler{*device, tracker};
-    Swapchain swapchain{*surface, *device, scheduler, 64, 64};
+    Swapchain swapchain{*surface, *device, scheduler, window.GetFramebufferLayout()};
     PresentManager presenter{instance, window, *device, allocator, scheduler, swapchain, surface};
     const size_t capacity = presenter.FreeFrames();
     auto& dld = const_cast<vk::DeviceDispatch&>(device->GetDispatchLoader());
     REQUIRE(capacity > 0);
     REQUIRE_FALSE(presenter.UsesPresentThread());
+
+    SECTION("Rebuilding a window pass excludes queue submissions during the device wait") {
+        Core::DeviceMemory physical;
+        Tegra::MaxwellDeviceMemoryManager memory{physical};
+        ScalingFilterFallback filter_fallback;
+        BlitScreen blit{memory,    *device,   allocator,
+                        presenter, scheduler, PresentFiltersForDisplay,
+                        filter_fallback};
+        const auto format = presenter.FrameFormat();
+        auto image = CreateWrappedImage(allocator, {64, 64}, format);
+        const auto view = CreateWrappedImageView(*device, image, format);
+        static thread_local PFN_vkDeviceWaitIdle wait_idle;
+        static thread_local std::mutex* submit;
+        static thread_local bool excluded;
+        wait_idle = dld.vkDeviceWaitIdle;
+        submit = &scheduler.submit_mutex;
+        excluded = false;
+        SCOPE_EXIT {
+            dld.vkDeviceWaitIdle = wait_idle;
+        };
+        dld.vkDeviceWaitIdle = [](VkDevice handle) {
+            std::thread contender{[mutex = submit, result = &excluded] {
+                std::unique_lock lock{*mutex, std::try_to_lock};
+                *result = !lock.owns_lock();
+            }};
+            contender.join();
+            return wait_idle(handle);
+        };
+        const auto framebuffer =
+            blit.CreateFramebuffer(*device, window.GetFramebufferLayout(), *view, format);
+        REQUIRE(*framebuffer != VK_NULL_HANDLE);
+        CHECK(excluded);
+    }
 
     SECTION("A failed blocking fence wait never resets or takes the frame") {
         const auto wait = dld.vkWaitForFences;
@@ -288,6 +355,64 @@ TEST_CASE("Externally submitted frames retire on the presentation fence",
         }
     }
 #endif
+
+    SECTION("A surface that refuses its size check does not end inline presentation") {
+        WindowSystem::capabilities = dispatch.vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
+        WindowSystem::acquire = dld.vkAcquireNextImageKHR;
+        WindowSystem::present = dld.vkQueuePresentKHR;
+        WindowSystem::capabilities_result = VK_SUCCESS;
+        WindowSystem::acquire_result = VK_SUCCESS;
+        WindowSystem::presents = 0;
+        SCOPE_EXIT {
+            dispatch.vkGetPhysicalDeviceSurfaceCapabilitiesKHR = WindowSystem::capabilities;
+            dld.vkAcquireNextImageKHR = WindowSystem::acquire;
+            dld.vkQueuePresentKHR = WindowSystem::present;
+        };
+        dispatch.vkGetPhysicalDeviceSurfaceCapabilitiesKHR = WindowSystem::Capabilities;
+        dld.vkAcquireNextImageKHR = WindowSystem::Acquire;
+        dld.vkQueuePresentKHR = WindowSystem::Present;
+
+        const auto format = presenter.FrameFormat();
+        const auto pass = CreateWrappedRenderPass(*device, format, VK_IMAGE_LAYOUT_UNDEFINED);
+        const auto present = [&] {
+            auto* frame = presenter.GetRenderFrame();
+            presenter.RecreateFrame(frame, 64, 64, format, *pass, false);
+            scheduler.Record([&](vk::CommandBuffer cmd) {
+                BeginRenderPass(cmd, *pass, *frame->framebuffer, {64, 64});
+                cmd.EndRenderPass();
+            });
+            scheduler.Finish(*frame->render_ready);
+            presenter.Present(frame);
+            REQUIRE(frame->present_done.Wait(2'000'000'000) == VK_SUCCESS);
+            REQUIRE(presenter.FreeFrames() == capacity);
+        };
+        present();
+        REQUIRE(WindowSystem::presents == 1);
+
+        for (const VkResult refused : {VK_ERROR_UNKNOWN, VK_ERROR_INITIALIZATION_FAILED}) {
+            CAPTURE(refused);
+            WindowSystem::presents = 0;
+            const u64 generation = swapchain.Generation();
+
+            WindowSystem::capabilities_result = refused;
+            REQUIRE_NOTHROW(present());
+            CHECK(WindowSystem::presents == 1);
+            CHECK(swapchain.Generation() == generation);
+
+            // The screen is gone: no image, and no new swapchain either.
+            WindowSystem::acquire_result = VK_ERROR_UNKNOWN;
+            REQUIRE_NOTHROW(present());
+            REQUIRE_NOTHROW(present());
+            CHECK(WindowSystem::presents == 1);
+
+            // It is back.
+            WindowSystem::capabilities_result = VK_SUCCESS;
+            WindowSystem::acquire_result = VK_SUCCESS;
+            REQUIRE_NOTHROW(present());
+            CHECK(WindowSystem::presents == 2);
+            CHECK(swapchain.Generation() != generation);
+        }
+    }
 
     SECTION("Both inline and threaded handoffs consume the producer's semaphore") {
         const auto format = presenter.FrameFormat();

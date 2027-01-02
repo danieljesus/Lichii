@@ -372,6 +372,8 @@ add_library(core STATIC
     hle/kernel/kernel.h
     hle/kernel/memory_types.h
     hle/kernel/message_buffer.h
+    hle/kernel/nx2_memory_trace.cpp
+    hle/kernel/nx2_memory_trace.h
     hle/kernel/nx2_thread_stats.cpp
     hle/kernel/nx2_thread_stats.h
     hle/kernel/physical_core.cpp
@@ -600,6 +602,7 @@ add_library(core STATIC
     hle/service/bcat/delivery_cache_progress_service.h
     hle/service/bcat/delivery_cache_storage_service.cpp
     hle/service/bcat/delivery_cache_storage_service.h
+    hle/service/bcat/delivery_task_suspension_service.h
     hle/service/bcat/news/newly_arrived_event_holder.cpp
     hle/service/bcat/news/newly_arrived_event_holder.h
     hle/service/bcat/news/msgpack.cpp

@@ -28,6 +28,14 @@ void CheckMemoryState(void* address, DWORD expected) {
 #endif
 } // namespace
 
+TEST_CASE("Guest memory in a private fallback has no shared byte count",
+          "[host_memory_failure]") {
+    Common::HostMemoryTestAccess allocations{false};
+    Common::HostMemory memory{0x10000, 0x400000};
+    REQUIRE(memory.BackingBasePointer() != nullptr);
+    CHECK_FALSE(Common::HostMemory::SharedGuestBytes().has_value());
+}
+
 TEST_CASE("Host memory allocation failure permits a successful retry", "[host_memory_failure]") {
     Common::HostMemoryTestAccess allocations;
     {

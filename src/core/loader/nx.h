@@ -50,6 +50,7 @@ public:
 
     ResultStatus ReadRomFS(FileSys::VirtualFile& out_file) override;
     ResultStatus ReadUpdateRaw(FileSys::VirtualFile& out_file) override;
+    std::optional<u32> ReadPackedUpdateVersion() const override;
     bool IsRomFSUpdatable() const override;
     bool BootsInstalledUpdate() const override;
     ResultStatus ReadBootSourceProgramId(u64& program_id) override;

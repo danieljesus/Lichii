@@ -25,7 +25,7 @@ IR::Value Query(TranslatorVisitor& v, const IR::U32& handle, Mode mode, IR::Reg 
     case Mode::TextureType:
     case Mode::SamplePos:
     default:
-        throw NotImplementedException("Mode {}", mode);
+        throw NotImplementedException("TXQ mode {}", mode);
     }
 }
 

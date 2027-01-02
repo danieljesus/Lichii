@@ -153,6 +153,8 @@ public:
     void EnsurePatchLocationSize(CodePtr begin, size_t size);
 
     static const Xbyak::Reg64 ABI_JIT_PTR;
+    static constexpr int JIT_STATE_BIAS = 128;
+    static const Xbyak::RegExp JIT_STATE;
     // ABI registers
 #ifdef _WIN32
     static const Xbyak::Reg64 ABI_RETURN;

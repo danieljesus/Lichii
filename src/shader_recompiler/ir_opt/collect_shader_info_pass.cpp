@@ -141,6 +141,13 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::LoadGlobal32:
     case IR::Opcode::LoadGlobal64:
     case IR::Opcode::LoadGlobal128:
+    case IR::Opcode::WriteGlobalU8:
+    case IR::Opcode::WriteGlobalS8:
+    case IR::Opcode::WriteGlobalU16:
+    case IR::Opcode::WriteGlobalS16:
+    case IR::Opcode::WriteGlobal32:
+    case IR::Opcode::WriteGlobal64:
+    case IR::Opcode::WriteGlobal128:
     case IR::Opcode::LoadStorageU8:
     case IR::Opcode::LoadStorageS8:
     case IR::Opcode::LoadStorageU16:
@@ -148,6 +155,13 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::LoadStorage32:
     case IR::Opcode::LoadStorage64:
     case IR::Opcode::LoadStorage128:
+    case IR::Opcode::WriteStorageU8:
+    case IR::Opcode::WriteStorageS8:
+    case IR::Opcode::WriteStorageU16:
+    case IR::Opcode::WriteStorageS16:
+    case IR::Opcode::WriteStorage32:
+    case IR::Opcode::WriteStorage64:
+    case IR::Opcode::WriteStorage128:
         info.requires_coherent_global_memory |= inst.Flags<bool>();
         break;
     default:
@@ -389,6 +403,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::GlobalAtomicOr64:
     case IR::Opcode::GlobalAtomicXor64:
     case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
     case IR::Opcode::StorageAtomicIAdd64:
     case IR::Opcode::StorageAtomicSMin64:
     case IR::Opcode::StorageAtomicUMin64:
@@ -398,6 +413,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::StorageAtomicOr64:
     case IR::Opcode::StorageAtomicXor64:
     case IR::Opcode::StorageAtomicExchange64:
+    case IR::Opcode::StorageAtomicCompareExchange64:
         info.uses_int64 = true;
         break;
     default:
@@ -432,6 +448,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::GlobalAtomicOr64:
     case IR::Opcode::GlobalAtomicXor64:
     case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
     case IR::Opcode::GlobalAtomicIAdd32x2:
     case IR::Opcode::GlobalAtomicSMin32x2:
     case IR::Opcode::GlobalAtomicUMin32x2:
@@ -516,6 +533,9 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         break;
     case IR::Opcode::InvocationInfo:
         info.uses_invocation_info = true;
+        break;
+    case IR::Opcode::SampleMask:
+        info.uses_sample_mask = true;
         break;
     case IR::Opcode::SampleId:
         info.uses_sample_id = true;
@@ -772,6 +792,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::GlobalAtomicOr64:
     case IR::Opcode::GlobalAtomicXor64:
     case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
     case IR::Opcode::StorageAtomicIAdd64:
     case IR::Opcode::StorageAtomicSMin64:
     case IR::Opcode::StorageAtomicUMin64:
@@ -781,8 +802,15 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::StorageAtomicOr64:
     case IR::Opcode::StorageAtomicXor64:
     case IR::Opcode::StorageAtomicExchange64:
+    case IR::Opcode::StorageAtomicCompareExchange64:
         info.used_storage_buffer_types |= IR::Type::U64 | IR::Type::U32x2;
         info.uses_int64_bit_atomics = true;
+        break;
+    case IR::Opcode::BindlessImageAtomicUMax64:
+    case IR::Opcode::BoundImageAtomicUMax64:
+    case IR::Opcode::ImageAtomicUMax64:
+        info.uses_int64 = true;
+        info.uses_atomic_image_u64 = true;
         break;
     case IR::Opcode::BindlessImageAtomicIAdd32:
     case IR::Opcode::BindlessImageAtomicSMin32:
@@ -1131,6 +1159,7 @@ bool IsGlobalMemoryWrite(IR::Opcode opcode) {
     case IR::Opcode::GlobalAtomicOr64:
     case IR::Opcode::GlobalAtomicXor64:
     case IR::Opcode::GlobalAtomicExchange64:
+    case IR::Opcode::GlobalAtomicCompareExchange64:
     case IR::Opcode::GlobalAtomicIAdd32x2:
     case IR::Opcode::GlobalAtomicSMin32x2:
     case IR::Opcode::GlobalAtomicUMin32x2:

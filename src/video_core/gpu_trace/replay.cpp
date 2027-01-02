@@ -399,7 +399,7 @@ bool Replayer::BringUp(std::string& error) {
         std::promise<void> rebound;
         system.GPU().RunInOrder([this, &rebound] {
             for (auto& [recorded_id, channel] : channels) {
-                system.GPU().BindChannel(channel->bind_id);
+                system.GPU().BindChannel(*channel);
                 StateAccess::Rebind(*channel);
             }
             rebound.set_value();

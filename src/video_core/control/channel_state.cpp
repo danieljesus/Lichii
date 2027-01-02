@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "common/assert.h"
+#include "core/core.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/engines/fermi_2d.h"
@@ -77,8 +78,11 @@ void ChannelState::Init(Core::System& system, u64 program_id_) {
         // Switch 2 command streams use Ampere classes with Turing+ (MME64) macros, and its
         // block-linear surfaces the console's GOB swizzle.
         memory_manager->EnableNativeTiling();
-        if (Texture::UsesMaxwellGobOrder(program_id)) {
+        if (Texture::UsesMaxwellGobOrder(program_id) ||
+            (program_id != 0 && system.MaxwellGobProgram() == program_id)) {
             memory_manager->UseMaxwellGobOrder();
+        } else {
+            memory_manager->AwaitGobOrder(program_id);
         }
         const auto macros = Nx2MacroContext();
         payload->maxwell_3d.SetNativeMacroContext(macros);

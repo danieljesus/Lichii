@@ -53,7 +53,9 @@ endif()
 
 if ("arm64" IN_LIST ARCHITECTURE)
     target_architecture_specific_sources(dynarmic_tests "arm64"
+        A32/long_block.cpp
         A64/cache_clear_rsb.cpp
+        A64/long_block.cpp
         A64/shared_fastmem.cpp
     )
 endif()
